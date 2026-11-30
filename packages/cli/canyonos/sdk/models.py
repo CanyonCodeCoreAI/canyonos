@@ -48,10 +48,20 @@ class EndpointRoute(TypedDict, closed=True):
     url: str
 
 
+class EndpointWebhook(TypedDict, closed=True):
+    workflow: str
+    workflow_id: str | None
+    provider: str
+    agent: str
+    method: str
+    url: str
+
+
 class Endpoint(TypedDict, closed=True):
     public_host: str
     api_port: int
     routes: list[EndpointRoute]
+    webhooks: list[EndpointWebhook]
 
 
 class AgentStatus(TypedDict, closed=True):

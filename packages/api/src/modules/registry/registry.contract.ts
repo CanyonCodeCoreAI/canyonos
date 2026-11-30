@@ -72,11 +72,22 @@ export const EndpointRouteRecordSchema = z.object({
   url: z.string().url(),
 });
 
+/** One webhook of the endpoint:address hash: the agent method an outside service's webhook calls. */
+export const EndpointWebhookRecordSchema = z.object({
+  workflow: z.string().min(1),
+  workflow_id: z.string().nullable(),
+  provider: z.string().min(1),
+  agent: z.string().min(1),
+  method: z.string().min(1),
+  url: z.string().url(),
+});
+
 /** The endpoint:address hash as the Global Controller writes it while the endpoint runs. */
 export const EndpointAddressSchema = z.object({
   public_host: z.string().min(1),
   api_port: z.string().regex(/^\d+$/).transform(Number),
   routes: json_field(z.array(EndpointRouteRecordSchema).min(1), 'routes'),
+  webhooks: json_field(z.array(EndpointWebhookRecordSchema), 'webhooks'),
 });
 
 export type ControllerIdentity = z.infer<typeof ControllerIdentitySchema>;

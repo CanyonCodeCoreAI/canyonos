@@ -14,6 +14,7 @@ import re
 import sys
 import threading
 import time
+from dataclasses import asdict
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from functools import cached_property
@@ -34,6 +35,7 @@ from canyonos_core.endpoint import (
     ADDRESS_KEY,
     ENDPOINT_PORT,
     IDENTITY_KEY,
+    WEBHOOKS_KEY,
     endpoint_record,
     read_endpoint_record,
 )
@@ -379,8 +381,8 @@ class GlobalController(ControllerContext):
 
     def _apply_config(self, config_files, manifest):
         """Publish the loaded config to Redis: agent specs, replica counts, policies,
-        identity, and where callers reach the endpoint, read from the validated
-        `manifest`."""
+        identity, the webhooks the endpoint serves, and where callers reach the endpoint,
+        read from the validated `manifest`."""
         write_config_specs(self.agent_specs, self.redis)
         # The YAML is authoritative, so this overwrites any runtime scale.
         self._apply_configured_replicas()
@@ -388,6 +390,10 @@ class GlobalController(ControllerContext):
         self._write_policies(*config_files)
         self._write_identity()
         self._write_api_key_hash()
+        self.redis.set(
+            WEBHOOKS_KEY,
+            json.dumps([asdict(webhook) for webhook in manifest.endpoint.webhooks]),
+        )
         # Without `api_port`, a reload keeps the port the endpoint's container already got,
         # and a deploy starts from the one it had last deploy, which the CLI passes in.
         published = read_endpoint_record(self.redis)
@@ -398,7 +404,12 @@ class GlobalController(ControllerContext):
             else int(os.environ.get("CANYONOS_LAST_API_PORT") or ENDPOINT_PORT),
         )
         self.redis.hset_multiple(
-            ADDRESS_KEY, {**record, "routes": json.dumps(record["routes"])}
+            ADDRESS_KEY,
+            {
+                **record,
+                "routes": json.dumps(record["routes"]),
+                "webhooks": json.dumps(record["webhooks"]),
+            },
         )
 
     def _read_config_folder(self):
@@ -1537,7 +1548,7 @@ class GlobalController(ControllerContext):
                 logger.warning("Failed to read records while stopping: %s", e)
                 return False
             if not remaining:
-                self.redis.delete(ADDRESS_KEY)
+                self.redis.delete(ADDRESS_KEY, WEBHOOKS_KEY)
                 logger.info("All agent replicas and machines removed.")
                 return True
             if time.time() >= deadline:

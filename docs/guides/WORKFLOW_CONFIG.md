@@ -256,6 +256,81 @@ the workflow's name in the group (see below). The endpoint's port, `endpoint.api
 What a request looks like and what it returns is in
 [Runtime contract](RUNTIME_CONTRACT.md#endpoint).
 
+### Webhooks
+
+`webhooks` lets an outside service start the workflow by sending its webhook to
+`POST /<workflow_id>/webhooks/<provider>`:
+
+```yaml
+endpoint:
+  routes: [...]
+  webhooks:
+    github: Workflow.on_github
+    stripe:
+```
+
+Each key is a provider: `attio`, `calendly`, `clerk`, `discord`, `elevenlabs`,
+`firecrawl`, `github`, `gitlab`, `linear`, `openai`, `resend`, `shopify`, `slack`,
+`square`, `standard` (Standard Webhooks), `stripe`, `tailscale` or `vercel`. Its value is
+the `<agent>.<method>` the webhook calls: a method of a `type: agent` entry, with one
+argument, `event`. Left empty, as for `stripe` above, the webhook calls the route's
+method, which then must take `event`. The service's signing secret (see
+[Providers](#providers)) goes in the workflow's `.env` as `<PROVIDER>_WEBHOOK_SECRET`, such
+as `GITHUB_WEBHOOK_SECRET`.
+
+For more settings, give a mapping instead:
+
+```yaml
+    github:
+      method: Workflow.on_github
+      events: [pull_request.labeled]
+```
+
+| Key      | Default                         | What it does                                                                                     |
+| -------- | ------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `method` | the route's                     | The `<agent>.<method>` the webhook calls                                                         |
+| `secret` | `${<PROVIDER>_WEBHOOK_SECRET}`  | The signing secret                                                                               |
+| `events` | all                             | Event types to pass on, such as `pull_request.labeled`; others get a 200 and are dropped         |
+| `url`    | optional                        | The URL you gave the service, when it differs from what the endpoint sees (behind a tunnel or load balancer); Square signs it |
+
+Webhook paths need no API key: the signature is checked instead, and a bad one gets a
+401. An event the service sends again is queued only once. The method gets one argument,
+`event`, where `data` is the service's JSON body:
+
+```python
+{"provider": "github", "type": "pull_request.labeled", "id": "<delivery id>", "data": {...}}
+```
+
+`canyonos deploy` prints each webhook's URL; paste it into the service's webhook
+settings. On `target: kubernetes`, the secret must be in the `.env` beside
+`workflow_group.yaml`, and `canyonos deploy` does not print the URLs yet.
+
+#### Providers
+
+What to put in `<PROVIDER>_WEBHOOK_SECRET`, and what an event's `type` looks like, which
+is what `events` matches:
+
+| Provider     | Secret                                                         | Example `type`                                   |
+| ------------ | -------------------------------------------------------------- | ------------------------------------------------ |
+| `attio`      | The webhook's `secret`, returned when you create it            | `record.created`                                 |
+| `calendly`   | The `signing_key` you set when you create the subscription     | `invitee.created`                                |
+| `clerk`      | The endpoint's signing secret, `whsec_...`                     | `user.created`                                   |
+| `discord`    | The application's public key                                   | `APPLICATION_COMMAND`, `APPLICATION_AUTHORIZED`  |
+| `elevenlabs` | The webhook's secret, shown when you create it                 | `post_call_transcription`                        |
+| `firecrawl`  | The account's webhook secret                                   | `crawl.page`                                     |
+| `github`     | The secret you type when you add the webhook                   | `pull_request.labeled`: the event, then `action` |
+| `gitlab`     | The secret token you type when you add the webhook             | `merge_request`                                  |
+| `linear`     | The webhook's signing secret                                   | `Issue.create`: the resource, then `action`      |
+| `openai`     | The webhook's signing secret, `whsec_...`                      | `response.completed`                             |
+| `resend`     | The webhook's signing secret, `whsec_...`                      | `email.sent`                                     |
+| `shopify`    | The app's client secret                                        | `orders/create`                                  |
+| `slack`      | The app's signing secret, not a bot token                      | `app_mention`: the inner event's type            |
+| `square`     | The subscription's signature key; also set `url` behind a tunnel or load balancer, since Square signs the URL | `payment.updated` |
+| `standard`   | The `whsec_...` secret                                         | The body's `type`                                |
+| `stripe`     | The endpoint's signing secret, `whsec_...`                     | `payment_intent.succeeded`                       |
+| `tailscale`  | The webhook's secret, shown when you create it                 | `nodeCreated`                                    |
+| `vercel`     | The webhook's secret, shown when you create it                 | `deployment.succeeded`                           |
+
 ## Top-level keys
 
 Every key at the top of either file. The workflow config takes only `agents` and

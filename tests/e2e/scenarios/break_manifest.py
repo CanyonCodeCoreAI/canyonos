@@ -4,8 +4,9 @@
 """Ways to break a copied port's manifest so `canyonos validate` has to reject it.
 
 Each mode names a method the agent does not have, so no stub can be generated,
-sets a retired key, sets a key that belongs in workflow_group.yaml, or points the
-agent's entrypoint at an unset variable, and returns the text one finding's summary has to contain.
+sets a retired key, sets a key that belongs in workflow_group.yaml, points the
+agent's entrypoint at an unset variable, or gives a webhook a method that does not
+take `event`, and returns the text one finding's summary has to contain.
 """
 
 from pathlib import Path
@@ -36,7 +37,26 @@ def entrypoint_env(manifest, agent, function):
     return f"{agent['entrypoint']!r} names an environment variable that is not set"
 
 
-MODES = {f.__name__: f for f in (rename, env_file, deployment_key, entrypoint_env)}
+def webhook_without_event(manifest, agent, function):
+    manifest["endpoint"]["webhooks"] = {
+        "github": {
+            "method": f"{agent['name']}.{function['name']}",
+            "secret": "not-a-real-secret",
+        }
+    }
+    return f"{function['name']!r} must take exactly one argument, `event`"
+
+
+MODES = {
+    f.__name__: f
+    for f in (
+        rename,
+        env_file,
+        deployment_key,
+        entrypoint_env,
+        webhook_without_event,
+    )
+}
 
 
 def rewrite_manifest(canyon: Path, edit) -> None:

@@ -278,6 +278,9 @@ def summary_body(dashboard_url, endpoint, keyed):
                 body.append("\n                  ")
             example = {name: "your query" for name in route["arguments"]}
             body.append(_curl_example(route["url"], example, keyed), WHITE)
+        for webhook in endpoint["webhooks"]:
+            body.append(f"\n{webhook['provider'] + ' webhook':<18}", "dim")
+            body.append(webhook["url"], WHITE)
         body.append("\nrespond to agent  ", "dim")
         body.append(
             _curl_example(

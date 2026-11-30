@@ -898,10 +898,19 @@ export interface components {
       arguments: string[];
       url: string;
     };
+    EndpointWebhook: {
+      workflow: string;
+      workflow_id: string | null;
+      provider: string;
+      agent: string;
+      method: string;
+      url: string;
+    };
     Endpoint: {
       public_host: string;
       api_port: number;
       routes: components['schemas']['EndpointRoute'][];
+      webhooks: components['schemas']['EndpointWebhook'][];
     };
     AgentStatus: {
       agent_id: string | null;

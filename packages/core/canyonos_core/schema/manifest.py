@@ -93,7 +93,7 @@ CONFIG_PATH = os.path.join("config", "workflow_config.yaml")
 
 # What a folder runs and serves.
 _WORKFLOW_KEYS = frozenset({"agents", "endpoint"})
-_WORKFLOW_ENDPOINT_KEYS = frozenset({"routes"})
+_WORKFLOW_ENDPOINT_KEYS = frozenset({"routes", "webhooks"})
 # Where and how every folder of the workflow group runs.
 _DEPLOYMENT_KEYS = frozenset(
     {
@@ -124,6 +124,9 @@ DEPLOY_MODES = ("distributed", "toy")
 _DEPLOYMENT_ENDPOINT_KEYS = frozenset({"api_port"})
 _MOVED_TO_DEPLOYMENT = "is a workflow group setting, shared by every workflow: set it in workflow_group.yaml"
 _ROUTE_KEYS = frozenset({"agent", "method"})
+_WEBHOOK_KEYS = frozenset({"method", "secret", "events", "url"})
+# The `.env` variable a webhook's secret comes from when it sets no `secret`.
+_WEBHOOK_SECRET_VAR = "{}_WEBHOOK_SECRET"
 _REDIS_KEYS = frozenset({"host", "port", "db"})
 # Keys that used to mean something and now do nothing, each with the message
 # that tells a user carrying one what to do instead.
@@ -198,10 +201,27 @@ class RouteSpec:
 
 
 @dataclass(frozen=True)
+class WebhookSpec:
+    """The agent method an outside service's webhook calls, at
+    `POST /<workflow_id>/webhooks/<provider>`. The workflow and its workflow_id are set
+    when the workflow joins a workflow group."""
+
+    provider: str
+    agent: str
+    method: str
+    secret: str = field(default="", repr=False)
+    url: str | None = None
+    events: tuple = ()
+    workflow: str = ""
+    workflow_id: str | None = None
+
+
+@dataclass(frozen=True)
 class EndpointSpec:
     """The managed HTTP endpoint configuration: the agent methods it serves."""
 
     routes: tuple
+    webhooks: tuple = ()
     api_port: int | None = None
 
 
@@ -249,6 +269,7 @@ class Workflow:
 
     agents: tuple
     routes: tuple = ()
+    webhooks: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -636,11 +657,6 @@ def _routes(collector, node, agent_specs):
             f"serves, got {_describe(raw)}",
         )
         return ()
-    functions = {
-        agent_spec.name: {function.name for function in agent_spec.functions}
-        for agent_spec in agent_specs
-        if agent_spec.type == "agent"
-    }
     routes = []
     for index, entry in enumerate(raw):
         prefix = f"endpoint.routes[{index}]"
@@ -650,29 +666,139 @@ def _routes(collector, node, agent_specs):
             )
             continue
         _check_keys(collector, entry, prefix, _ROUTE_KEYS)
-        agent = _string(collector, entry, "agent", prefix, required=True)
-        method = _string(collector, entry, "method", prefix, required=True)
-        if agent is not None and agent not in functions:
-            collector.add(
-                entry,
-                "agent",
-                f"{prefix}.agent",
-                f"{agent!r} is not an `agents:` entry of type 'agent'",
-            )
-        elif (
-            agent in functions and method is not None and method not in functions[agent]
-        ):
-            collector.add(
-                entry,
-                "method",
-                f"{prefix}.method",
-                f"{method!r} is not a `functions:` entry of {agent!r}",
-            )
+        agent, method = _agent_method(collector, entry, prefix, agent_specs)
         route = RouteSpec(agent=agent, method=method)
         if route in routes:
             collector.add(entry, "agent", prefix, f"{agent}.{method} is listed twice")
         routes.append(route)
     return tuple(routes)
+
+
+def _agent_method(collector, entry, prefix, agent_specs):
+    """Read an endpoint entry's required `agent` and `method`, reporting an agent not of
+    type 'agent' or a method it does not declare."""
+    agent = _string(collector, entry, "agent", prefix, required=True)
+    method = _string(collector, entry, "method", prefix, required=True)
+    _agent_function(
+        collector, agent_specs, agent, method, (entry, "agent", "method", prefix)
+    )
+    return agent, method
+
+
+def _agent_function(collector, agent_specs, agent, method, at):
+    """The `functions:` entry of `agent`'s `method`, or None, reporting an agent not of
+    type 'agent' or a method it does not declare at `at`: the node, the agent's key, the
+    method's key and the field prefix."""
+    node, agent_key, method_key, prefix = at
+    functions = {
+        agent_spec.name: {function.name: function for function in agent_spec.functions}
+        for agent_spec in agent_specs
+        if agent_spec.type == "agent"
+    }
+    if agent is not None and agent not in functions:
+        collector.add(
+            node,
+            agent_key,
+            _field(prefix, agent_key),
+            f"{agent!r} is not an `agents:` entry of type 'agent'",
+        )
+    elif agent in functions and method is not None and method not in functions[agent]:
+        collector.add(
+            node,
+            method_key,
+            _field(prefix, method_key),
+            f"{method!r} is not a `functions:` entry of {agent!r}",
+        )
+    return functions.get(agent, {}).get(method)
+
+
+def _webhooks(collector, node, agent_specs, routes):
+    """Parse the workflow's optional `endpoint.webhooks`, which maps each provider to the
+    `<agent>.<method>` its webhook calls, or to a mapping of that `method` and optional
+    `secret`, `events` and `url`; without a method, the webhook calls the route's."""
+    # Imported here: the endpoint package imports this one.
+    from canyonos_core.endpoint.webhooks.providers import PROVIDERS
+
+    block = node.get("endpoint")
+    if not isinstance(block, dict) or block.get("webhooks") is None:
+        return ()
+    raw = block["webhooks"]
+    if not isinstance(raw, dict):
+        collector.add(
+            block,
+            "webhooks",
+            "endpoint.webhooks",
+            f"expected a mapping of provider to `<agent>.<method>`, got {_describe(raw)}",
+        )
+        return ()
+    webhooks = []
+    for provider, entry in raw.items():
+        prefix = f"endpoint.webhooks.{provider}"
+        if provider not in PROVIDERS:
+            collector.add(
+                raw,
+                provider,
+                prefix,
+                f"{provider!r} is not a webhook provider; expected one of "
+                f"{sorted(PROVIDERS)}",
+            )
+        # The short form's problems are reported at its provider's line.
+        if isinstance(entry, dict):
+            _check_keys(collector, entry, prefix, _WEBHOOK_KEYS)
+            target_node, key, key_prefix = entry, "method", prefix
+        else:
+            target_node, key, key_prefix = raw, provider, "endpoint.webhooks"
+            entry = {}
+        field_name = _field(key_prefix, key)
+        if target_node.get(key) is None and routes:
+            agent, method = routes[0].agent, routes[0].method
+        else:
+            target = _string(collector, target_node, key, key_prefix, required=True)
+            agent, _, method = (target or "").partition(".")
+            if target is not None and not method:
+                collector.add(
+                    target_node,
+                    key,
+                    field_name,
+                    f"expected `<agent>.<method>`, got {target!r}",
+                )
+        function = _agent_function(
+            collector,
+            agent_specs,
+            agent or None,
+            method or None,
+            (target_node, key, key, key_prefix),
+        )
+        if function is not None and [a.name for a in function.arguments] != ["event"]:
+            collector.add(
+                target_node,
+                key,
+                field_name,
+                f"{method!r} must take exactly one argument, `event`",
+            )
+        secret_var = _WEBHOOK_SECRET_VAR.format(str(provider).upper())
+        if "secret" in entry:
+            secret = _string(collector, entry, "secret", prefix, required=True)
+        else:
+            secret = _resolve("${" + secret_var + "}")
+            if _unset_reference(secret):
+                collector.add(
+                    target_node,
+                    key,
+                    field_name,
+                    f"needs {secret_var} in the workflow's .env, or a `secret`",
+                )
+        webhooks.append(
+            WebhookSpec(
+                provider=provider,
+                agent=agent,
+                method=method,
+                secret=secret,
+                url=_string(collector, entry, "url", prefix),
+                events=_string_list(collector, entry, "events", prefix),
+            )
+        )
+    return tuple(webhooks)
 
 
 def _check_declared(
@@ -839,9 +965,11 @@ def load_workflow(path):
             collector, document, "", _WORKFLOW_KEYS | moved | _RETIRED_KEYS.keys()
         )
         agent_specs = _agents(collector, document)
+        routes = _routes(collector, document, agent_specs)
         workflow = Workflow(
             agents=agent_specs,
-            routes=_routes(collector, document, agent_specs),
+            routes=routes,
+            webhooks=_webhooks(collector, document, agent_specs, routes),
         )
     if collector.violations:
         raise SchemaError(collector.violations)
@@ -877,6 +1005,7 @@ def load_deployment(workspace):
     violations = []
     agent_specs = []
     routes = []
+    webhooks = []
     names = workflow_names(workspace)
     if not names:
         violations.append(
@@ -897,6 +1026,7 @@ def load_deployment(workspace):
             for agent_spec in workflow.agents
         ]
         routes += [replace(route, workflow=name) for route in workflow.routes]
+        webhooks += [replace(webhook, workflow=name) for webhook in workflow.webhooks]
 
     with dotenv_applied(os.path.join(workspace, ".env")):
         try:
@@ -917,6 +1047,13 @@ def load_deployment(workspace):
             )
             for route in routes
         ]
+        webhooks = [
+            replace(
+                webhook,
+                workflow_id=(workflows.get(webhook.workflow) or {}).get("workflow_id"),
+            )
+            for webhook in webhooks
+        ]
         manifest = Manifest(
             agents=tuple(agent_specs),
             target=_target(collector, document),
@@ -932,6 +1069,7 @@ def load_deployment(workspace):
             otel=_otel(collector, document),
             endpoint=EndpointSpec(
                 routes=tuple(routes),
+                webhooks=tuple(webhooks),
                 api_port=_port(collector, endpoint, "api_port", "endpoint", None)
                 if endpoint
                 else None,

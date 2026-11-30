@@ -72,10 +72,20 @@ export const EndpointRouteSchema = z.object({
   url: z.string(),
 });
 
+export const EndpointWebhookSchema = z.object({
+  workflow: z.string(),
+  workflow_id: z.string().nullable(),
+  provider: z.string(),
+  agent: z.string(),
+  method: z.string(),
+  url: z.string(),
+});
+
 export const EndpointSchema = z.object({
   public_host: z.string(),
   api_port: z.number().int(),
   routes: z.array(EndpointRouteSchema),
+  webhooks: z.array(EndpointWebhookSchema),
 });
 
 export const AgentStatusSchema = z.object({
@@ -305,6 +315,7 @@ export const WORKFLOW_GROUP_MODELS = {
   Uploaded: UploadedSchema,
   SlowestStep: SlowestStepSchema,
   EndpointRoute: EndpointRouteSchema,
+  EndpointWebhook: EndpointWebhookSchema,
   Endpoint: EndpointSchema,
   AgentStatus: AgentStatusSchema,
   LastApply: LastApplySchema,

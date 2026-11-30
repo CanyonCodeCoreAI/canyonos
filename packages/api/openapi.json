@@ -151,6 +151,32 @@
         "required": ["workflow", "workflow_id", "agent", "method", "arguments", "url"],
         "additionalProperties": false
       },
+      "EndpointWebhook": {
+        "type": "object",
+        "properties": {
+          "workflow": {
+            "type": "string"
+          },
+          "workflow_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "provider": {
+            "type": "string"
+          },
+          "agent": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": ["workflow", "workflow_id", "provider", "agent", "method", "url"],
+        "additionalProperties": false
+      },
       "Endpoint": {
         "type": "object",
         "properties": {
@@ -165,9 +191,15 @@
             "items": {
               "$ref": "#/components/schemas/EndpointRoute"
             }
+          },
+          "webhooks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EndpointWebhook"
+            }
           }
         },
-        "required": ["public_host", "api_port", "routes"],
+        "required": ["public_host", "api_port", "routes", "webhooks"],
         "additionalProperties": false
       },
       "AgentStatus": {

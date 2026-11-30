@@ -1782,6 +1782,7 @@ describe('GET /v1/workflow-groups/:workflow_group_id/workflows/:workflow_id/moni
         url: 'http://203.0.113.7:8080/ops/Support/run',
       },
     ]),
+    webhooks: '[]',
   });
 
   test('a workflow the controller is not running is 404 registry.workflow_not_running', async () => {

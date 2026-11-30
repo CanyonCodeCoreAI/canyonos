@@ -788,6 +788,7 @@ describe('canyonos deploy registers the workflow group with the dashboard, and t
       public_host: '203.0.113.7',
       api_port: '8080',
       routes: JSON.stringify([route]),
+      webhooks: '[]',
     });
     await seed_scaling_agents([{ name: 'app.Alpha', desired: 2 }, { name: 'app.Beta' }]);
     await seed_replica('app.Alpha', 'app.Alpha-1a2b3c4d', '10.0.0.1:9000');

@@ -850,6 +850,8 @@ function endpoint_of(project: CanyonProject | null, row: WorkflowGroupRow | null
         url: base + path,
       };
     }),
+    // They are in the workflow group's Redis, which this path does not read.
+    webhooks: [],
   };
 }
 

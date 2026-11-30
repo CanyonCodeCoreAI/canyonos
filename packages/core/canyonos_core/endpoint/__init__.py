@@ -5,7 +5,8 @@
 
 `POST /<workflow>/<agent>/<method>` queues a root call to one of its routes and answers
 with its request id;
-`POST /answer/<request_id>` answers that request's oldest waiting question; and
+`POST /<workflow_id>/webhooks/<provider>` queues a call with an outside service's
+webhook; `POST /answer/<request_id>` answers that request's oldest waiting question; and
 `GET /status/<request_id>` reports the call's result once it is done, or the
 question it is waiting on.
 """
@@ -30,6 +31,9 @@ ENDPOINT_AGENT_NAME = "endpoint"
 # The dashboard API reads the endpoint's address here.
 ADDRESS_KEY = "endpoint:address"
 
+# The Global Controller writes every webhook, secret included, here for the endpoint.
+WEBHOOKS_KEY = "endpoint:webhooks"
+
 # The Global Controller writes the workflow group's id and its workflows here.
 IDENTITY_KEY = "controller:identity"
 
@@ -45,6 +49,12 @@ def route_path(route):
 def agent_path(route):
     """The path a route is also served at: `/<workflow>/<agent>/<method>`."""
     return f"/{route['workflow']}/{route['agent']}/{route['method']}"
+
+
+def webhook_path(webhook):
+    """The path a webhook is served at: `/<workflow_id>/webhooks/<provider>`, the
+    workflow's name in place of a workflow_id it was not given."""
+    return f"/{webhook['workflow_id'] or webhook['workflow']}/webhooks/{webhook['provider']}"
 
 
 def endpoint_routes(config):
@@ -76,9 +86,10 @@ def endpoint_routes(config):
 
 def endpoint_record(manifest, published_port):
     """Return where callers reach the endpoint of a validated manifest: its public host
-    and port, and per route the workflow, agent and method it serves, that method's
-    argument names from its `functions:` entry, and its URL. The Global Controller publishes
-    it at ADDRESS_KEY.
+    and port, per route the workflow, agent and method it serves, that method's
+    argument names from its `functions:` entry, and its URL, and per webhook its
+    workflow, provider, agent, method and URL. The Global Controller publishes it at
+    ADDRESS_KEY.
 
     CANYONOS_ENDPOINT_URL, when set, is the endpoint's base URL (on Kubernetes the
     operator sets its Route, Ingress or in-cluster Service). Otherwise it is the
@@ -108,7 +119,22 @@ def endpoint_record(manifest, published_port):
             "arguments": [argument.name for argument in function.arguments],
         }
         routes.append({**record, "url": base_url + route_path(record)})
-    return {"public_host": public_host, "api_port": api_port, "routes": routes}
+    webhooks = []
+    for webhook in endpoint.webhooks:
+        record = {
+            "workflow": webhook.workflow,
+            "workflow_id": webhook.workflow_id,
+            "provider": webhook.provider,
+            "agent": webhook.agent,
+            "method": webhook.method,
+        }
+        webhooks.append({**record, "url": base_url + webhook_path(record)})
+    return {
+        "public_host": public_host,
+        "api_port": api_port,
+        "routes": routes,
+        "webhooks": webhooks,
+    }
 
 
 def publish_endpoint_port(redis_client, api_port):
@@ -120,8 +146,17 @@ def publish_endpoint_port(redis_client, api_port):
         {**route, "url": base_url + route_path(route)}
         for route in json.loads(record["routes"])
     ]
+    webhooks = [
+        {**webhook, "url": base_url + webhook_path(webhook)}
+        for webhook in json.loads(record["webhooks"])
+    ]
     redis_client.hset_multiple(
-        ADDRESS_KEY, {"api_port": api_port, "routes": json.dumps(routes)}
+        ADDRESS_KEY,
+        {
+            "api_port": api_port,
+            "routes": json.dumps(routes),
+            "webhooks": json.dumps(webhooks),
+        },
     )
 
 

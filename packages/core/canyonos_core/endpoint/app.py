@@ -5,8 +5,8 @@
 
 `main` runs a local controller with no agent, which routes each call to a replica
 of the served agent, and gunicorn workers built by `worker_app`, which queue those
-calls and report their results. Every route needs the machine's API key, when the
-deploy set one.
+calls and report their results. Every route but a webhook's, which its provider's
+signature checks instead, needs the machine's API key, when the deploy set one.
 """
 
 import json
@@ -36,9 +36,12 @@ from canyonos_core.controller.utils.redis_client import RedisClient
 from canyonos_core.endpoint import (
     ENDPOINT_CPUS,
     ENDPOINT_PORT,
+    WEBHOOKS_KEY,
     agent_path,
     route_path,
+    webhook_path,
 )
+from canyonos_core.endpoint.webhooks import MAX_WEBHOOK_BODY_BYTES, answer_webhook
 from canyonos_core.schema import qualified_name
 
 import local_controller_pb2
@@ -50,6 +53,8 @@ WORKER_THREADS = 16
 # How long a Redis call may take before the request is answered without it, so an
 # unreachable Redis is a quick 503 rather than a hung request.
 REDIS_TIMEOUT_SECONDS = 2
+# How often each worker rereads the webhooks the Global Controller published.
+WEBHOOKS_REFRESH_SECONDS = 5
 NOT_READY = (
     "The endpoint is starting; the Global Controller has not published the API key yet"
 )
@@ -185,23 +190,49 @@ def _record_from_dashboard(request_id):
 def create_app(routes, redis_client):
     """Build the Flask app that queues calls to each route's agent method at
     `POST /<workflow_id>` and `POST /<workflow>/<agent>/<method>`, refusing a body that lacks one of the method's
-    declared `arguments`, and reports their results at `GET /status/<request_id>`;
-    `POST /answer/<request_id>` answers that request's oldest waiting question, or the
-    one `?question=<id>` names, and `GET /questions` lists every waiting question. Every
-    route first needs the machine's API key, when the deploy set one."""
+    declared `arguments`, and to each webhook's the Global Controller published at
+    `POST /<workflow_id>/webhooks/<provider>`, and reports their results at
+    `GET /status/<request_id>`; `POST /answer/<request_id>` answers that request's oldest
+    waiting question, or the one `?question=<id>` names, and `GET /questions` lists every
+    waiting question. Every route but a webhook's first needs the machine's API key, when
+    the deploy set one."""
     app = Flask("canyonos-endpoint")
     served = {
         path: route
         for route in routes
         for path in (route_path(route), agent_path(route))
     }
+    served_webhooks = {}
     paths = ", ".join(f"POST {route_path(route)}" for route in routes)
+
+    def load_webhooks():
+        """Replace the served webhooks with those the Global Controller published at
+        WEBHOOKS_KEY, keeping the last ones when Redis cannot be read."""
+        nonlocal served_webhooks
+        try:
+            published = redis_client.get(WEBHOOKS_KEY)
+        except redis.RedisError as error:
+            logger.warning("Keeping the last webhooks; could not read them: %s", error)
+            return
+        served_webhooks = {
+            webhook_path(webhook): webhook for webhook in json.loads(published or "[]")
+        }
+
+    def refresh_webhooks():
+        while True:
+            time.sleep(WEBHOOKS_REFRESH_SECONDS)
+            load_webhooks()
+
+    load_webhooks()
+    threading.Thread(
+        target=refresh_webhooks, name="webhooks-refresh", daemon=True
+    ).start()
 
     @app.before_request
     def require_the_api_key():
         """Refuse a request without the machine's API key, before its body is read; a
-        CORS preflight carries none and needs none."""
-        if request.method == "OPTIONS":
+        CORS preflight and a webhook carry none and need none."""
+        if request.method == "OPTIONS" or request.endpoint == "handle_webhook":
             return None
         expected_hash = _api_key_hash(redis_client)
         if expected_hash is None:
@@ -227,6 +258,13 @@ def create_app(routes, redis_client):
         return jsonify(
             {"error": f"Method not allowed; this endpoint serves {paths}"}
         ), 405
+
+    @app.errorhandler(413)
+    def body_too_large(_error):
+        """Answer a webhook whose body is over its cap with a JSON error."""
+        return jsonify(
+            {"error": f"Body over the {MAX_WEBHOOK_BODY_BYTES} byte webhook limit"}
+        ), 413
 
     @app.route("/<workflow_id>", methods=["POST"])
     @app.route("/<workflow>/<agent>/<method>", methods=["POST"])
@@ -290,6 +328,23 @@ def create_app(routes, redis_client):
                     f"POST {path} takes {', '.join(arguments)}"
                 }
             ), 400
+        return queue_call(route, kwargs, context)
+
+    @app.route("/<workflow_id>/webhooks/<provider>", methods=["POST"])
+    def handle_webhook(workflow_id, provider):
+        path = f"/{workflow_id}/webhooks/{provider}"
+        if path not in served_webhooks:
+            # Added since the last refresh, or published after this worker started.
+            load_webhooks()
+        webhook = served_webhooks.get(path)
+        if webhook is None:
+            return not_found(None)
+        return answer_webhook(webhook, request, redis_client, queue_call)
+
+    def queue_call(route, kwargs, context=None):
+        """Queue a root call to a route's or webhook's agent method with `kwargs`, keeping
+        its `context` for the call; answer 202 with its request id, or 403 when
+        governance refuses it."""
         request_id = uuid.uuid4().hex
         if context:
             redis_client.set(f"request:{request_id}:context", json.dumps(context))

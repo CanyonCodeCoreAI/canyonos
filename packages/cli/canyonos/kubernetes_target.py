@@ -381,6 +381,7 @@ def _local_endpoint(endpoint, port):
             {**route, "url": f"http://127.0.0.1:{port}" + urlsplit(route["url"]).path}
             for route in endpoint["routes"]
         ],
+        "webhooks": endpoint["webhooks"],
     }
 
 

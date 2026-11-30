@@ -638,6 +638,7 @@ def test_a_deploy_that_is_up_waits_for_its_endpoint(cli_case: CliCase, close_for
                 "url": "http://10.0.0.7:8080/alpha",
             }
         ],
+        "webhooks": [],
     }
     environment, records = _kubernetes_group(
         cli_case,
