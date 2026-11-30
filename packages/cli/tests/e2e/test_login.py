@@ -28,7 +28,10 @@ import jwt
 import pexpect
 import pytest
 
+from canyonos.platform import DEFAULT_PLATFORM_URL
+
 from .harness import CliCase, OwnedService, ServiceOwner, TerminalProcess
+from .platform_stub import PlatformStub
 
 KEYCLOAK_IMAGE = "quay.io/keycloak/keycloak:26.4.5"
 REALM_DIR = Path(__file__).parent / "keycloak"
@@ -144,10 +147,14 @@ def _session_file(cli_case: CliCase) -> Path:
 def _start_login(cli_case: CliCase, issuer: str) -> tuple[TerminalProcess, str]:
     """Spawn `canyonos login` against `issuer` with a browser that does nothing, and
     return the terminal with the sign-in URL it printed."""
+    return _spawn_login(cli_case, ["--issuer", issuer, "--client-id", "canyonos-cli"])
+
+
+def _spawn_login(cli_case: CliCase, args: list[str]) -> tuple[TerminalProcess, str]:
+    """Spawn `canyonos login` with `args` and a browser that does nothing, and return
+    the terminal with the sign-in URL it printed."""
     cli_case.env["BROWSER"] = "true"
-    terminal = cli_case.spawn_cli(
-        ["login", "--issuer", issuer, "--client-id", "canyonos-cli"], timeout=30
-    )
+    terminal = cli_case.spawn_cli(["login", *args], timeout=30)
     terminal.child.expect("Waiting for the browser sign-in")
     return terminal, _authorization_url(terminal.child.before)
 
@@ -196,10 +203,12 @@ def test_login_saves_a_keycloak_session(cli_case: CliCase, keycloak: str):
         "access_token",
         "expires_at",
         "username",
+        "platform_url",
     }
     assert session["issuer"] == keycloak
     assert session["client_id"] == "canyonos-cli"
     assert session["username"] == "admin"
+    assert session["platform_url"] == DEFAULT_PLATFORM_URL
 
     jwks = jwt.PyJWKClient(f"{keycloak}/protocol/openid-connect/certs")
     claims = jwt.decode(
@@ -210,6 +219,8 @@ def test_login_saves_a_keycloak_session(cli_case: CliCase, keycloak: str):
         options={"verify_aud": False},
     )
     assert claims["azp"] == "canyonos-cli"
+    audiences = [claims["aud"]] if isinstance(claims["aud"], str) else claims["aud"]
+    assert "platform-api" in audiences
     assert claims["exp"] - claims["iat"] == 3600
     expires = datetime.fromisoformat(session["expires_at"])
     assert expires.tzinfo is not None
@@ -276,3 +287,44 @@ def test_login_again_replaces_the_session(cli_case: CliCase, keycloak: str):
         tokens.append(json.loads(session_file.read_text())["access_token"])
     assert tokens[0] != tokens[1]
     assert list(session_file.parent.glob(".session.json.*.tmp")) == []
+
+
+def test_login_discovers_the_platform_sign_in(cli_case: CliCase, keycloak: str):
+    with PlatformStub(issuer=keycloak) as platform:
+        terminal, url = _spawn_login(cli_case, ["--platform-url", platform.url])
+        _sign_in(url, "admin", "admin")
+        session_file = _assert_signed_in(terminal, cli_case)
+    (config_call,) = [r for r in platform.requests if r.path == "/config"]
+    assert config_call.method == "GET"
+    assert "authorization" not in config_call.headers
+    session = json.loads(session_file.read_text())
+    assert session["issuer"] == keycloak
+    assert session["client_id"] == "canyonos-cli"
+    assert session["platform_url"] == platform.url
+
+
+def test_login_uses_the_default_client_when_the_platform_names_none(
+    cli_case: CliCase, keycloak: str
+):
+    with PlatformStub(issuer=keycloak, cli_client_id=None) as platform:
+        cli_case.env["BROWSER"] = "true"
+        terminal = cli_case.spawn_cli(
+            ["login", "--platform-url", platform.url], timeout=30
+        )
+        terminal.child.expect("Waiting for the browser sign-in")
+        before_sign_in = terminal.child.before
+        assert "names no CLI client; using canyonos-cli." in " ".join(
+            ANSI.sub("", before_sign_in).split()
+        ), before_sign_in
+        _sign_in(_authorization_url(before_sign_in), "admin", "admin")
+        session_file = _assert_signed_in(terminal, cli_case)
+    assert json.loads(session_file.read_text())["client_id"] == "canyonos-cli"
+
+
+def test_login_reports_an_unreachable_platform(cli_case: CliCase):
+    platform_url = f"http://127.0.0.1:{_free_port()}"
+    result = cli_case.run_cli(["login", "--platform-url", platform_url], timeout=30)
+    assert result.returncode == 1, _said(result)
+    assert f"Could not reach the platform at {platform_url}:" in _said(result)
+    assert "openid-connect/auth" not in result.stdout + result.stderr
+    assert not _session_file(cli_case).exists()

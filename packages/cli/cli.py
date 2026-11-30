@@ -36,6 +36,8 @@ from canyonos.feedback import run_feedback
 from canyonos.forwards import FORWARD_ARGUMENT, run_forward
 from canyonos.api import NoDeployError
 from canyonos.login import DEFAULT_CLIENT_ID, DEFAULT_ISSUER, run_login
+from canyonos.platform import DEFAULT_PLATFORM_URL
+from canyonos.whoami import run_whoami
 from canyonos.logs import run_logs
 from canyonos.new_app import run_new_app
 from canyonos.os_support import prepare_console
@@ -462,17 +464,34 @@ def _run_command(settings_at_start):
 
     login = add(
         "login",
-        lambda args: sys.exit(0 if run_login(args.issuer, args.client_id) else 1),
+        lambda args: sys.exit(
+            0 if run_login(args.issuer, args.client_id, args.platform_url) else 1
+        ),
+    )
+    login.add_argument(
+        "--platform-url",
+        metavar="URL",
+        help="The CanyonOS platform whose sign-in to use "
+        f"(default: {DEFAULT_PLATFORM_URL})",
     )
     login.add_argument(
         "--issuer",
         metavar="URL",
-        help=f"The sign-in server's OpenID Connect issuer (default: {DEFAULT_ISSUER})",
+        help="The sign-in server's OpenID Connect issuer, instead of the platform's "
+        f"(e.g. {DEFAULT_ISSUER})",
     )
     login.add_argument(
         "--client-id",
         metavar="ID",
         help=f"The sign-in client (default: {DEFAULT_CLIENT_ID})",
+    )
+    whoami = add(
+        "whoami", lambda args: sys.exit(0 if run_whoami(args.platform_url) else 1)
+    )
+    whoami.add_argument(
+        "--platform-url",
+        metavar="URL",
+        help="The CanyonOS platform to ask (default: the one you logged in to)",
     )
 
     logs = add(

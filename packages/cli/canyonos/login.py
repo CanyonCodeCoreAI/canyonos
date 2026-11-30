@@ -4,8 +4,9 @@
 """`canyonos login`: sign in to the Canyon Code platform in the browser. The CLI asks
 the sign-in server, through OpenID Connect, for an authorization code with PKCE,
 receives it on a one-off server on 127.0.0.1, trades it for an access token and keeps
-that token in `~/.canyonos/session.json`. There is no refresh token: once it expires,
-log in again.
+that token in `~/.canyonos/session.json`. The sign-in server and client come from the
+platform's `/config` unless `--issuer` names them. There is no refresh token: once it
+expires, log in again.
 """
 
 import base64
@@ -21,6 +22,7 @@ import time
 import urllib.error
 import urllib.request
 import webbrowser
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -31,6 +33,7 @@ import jwt
 
 from canyonos import ui
 from canyonos.env import VERSION
+from canyonos.platform import PlatformError, fetch_config, platform_url
 from canyonos.usage.settings import write_private_json
 
 DEFAULT_ISSUER = "https://auth.canyonos.ai/realms/canyonos"
@@ -45,11 +48,63 @@ SIGNED_IN_PAGE = "Signed in to CanyonOS. You can close this tab."
 FAILED_PAGE = "Sign-in failed. Return to the terminal."
 RUN_AGAIN = "Run `canyonos login` again."
 _CONFIGURATION_KEYS = ("issuer", "authorization_endpoint", "token_endpoint")
+_SESSION_KEYS = (
+    "issuer",
+    "client_id",
+    "access_token",
+    "expires_at",
+    "username",
+    "platform_url",
+)
 
 
 def session_path() -> Path:
     """Where `canyonos login` keeps the signed-in session."""
     return Path.home() / ".canyonos" / "session.json"
+
+
+@dataclass(frozen=True)
+class Session:
+    """The signed-in session `canyonos login` saved."""
+
+    issuer: str
+    client_id: str
+    access_token: str
+    expires_at: datetime
+    username: str
+    platform_url: str
+
+
+def load_session() -> Session | None:
+    """The saved session, or None when nobody has logged in."""
+    path = session_path()
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as error:
+        raise RuntimeError(
+            f"Could not read the session in {path}: {error}. {RUN_AGAIN}"
+        ) from error
+    incomplete = RuntimeError(f"The session in {path} is incomplete. {RUN_AGAIN}")
+    if not isinstance(saved, dict) or not all(
+        isinstance(saved.get(key), str) for key in _SESSION_KEYS
+    ):
+        raise incomplete
+    try:
+        expires_at = datetime.fromisoformat(saved["expires_at"])
+    except ValueError as error:
+        raise incomplete from error
+    if expires_at.tzinfo is None:
+        raise incomplete
+    return Session(
+        issuer=saved["issuer"],
+        client_id=saved["client_id"],
+        access_token=saved["access_token"],
+        expires_at=expires_at,
+        username=saved["username"],
+        platform_url=saved["platform_url"],
+    )
 
 
 class _SignInFailed(Exception):
@@ -242,7 +297,7 @@ def _username(access_token: str) -> str:
     return username
 
 
-def _sign_in(issuer: str, client_id: str) -> tuple[str, datetime]:
+def _sign_in(issuer: str, client_id: str, platform: str) -> tuple[str, datetime]:
     """Run the browser sign-in and save the session; return who signed in and when the
     session expires."""
     authorization_endpoint, token_endpoint = _discover(issuer)
@@ -292,6 +347,7 @@ def _sign_in(issuer: str, client_id: str) -> tuple[str, datetime]:
                 "access_token": access_token,
                 "expires_at": expires_at.isoformat(),
                 "username": username,
+                "platform_url": platform,
             },
         )
     except OSError as error:
@@ -299,14 +355,33 @@ def _sign_in(issuer: str, client_id: str) -> tuple[str, datetime]:
     return username, expires_at
 
 
-def run_login(issuer: str | None, client_id: str | None) -> bool:
-    """Sign in for `canyonos login` with `issuer` and `client_id`, or the environment's,
-    or the defaults. Return whether it signed in; a failure shows why and saves
-    nothing."""
-    issuer = (issuer or os.environ.get(ISSUER_ENV) or DEFAULT_ISSUER).rstrip("/")
-    client_id = client_id or os.environ.get(CLIENT_ID_ENV) or DEFAULT_CLIENT_ID
+def run_login(issuer: str | None, client_id: str | None, platform: str | None) -> bool:
+    """Sign in for `canyonos login` to `platform`, or the environment's, or the default.
+    The sign-in server is `issuer` (or the environment's) when given, else the one the
+    platform's `/config` names; the client is `client_id` (or the environment's), else
+    the platform's, else the default. Return whether it signed in; a failure shows why
+    and saves nothing."""
+    platform = platform_url(platform)
+    issuer = issuer or os.environ.get(ISSUER_ENV)
+    client_id = client_id or os.environ.get(CLIENT_ID_ENV)
+    if not issuer:
+        try:
+            config = fetch_config(platform)
+        except PlatformError as error:
+            ui.fail(str(error))
+            return False
+        issuer = config.issuer
+        if not client_id and config.cli_client_id:
+            client_id = config.cli_client_id
+        elif not client_id:
+            ui.note(
+                f"The platform at {platform} names no CLI client; "
+                f"using {DEFAULT_CLIENT_ID}."
+            )
+    issuer = issuer.rstrip("/")
+    client_id = client_id or DEFAULT_CLIENT_ID
     try:
-        username, expires_at = _sign_in(issuer, client_id)
+        username, expires_at = _sign_in(issuer, client_id, platform)
     except _SignInFailed as failure:
         ui.fail(failure)
         return False

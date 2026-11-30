@@ -67,6 +67,7 @@ UTIL_COMMANDS = (
     ("test", "Send one prompt to every workflow of the running workflow group"),
     ("upgrade", "Upgrade the canyonos CLI to the latest release"),
     ("validate", "Check the workflow against the CanyonOS contract"),
+    ("whoami", "Show who is signed in to the Canyon Code platform and in which org"),
 )
 
 CONTACT_COMMANDS = (
