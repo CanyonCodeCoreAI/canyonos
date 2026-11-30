@@ -107,8 +107,8 @@ def _adopt_machine_key(deploying: str) -> None:
         ) from error
     if key is not None:
         ui.note(
-            f"Each workflow group now keeps its own API key: {legacy} moved into the "
-            "record of each workflow group here, in its api_key file."
+            f"Each workflow group now has its own API key. The key from {legacy} "
+            "was copied into each group's api_key file."
         )
 
 

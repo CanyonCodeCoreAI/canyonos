@@ -32,7 +32,7 @@ OPEN_WARNING = (
     "This workflow group has no API key: its endpoint and its dashboard routes answer "
     "anyone who reaches them. Set one with --api-key <key>."
 )
-ADOPTED = "Each workflow group now keeps its own API key"
+ADOPTED = "Each workflow group now has its own API key"
 
 
 def _said(result: subprocess.CompletedProcess[str]) -> str:
