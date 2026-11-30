@@ -7,6 +7,7 @@ services:
     image: postgres:16-alpine
     # Fixed names: a deployment's containers reach the api and db by them.
     container_name: canyonos-dashboard-db
+    restart: unless-stopped
     environment:
       POSTGRES_USER: canyonos
       POSTGRES_PASSWORD: canyonos
@@ -22,6 +23,7 @@ services:
   api:
     image: ${CANYONOS_API_IMAGE}
     container_name: canyonos-dashboard-api
+    restart: unless-stopped
     # Bun as PID 1 ignores SIGTERM, so without an init `docker compose stop` waits 10s to kill it.
     init: true
     # The API runs and stops each workflow group's Global Controller container through
@@ -62,6 +64,7 @@ services:
   web:
     image: ${CANYONOS_WEB_IMAGE}
     container_name: canyonos-dashboard-web
+    restart: unless-stopped
     healthcheck:
       start_period: 30s
       start_interval: 500ms

@@ -300,6 +300,39 @@ class MachineProvisioner(object):
                 dead.append(launch_id)
         return dead
 
+    def restart_dead_redis(self):
+        """Start Redis again on every other machine that is up and no longer runs it.
+        Used by each full reconcile pass."""
+        restarts = {
+            machine["record"]["private_host"]: partial(
+                replicas.start_redis,
+                self.controller,
+                machine["record"]["private_host"],
+                machine["record"].get("user"),
+            )
+            for machine in self.machines_for_replicas()
+            if machine["up"]
+        }
+        for host, _, error in run_in_parallel(restarts):
+            if error:
+                logger.warning("Could not restart Redis on %s: %s", host, error)
+
+    def restart_dead_collectors(self):
+        """Start the metrics collector again on every machine that is up and no longer
+        runs one. Used by each full reconcile pass."""
+        run_in_parallel(
+            {
+                # The record holds the machine spec it was started from.
+                machine["record"]["private_host"]: partial(
+                    self._start_metrics_collector, machine["record"], machine["record"]
+                )
+                for machine in self.machines_for_replicas()
+                if machine["up"]
+            }
+        )
+        # The Global Controller starts its own machine's collector only once, at startup.
+        replicas.start_local_metrics_collector(self.controller)
+
     def terminate(self, launch_ids=None, keep=()):
         """Terminate these machines, or every machine when launch_ids is None, except the
         ones in keep, all at once, and delete their records. A machine whose termination

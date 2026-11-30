@@ -116,6 +116,12 @@ deploy's phase, steps, error and last reload in `/var/lib/canyonos/progress.json
 the API reads with Docker's archive API for the status. The controller log the API
 serves is the container's log.
 
+Once the deploy is up, the Global Controller sets its own container's restart policy to
+`on-failure`, so Docker starts a crashed controller again and the restarted one takes
+over the running replicas and Redis. A deploy that fails to start is not retried. A
+`docker kill` counts as a stop for Docker, after which it never restarts the container,
+so the API sends SIGHUP from inside the container instead.
+
 The API reads the deploy's endpoint, each agent's replicas and the machine errors from
 the workflow group's Redis itself (`workflow-groups.runtime.ts`). `canyonos deploy`
 registers that Redis with it (`PUT /v1/workflow-groups/<workflow_group_id>/dashboard`)

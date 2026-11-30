@@ -45,7 +45,9 @@ interval (`poll_interval`, full pass). A burst of signals is one pass.
 
 A full pass does this:
 
-1. Adopts the agent specs the Global Controller published, and drops dead machines.
+1. Adopts the agent specs the Global Controller published, drops dead machines, and
+   restarts a dead Redis on each other machine that is up and a dead metrics collector
+   on every machine.
 2. Removes or drains replicas that are unwanted, unhealthy or unfinished.
 3. Publishes which agents are up.
 4. Starts missing machines, terminates surplus ones, and launches missing replicas once

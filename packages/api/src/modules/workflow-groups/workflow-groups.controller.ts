@@ -254,9 +254,24 @@ export async function run_job(
 }
 
 /** Sends `signal` to the deploy; false when the container was not running. */
-export async function signal(container: Container, name: string): Promise<boolean> {
+async function signal(container: Container, name: string): Promise<boolean> {
   try {
     await docker.kill(container.id, name);
+    return true;
+  } catch (error) {
+    if (error instanceof AppError && error.code === 'docker.conflict') return false;
+    throw error;
+  }
+}
+
+/** Sends SIGHUP to the deploy from inside its container, since Docker takes any `docker kill` for
+ * a manual stop and then never restarts the container; false when it was not running. */
+export async function send_reload(container: Container): Promise<boolean> {
+  try {
+    await docker.exec(container.id, ['sh', '-c', 'kill -HUP 1'], {
+      working_dir: '/',
+      timeout_ms: EXEC_TIMEOUT_MS,
+    });
     return true;
   } catch (error) {
     if (error instanceof AppError && error.code === 'docker.conflict') return false;

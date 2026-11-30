@@ -19,7 +19,7 @@ import {
   read_progress,
   run_in_controller,
   run_job,
-  signal,
+  send_reload,
   stop_controller,
 } from './workflow-groups.controller';
 import { core_answer, core_error } from './workflow-groups.core';
@@ -159,7 +159,7 @@ async function reload(
     error: 'The deploy stopped while reloading.',
     code: 'reload_failed',
   };
-  if (!(await signal(controller, 'HUP'))) return stopped;
+  if (!(await send_reload(controller))) return stopped;
   const deadline = Date.now() + RELOAD_TIMEOUT_SECONDS * 1000;
   while (Date.now() < deadline) {
     await Bun.sleep(RELOAD_POLL_MS);

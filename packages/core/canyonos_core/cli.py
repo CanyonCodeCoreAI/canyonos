@@ -499,6 +499,7 @@ def _cmd_deploy(args):
         # the container logs dumped just above it.
         logger.critical("%s", e)
         sys.exit(1)
+    controller.orchestrator.restart_on_failure()
     controller.run()
 
 

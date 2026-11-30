@@ -8,8 +8,9 @@
 # starting at deploy, least-loaded placement with memory counted, CPU-share prices, a
 # call lost with its machine failing fast, the dead machine replaced and its replicas
 # relaunched, a busy replica scaled away draining while its replacement starts, a reload
-# that drops a machine, scale-ups, a full pool shared instead of refused, and
-# `canyonos stop` terminating every machine.
+# that drops a machine, scale-ups, a full pool shared instead of refused, a machine's
+# dead Redis and metrics collector started again, and `canyonos stop` terminating every
+# machine.
 #
 # Needs AWS access allowed to run EC2, either this machine's own role or
 # AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, and EC2_REGION, EC2_SUBNET_ID and
@@ -195,6 +196,9 @@ pool scale-up ec2pool.Small 2 300
 
 step "A full pool is shared instead of refusing replicas"
 pool oversubscribe ec2pool.SlowAgent 6 600
+
+step "A machine's dead Redis and metrics collector are started again"
+pool redis-and-collector-restarted 120
 
 step "canyonos stop terminates every machine, even with one just gone"
 pool kill ec2pool.Big >/dev/null

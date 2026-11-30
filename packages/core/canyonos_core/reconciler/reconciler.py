@@ -87,6 +87,12 @@ class Reconciler(object):
             self._terminate_machines()
             self._publish_up_agents()
             return
+        if agent_names is None:
+            try:
+                self.machine_provisioner.restart_dead_redis()
+                self.machine_provisioner.restart_dead_collectors()
+            except Exception as e:
+                logger.warning("Could not restart dead Redis or collectors: %s", e)
 
         names = (
             agent_names

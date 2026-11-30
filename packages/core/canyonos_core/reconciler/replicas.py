@@ -343,6 +343,8 @@ def start_redis(controller, host, user):
     machine_redis = controller.machine_redis_for_replica(
         {"private_host": host, "redis_port": redis_port}
     )
+    # No -f: a Redis the inspect only failed to see running is never removed.
+    controller._run_cmd(["docker", "rm", "-v", redis_container_name(host)], host, user)
     result = controller._run_cmd(
         [
             "docker",
@@ -372,6 +374,29 @@ def machine_metrics_key(host):
     return f"machine:{host}:metrics"
 
 
+def start_local_metrics_collector(controller):
+    """Start this machine's metrics collector from the Global Controller's own image,
+    reusing one already running, and return its container name, or None if it could not
+    start. Used by the Global Controller at startup and by each full reconcile pass."""
+    if not CONTROLLER_IMAGE:
+        logger.error(
+            "CANYONOS_CONTROLLER_IMAGE is unset, so no machine metrics collector "
+            "can be started; machine-level metrics will be missing."
+        )
+        return None
+    wants_gpu = any(
+        spec.get("resources", {}).get("gpu") for spec in controller.agent_specs
+    )
+    return start_metrics_collector(
+        controller,
+        "localhost",
+        None,
+        CONTROLLER_IMAGE,
+        controller.redis_ports["localhost"],
+        wants_gpu,
+    )
+
+
 def start_metrics_collector(controller, host, user, image, redis_port, wants_gpu):
     """Start a machine's metrics collector from `image`, reusing one already running,
     and return its container name, or None if it could not start. Best-effort: a
@@ -379,7 +404,7 @@ def start_metrics_collector(controller, host, user, image, redis_port, wants_gpu
     name = metrics_container_name(host)
     try:
         if container_running(controller, name, host, user):
-            logger.info("Metrics collector already running on %s; reusing.", host)
+            logger.debug("Metrics collector already running on %s; reusing.", host)
             return name
         # Clear any stale (stopped) container of the same name before recreating.
         controller._run_cmd(["docker", "rm", "-f", name], host, user)

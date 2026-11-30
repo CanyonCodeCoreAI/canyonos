@@ -3,13 +3,14 @@
 
 """A Docker restart, `canyonos stop --all` and `canyonos serve`. helloworld deploys
 from two folders, `kept` and `gone`, one after the other, and each answers and sends
-its traces to the dashboard. No container of either workflow group or of the dashboard has
-a restart policy but each workflow's machine-metrics collector, which Docker brings
-back, so stopping all the others stands in for a Docker restart: `canyonos serve`
-then lists both workflows with their traces. With `gone`'s folder deleted, `canyonos
-stop --all` removes both workflow groups and stops the dashboard, and `kept`'s next deploy
-gets Redis 6379 and endpoint 8080 with no port warning. The cases are steps on one
-fleet: once one fails, the rest are skipped."""
+its traces to the dashboard. Only each workflow's machine-metrics collector and Global
+Controller and the dashboard's containers have a restart policy, the controller's only
+for a crash, so stopping every container but the dashboard and the collectors, and
+restarting the dashboard, stands in for a Docker restart: `canyonos serve` then lists
+both workflows with their traces. With `gone`'s folder deleted, `canyonos stop --all`
+removes both workflow groups and stops the dashboard, and `kept`'s next deploy gets
+Redis 6379 and endpoint 8080 with no port warning. The cases are steps on one fleet:
+once one fails, the rest are skipped."""
 
 import re
 import shutil
@@ -127,9 +128,16 @@ def test_after_docker_stops_everything_serve_lists_both_with_their_history(
     ).output
     policies = dict(line.lstrip("/").split(" ") for line in inspected.splitlines())
     collectors = {f"{group}-metrics-localhost" for group in fleet.groups.values()}
+    controllers = {f"{group}-global-controller" for group in fleet.groups.values()}
+    dashboard = set(dashboard_containers(recorder))
     restarted = {name: policy for name, policy in policies.items() if policy != "no"}
-    assert restarted == dict.fromkeys(collectors, "unless-stopped"), policies
-    docker(recorder, ["stop", *(name for name in containers if name not in collectors)])
+    expected = {
+        **dict.fromkeys(collectors | dashboard, "unless-stopped"),
+        **dict.fromkeys(controllers, "on-failure"),
+    }
+    assert restarted == expected, policies
+    docker(recorder, ["stop", *(set(containers) - collectors - dashboard)])
+    docker(recorder, ["restart", *dashboard])
 
     canyonos(recorder, ["serve"], cwd=fleet.dirs["kept"])
 

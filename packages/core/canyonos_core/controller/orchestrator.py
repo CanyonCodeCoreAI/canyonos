@@ -35,6 +35,7 @@ On Docker and EC2 the reconciler writes them; on Kubernetes the operator does.
 
 import logging
 import os
+import socket
 import sys
 
 from canyonos_core.reconciler import replicas, state
@@ -95,6 +96,20 @@ class CanyonOrchestrator:
         wake it to do so."""
         state.set_images_ready(self.gc.redis)
         self.gc._request_reconcile(state.WAKE_ALL)
+
+    def restart_on_failure(self):
+        """Have Docker start this Global Controller's container again when it crashes. Set
+        once the deploy is live, so a deploy that fails to start is not retried forever."""
+        # Docker names a container's host after its ID.
+        container = socket.gethostname()
+        result = self.gc._run_cmd(
+            ["docker", "update", "--restart", "on-failure", container], "localhost"
+        )
+        if result.returncode != 0:
+            logger.warning(
+                "Docker will not restart this Global Controller if it crashes: %s",
+                result.stderr.strip(),
+            )
 
     def set_replicas(self, agent_name, count):
         """Make `count` the agent's desired replica count; the reconciler converges."""

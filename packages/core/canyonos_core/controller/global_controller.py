@@ -48,7 +48,6 @@ from canyonos_core.controller.utils import (
 from canyonos_core.controller.utils.otel_writer import send_telemetry
 from canyonos_core.controller.utils.container_log import dump_container_log
 from canyonos_core.controller.utils.container_names import (
-    CONTROLLER_IMAGE,
     DOCKER_PROJECT_ENV,
     docker_group,
     docker_group_label_args,
@@ -59,7 +58,7 @@ from canyonos_core.llm_gateway import llms, pricing
 from canyonos_core.reconciler import state
 from canyonos_core.reconciler.replicas import (
     machine_metrics_key,
-    start_metrics_collector,
+    start_local_metrics_collector,
 )
 from canyonos_core.controller.utils.config_specs import write_config_specs
 from canyonos_core.controller.utils.config_env import (
@@ -688,7 +687,6 @@ class GlobalController(ControllerContext):
             logger.info(
                 "Reusing existing Redis container %s on %s", container_name, host
             )
-            self.redis_ports[host] = redis_port
         else:
             # Redis listens on the declared port inside the container too, so
             # agents reaching it by container name over the workflow group's network use
@@ -763,14 +761,15 @@ class GlobalController(ControllerContext):
                 self._stop_redis_containers()
                 sys.exit(1)
 
-            self.redis_containers[host] = container_name
-            self.redis_ports[host] = redis_port
             logger.info(
                 "Launched Redis container %s on %s:%d",
                 container_name,
                 host,
                 redis_port,
             )
+        # Launched or reused, such as by a restarted Global Controller, a stop removes it.
+        self.redis_containers[host] = container_name
+        self.redis_ports[host] = redis_port
 
         # Create a RedisClient for this machine
         redis_client = RedisClient(host=connect_host, port=redis_port)
@@ -797,28 +796,9 @@ class GlobalController(ControllerContext):
         Best-effort and idempotent, mirroring _launch_redis_containers: a collector
         already running is reused; a launch failure is logged, not fatal.
         """
-        if not CONTROLLER_IMAGE:
-            logger.error(
-                "CANYONOS_CONTROLLER_IMAGE is unset, so no machine metrics collector "
-                "can be started; machine-level metrics will be missing."
-            )
-            return
-
-        host = "localhost"
-        wants_gpu = any(
-            agent_spec.get("resources", {}).get("gpu")
-            for agent_spec in self.agent_specs
-        )
-        container_name = start_metrics_collector(
-            self,
-            host,
-            None,
-            CONTROLLER_IMAGE,
-            self.config.get("redis", {}).get("port", DEFAULT_REDIS_PORT),
-            wants_gpu,
-        )
+        container_name = start_local_metrics_collector(self)
         if container_name:
-            self._metrics_collectors[host] = container_name
+            self._metrics_collectors["localhost"] = container_name
 
     def _stop_metrics_collectors(self):
         """Stop and remove the machine metrics collector container."""

@@ -37,10 +37,10 @@ Each field is stored under its OTel metric name and becomes a gauge on the resou
 
 Two launchers start pollers, each from a different image:
 
-| Machine                             | Started by                                    | Image                       |
-| ----------------------------------- | --------------------------------------------- | --------------------------- |
-| The Global Controller's own machine | The Global Controller, at startup              | `CANYONOS_CONTROLLER_IMAGE` |
-| Each machine the reconciler starts  | The machine provisioner, after a machine starts | `CANYONOS_COLLECTOR_IMAGE`  |
+| Machine                             | Started by                                                           | Image                       |
+| ----------------------------------- | -------------------------------------------------------------------- | --------------------------- |
+| The Global Controller's own machine | The Global Controller, at startup, then the reconciler after it dies | `CANYONOS_CONTROLLER_IMAGE` |
+| Each machine the reconciler starts  | The machine provisioner, after a machine starts and after it dies    | `CANYONOS_COLLECTOR_IMAGE`  |
 
 Other machines use the official release image because `CANYONOS_CONTROLLER_IMAGE` may be a dev image built on this machine, which they cannot pull. A failed start is logged and never raised: a machine without a poller still runs replicas.
 

@@ -143,6 +143,17 @@ def replaced(dead_host, timeout):
     wait(whole, timeout, "the pool was not whole again with every replica relaunched")
 
 
+def global_controller():
+    """The Global Controller's container id."""
+    (gc,) = subprocess.run(
+        ["docker", "ps", "-q", "--filter", "label=canyonos.role=global-controller"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    return gc
+
+
 # Run in the Global Controller container: set a machine type's count in the config the
 # Global Controller runs, then reload it with SIGHUP.
 RELOAD = """
@@ -168,14 +179,8 @@ def shrink(machine_type, timeout):
         key=lambda m: float(m["launched_at"]),
     )
     count = len(replicas())
-    (gc,) = subprocess.run(
-        ["docker", "ps", "-q", "--filter", "label=canyonos.role=global-controller"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.split()
     subprocess.run(
-        ["docker", "exec", gc, "python", "-c", RELOAD, machine_type]
+        ["docker", "exec", global_controller(), "python", "-c", RELOAD, machine_type]
         + [str(POOL[machine_type] - 1)],
         check=True,
     )
@@ -345,6 +350,43 @@ def instances(start, count, *states):
     print(json.dumps(by_state))
 
 
+KILL_REDIS_AND_COLLECTOR = """
+import sys
+from canyonos_core.controller.controller_context import run_on_machine
+from canyonos_core.controller.utils.container_names import (
+    metrics_container_name,
+    redis_container_name,
+)
+host, user = sys.argv[1:]
+for name in (redis_container_name(host), metrics_container_name(host)):
+    result = run_on_machine({}, ["docker", "kill", name], host, user)
+    if result.returncode:
+        sys.exit(result.stderr)
+"""
+
+
+def redis_and_collector_restarted(timeout):
+    """Kill one machine's Redis and metrics collector: the reconciler starts both again,
+    and the collector writes its sample into the new, empty Redis."""
+    machine = next(iter(machines().values()))
+    host = machine["private_host"]
+    subprocess.run(
+        ["docker", "exec", global_controller(), "python", "-c"]
+        + [KILL_REDIS_AND_COLLECTOR, host, machine["user"]],
+        check=True,
+    )
+    machine_redis = redis.Redis(host=host, password=PASSWORD, decode_responses=True)
+
+    def restarted():
+        try:
+            return bool(machine_redis.hgetall(f"machine:{host}:metrics"))
+        except redis.ConnectionError:
+            return False
+
+    wait(restarted, timeout, f"{host} has no Redis or metrics collector again")
+    print(host)
+
+
 COMMANDS = {
     "check-pool": check_pool,
     "check-placement": check_placement,
@@ -357,6 +399,7 @@ COMMANDS = {
     "drain-overlap": drain_overlap,
     "oversubscribe": oversubscribe,
     "instances": instances,
+    "redis-and-collector-restarted": redis_and_collector_restarted,
 }
 
 if __name__ == "__main__":
