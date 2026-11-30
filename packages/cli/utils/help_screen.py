@@ -42,6 +42,10 @@ UTIL_COMMANDS = (
     ("dashboard", "Open the dashboard, signed in with this workflow group's API key"),
     ("doctor", "Check what deploying needs and, once deployed, every part of it"),
     ("list", "List the workflow groups on this machine and the selected one"),
+    (
+        "login",
+        "Sign in to the Canyon Code platform in the browser and keep a short-lived session",
+    ),
     ("logs", "Follow the running workflow group's logs"),
     ("new-app", "Create a starter CanyonOS workflow with two agents"),
     ("quickstart", "Guided first run, from a starter workflow to your first trace"),

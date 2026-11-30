@@ -35,6 +35,7 @@ from canyonos import kubernetes_local, kubernetes_target
 from canyonos.feedback import run_feedback
 from canyonos.forwards import FORWARD_ARGUMENT, run_forward
 from canyonos.api import NoDeployError
+from canyonos.login import DEFAULT_CLIENT_ID, DEFAULT_ISSUER, run_login
 from canyonos.logs import run_logs
 from canyonos.new_app import run_new_app
 from canyonos.os_support import prepare_console
@@ -457,6 +458,21 @@ def _run_command(settings_at_start):
         nargs="+",
         metavar="folder",
         help="A workflow folder of the running workflow group to copy in again",
+    )
+
+    login = add(
+        "login",
+        lambda args: sys.exit(0 if run_login(args.issuer, args.client_id) else 1),
+    )
+    login.add_argument(
+        "--issuer",
+        metavar="URL",
+        help=f"The sign-in server's OpenID Connect issuer (default: {DEFAULT_ISSUER})",
+    )
+    login.add_argument(
+        "--client-id",
+        metavar="ID",
+        help=f"The sign-in client (default: {DEFAULT_CLIENT_ID})",
     )
 
     logs = add(
