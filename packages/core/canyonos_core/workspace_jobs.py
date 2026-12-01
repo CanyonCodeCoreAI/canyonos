@@ -13,7 +13,7 @@ import sys
 import tarfile
 import tempfile
 
-from canyonos_core.controller.utils.config_env import read_dotenv
+from canyonos_core.controller.utils.config_env import load_dotenv, read_dotenv
 from canyonos_core.graph import build_graph
 from canyonos_core.schema import CONFIG_PATH, DEPLOYMENT_CONFIG
 from canyonos_core.validate import ManifestNotFound, finding_text, validate_root
@@ -81,6 +81,8 @@ def put_workflow(workspace, name, archive_path):
     (graph.py), null when it can't be read. On a bad archive, an unsafe path or
     findings, raise CommandError and leave the old files in place."""
     _check_name(name, code="workflow_invalid", findings=[], warnings=[])
+    # The check reads the group's `.env` as the Global Controller does at startup.
+    load_dotenv(os.path.join(workspace, ".env"))
     workflow_dir = os.path.join(workspace, name)
     try:
         # nosemgrep: trailofbits.python.tarfile-extractall-traversal.tarfile-extractall-traversal

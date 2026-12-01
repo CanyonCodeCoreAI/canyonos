@@ -695,3 +695,24 @@ def test_stop_in_a_workflow_folder_reaches_its_workflow_group_s_cluster(
     assert [request["method"] for request in _lines(records / "requests.jsonl")] == [
         "DELETE"
     ], _said(result)
+
+
+def test_each_workflow_s_agents_get_the_group_s_env_under_their_own(tmp_path: Path):
+    """The Secret a workflow's agents read holds the group's `.env` too, with the
+    workflow's own `.env` winning where both set a key."""
+    from canyonos_core.kubernetes.commands import kubernetes_plan
+
+    (tmp_path / "workflow_group.yaml").write_text(
+        f"workflow_group_id: {WORKFLOW_GROUP_ID}\n"
+        "target: kubernetes\n"
+        f"kubernetes:\n  namespace: {NAMESPACE}\n  registry: localhost:5001\n"
+    )
+    (tmp_path / ".env").write_text("SHARED=group\nGREETING=from-group\n")
+    example = Path(__file__).parents[4] / "examples" / "helloworld" / "helloworld"
+    shutil.copytree(example, tmp_path / "hello")
+    (tmp_path / "hello" / ".env").write_text("GREETING=hi\n")
+
+    secrets = kubernetes_plan(str(tmp_path), "team")["secrets"]
+
+    assert secrets["team-hello-env"] == {"SHARED": "group", "GREETING": "hi"}
+    assert secrets["team-env"] == {"SHARED": "group", "GREETING": "from-group"}

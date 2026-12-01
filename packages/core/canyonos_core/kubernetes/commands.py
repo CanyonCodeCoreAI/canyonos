@@ -302,11 +302,12 @@ def kubernetes_plan(workspace, name):
     workflows = list(workflow_names(workspace))
     secrets = {}
     if not spec.env_secret:
-        # Each workflow's agents get its own .env, by the name manifests.py gives it.
+        # Agents get the group's .env with their workflow's on top, named as manifests.py expects.
         secrets = {
-            f"{project}-{resource_name(workflow)}-env": read_dotenv(
-                os.path.join(workspace, workflow, ".env")
-            )
+            f"{project}-{resource_name(workflow)}-env": {
+                **env,
+                **read_dotenv(os.path.join(workspace, workflow, ".env")),
+            }
             for workflow in workflows
         }
         if env:

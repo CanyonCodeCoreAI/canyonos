@@ -210,8 +210,8 @@ port-forward, signed in with your kubectl login. `.git`, `.venv`, `node_modules`
 
 1. Creates the namespace if it's missing, labeled as made by CanyonOS.
 2. The API turns the workflow group's `.env` into a Secret for the Global Controller,
-   and each workflow's `.env` into a Secret for that workflow's agents, unless
-   `env_secret` names your own.
+   and each workflow's `.env`, on top of the workflow group's, into a Secret for that
+   workflow's agents, unless `env_secret` names your own.
 3. The API asks the operator for a build (a CanyonBuild), with the sha256 of the
    workflow group's API key in `spec.auth.apiKeyHash` (never the key itself), and uploads the
    workflow group to the build's pod. `.env` and every other `.env*` file never reach it.
