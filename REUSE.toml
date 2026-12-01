@@ -30,6 +30,8 @@ path = [
   "packages/api/src/db/migrations/**",
   # Recorded telemetry, gzipped: no room for a header.
   "packages/api/src/db/*.fixture.json.gz",
+  # Session test vectors: ciphertext and a bare key, no room for a header.
+  "packages/cli/tests/e2e/session_vectors/**",
   "packages/web/src/routeTree.gen.ts",
   # Build output (gitignored), which `bun run check` may build while `reuse lint` runs.
   "packages/*/dist/**",

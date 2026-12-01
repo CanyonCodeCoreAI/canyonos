@@ -5,18 +5,19 @@
   "accessTokenLifespan": 3600,
   "clients": [
     {
-      "clientId": "canyonos-cli",
-      "name": "CanyonOS CLI",
+      "clientId": "canyonos-app",
+      "name": "CanyonOS",
       "enabled": true,
       "publicClient": true,
       "standardFlowEnabled": true,
       "directAccessGrantsEnabled": false,
       "implicitFlowEnabled": false,
       "serviceAccountsEnabled": false,
-      "redirectUris": ["http://127.0.0.1:*"],
+      "redirectUris": ["http://127.0.0.1/callback"],
       "webOrigins": [],
       "attributes": {
-        "pkce.code.challenge.method": "S256"
+        "pkce.code.challenge.method": "S256",
+        "oauth2.device.authorization.grant.enabled": "true"
       },
       "protocolMappers": [
         {

@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """The Canyon Code platform's API, as the CLI talks to it: where it is, the sign-in
-settings its `/config` publishes, and requests made with the session's token."""
+settings its `/config` publishes, and requests made with the shared session's access
+token, refreshed when it is about to expire."""
 
 import http.client
 import json
@@ -11,6 +12,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 
+from canyonos import session as session_store
 from canyonos.env import VERSION
 
 DEFAULT_PLATFORM_URL = "https://app.canyonos.ai/api"
@@ -41,10 +43,11 @@ class PlatformError(Exception):
 @dataclass(frozen=True)
 class PlatformConfig:
     """The sign-in settings the platform publishes: its OpenID Connect issuer and the
-    client the CLI signs in with, which an older platform does not name."""
+    client the CLI and the desktop app sign in with, which an older platform does not
+    name."""
 
     issuer: str
-    cli_client_id: str | None
+    app_client_id: str | None
 
 
 def platform_url(flag: str | None) -> str:
@@ -121,7 +124,7 @@ def _send(
 
 def fetch_config(platform: str) -> PlatformConfig:
     """Read the sign-in settings from the platform's `/config`: `oidc.issuer` and
-    `oidc.cliClientId`."""
+    `oidc.appClientId`."""
     config = _send(platform, "GET", "/config", None)
     oidc = config.get("oidc") if isinstance(config, dict) else None
     issuer = oidc.get("issuer") if isinstance(oidc, dict) else None
@@ -131,11 +134,11 @@ def fetch_config(platform: str) -> PlatformConfig:
             None,
             f"The platform at {platform} names no sign-in server in /config.",
         )
-    cli_client_id = oidc.get("cliClientId")
+    app_client_id = oidc.get("appClientId")
     return PlatformConfig(
         issuer=issuer.rstrip("/"),
-        cli_client_id=cli_client_id
-        if isinstance(cli_client_id, str) and cli_client_id
+        app_client_id=app_client_id
+        if isinstance(app_client_id, str) and app_client_id
         else None,
     )
 
@@ -144,11 +147,16 @@ def request(
     platform: str,
     method: str,
     path: str,
-    access_token: str,
+    session: session_store.Session,
     body: dict | None = None,
 ) -> dict:
     """Call the platform's API at `path` as the session's user and return the JSON
-    object it answers."""
+    object it answers. An ended session or a refresh that failed is a
+    `PlatformError` too, with no status."""
+    try:
+        access_token = session_store.access_token(session)
+    except (session_store.SessionEnded, session_store.SessionRefreshFailed) as error:
+        raise PlatformError(None, None, str(error)) from error
     answer = _send(platform, method, path, access_token, body)
     if not isinstance(answer, dict):
         raise PlatformError(

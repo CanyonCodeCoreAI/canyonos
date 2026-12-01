@@ -36,6 +36,7 @@ from canyonos.feedback import run_feedback
 from canyonos.forwards import FORWARD_ARGUMENT, run_forward
 from canyonos.api import NoDeployError
 from canyonos.login import DEFAULT_CLIENT_ID, DEFAULT_ISSUER, run_login
+from canyonos.logout import run_logout
 from canyonos.platform import DEFAULT_PLATFORM_URL
 from canyonos.whoami import run_whoami
 from canyonos.logs import run_logs
@@ -465,7 +466,9 @@ def _run_command(settings_at_start):
     login = add(
         "login",
         lambda args: sys.exit(
-            0 if run_login(args.issuer, args.client_id, args.platform_url) else 1
+            0
+            if run_login(args.issuer, args.client_id, args.platform_url, args.device)
+            else 1
         ),
     )
     login.add_argument(
@@ -483,8 +486,15 @@ def _run_command(settings_at_start):
     login.add_argument(
         "--client-id",
         metavar="ID",
-        help=f"The sign-in client (default: {DEFAULT_CLIENT_ID})",
+        help="The sign-in client, instead of the platform's "
+        f"(default: {DEFAULT_CLIENT_ID})",
     )
+    login.add_argument(
+        "--device",
+        action="store_true",
+        help="Sign in with a code on another device, for a machine without a browser",
+    )
+    add("logout", lambda args: sys.exit(0 if run_logout() else 1))
     whoami = add(
         "whoami", lambda args: sys.exit(0 if run_whoami(args.platform_url) else 1)
     )

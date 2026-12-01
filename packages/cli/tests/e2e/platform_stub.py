@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """A stand-in for the Canyon Code platform's API on 127.0.0.1: it serves `/config`
-pointing at a sign-in server and `POST /v1/account/get`, and records every request
-so a test can check what the CLI sent."""
+pointing at a sign-in server and `POST /v1/account/get`, and plays the sign-in
+server's token (`POST /token`) and revocation (`POST /revoke`) endpoints. It records
+every request so a test can check what the CLI sent."""
 
 from __future__ import annotations
 
@@ -37,7 +38,8 @@ DEFAULT_ACCOUNT = {
     "active": _PERSONAL_CONTEXT,
 }
 
-AccountAnswer = dict | int | tuple[int, dict]
+Answer = dict | int | tuple[int, dict]
+FRESH_TOKENS = {"access_token": "fr3sh", "token_type": "Bearer", "expires_in": 300}
 
 
 @dataclass(frozen=True)
@@ -51,10 +53,20 @@ class Recorded:
 
 
 class _Server(ThreadingHTTPServer):
-    def __init__(self, config: dict, account: AccountAnswer):
+    def __init__(
+        self,
+        config: dict,
+        account: Answer,
+        tokens: Answer,
+        revocation: Answer,
+    ):
         super().__init__(("127.0.0.1", 0), _Handler)
         self.config = config
-        self.account = account
+        self.answers = {
+            "/v1/account/get": account,
+            "/token": tokens,
+            "/revoke": revocation,
+        }
         self.requests: list[Recorded] = []
 
 
@@ -70,16 +82,16 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         self._record()
-        if self.path != "/v1/account/get":
+        if self.path not in self.server.answers:
             self._answer(HTTPStatus.NOT_FOUND, None)
             return
-        account = self.server.account
-        if isinstance(account, dict):
-            self._answer(HTTPStatus.OK, account)
-        elif isinstance(account, tuple):
-            self._answer(*account)
+        answer = self.server.answers[self.path]
+        if isinstance(answer, dict):
+            self._answer(HTTPStatus.OK, answer)
+        elif isinstance(answer, tuple):
+            self._answer(*answer)
         else:
-            self._answer(account, None)
+            self._answer(answer, None)
 
     def _record(self) -> None:
         length = int(self.headers.get("Content-Length") or 0)
@@ -106,22 +118,25 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 class PlatformStub:
-    """Serve a fake platform while the `with` block runs. `cli_client_id=None` stands
-    for an older platform whose `/config` names no CLI client. `account` is what
-    `/v1/account/get` answers: a profile, a bare status with no body (the load
-    balancer's refusal), or a status with the API's `{code, message}`."""
+    """Serve a fake platform while the `with` block runs. `app_client_id=None` stands
+    for an older platform whose `/config` names no app client. `account`, `tokens` and
+    `revocation` are what `/v1/account/get`, `/token` and `/revoke` answer: a JSON
+    object, a bare status with no body (the load balancer's refusal), or a status with
+    a JSON body."""
 
     def __init__(
         self,
         issuer: str,
-        cli_client_id: str | None = "canyonos-cli",
-        account: AccountAnswer = DEFAULT_ACCOUNT,
+        app_client_id: str | None = "canyonos-app",
+        account: Answer = DEFAULT_ACCOUNT,
+        tokens: Answer = FRESH_TOKENS,
+        revocation: Answer = HTTPStatus.OK,
     ):
         oidc = {"issuer": issuer, "clientId": "platform-web"}
-        if cli_client_id is not None:
-            oidc["cliClientId"] = cli_client_id
+        if app_client_id is not None:
+            oidc["appClientId"] = app_client_id
         config = {"oidc": oidc, "addWorkflowEnabled": True}
-        self._server = _Server(config, account)
+        self._server = _Server(config, account, tokens, revocation)
 
     @property
     def url(self) -> str:
@@ -134,6 +149,9 @@ class PlatformStub:
     def __enter__(self) -> PlatformStub:
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
         return self
+
+    def calls(self, path: str) -> list[Recorded]:
+        return [request for request in self.requests if request.path == path]
 
     def __exit__(self, *_exc_info) -> None:
         self._server.shutdown()

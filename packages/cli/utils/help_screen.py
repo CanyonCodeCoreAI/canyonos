@@ -44,7 +44,11 @@ UTIL_COMMANDS = (
     ("list", "List the workflow groups on this machine and the selected one"),
     (
         "login",
-        "Sign in to the Canyon Code platform in the browser and keep a short-lived session",
+        "Sign in to the Canyon Code platform, sharing the session with the desktop app",
+    ),
+    (
+        "logout",
+        "Sign out of the Canyon Code platform on this machine and the desktop app",
     ),
     ("logs", "Follow the running workflow group's logs"),
     ("new-app", "Create a starter CanyonOS workflow with two agents"),
