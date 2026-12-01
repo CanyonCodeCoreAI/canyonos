@@ -135,6 +135,11 @@ class CanyonOrchestrator:
             self.gc.redis.delete(state.desired_key(name))
         self.gc._request_reconcile(state.WAKE_ALL)
 
+    def can_reach(self, url):
+        """Whether this process can reach `url`, an address the config names: on Docker
+        and EC2, any."""
+        return True
+
     def poll_machine_metrics(self):
         """Persist each machine's collector sample for telemetry."""
         self.gc._poll_machine_metrics()

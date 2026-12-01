@@ -55,14 +55,17 @@ The Global Controller builds the collector's config from the list in three steps
 
 1. Take `otel.destinations` from `workflow_group.yaml`, with `${VAR}` expanded, and
    drop any that points at the local dashboard.
-2. On Kubernetes, drop destinations on `host.docker.internal`, since a cluster has no
-   way back to the laptop.
+2. Drop destinations the orchestrator says the Global Controller cannot reach: on
+   Kubernetes, those on `host.docker.internal`, since a cluster has no way back to the
+   laptop.
 3. If `CANYONOS_DASHBOARD_OTLP_ENDPOINT` is set (the operator sets it when the cluster
    has a dashboard), add a `canyonos-dashboard` destination. On Kubernetes this is how
    telemetry reaches the dashboard, whose API ingests the three signals at `POST
    /v1/workflow-groups/<workflow_group_id>/traces`, `/metrics` and `/logs`, with no key,
-   and stores only what carries that workflow group's ID. On Kubernetes the Global
-   Controller never writes to the dashboard's Postgres itself.
+   and stores only what carries that workflow group's ID. The Global Controller writes
+   to the dashboard's Postgres itself only when `CANYONOS_DASHBOARD_DATABASE_URL` names
+   one; the operator sets it empty, so on Kubernetes telemetry reaches the dashboard
+   only this way.
 
 A config reload that changes the destinations rewrites the config and restarts the
 collector. With no destinations left, it stops.

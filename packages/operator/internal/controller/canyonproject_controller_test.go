@@ -184,6 +184,9 @@ var _ = Describe("CanyonProject controller: Redis", func() {
 		deployment := &appsv1.Deployment{}
 		get(deployment, builders.GCName)
 		Expect(deployment.Spec.Template.Spec.Containers[0].Image).To(Equal(testControllerImage))
+		// No dashboard database to write telemetry to: set, and empty.
+		Expect(deployment.Spec.Template.Spec.Containers[0].Env).To(ContainElement(
+			corev1.EnvVar{Name: "CANYONOS_DASHBOARD_DATABASE_URL"}))
 
 		project := &canyonosv1alpha1.CanyonProject{}
 		get(project, testProjectName)

@@ -30,7 +30,7 @@ from canyonos_core.controller.controller_context import (
 )
 from canyonos_core.auth import API_KEY_HASH_KEY, api_key_hash_from_env
 from canyonos_core.controller import governance, scaling
-from canyonos_core.controller.orchestrator import TARGET_ENV, orchestrator_for
+from canyonos_core.controller.orchestrator import orchestrator_for
 from canyonos_core.endpoint import (
     ADDRESS_KEY,
     ENDPOINT_PORT,
@@ -105,8 +105,6 @@ logger = logging.getLogger(__name__)
 # machine: the 180-second drain plus removal; any left over keep Redis up for the next startup.
 STOP_TIMEOUT_SECONDS = 240
 
-# Docker Desktop's name for the host machine; it means nothing inside a cluster.
-DOCKER_HOST = "host.docker.internal"
 GLOBAL_CONTROLLER_LOG_SOURCE = "Global Controller"
 
 # How a Redis this Global Controller would adopt answers its probe (`_probe_redis`).
@@ -320,23 +318,23 @@ class GlobalController(ControllerContext):
     #  Config                                                             #
     # ------------------------------------------------------------------ #
 
-    @staticmethod
-    def _otel_destinations(otel_cfg, workflow_group_id):
+    def _otel_destinations(self, otel_cfg, workflow_group_id):
         """The destinations the collector forwards to: otel.destinations with ${ENV_VAR}
         refs expanded, plus the dashboard CANYONOS_DASHBOARD_OTLP_ENDPOINT names, which
         takes workflow group `workflow_group_id`'s telemetry under that group's own path.
 
         The local dashboard is left out, since telemetry is written straight to its
-        database, and so is host.docker.internal on Kubernetes, which no cluster has."""
+        database, and so is any destination the orchestrator says this process cannot
+        reach, such as host.docker.internal on Kubernetes."""
         destinations = []
         for destination in expand_env_value(otel_cfg.get("destinations") or []):
             endpoint = str(destination.get("endpoint", ""))
             if endpoint.startswith(LOCAL_DASHBOARD_ENDPOINT):
                 continue
-            if os.environ.get(TARGET_ENV) == "kubernetes" and DOCKER_HOST in endpoint:
+            if not self.orchestrator.can_reach(endpoint):
                 logger.info(
-                    "Skipping OTel destination %s on Kubernetes: %s is unreachable "
-                    "in a cluster.",
+                    "Skipping OTel destination %s: %s cannot be reached from where "
+                    "the Global Controller runs.",
                     destination.get("name"),
                     endpoint,
                 )

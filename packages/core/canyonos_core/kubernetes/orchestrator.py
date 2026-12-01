@@ -10,6 +10,7 @@ import os
 
 from canyonos_core.controller.utils import otel_writer
 from canyonos_core.controller.utils.redis_client import RedisClient
+from canyonos_core.schema.otel_destinations import DOCKER_HOST
 from canyonos_core.kubernetes.api import (
     KubernetesApi,
     KubernetesError,
@@ -73,6 +74,12 @@ class KubernetesOrchestrator:
 
     def forget_removed_agents(self, removed):
         """Nothing: the CLI removes CanyonAgents that are no longer configured."""
+
+    def can_reach(self, url):
+        """Whether the Global Controller's pod can reach `url`, an address the config
+        names: not one at host.docker.internal, which a config written for Docker may
+        name and no cluster has."""
+        return DOCKER_HOST not in url
 
     def poll_machine_metrics(self):
         """Persist each project pod's usage, as a share of its limits, for telemetry.

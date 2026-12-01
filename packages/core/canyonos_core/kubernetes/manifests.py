@@ -21,7 +21,7 @@ from canyonos_core.kubernetes.api import (
 )
 from canyonos_core.schema import DEPLOYMENT_CONFIG, workflow_names
 from canyonos_core.schema.kubernetes_block import KubernetesDatabase
-from canyonos_core.schema.otel_destinations import LOCAL_DASHBOARD_ENDPOINT
+from canyonos_core.schema.otel_destinations import DOCKER_HOST, LOCAL_DASHBOARD_ENDPOINT
 
 OBJECT_API_VERSION = f"{API_GROUP}/{API_VERSION}"
 LABEL_PROJECT = f"{API_GROUP}/project"
@@ -289,9 +289,7 @@ def render(
         )
     for destination in (config.get("otel") or {}).get("destinations") or []:
         endpoint = str(destination.get("endpoint", ""))
-        if "host.docker.internal" in endpoint or endpoint.startswith(
-            LOCAL_DASHBOARD_ENDPOINT
-        ):
+        if DOCKER_HOST in endpoint or endpoint.startswith(LOCAL_DASHBOARD_ENDPOINT):
             warnings.append(
                 f"otel destination {destination.get('name')!r} points at {endpoint}, "
                 "which a cluster does not have: it is skipped there"

@@ -157,6 +157,9 @@ func gcEnv(p *canyonosv1alpha1.CanyonProject, endpointURL, dashboardNamespace st
 		// The name the dashboard shows for the project.
 		{Name: "CANYONOS_PROJECT_NAME", Value: name},
 		{Name: envHome, Value: tmpDir},
+		// Empty: no dashboard database to write telemetry to. The cluster's dashboard gets
+		// it over OTLP instead (CANYONOS_DASHBOARD_OTLP_ENDPOINT).
+		{Name: "CANYONOS_DASHBOARD_DATABASE_URL", Value: ""},
 	}
 	if dashboardNamespace != "" {
 		env = append(env, corev1.EnvVar{

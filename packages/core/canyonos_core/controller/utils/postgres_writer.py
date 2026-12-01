@@ -158,8 +158,9 @@ def _write(records, *statements):
     in one transaction on the shared connection, for one caller at a time. A database
     that does not answer is tried three times before the records are dropped."""
     global _connection, _reachable, _retry_at
-    # Only Docker has this database; a Kubernetes dashboard gets telemetry over OTLP.
-    if os.environ.get("CANYONOS_TARGET") == "kubernetes":
+    # An empty address means no dashboard database to write to: the operator sets it so on
+    # Kubernetes, whose dashboard gets telemetry from the collector over OTLP.
+    if not DASHBOARD_DATABASE_URL:
         return
     with _lock:
         if time.monotonic() < _retry_at:
