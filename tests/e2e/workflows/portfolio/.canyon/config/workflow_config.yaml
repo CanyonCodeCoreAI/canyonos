@@ -23,6 +23,8 @@ agents:
       memory: 256
     requirements:
       - yfinance>=0.2.40,<2.0
+      # lxml 6.2.1 ships no Python 3.15 wheels, the agents' default; drop once a release has them.
+      - lxml<6.2.1
     functions:
       - name: get_history
         arguments:
