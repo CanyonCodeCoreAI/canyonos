@@ -113,8 +113,11 @@ _DEPLOYMENT_KEYS = frozenset(
         "endpoint",
         "dashboard_port",
         "kubernetes",
+        "sandbox",
     }
 )
+# Where `run_python`'s sandboxes run; see SANDBOX_DESIGN.md.
+_SANDBOX_KEYS = frozenset({"host", "ssh_key"})
 # Who runs the workflow group: Docker on the deploying machine (the default) or the
 # Kubernetes cluster. Keep in sync with the CLI's canyonos/target.py: the CLI and the
 # core image ship separately.
@@ -1096,6 +1099,19 @@ def load_deployment(workspace):
                 "deploy_mode",
                 "toy runs every agent on this machine, so it needs `provider: local`",
             )
+        sandbox = _mapping(collector, document, "sandbox", "", _SANDBOX_KEYS)
+        if sandbox is not None:
+            _string(collector, sandbox, "host", "sandbox")
+            _string(collector, sandbox, "ssh_key", "sandbox")
+            # The sandbox manager runs on this machine, on the workflow group's network.
+            if manifest.target != "docker" or provider != providers.DEFAULT:
+                collector.add(
+                    document,
+                    "sandbox",
+                    "sandbox",
+                    "needs `target: docker` and `provider: local`: only replicas on "
+                    "this machine reach the sandbox manager",
+                )
         if _unset_reference(_string(collector, document, "ssh_private_key_path", "")):
             collector.add(
                 document,

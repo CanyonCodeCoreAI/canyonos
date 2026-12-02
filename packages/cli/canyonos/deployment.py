@@ -46,6 +46,7 @@ GC_ROLE = "global-controller"
 # The CanyonOS API finds a workflow group's Global Controller container by it.
 WORKFLOW_GROUP_LABEL = "canyonos.workflow_group_id"
 NETWORK_ROLE = "deployment-network"
+SANDBOX_MANAGER_HOST = "canyonos-sandbox-manager"
 
 # Keep in sync with canyonos_core/schema/manifest.py.
 TARGETS = ("docker", "kubernetes")
@@ -230,6 +231,11 @@ def deployment_group(name=None):
     """Return the Docker group every container of workflow group `name`, by default this
     folder's, is labelled with."""
     return f"canyonos-{name or deployment_name()}"
+
+
+def sandbox_manager_container_name(name=None):
+    """Return the name of workflow group `name`'s sandbox manager container."""
+    return f"{deployment_group(name)}-sandbox-manager"
 
 
 def deployment_label_args():

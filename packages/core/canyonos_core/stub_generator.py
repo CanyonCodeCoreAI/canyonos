@@ -88,6 +88,7 @@ _AGENT_FLAT_SOURCES = {
     "human_input.py": ("controller", "utils", "human_input.py"),
     "canyonos_lazy.py": ("controller", "lazy_values.py"),
     "worker_controller.py": ("controller", "utils", "worker_controller.py"),
+    "canyonos_sandbox.py": ("sandbox_client.py",),
 }
 
 AGENT_FLAT_MODULES = frozenset(_AGENT_FLAT_SOURCES)

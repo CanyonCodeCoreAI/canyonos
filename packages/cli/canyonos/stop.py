@@ -201,6 +201,19 @@ def _tear_down(name, state, env):
     if failure:
         failures.append(failure)
 
+    # Stopped first, so it removes its sandboxes, and before the network it is on.
+    manager = deployment.sandbox_manager_container_name(name)
+    for command in (["docker", "stop", "--time", "30"], ["docker", "rm"]):
+        failure = cleanup_docker(
+            [*command, manager],
+            action=f"Removing sandbox manager {manager}",
+            missing_text="No such container",
+            timeout=DOCKER_CLEANUP_TIMEOUT,
+            env=env,
+        )
+        if failure:
+            failures.append(failure)
+
     network = deployment.deployment_group(name)
     leave_deployment_network(network)
     failure = cleanup_docker(
