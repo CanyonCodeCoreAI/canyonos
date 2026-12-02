@@ -18,13 +18,11 @@ import yaml
 
 from canyonos import ui
 from canyonos.constants import DEFAULT_API_PORT, deployment_config_path, read_config
-from canyonos.deployment import deployment_name
+from canyonos.deployment import deployment_name, folder_name
 from canyonos.forwards import DASHBOARD, close_forward, open_forward
 from canyonos.api import delete_workflow_group
+from canyonos.kubernetes_names import ENDPOINT_PORT, endpoint_service, resource_name
 
-# The project's endpoint inside its namespace (builders.EndpointName and its API port).
-ENDPOINT_SERVICE = "svc/canyonos-endpoint"
-ENDPOINT_PORT = 8080
 # Where the chart installs the cluster's CanyonOS API (the dashboard's, with the web app
 # beside it): its dashboard.namespace default.
 DASHBOARD_NAMESPACE = "canyonos-dashboard"
@@ -249,7 +247,8 @@ def run_kubernetes_stop():
         # Also when the cluster can't be reached: the forwards would retry until then.
         close_forward(API_FORWARD)
         namespace = read_config(deployment_config_path())["kubernetes"]["namespace"]
-        close_forward(f"endpoint-{namespace}")
+        close_forward(_endpoint_forward(namespace))
+        close_forward(f"endpoint-{namespace}")  # as an older CLI named it
         close_forward(DASHBOARD)
     return True
 
@@ -297,8 +296,22 @@ def _free_port():
         return probe.getsockname()[1]
 
 
+def endpoint_service_ref():
+    """This folder's workflow group's endpoint Service, as kubectl names it: every
+    workflow group in a namespace has its own (the operator's builders.EndpointName,
+    which kubernetes_names.py mirrors), named after its CanyonProject, which the API
+    names by the workflow group's name, without the record's workflow_group_id."""
+    return "svc/" + endpoint_service(resource_name(folder_name()))
+
+
+def _endpoint_forward(namespace):
+    """The name of the forward of this folder's workflow group's endpoint: one per
+    workflow group, as each has its own endpoint, also several in one namespace."""
+    return f"endpoint-{namespace}-{resource_name(deployment_name())}"
+
+
 class PortForward:
-    """A port-forward to a Service (the project's endpoint unless told otherwise) on
+    """A port-forward to a Service (the workflow group's endpoint unless told otherwise) on
     one local port, started again when kubectl ends it (it does when its connection
     to the pod drops, as on a busy laptop, or the pod is replaced), so a long request
     can be polled to the end; until close(). `context` pins the kubectl context."""
@@ -307,10 +320,11 @@ class PortForward:
         self,
         namespace,
         port=None,
-        service=ENDPOINT_SERVICE,
+        service=None,
         remote_port=ENDPOINT_PORT,
         context=None,
     ):
+        service = service or endpoint_service_ref()
         self.namespace, self.port = namespace, port or _free_port()
         self.service, self.remote_port, self.context = service, remote_port, context
         self._closed = threading.Event()
@@ -394,10 +408,10 @@ def keep_endpoint_forwarded(endpoint):
     api_port = (config.get("endpoint") or {}).get("api_port")
     try:
         port = open_forward(
-            # One per namespace, like the endpoint.
-            f"endpoint-{namespace}",
+            # One per workflow group, like the endpoint.
+            _endpoint_forward(namespace),
             namespace,
-            ENDPOINT_SERVICE,
+            endpoint_service_ref(),
             ENDPOINT_PORT,
             api_port or DEFAULT_API_PORT,
             context=current_context(),

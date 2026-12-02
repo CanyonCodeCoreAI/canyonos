@@ -181,7 +181,7 @@ func listChanged(e event.TypedUpdateEvent[client.Object]) bool {
 func passwordRotated(e event.TypedUpdateEvent[client.Object]) bool {
 	old, oldOK := e.ObjectOld.(*appsv1.StatefulSet)
 	updated, newOK := e.ObjectNew.(*appsv1.StatefulSet)
-	if !oldOK || !newOK || updated.Name != builders.RedisName {
+	if !oldOK || !newOK || updated.Labels[builders.LabelName] != builders.RedisComponent {
 		return false
 	}
 	return old.Spec.Template.Annotations[builders.ConfigHashAnnotation] !=

@@ -218,16 +218,28 @@ port-forward, signed in with your kubectl login. `.git`, `.venv`, `node_modules`
 4. The build builds each agent's image on the cluster's builder, pushes it by digest,
    and applies the workflow group's objects from its config, its CanyonProject carrying
    that hash in `spec.auth.apiKeyHash`. The operator hands it to the Global Controller
-   from the Secret `canyonos-api-key`. A redeploy of unchanged code restarts nothing.
+   from the Secret `<project>-canyonos-api-key`. A redeploy of unchanged code restarts nothing.
 5. The API waits until the operator reports the workflow and every agent ready; the CLI
    then forwards the endpoint to this machine and opens the dashboard.
 
 The first deploy writes a `workflow_group_id` into the record's `workflow_group.yaml`,
 and later deploys keep it, so telemetry stays under one workflow across deploys and
 targets. A `workflow_group.yaml` with a `workflow_group_id` that a new record starts
-from keeps that ID. The workflow's CanyonProject is named after its workflow group, its
-folder's name and the start of that ID (`helloworld-4eeed6f3`), so two folders of the
-same name never share one in a namespace.
+from keeps that ID. The workflow's CanyonProject is named after its workflow group's
+name, its folder's name without that ID (`helloworld`), so a second workflow group of
+that name is refused in a namespace where one runs.
+
+### Several workflow groups in one namespace
+
+A namespace can run several workflow groups side by side. Each one's objects are named
+after its CanyonProject, `<project>-canyonos-redis`, `<project>-canyonos-endpoint`,
+`<project>-<agent>` and so on, and labelled `canyonos.canyoncode.ai/project:
+<project>`, so they share nothing: not Redis, not the endpoint, not an agent of the
+same name. A NetworkPolicy per workflow group, `<project>-canyonos-pods`, admits its
+pods to each other but not to another workflow group's. A deploy is refused only where
+another workflow group already runs under the same CanyonProject name. The names, the
+policies, and how a workflow group from an earlier release moves to them are in
+[Operator](../architecture/OPERATOR.md#names).
 
 ### The build's identity
 
@@ -249,11 +261,11 @@ to `canyonos-build` while it runs, allowing only what applying its workflow grou
 
 ### Reach the endpoint
 
-| In the `kubernetes:` block | Where the endpoint is                                                                                                                                 |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Neither setting below      | Inside the cluster only, at `http://canyonos-endpoint.<namespace>.svc:8080`. `canyonos deploy` forwards it to `http://127.0.0.1:8080` on this machine |
-| `endpoint.host`            | An Ingress at that host; the deploy prints its address                                                                                                |
-| `endpoint.url`             | That URL, which you expose yourself; the deploy prints it                                                                                             |
+| In the `kubernetes:` block | Where the endpoint is                                                                                                                                                                                      |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Neither setting below      | Inside the cluster only, at `http://<project>-canyonos-endpoint.<namespace>.svc:8080` (the CanyonProject's `status.endpointURL`). `canyonos deploy` forwards it to `http://127.0.0.1:8080` on this machine |
+| `endpoint.host`            | An Ingress at that host; the deploy prints its address                                                                                                                                                     |
+| `endpoint.url`             | That URL, which you expose yourself; the deploy prints it                                                                                                                                                  |
 
 The forward takes `8080`, or the next free port by the same rule as on Docker (see
 [Ports a deploy opens](WORKFLOW_CONFIG.md#ports-a-deploy-opens)). An
@@ -449,8 +461,9 @@ canyonos serve    # http://127.0.0.1:8081, until canyonos stop
   own Redis leaves none of CanyonOS's keys in it.
 - **The namespace:** `clean` never deletes it, since it may hold more than the
   workflow. When `canyonos deploy` created it, `clean` prints the command to delete it.
-- **Database disks:** each is the PersistentVolumeClaim `data-<agent>-0`; delete it with
-  `kubectl` once you don't need the data.
+- **Database disks:** each is the PersistentVolumeClaim `data-<project>-<agent>-0`
+  (`data-<agent>-0` for one made before workflow groups shared a namespace); delete it
+  with `kubectl` once you don't need the data.
 - **`--all`:** `stop --all` and `clean --all` act on this machine's Docker only, so run
   `stop` or `clean` in each workflow's folder.
 
@@ -492,11 +505,11 @@ Deleting the CanyonProject CRD takes down every workflow on it.
 
 ## Rotating the Redis password
 
-The operator makes each workflow's Redis password once, in the Secret `canyonos-redis`.
-Deleting the Secret rotates the password:
+The operator makes each workflow group's Redis password once, in the Secret
+`<project>-canyonos-redis`. Deleting the Secret rotates the password:
 
 ```bash
-kubectl -n <namespace> delete secret canyonos-redis
+kubectl -n <namespace> delete secret <project>-canyonos-redis
 ```
 
 The operator makes a new password, restarts Redis with it, then restarts the Global

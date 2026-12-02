@@ -59,7 +59,7 @@ func TestASingleReplicaIsReplacedOnlyOnceItsSuccessorServes(t *testing.T) {
 	}
 	// It serves: replace the old pod.
 	plan = planRollout(1, newRevision, testAgentName, []corev1.Pod{pod(0, oldRevision, true), pod(1, newRevision, true)})
-	if plan.replace == nil || plan.replace.Name != "helloagent-0" || plan.replicas != 2 {
+	if plan.replace == nil || plan.replace.Name != testAgentName+"-0" || plan.replicas != 2 {
 		t.Fatalf("replace: %+v", plan)
 	}
 	// The old pod is stopping: wait for it.
@@ -87,7 +87,7 @@ func TestASingleReplicaIsReplacedOnlyOnceItsSuccessorServes(t *testing.T) {
 func TestOldPodsAreReplacedOneAtATimeHighestFirst(t *testing.T) {
 	pods := []corev1.Pod{pod(0, oldRevision, true), pod(1, oldRevision, true), pod(2, oldRevision, true), pod(3, newRevision, true)}
 	plan := planRollout(3, newRevision, testAgentName, pods)
-	if plan.replace == nil || plan.replace.Name != "helloagent-2" || plan.pending != 3 || plan.replicas != 4 {
+	if plan.replace == nil || plan.replace.Name != testAgentName+"-2" || plan.pending != 3 || plan.replicas != 4 {
 		t.Fatalf("got %+v", plan)
 	}
 }

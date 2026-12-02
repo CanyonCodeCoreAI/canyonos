@@ -52,7 +52,7 @@ func reconcileWithStuckPod(t *testing.T, mutate func(*canyonosv1alpha1.CanyonAge
 	stuck := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: agent.Name + "-0", Namespace: lostNamespace,
-			Labels:            map[string]string{builders.LabelAgent: agent.Name},
+			Labels:            map[string]string{builders.LabelAgent: agent.Name, builders.LabelProject: testProjectName},
 			Finalizers:        []string{"test.canyoncode.ai/hold"},
 			DeletionTimestamp: &metav1.Time{Time: time.Now().Add(-2 * time.Minute)},
 		},

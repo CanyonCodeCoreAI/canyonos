@@ -16,10 +16,11 @@ const (
 	// EnvAPIKeyHash is the variable core reads the API key's hash from
 	// (canyonos_core/auth.py); empty or unset, the endpoint answers anyone.
 	EnvAPIKeyHash = "CANYONOS_API_KEY_HASH"
-	// APIKeyName is the project's Secret holding spec.auth.apiKeyHash for its global
-	// controller, under APIKeyHashKey; empty when the project has no key.
-	APIKeyName    = "canyonos-api-key"
-	APIKeyHashKey = "hash"
+	// APIKeyComponent is the app.kubernetes.io/name label of the project's Secret
+	// holding spec.auth.apiKeyHash for its global controller (APIKeyName), under
+	// APIKeyHashKey; empty when the project has no key.
+	APIKeyComponent = "canyonos-api-key"
+	APIKeyHashKey   = "hash"
 	// APIKeyAnnotation on the global controller's pod template is the SecretVersion of
 	// that Secret: its environment holds the hash, so a new key must restart it.
 	APIKeyAnnotation = "canyonos.canyoncode.ai/api-key"
@@ -38,9 +39,9 @@ func APIKeyHash(auth *canyonosv1alpha1.AuthSpec) string {
 func APIKeySecret(p *canyonosv1alpha1.CanyonProject) *corev1.Secret {
 	return &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      APIKeyName,
+			Name:      APIKeyName(p.Name),
 			Namespace: p.Namespace,
-			Labels:    ProjectLabels(p, APIKeyName),
+			Labels:    ProjectLabels(p, APIKeyComponent),
 		},
 		Type: corev1.SecretTypeOpaque,
 		Data: map[string][]byte{APIKeyHashKey: []byte(APIKeyHash(p.Spec.Auth))},

@@ -53,7 +53,9 @@ type CanyonAgentSpec struct {
 	ProjectRef string `json:"projectRef"`
 
 	// agentName is the agent's name in the project's config (HelloAgent);
-	// requests are routed by it. The object's own name is its DNS form (helloagent).
+	// requests are routed by it. The object's own name is its project's name and its
+	// DNS form (acme-helloagent); one named by its DNS form alone (helloagent), as
+	// before projects shared a namespace, still runs until one of the new name does.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="agentName cannot change"
 	// +required

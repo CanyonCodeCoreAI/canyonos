@@ -27,8 +27,8 @@ import (
 const resyncPeriod = time.Minute
 
 // agentPods names one agent's replicas (or the endpoint's): its name in records and routing
-// (HelloAgent, endpoint), its StatefulSet (helloagent, endpoint) and the labels of
-// its pods.
+// (HelloAgent, endpoint), its StatefulSet (acme-helloagent, acme-endpoint) and the
+// labels of its pods.
 type agentPods struct {
 	name     string
 	workload string
@@ -99,7 +99,7 @@ func listReplicas(
 // or a database other agents find through routing, as on Docker): correctly named and not being
 // deleted (unrouted before its pods stop).
 func routable(agent *canyonosv1alpha1.CanyonAgent) bool {
-	return agent.DeletionTimestamp == nil && agent.Name == builders.ResourceName(agent.Spec.AgentName)
+	return agent.DeletionTimestamp == nil && wellNamed(agent)
 }
 
 // routedAgents are the project's agents that run, the agents each of them hosts, and
@@ -111,9 +111,19 @@ func routedAgents(
 	if err := c.List(ctx, list, client.InNamespace(project.Namespace)); err != nil {
 		return nil, err
 	}
+	// A CanyonAgent of the new name supersedes one of the old for the same agent.
+	named := map[string]bool{}
+	for _, agent := range list.Items {
+		if routable(&agent) {
+			named[agent.Name] = true
+		}
+	}
 	var agents []redisstate.Agent
 	for _, agent := range list.Items {
 		if !routable(&agent) || agent.Spec.ProjectRef != project.Name {
+			continue
+		}
+		if canonical := builders.AgentName(project.Name, agent.Spec.AgentName); agent.Name != canonical && named[canonical] {
 			continue
 		}
 		agents = append(agents, redisstate.Agent{Name: agent.Spec.AgentName, Stateful: agent.Spec.Stateful})

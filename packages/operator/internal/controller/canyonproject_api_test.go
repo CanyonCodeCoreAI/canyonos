@@ -21,7 +21,9 @@ const (
 	testNamespace   = "default"
 	testProjectID   = "4eeed6f3-1c2b-4c1d-9d8e-0a1b2c3d4e5f"
 	testProjectName = "acme"
-	testAgentName   = "helloagent"
+	testAgentName   = "acme-helloagent"
+	// testDatabaseAgent is a database agent's name in its project's config.
+	testDatabaseAgent = "StateDB"
 )
 
 // validProject is the smallest CanyonProject the API server accepts.

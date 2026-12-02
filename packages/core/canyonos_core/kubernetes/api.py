@@ -14,12 +14,13 @@ when the Global Controller runs outside the cluster during development.
 
 import json
 import os
-import re
 import threading
 import time
 from datetime import datetime
 
 import requests
+
+from canyonos_core.kubernetes.names import resource_name
 
 SERVICE_ACCOUNT_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"
 API_GROUP = "canyonos.canyoncode.ai"
@@ -31,18 +32,17 @@ TOKEN_REFRESH_SECONDS = 60
 REQUEST_TIMEOUT_SECONDS = 10
 
 
+__all__ = ["KubernetesApi", "KubernetesError", "resource_name"]
+LABEL_PROJECT = f"{API_GROUP}/project"
+
+
 class KubernetesError(RuntimeError):
-    """A Kubernetes API call failed, or the API server could not be found."""
+    """A Kubernetes API call failed, or the API server could not be found. `status` is
+    the HTTP status the API server answered, None when it was not reached."""
 
-
-def resource_name(agent_name):
-    """The Kubernetes object name for an agent: lowercase, with anything but letters,
-    digits and hyphens turned into hyphens (`Portfolio_Agent` becomes
-    `portfolio-agent`). The CLI and the operator use the same rule."""
-    name = re.sub(r"[^a-z0-9-]+", "-", agent_name.lower()).strip("-")
-    if not name:
-        raise ValueError(f"Agent name {agent_name!r} has no letters or digits to use")
-    return name[:63].rstrip("-")
+    def __init__(self, message, status=None):
+        super().__init__(message)
+        self.status = status
 
 
 class KubernetesApi:
@@ -129,19 +129,21 @@ class KubernetesApi:
         if response.status_code >= 400:
             raise KubernetesError(
                 f"Kubernetes API {method} {path} failed with {response.status_code}: "
-                f"{response.text[:300]}"
+                f"{response.text[:300]}",
+                status=response.status_code,
             )
         if text:
             return response.text
         return response.json() if response.content else {}
 
-    def scale_canyon_agent(self, agent_name, replicas):
-        """Set a CanyonAgent's replica count through its /scale subresource, the change
-        `kubectl scale canyonagent` makes; the operator does the rest."""
+    def scale_canyon_agent(self, name, replicas):
+        """Set the replica count of the CanyonAgent `name` through its /scale
+        subresource, the change `kubectl scale canyonagent` makes; the operator does the
+        rest."""
         return self.request(
             "PATCH",
             f"/apis/{API_GROUP}/{API_VERSION}/namespaces/{self.namespace}"
-            f"/canyonagents/{resource_name(agent_name)}/scale",
+            f"/canyonagents/{name}/scale",
             {"spec": {"replicas": int(replicas)}},
             content_type="application/merge-patch+json",
         )
@@ -158,6 +160,15 @@ class KubernetesApi:
         }[kind]
         return f"/apis/{API_GROUP}/{API_VERSION}/namespaces/{self.namespace}/{plural}/{name}"
 
+    def get(self, obj):
+        """The object of `obj`'s kind and name as the cluster has it, or None."""
+        try:
+            return self.request("GET", self._object_path(obj))
+        except KubernetesError as e:
+            if e.status == 404:
+                return None
+            raise
+
     def apply(self, obj, field_manager):
         """Server-side apply one object, owning only the fields it sets."""
         return self.request(
@@ -172,7 +183,7 @@ class KubernetesApi:
         return self.request(
             "GET",
             f"/apis/{API_GROUP}/{API_VERSION}/namespaces/{self.namespace}/canyonagents"
-            f"?labelSelector={API_GROUP}%2Fproject%3D{project}",
+            f"?labelSelector={_label(LABEL_PROJECT, project)}",
         ).get("items", [])
 
     def delete_canyon_agent(self, name):
@@ -182,12 +193,15 @@ class KubernetesApi:
             f"/apis/{API_GROUP}/{API_VERSION}/namespaces/{self.namespace}/canyonagents/{name}",
         )
 
-    def project_pods(self):
-        """The pods the operator runs for this namespace's project."""
+    def project_pods(self, project=None):
+        """The pods the operator runs for `project`, the CanyonProject's name; for every
+        project in the namespace when None (an operator from before projects shared a
+        namespace names none)."""
+        selector = _label(MANAGED_BY_LABEL, MANAGED_BY)
+        if project:
+            selector += "," + _label(LABEL_PROJECT, project)
         return self.request(
-            "GET",
-            f"/api/v1/namespaces/{self.namespace}/pods"
-            f"?labelSelector={MANAGED_BY_LABEL}%3D{MANAGED_BY}",
+            "GET", f"/api/v1/namespaces/{self.namespace}/pods?labelSelector={selector}"
         ).get("items", [])
 
     def pod_metrics(self):
@@ -195,6 +209,11 @@ class KubernetesApi:
         return self.request(
             "GET", f"/apis/metrics.k8s.io/v1beta1/namespaces/{self.namespace}/pods"
         ).get("items", [])
+
+
+def _label(key, value):
+    """`key=value` as a URL's labelSelector takes it."""
+    return f"{key}={value}".replace("/", "%2F").replace("=", "%3D")
 
 
 def parse_cpu(quantity):

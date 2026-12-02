@@ -31,16 +31,114 @@ flowchart TB
 
 All three are in `canyonos.canyoncode.ai/v1alpha1`.
 
-| Resource      | Short name | One per                              | Becomes                                                                   |
-| ------------- | ---------- | ------------------------------------ | ------------------------------------------------------------------------- |
-| CanyonProject | `cproj`    | workflow group, in its namespace     | Redis, Global Controller, endpoint, and a Service for callers             |
-| CanyonAgent   | `cagent`   | agent of a workflow group            | a StatefulSet and headless Service (a database agent keeps one disk)      |
-| CanyonBuild   | `cbuild`   | in-cluster build of a workflow group | a Job that receives the upload, builds images, applies the workflow group |
+| Resource      | Short name | One per                               | Becomes                                                                   |
+| ------------- | ---------- | ------------------------------------- | ------------------------------------------------------------------------- |
+| CanyonProject | `cproj`    | workflow group; several per namespace | Redis, Global Controller, endpoint, and a Service for callers             |
+| CanyonAgent   | `cagent`   | agent of a workflow group             | a StatefulSet and headless Service (a database agent keeps one disk)      |
+| CanyonBuild   | `cbuild`   | in-cluster build of a workflow group  | a Job that receives the upload, builds images, applies the workflow group |
 
-A CanyonAgent's `metadata.name` must be the agent's name lowercased, with anything but
-letters, digits and hyphens turned into hyphens (`HelloAgent` becomes `helloagent`). The
-CLI and the Global Controller use the same rule. Any other name is not run and reports
-`NameMismatch`.
+A CanyonAgent's `metadata.name` must be its project's name, a hyphen, and the agent's
+name lowercased with anything but letters, digits and hyphens turned into hyphens
+(`HelloAgent` of project `acme` becomes `acme-helloagent`), by the rule
+[Names](#names) gives. Core, the CLI and the Global Controller use the same rule. Any
+other name is not run and reports `NameMismatch`, except the agent's name alone
+(`helloagent`), which a project made before projects shared a namespace keeps until it
+is deployed again; once a CanyonAgent of the new name runs the agent, the old one
+reports `Superseded` and runs nothing.
+
+## Names
+
+Several projects share a namespace, so every object a project gets is named after it:
+`<project>-<the name it had when a namespace ran one project>`. The rule is
+`builders.ObjectName` (`internal/builders/names.go`), mirrored in
+`canyonos_core/kubernetes/names.py` and the CLI's `canyonos/kubernetes_names.py`. The
+cases in `internal/builders/testdata/object_names.json` are checked by the operator's
+Go tests and, for both Python copies, by `bun run kubernetes-names:check`.
+
+| Object                                                           | Name                          | `app.kubernetes.io/name` |
+| ---------------------------------------------------------------- | ----------------------------- | ------------------------ |
+| The endpoint's Service, the one callers use, and its Ingress     | `<project>-canyonos-endpoint` | `canyonos-endpoint`      |
+| The endpoint's StatefulSet and headless Service                  | `<project>-endpoint`          | `endpoint`               |
+| Redis: StatefulSet, Service, NetworkPolicy, password Secret      | `<project>-canyonos-redis`    | `canyonos-redis`         |
+| The Global Controller: Deployment, ServiceAccount, Role, binding | `<project>-canyonos-gc`       | `canyonos-gc`            |
+| The API key hash's Secret                                        | `<project>-canyonos-api-key`  | `canyonos-api-key`       |
+| The NetworkPolicy for the project's pods                         | `<project>-canyonos-pods`     | `canyonos-pods`          |
+| An agent's CanyonAgent, StatefulSet and headless Service         | `<project>-<agent>`           | the CanyonAgent's name   |
+
+A name longer than 52 characters (a StatefulSet's pods carry
+`controller-revision-hash: <name>-<10 characters>`, at most 63), or one that is not a
+Service name (a project name starting with a digit or holding a dot), becomes
+`<project, shortened>-<hash>-<suffix>`: the hash is the first 8 hex characters of the
+sha256 of `<project>/<suffix>`, so two projects never shorten to one name, and an `x`
+comes first when the project's name does not start with a letter. A suffix too long to
+keep is shortened with the rest, `<project>-<suffix>` cut, then `-<hash>`. Examples:
+`acme-canyonos-endpoint`; `checkout-workflows-for-th-4860afd5-canyonos-endpoint` for
+`checkout-workflows-for-the-production-org`; `x1st-b107436b-endpoint` for `1st`.
+
+The endpoint's in-cluster URL, `status.endpointURL` while the project has no Ingress or
+`spec.endpoint.url`, is `http://<project>-canyonos-endpoint.<namespace>.svc:8080`. Read
+it from the status rather than building it.
+
+Every object carries `canyonos.canyoncode.ai/project: <project>`, and every selector
+(Services, StatefulSets, the Deployment, NetworkPolicies) includes it, so no selector
+of one project matches another's pods. Agents' pods also carry
+`canyonos.canyoncode.ai/agent: <CanyonAgent name>`. A name is not proof against
+another project: `acme-stage` with agent `x` and `acme` with agent `stage-x` would both
+name a CanyonAgent `acme-stage-x`. The operator never adopts or changes an object it
+does not control (`... is not managed by CanyonOS`), and `apply-project` refuses to
+apply over an object labelled with another project.
+
+## Network policies
+
+Each project gets two NetworkPolicies, for ingress only:
+
+- `<project>-canyonos-redis` admits, to its Redis on 6379, the project's own pods
+  (`canyonos.canyoncode.ai/project: <project>`), the operator's namespace, and the
+  cluster dashboard's API pod (`app.kubernetes.io/name: canyonos-dashboard-api` in the
+  dashboard's namespace), when there is a dashboard.
+- `<project>-canyonos-pods` admits, on any port, the same three to every pod of the
+  project: `podSelector` `canyonos.canyoncode.ai/project: <project>`.
+
+NetworkPolicies add up: a pod any of them selects takes what any of them admits, and a
+pod none selects takes anything. So the endpoint's pod (`app.kubernetes.io/name:
+endpoint`) is left out of `<project>-canyonos-pods` (`app.kubernetes.io/name NotIn
+[endpoint]`) while no other NetworkPolicy in the namespace selects it for ingress, and
+callers reach it as before, from an ingress controller or anywhere. Once another policy
+does select it, `<project>-canyonos-pods` selects it too, so the project's replicas
+still reach it (they send each call's result to its gRPC port, 50051), and callers reach
+it as that other policy allows. The operator looks again whenever a NetworkPolicy in the
+namespace changes.
+
+The contract for a namespace several projects share: whoever owns the namespace
+(the CanyonOS platform, say) adds a policy admitting its own callers (its Guard, the
+dashboard's API), selecting all pods or `app.kubernetes.io/name: endpoint`, and no
+policy admitting every pod of the namespace (`podSelector: {}` in `from`). Then each
+project's pods take traffic only from their own project, the operator, the dashboard's
+API, and what that policy admits. The kubelet's probes are not subject to
+NetworkPolicy.
+
+## Moving a project to its own names
+
+A project made when a namespace ran one project moves on the first reconcile by an
+operator of this release; its pods restart once.
+
+- Its objects of the old names (`canyonos-endpoint`, `endpoint`, `canyonos-redis`,
+  `canyonos-gc`, `canyonos-api-key`) that it controls are deleted, and objects of its
+  own names made. Another project's objects are never touched: the project does not
+  control them.
+- Its Redis's old StatefulSet is deleted orphaning its disk, and its pod deleted; once
+  that pod is gone, its Redis of the new name mounts the old disk,
+  `data-canyonos-redis-0`, which the project then owns, so the data (queued calls,
+  results, questions) carries over and the disk goes with the project.
+- Its CanyonAgents keep their old names, and their StatefulSets, until the workflow
+  group is deployed again: `apply-project` then applies CanyonAgents of the new names
+  and deletes the old ones, carrying over an autoscaled count. The old one unroutes
+  nothing the new one has taken over.
+- A database agent's StatefulSet of the new name waits (`WaitingForOldDatabase`) until
+  the old one's pod has stopped, then mounts its disk, `data-<agent>-0`, instead of
+  making its own: two database servers never write one disk, and the data carries
+  over.
+- The Global Controller scales `<project>-<agent>`, falling back to the agent's old name.
 
 ## How it works
 
@@ -67,7 +165,7 @@ The flow:
    out when the workflow group has no key.
 2. The build pod gets it as `CANYONOS_API_KEY_HASH`, and its `apply-project` writes it into
    the CanyonProject's `spec.auth.apiKeyHash`.
-3. The operator keeps it in the project's Secret `canyonos-api-key` (key `hash`, empty
+3. The operator keeps it in the project's Secret `<project>-canyonos-api-key` (key `hash`, empty
    for none), and the Global Controller reads `CANYONOS_API_KEY_HASH` from that Secret,
    never from its pod spec. The Secret's version on the pod template
    (`canyonos.canyoncode.ai/api-key`) restarts the Global Controller on a new key.

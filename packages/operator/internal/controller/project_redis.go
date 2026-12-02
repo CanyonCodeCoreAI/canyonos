@@ -102,7 +102,7 @@ func (p *ProjectRedis) options(ctx context.Context, project *canyonosv1alpha1.Ca
 // pods log in to its Redis with: the operator's for its own Redis, the customer's for
 // an external one, or nil when an external Redis takes no password.
 func (p *ProjectRedis) loginSecret(ctx context.Context, project *canyonosv1alpha1.CanyonProject) (*corev1.Secret, error) {
-	name := builders.RedisName
+	name := builders.RedisName(project.Name)
 	if project.Spec.Redis.Mode == redisExternal {
 		if project.Spec.Redis.PasswordSecretRef == "" {
 			return nil, nil

@@ -30,9 +30,10 @@ const (
 
 var notDNS = regexp.MustCompile(`[^a-z0-9-]+`)
 
-// ResourceName is the Kubernetes name of an agent: lowercase, anything but letters,
-// digits and hyphens turned into hyphens, at most 63 characters. The CLI and the
-// global controller use the same rule (controller/kubernetes_api.py resource_name).
+// ResourceName is an agent's name as Kubernetes names allow it: lowercase, anything but
+// letters, digits and hyphens turned into hyphens, at most 63 characters. Its objects are
+// named AgentName, after it and their project. Core and the CLI use the same rule
+// (canyonos_core/kubernetes/names.py resource_name).
 func ResourceName(agentName string) string {
 	name := strings.Trim(notDNS.ReplaceAllString(strings.ToLower(agentName), "-"), "-")
 	if len(name) > 63 {
@@ -64,9 +65,9 @@ var gatewayEnv = map[string]string{
 	"AWS_CA_BUNDLE":      proxyCABundle,
 }
 
-// AgentSelector selects one agent's pods.
+// AgentSelector selects one agent's pods, of its own project only.
 func AgentSelector(agent *canyonosv1alpha1.CanyonAgent) map[string]string {
-	return map[string]string{LabelAgent: agent.Name}
+	return map[string]string{LabelAgent: agent.Name, LabelProject: agent.Spec.ProjectRef}
 }
 
 func agentLabels(p *canyonosv1alpha1.CanyonProject, agent *canyonosv1alpha1.CanyonAgent) map[string]string {
@@ -76,7 +77,7 @@ func agentLabels(p *canyonosv1alpha1.CanyonProject, agent *canyonosv1alpha1.Cany
 }
 
 // AgentService is headless: it gives each replica a stable DNS name
-// (helloagent-0.helloagent.<ns>.svc), the address routing and results use. A
+// (acme-helloagent-0.acme-helloagent.<ns>.svc), the address routing and results use. A
 // draining replica stays resolvable, so results still reach the calls it finishes.
 func AgentService(p *canyonosv1alpha1.CanyonProject, agent *canyonosv1alpha1.CanyonAgent) *corev1.Service {
 	return &corev1.Service{

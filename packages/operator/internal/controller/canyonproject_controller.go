@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -19,6 +20,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -43,10 +45,6 @@ const (
 
 	// reasonStarting: created, its pods not ready yet.
 	reasonStarting = "Starting"
-	// reasonNamespaceInUse: another CanyonProject runs in the namespace, so this one
-	// gets nothing; namespaceInUseRecheck is how often it looks again.
-	reasonNamespaceInUse  = "NamespaceInUse"
-	namespaceInUseRecheck = 30 * time.Second
 	// typeDatabase is a CanyonAgent running a database rather than an agent.
 	typeDatabase = builders.TypeDatabase
 	// redisExternal is a project using a Redis the cluster already has.
@@ -118,19 +116,18 @@ func (r *CanyonProjectReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		}
 		return result, nil
 	}
-	// Before anything is made for it: a project in a namespace another one runs in gets
-	// nothing, and no finalizer, so deleting it touches nothing of the other's.
-	owner, err := r.namespaceOwner(ctx, project)
-	if err != nil {
-		return ctrl.Result{}, err
-	}
-	if owner != nil {
-		return r.refuse(ctx, project, owner)
-	}
 	if err := addFinalizer(ctx, r.Client, project); err != nil {
 		return retryOnConflict(err)
 	}
+	// Once, for a project made when a namespace ran one project: its objects of the
+	// names every project then had go, replaced by those of its own names below.
+	if err := r.removeLegacyObjects(ctx, project); err != nil {
+		return retryOnConflict(err)
+	}
 
+	if err := r.reconcilePodsPolicy(ctx, project); err != nil {
+		return retryOnConflict(err)
+	}
 	redisReady, err := r.reconcileRedis(ctx, project)
 	if err != nil {
 		return retryOnConflict(err)
@@ -174,63 +171,6 @@ func (r *CanyonProjectReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		return ctrl.Result{}, err
 	}
 	return ctrl.Result{RequeueAfter: next}, nil
-}
-
-// namespaceOwner returns the CanyonProject that runs in project's namespace when it is
-// another one, or nil when project runs there. Each namespace runs one workflow group:
-// its Redis, Global Controller and endpoint have the same names in every namespace. The
-// oldest project keeps the namespace, by name when two were made in the same second.
-func (r *CanyonProjectReconciler) namespaceOwner(
-	ctx context.Context, project *canyonosv1alpha1.CanyonProject,
-) (*canyonosv1alpha1.CanyonProject, error) {
-	projects := &canyonosv1alpha1.CanyonProjectList{}
-	if err := r.List(ctx, projects, client.InNamespace(project.Namespace)); err != nil {
-		return nil, err
-	}
-	owner := project
-	for i := range projects.Items {
-		if other := &projects.Items[i]; olderProject(other, owner) {
-			owner = other
-		}
-	}
-	if owner.Name == project.Name {
-		return nil, nil
-	}
-	return owner, nil
-}
-
-// olderProject reports whether a was made before b, or in the same second with a name
-// that sorts first.
-func olderProject(a, b *canyonosv1alpha1.CanyonProject) bool {
-	if !a.CreationTimestamp.Equal(&b.CreationTimestamp) {
-		return a.CreationTimestamp.Before(&b.CreationTimestamp)
-	}
-	return a.Name < b.Name
-}
-
-// refuse reports on project's status why it does not run, with owner running in its
-// namespace, and makes nothing for it. It is looked at again a little later, and runs
-// once owner is gone.
-func (r *CanyonProjectReconciler) refuse(
-	ctx context.Context, project, owner *canyonosv1alpha1.CanyonProject,
-) (ctrl.Result, error) {
-	name := owner.Spec.DisplayName
-	if name == "" {
-		name = owner.Name
-	}
-	message := fmt.Sprintf("namespace %s already runs the workflow group %s (CanyonProject %s): "+
-		"each namespace runs one workflow group", project.Namespace, name, owner.Name)
-	project.Status.ObservedGeneration = project.Generation
-	for _, kind := range []string{
-		ConditionRedisReady, ConditionControllerReady, ConditionEndpointReady, ConditionReady,
-	} {
-		setCondition(&project.Status.Conditions, project.Generation, kind, false, reasonNamespaceInUse, message)
-	}
-	if err := r.Status().Update(ctx, project); err != nil {
-		return retryOnConflict(err)
-	}
-	logf.FromContext(ctx).Info("not run: another workflow group runs in its namespace", "owner", owner.Name)
-	return ctrl.Result{RequeueAfter: namespaceInUseRecheck}, nil
 }
 
 // retryOnConflict turns a write made from a stale copy (someone, often Kubernetes
@@ -365,7 +305,7 @@ func (r *CanyonProjectReconciler) reconcileEndpoint(
 	}
 
 	target := agentPods{
-		name: builders.EndpointAgentName, workload: builders.EndpointWorkload,
+		name: builders.EndpointAgentName, workload: builders.EndpointWorkload(project.Name),
 		selector: builders.EndpointSelector(project),
 	}
 	if err := releaseLost(ctx, r.Client, project.Namespace, target.selector); err != nil {
@@ -445,7 +385,7 @@ func (r *CanyonProjectReconciler) reconcileEndpointIngress(
 ) error {
 	if project.Spec.Endpoint.Ingress == nil {
 		// Only the one it made: someone else's Ingress of that name is not ours.
-		return deleteControlled(ctx, r.Client, project, &networkingv1.Ingress{}, builders.EndpointName)
+		return deleteControlled(ctx, r.Client, project, &networkingv1.Ingress{}, builders.EndpointName(project.Name))
 	}
 
 	want := builders.EndpointIngress(project)
@@ -457,15 +397,18 @@ func (r *CanyonProjectReconciler) reconcileEndpointIngress(
 	})
 }
 
-// endpointOfPod wakes the project whose endpoint a pod is, so the endpoint turning
-// ready or stopping reaches routing at once.
+// endpointOfPod wakes the project whose endpoint or Redis a pod is, so the endpoint
+// turning ready or stopping reaches routing at once, and a Redis of the new name
+// starts as soon as the old one's pod is gone.
 func (r *CanyonProjectReconciler) endpointOfPod(_ context.Context, obj client.Object) []reconcile.Request {
-	labels := obj.GetLabels()
-	if labels[builders.LabelName] != builders.EndpointWorkload || labels[builders.LabelProject] == "" {
+	podLabels := obj.GetLabels()
+	component := podLabels[builders.LabelName]
+	if (component != builders.WorkloadComponent && component != builders.RedisComponent) ||
+		podLabels[builders.LabelProject] == "" {
 		return nil
 	}
 	return []reconcile.Request{{NamespacedName: types.NamespacedName{
-		Namespace: obj.GetNamespace(), Name: labels[builders.LabelProject],
+		Namespace: obj.GetNamespace(), Name: podLabels[builders.LabelProject],
 	}}}
 }
 
@@ -485,7 +428,14 @@ func (r *CanyonProjectReconciler) reconcileRedis(
 	if err != nil {
 		return false, err
 	}
+	// The project's Redis made when a namespace ran one project: its disk carries over,
+	// mounted once its old pod is gone (two Redis servers must never write one disk).
+	claim, waiting, err := r.legacyRedisClaim(ctx, project)
+	if err != nil || waiting {
+		return false, err
+	}
 	want := builders.RedisStatefulSet(project, r.RedisImage, builders.SecretVersion(secret))
+	builders.UseClaim(want, claim)
 	if r.PlatformUsers {
 		builders.UsePlatformUsers(&want.Spec.Template)
 	}
@@ -514,17 +464,85 @@ func (r *CanyonProjectReconciler) reconcileRedis(
 		return false, err
 	}
 
-	wantPolicy := builders.RedisNetworkPolicy(project, r.OperatorNamespace, r.DashboardNamespace)
-	policy := &networkingv1.NetworkPolicy{ObjectMeta: objectMeta(wantPolicy.ObjectMeta)}
-	if err := r.ensure(ctx, project, policy, func() {
-		policy.Labels = wantPolicy.Labels
-		policy.Spec = wantPolicy.Spec
-	}); err != nil {
+	if err := r.ensurePolicy(ctx, project,
+		builders.RedisNetworkPolicy(project, r.OperatorNamespace, r.DashboardNamespace)); err != nil {
 		return false, err
 	}
 
 	project.Status.RedisAddress = builders.RedisAddress(project)
 	return statefulSet.Status.ReadyReplicas >= 1, nil
+}
+
+// ensurePolicy creates the NetworkPolicy `want`, or brings it in line with it.
+func (r *CanyonProjectReconciler) ensurePolicy(
+	ctx context.Context, project *canyonosv1alpha1.CanyonProject, want *networkingv1.NetworkPolicy,
+) error {
+	policy := &networkingv1.NetworkPolicy{ObjectMeta: objectMeta(want.ObjectMeta)}
+	return r.ensure(ctx, project, policy, func() {
+		policy.Labels = want.Labels
+		policy.Spec = want.Spec
+	})
+}
+
+// reconcilePodsPolicy admits the project's pods to each other, and nobody else's
+// (builders.PodsNetworkPolicy), its endpoint's pod included once another policy
+// isolates it.
+func (r *CanyonProjectReconciler) reconcilePodsPolicy(
+	ctx context.Context, project *canyonosv1alpha1.CanyonProject,
+) error {
+	isolated, err := r.endpointIsolated(ctx, project)
+	if err != nil {
+		return err
+	}
+	return r.ensurePolicy(ctx, project,
+		builders.PodsNetworkPolicy(project, r.OperatorNamespace, r.DashboardNamespace, isolated))
+}
+
+// endpointIsolated says whether a NetworkPolicy other than the project's own for its
+// pods selects the project's endpoint pod for ingress.
+func (r *CanyonProjectReconciler) endpointIsolated(
+	ctx context.Context, project *canyonosv1alpha1.CanyonProject,
+) (bool, error) {
+	policies := &networkingv1.NetworkPolicyList{}
+	if err := r.List(ctx, policies, client.InNamespace(project.Namespace)); err != nil {
+		return false, err
+	}
+	pod := labels.Set(builders.ProjectLabels(project, builders.WorkloadComponent))
+	own := builders.PodsPolicyName(project.Name)
+	for _, policy := range policies.Items {
+		if policy.Name == own || !forIngress(&policy) {
+			continue
+		}
+		selector, err := metav1.LabelSelectorAsSelector(&policy.Spec.PodSelector)
+		if err != nil {
+			continue // the API server rejects such a policy; it selects nothing
+		}
+		if selector.Matches(pod) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// forIngress is a NetworkPolicy that limits what pods receive: one listing Ingress in
+// its policyTypes, or listing none (Kubernetes then reads Ingress).
+func forIngress(policy *networkingv1.NetworkPolicy) bool {
+	return len(policy.Spec.PolicyTypes) == 0 ||
+		slices.Contains(policy.Spec.PolicyTypes, networkingv1.PolicyTypeIngress)
+}
+
+// projectsOfPolicy wakes every project in a NetworkPolicy's namespace: whether it
+// isolates their endpoint decides their own policy.
+func (r *CanyonProjectReconciler) projectsOfPolicy(ctx context.Context, obj client.Object) []reconcile.Request {
+	projects := &canyonosv1alpha1.CanyonProjectList{}
+	if err := r.List(ctx, projects, client.InNamespace(obj.GetNamespace())); err != nil {
+		return nil
+	}
+	requests := make([]reconcile.Request, 0, len(projects.Items))
+	for _, project := range projects.Items {
+		requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&project)})
+	}
+	return requests
 }
 
 // ensureRedisSecret returns the project's Redis Secret, creating it with a new
@@ -534,7 +552,7 @@ func (r *CanyonProjectReconciler) ensureRedisSecret(
 	ctx context.Context, project *canyonosv1alpha1.CanyonProject,
 ) (*corev1.Secret, error) {
 	secret := &corev1.Secret{}
-	key := client.ObjectKey{Namespace: project.Namespace, Name: builders.RedisName}
+	key := client.ObjectKey{Namespace: project.Namespace, Name: builders.RedisName(project.Name)}
 	err := r.APIReader.Get(ctx, key, secret)
 	if err == nil {
 		return secret, nil
@@ -590,7 +608,9 @@ func (r *CanyonProjectReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		For(&canyonosv1alpha1.CanyonProject{}).
 		Owns(&appsv1.StatefulSet{}).
 		Owns(&corev1.Service{}).
-		Owns(&networkingv1.NetworkPolicy{}).
+		// Every NetworkPolicy, not only its own: one isolating its endpoint's pod changes
+		// its own (reconcilePodsPolicy).
+		Watches(&networkingv1.NetworkPolicy{}, handler.EnqueueRequestsFromMapFunc(r.projectsOfPolicy)).
 		Owns(&networkingv1.Ingress{}).
 		Owns(&appsv1.Deployment{}).
 		Owns(&corev1.ServiceAccount{}).

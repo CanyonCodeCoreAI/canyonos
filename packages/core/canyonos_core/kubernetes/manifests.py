@@ -16,15 +16,15 @@ from canyonos_core.endpoint import endpoint_routes
 from canyonos_core.kubernetes.api import (
     API_GROUP,
     API_VERSION,
+    LABEL_PROJECT,
     MANAGED_BY_LABEL,
-    resource_name,
 )
+from canyonos_core.kubernetes.names import agent_object_name, resource_name
 from canyonos_core.schema import DEPLOYMENT_CONFIG, workflow_names
 from canyonos_core.schema.kubernetes_block import KubernetesDatabase
 from canyonos_core.schema.otel_destinations import DOCKER_HOST, LOCAL_DASHBOARD_ENDPOINT
 
 OBJECT_API_VERSION = f"{API_GROUP}/{API_VERSION}"
-LABEL_PROJECT = f"{API_GROUP}/project"
 # Every apply of a project's objects owns their fields under this name, whether the
 # CLI or the in-cluster build applied them.
 MANAGED_BY = "canyonos-cli"
@@ -203,8 +203,8 @@ def render(
     ignores. `spec` is its parsed `kubernetes:` section; `api_key_hash` is the sha256
     of the API key the workflow group's endpoint accepts, "" for none (open). Pure: no
     cluster or Docker access.
-    `live_replicas` maps the CanyonAgents the global controller autoscales to their
-    live count, which they keep: leaving the count out instead would make the
+    `live_replicas` maps the agents (by their name in the config) the global
+    controller autoscales to their CanyonAgent's live count, which they keep: leaving the count out instead would make the
     server-side apply delete the field it owns, and the CRD default (1) would reset
     the agent."""
     namespace = spec.namespace
@@ -239,7 +239,8 @@ def render(
 
     for agent_spec in config.get("agents") or []:
         name = agent_spec["name"]
-        agent_name = resource_name(name)
+        # After the project, so several projects share a namespace (names.py).
+        agent_name = agent_object_name(project, name)
         if agent_spec.get("type", "agent") == "database":
             agent = _database_spec(agent_spec, project, spec)
         else:
@@ -262,7 +263,7 @@ def render(
                 ]
             replicas = agent_spec.get("replicas", 1)
             agent["replicas"] = (live_replicas or {}).get(
-                agent_name, replicas if isinstance(replicas, int) else 1
+                name, replicas if isinstance(replicas, int) else 1
             )
         if agent_spec.get("env"):
             agent["env"] = [

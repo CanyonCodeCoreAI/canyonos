@@ -19,7 +19,12 @@ import (
 )
 
 const (
-	GCName = "canyonos-gc"
+	// GCComponent is the app.kubernetes.io/name label of the global controller's
+	// objects and pod, named GCName.
+	GCComponent = "canyonos-gc"
+	// EnvProject names the project's CanyonProject to its global controller, which
+	// names the project's CanyonAgents (AgentName) and lists its pods by it.
+	EnvProject = "CANYONOS_CANYON_PROJECT"
 	// HealthPort serves /startupz, /readyz and /livez in every CanyonOS pod.
 	HealthPort = 8099
 	// GCUID runs the canyonos-core image, which defaults to root, as a non-root user;
@@ -34,7 +39,7 @@ const (
 // Kubernetes API access.
 func GCServiceAccount(p *canyonosv1alpha1.CanyonProject) *corev1.ServiceAccount {
 	return &corev1.ServiceAccount{
-		ObjectMeta: metav1.ObjectMeta{Name: GCName, Namespace: p.Namespace, Labels: ProjectLabels(p, GCName)},
+		ObjectMeta: metav1.ObjectMeta{Name: GCName(p.Name), Namespace: p.Namespace, Labels: ProjectLabels(p, GCComponent)},
 	}
 }
 
@@ -44,7 +49,7 @@ func GCServiceAccount(p *canyonosv1alpha1.CanyonProject) *corev1.ServiceAccount 
 func GCRole(p *canyonosv1alpha1.CanyonProject) *rbacv1.Role {
 	readOnly := []string{verbGet, "list"}
 	return &rbacv1.Role{
-		ObjectMeta: metav1.ObjectMeta{Name: GCName, Namespace: p.Namespace, Labels: ProjectLabels(p, GCName)},
+		ObjectMeta: metav1.ObjectMeta{Name: GCName(p.Name), Namespace: p.Namespace, Labels: ProjectLabels(p, GCComponent)},
 		Rules: []rbacv1.PolicyRule{
 			{APIGroups: []string{apiGroup}, Resources: []string{"canyonagents/scale"}, Verbs: []string{verbGet, verbPatch}},
 			{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: readOnly},
@@ -56,24 +61,24 @@ func GCRole(p *canyonosv1alpha1.CanyonProject) *rbacv1.Role {
 // GCRoleBinding grants GCRole to the global controller's ServiceAccount.
 func GCRoleBinding(p *canyonosv1alpha1.CanyonProject) *rbacv1.RoleBinding {
 	return &rbacv1.RoleBinding{
-		ObjectMeta: metav1.ObjectMeta{Name: GCName, Namespace: p.Namespace, Labels: ProjectLabels(p, GCName)},
-		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: GCName},
+		ObjectMeta: metav1.ObjectMeta{Name: GCName(p.Name), Namespace: p.Namespace, Labels: ProjectLabels(p, GCComponent)},
+		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: GCName(p.Name)},
 		Subjects: []rbacv1.Subject{
-			{Kind: rbacv1.ServiceAccountKind, Name: GCName, Namespace: p.Namespace},
+			{Kind: rbacv1.ServiceAccountKind, Name: GCName(p.Name), Namespace: p.Namespace},
 		},
 	}
 }
 
 // GCSelector selects the project's global controller pod.
 func GCSelector(p *canyonosv1alpha1.CanyonProject) map[string]string {
-	return map[string]string{LabelName: GCName, LabelProject: p.Name}
+	return map[string]string{LabelName: GCComponent, LabelProject: p.Name}
 }
 
 // GCDeployment runs `run-gc` from the canyonos-core image. Recreate: two global
 // controllers at once would scale, clean up and export telemetry twice.
 // dashboardNamespace is the cluster dashboard's, empty for none.
 func GCDeployment(p *canyonosv1alpha1.CanyonProject, image, endpointURL, dashboardNamespace string) *appsv1.Deployment {
-	labels := ProjectLabels(p, GCName)
+	labels := ProjectLabels(p, GCComponent)
 	probe := func(path string, period, failures int32) *corev1.Probe {
 		return &corev1.Probe{
 			ProbeHandler: corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{
@@ -84,7 +89,7 @@ func GCDeployment(p *canyonosv1alpha1.CanyonProject, image, endpointURL, dashboa
 	}
 
 	pod := corev1.PodSpec{
-		ServiceAccountName: GCName,
+		ServiceAccountName: GCName(p.Name),
 		ImagePullSecrets:   p.Spec.ImagePullSecrets,
 		SecurityContext: &corev1.PodSecurityContext{
 			RunAsNonRoot:   new(true),
@@ -126,7 +131,7 @@ func GCDeployment(p *canyonosv1alpha1.CanyonProject, image, endpointURL, dashboa
 	quickEviction(&pod)
 
 	return &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: GCName, Namespace: p.Namespace, Labels: labels},
+		ObjectMeta: metav1.ObjectMeta{Name: GCName(p.Name), Namespace: p.Namespace, Labels: labels},
 		Spec: appsv1.DeploymentSpec{
 			Replicas: new(int32(1)),
 			Strategy: appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType},
@@ -156,6 +161,7 @@ func gcEnv(p *canyonosv1alpha1.CanyonProject, endpointURL, dashboardNamespace st
 		{Name: "CANYONOS_ENDPOINT_URL", Value: endpointURL},
 		// The name the dashboard shows for the project.
 		{Name: "CANYONOS_PROJECT_NAME", Value: name},
+		{Name: EnvProject, Value: p.Name},
 		{Name: envHome, Value: tmpDir},
 		// Empty: no dashboard database to write telemetry to. The cluster's dashboard gets
 		// it over OTLP instead (CANYONOS_DASHBOARD_OTLP_ENDPOINT).
@@ -166,7 +172,7 @@ func gcEnv(p *canyonosv1alpha1.CanyonProject, endpointURL, dashboardNamespace st
 			Name: "CANYONOS_DASHBOARD_OTLP_ENDPOINT", Value: DashboardOTLPEndpoint(dashboardNamespace),
 		})
 	}
-	env = append(env, secretEnv(EnvAPIKeyHash, APIKeyName, APIKeyHashKey, false))
+	env = append(env, secretEnv(EnvAPIKeyHash, APIKeyName(p.Name), APIKeyHashKey, false))
 	return append(env, RedisEnv(p)...)
 }
 
@@ -191,7 +197,7 @@ func RedisEnv(p *canyonosv1alpha1.CanyonProject) []corev1.EnvVar {
 		}
 		return env
 	}
-	return append(env, secretEnv("CANYONOS_REDIS_PASSWORD", RedisName, RedisPasswordKey, false))
+	return append(env, secretEnv("CANYONOS_REDIS_PASSWORD", RedisName(p.Name), RedisPasswordKey, false))
 }
 
 // appEnv gives a pod the project's environment Secret (API keys from its .env).

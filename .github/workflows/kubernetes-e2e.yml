@@ -80,6 +80,11 @@ jobs:
       # Both run in the background while the images build; the Cluster step waits for them.
       - name: Start freeing disk space and the cluster
         # e2e.sh installs CanyonOS itself, under its own image tag.
+        # e2e.sh runs two workflow groups at once: their pods' CPU requests do not fit
+        # the one worker of the runner's 2 CPUs. A second worker lets the scheduler
+        # place them; the pods are mostly idle.
+        env:
+          CANYONOS_KIND_WORKERS: ${{ matrix.suite == 'deploy' && '2' || '1' }}
         run: |
           (
             sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL &

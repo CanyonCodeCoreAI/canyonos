@@ -13,7 +13,13 @@ workflow group's own objects.
 import re
 from dataclasses import dataclass, field
 
-from canyonos_core.kubernetes.api import resource_name
+from canyonos_core.kubernetes.names import (
+    ENDPOINT_SUFFIX,
+    GC_SUFFIX,
+    REDIS_SUFFIX,
+    WORKLOAD_SUFFIX,
+    resource_name,
+)
 from canyonos_core.schema.errors import SchemaViolation
 from canyonos_core.schema._checks import (
     _boolean,
@@ -54,10 +60,9 @@ ENDPOINT_KEYS = frozenset(
     {"host", "ingress_class", "tls_secret", "tls", "annotations", "url"}
 )
 
-# The workflow group's own objects in its namespace; no agent may be named like them.
-RESERVED_NAMES = frozenset(
-    {"endpoint", "canyonos-endpoint", "canyonos-redis", "canyonos-gc"}
-)
+# What the workflow group's own objects are named after, as an agent's objects are
+# after its name: `<project>-<name>` (kubernetes/names.py). No agent may be named so.
+RESERVED_NAMES = frozenset({WORKLOAD_SUFFIX, ENDPOINT_SUFFIX, REDIS_SUFFIX, GC_SUFFIX})
 
 _DNS_LABEL = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
 _DNS_NAME = re.compile(

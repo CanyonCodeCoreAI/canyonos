@@ -566,8 +566,9 @@ def _show_result(command, *command_args):
 
 
 # The commands below import their module only when they run: the controller modules
-# read `CANYONOS_REDIS_PORT` on import, and in a Kubernetes build pod that variable is
-# the `canyonos-redis` Service's `tcp://` link, which would break `receive` there.
+# read `CANYONOS_REDIS_PORT` on import, and in a Kubernetes build pod that variable can
+# be a `canyonos-redis` Service's `tcp://` link (an operator from before projects shared
+# a namespace named it so), which would break `receive` there.
 
 
 def _cmd_put_workflow(args):

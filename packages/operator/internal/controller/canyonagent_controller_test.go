@@ -18,6 +18,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -35,7 +36,7 @@ const testContainer = "agent"
 // it there, as envtest has no garbage collector to finish it.
 func redisBeingDeleted(namespace string) {
 	redis := &appsv1.StatefulSet{}
-	Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: builders.RedisName}, redis)).To(Succeed())
+	Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: builders.RedisName(testProjectName)}, redis)).To(Succeed())
 	redis.Finalizers = append(redis.Finalizers, "test.canyonos.canyoncode.ai/hold")
 	Expect(k8sClient.Update(ctx, redis)).To(Succeed())
 	Expect(k8sClient.Delete(ctx, redis)).To(Succeed())
@@ -121,11 +122,11 @@ var _ = Describe("CanyonAgent controller", func() {
 	})
 
 	It("runs a database on its own disk and routes other agents to it", func() {
-		const dbName = "statedb"
+		const dbName = "acme-statedb"
 		createProject(true)
 		db := validAgent(dbName)
 		db.Namespace = namespace
-		db.Spec.AgentName, db.Spec.Image, db.Spec.Type = "StateDB", testDatabaseImage, "database"
+		db.Spec.AgentName, db.Spec.Image, db.Spec.Type = testDatabaseAgent, testDatabaseImage, builders.TypeDatabase
 		db.Spec.Replicas = new(int32(3))
 		db.Spec.Database = &canyonosv1alpha1.DatabaseSpec{
 			Port: 5432, MountPath: testDatabaseMount, RunAsUser: new(int64(70)), FSGroup: new(int64(70)),
@@ -133,7 +134,8 @@ var _ = Describe("CanyonAgent controller", func() {
 		Expect(k8sClient.Create(ctx, db)).To(Succeed())
 		pod := &corev1.Pod{
 			ObjectMeta: metav1.ObjectMeta{
-				Name: dbName + "-0", Namespace: namespace, Labels: map[string]string{builders.LabelAgent: dbName},
+				Name: dbName + "-0", Namespace: namespace,
+				Labels: map[string]string{builders.LabelAgent: dbName, builders.LabelProject: testProjectName},
 			},
 			Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: testContainer, Image: testDatabaseImage}}},
 		}
@@ -151,7 +153,7 @@ var _ = Describe("CanyonAgent controller", func() {
 		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: dbName}, service)).To(Succeed())
 		Expect(service.Spec.Ports[0].Port).To(Equal(int32(5432)))
 		address := dbName + "-0." + dbName + "." + namespace + ".svc:5432"
-		Expect(rdb.HGet(ctx, redisstate.AddressesKey, "StateDB").Val()).To(Equal(redisstate.AddressesJSON([]string{address})))
+		Expect(rdb.HGet(ctx, redisstate.AddressesKey, testDatabaseAgent).Val()).To(Equal(redisstate.AddressesJSON([]string{address})))
 	})
 
 	It("runs a StatefulSet behind a headless Service once Redis is ready", func() {
@@ -164,7 +166,8 @@ var _ = Describe("CanyonAgent controller", func() {
 			Expect(obj.GetOwnerReferences()).To(HaveLen(1))
 			Expect(obj.GetOwnerReferences()[0].Kind).To(Equal("CanyonAgent"))
 		}
-		Expect(agent.Status.Selector).To(Equal(builders.LabelAgent + "=helloagent"))
+		Expect(agent.Status.Selector).To(Equal(
+			builders.LabelAgent + "=" + testAgentName + "," + builders.LabelProject + "=" + testProjectName))
 		Expect(readyReason(agent)).To(Equal("Starting"))
 
 		statefulSet := &appsv1.StatefulSet{}
@@ -250,7 +253,7 @@ var _ = Describe("CanyonAgent controller", func() {
 			pod := &corev1.Pod{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: fmt.Sprintf("%s-%d", testAgentName, index), Namespace: namespace,
-					Labels: map[string]string{builders.LabelAgent: testAgentName},
+					Labels: map[string]string{builders.LabelAgent: testAgentName, builders.LabelProject: testProjectName},
 				},
 				Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: testContainer, Image: testAgentImage}}},
 			}
@@ -293,9 +296,120 @@ var _ = Describe("CanyonAgent controller", func() {
 		Expect(k8sClient.Update(ctx, first)).To(Succeed())
 	})
 
+	It("keeps running an agent named as before projects shared a namespace, until one of the new name does", func() {
+		const legacy = "helloagent"
+		createProject(true)
+		old := validAgent(legacy)
+		old.Namespace = namespace
+		Expect(k8sClient.Create(ctx, old)).To(Succeed())
+		oldPod := &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: legacy + "-0", Namespace: namespace,
+				Labels: map[string]string{builders.LabelAgent: legacy, builders.LabelProject: testProjectName}},
+			Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: testContainer, Image: testAgentImage}}},
+		}
+		Expect(k8sClient.Create(ctx, oldPod)).To(Succeed())
+		setPodReady(oldPod, true)
+		Expect(readyReason(reconcileAgent(legacy))).To(Equal("Starting"))
+		get := func(obj client.Object, name string) error {
+			return k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, obj)
+		}
+		Expect(get(&appsv1.StatefulSet{}, legacy)).To(Succeed())
+		oldAddress := fmt.Sprintf("%s-0.%s.%s.svc:50051", legacy, legacy, namespace)
+		Expect(rdb.HGet(ctx, redisstate.AddressesKey, "HelloAgent").Val()).To(Equal(
+			redisstate.AddressesJSON([]string{oldAddress})))
+
+		By("a CanyonAgent of the new name takes over the agent")
+		createAgent(nil)
+		Expect(reconciler.siblingsOfAgent(ctx, &canyonosv1alpha1.CanyonAgent{
+			ObjectMeta: metav1.ObjectMeta{Name: testAgentName, Namespace: namespace},
+			Spec:       canyonosv1alpha1.CanyonAgentSpec{ProjectRef: testProjectName, AgentName: "HelloAgent"},
+		})).To(ConsistOf(reconcile.Request{NamespacedName: client.ObjectKey{Namespace: namespace, Name: legacy}}))
+		newPod := &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: testAgentName + "-0", Namespace: namespace,
+				Labels: map[string]string{builders.LabelAgent: testAgentName, builders.LabelProject: testProjectName}},
+			Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: testContainer, Image: testAgentImage}}},
+		}
+		Expect(k8sClient.Create(ctx, newPod)).To(Succeed())
+		setPodReady(newPod, true)
+		reconcileAgent(testAgentName)
+		superseded := reconcileAgent(legacy)
+		Expect(readyReason(superseded)).To(Equal("Superseded"))
+		newAddress := fmt.Sprintf("%s-0.%s.%s.svc:50051", testAgentName, testAgentName, namespace)
+		Expect(rdb.HGet(ctx, redisstate.AddressesKey, "HelloAgent").Val()).To(Equal(
+			redisstate.AddressesJSON([]string{newAddress})))
+
+		By("deleting the old one stops its pods and leaves the agent's records to the new one")
+		Expect(k8sClient.Delete(ctx, superseded)).To(Succeed())
+		Expect(k8sClient.Delete(ctx, oldPod)).To(Succeed())
+		_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(superseded)})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(apierrors.IsNotFound(get(&appsv1.StatefulSet{}, legacy))).To(BeTrue())
+		Expect(apierrors.IsNotFound(get(&canyonosv1alpha1.CanyonAgent{}, legacy))).To(BeTrue())
+		Expect(rdb.HGet(ctx, redisstate.AddressesKey, "HelloAgent").Val()).To(Equal(
+			redisstate.AddressesJSON([]string{newAddress})))
+		Expect(rdb.SMembers(ctx, redisstate.ReplicaSetKey("HelloAgent")).Val()).NotTo(BeEmpty())
+	})
+
+	It("moves a database to its new name on the disk it had, once its old pod has stopped", func() {
+		const legacy, dbName = "statedb", "acme-statedb"
+		createProject(true)
+		oldLabels := map[string]string{builders.LabelAgent: legacy, builders.LabelProject: testProjectName}
+		disk := &corev1.PersistentVolumeClaim{
+			ObjectMeta: metav1.ObjectMeta{Name: "data-statedb-0", Namespace: namespace, Labels: oldLabels},
+			Spec: corev1.PersistentVolumeClaimSpec{
+				AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+				Resources: corev1.VolumeResourceRequirements{
+					Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")}},
+			},
+		}
+		Expect(k8sClient.Create(ctx, disk)).To(Succeed())
+		oldPod := &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: legacy + "-0", Namespace: namespace, Labels: oldLabels},
+			Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: testContainer, Image: testDatabaseImage}}},
+		}
+		Expect(k8sClient.Create(ctx, oldPod)).To(Succeed())
+		db := validAgent(dbName)
+		db.Namespace = namespace
+		db.Spec.AgentName, db.Spec.Image, db.Spec.Type = testDatabaseAgent, testDatabaseImage, builders.TypeDatabase
+		db.Spec.Database = &canyonosv1alpha1.DatabaseSpec{Port: 5432, MountPath: testDatabaseMount}
+		Expect(k8sClient.Create(ctx, db)).To(Succeed())
+
+		Expect(readyReason(reconcileAgent(dbName))).To(Equal("WaitingForOldDatabase"))
+		err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: dbName}, &appsv1.StatefulSet{})
+		Expect(apierrors.IsNotFound(err)).To(BeTrue(), "never two database servers on one disk")
+
+		Expect(k8sClient.Delete(ctx, oldPod)).To(Succeed())
+		reconcileAgent(dbName)
+		statefulSet := &appsv1.StatefulSet{}
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: dbName}, statefulSet)).To(Succeed())
+		Expect(statefulSet.Spec.VolumeClaimTemplates).To(BeEmpty())
+		Expect(builders.ClaimInUse(statefulSet)).To(Equal("data-statedb-0"))
+		Expect(statefulSet.Spec.Template.Spec.Containers[0].VolumeMounts).To(ContainElement(
+			corev1.VolumeMount{Name: builders.DatabaseVolume, MountPath: testDatabaseMount}))
+
+		By("and keeps it on every later pass")
+		reconcileAgent(dbName)
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(statefulSet), statefulSet)).To(Succeed())
+		Expect(builders.ClaimInUse(statefulSet)).To(Equal("data-statedb-0"))
+	})
+
+	It("names a new database's disk after its StatefulSet, as before", func() {
+		createProject(true)
+		db := validAgent("acme-freshdb")
+		db.Namespace = namespace
+		db.Spec.AgentName, db.Spec.Image, db.Spec.Type = "FreshDB", testDatabaseImage, "database"
+		db.Spec.Database = &canyonosv1alpha1.DatabaseSpec{Port: 5432, MountPath: testDatabaseMount}
+		Expect(k8sClient.Create(ctx, db)).To(Succeed())
+		reconcileAgent(db.Name)
+		statefulSet := &appsv1.StatefulSet{}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(db), statefulSet)).To(Succeed())
+		Expect(statefulSet.Spec.VolumeClaimTemplates).To(HaveLen(1))
+		Expect(builders.ClaimInUse(statefulSet)).To(BeEmpty())
+	})
+
 	It("wakes an agent when one of its pods changes", func() {
 		pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
-			Name: testAgentName + "-0", Namespace: namespace, Labels: map[string]string{builders.LabelAgent: testAgentName},
+			Name: testAgentName + "-0", Namespace: namespace, Labels: map[string]string{builders.LabelAgent: testAgentName, builders.LabelProject: testProjectName},
 		}}
 		Expect(reconciler.agentOfPod(ctx, pod)).To(ConsistOf(
 			reconcile.Request{NamespacedName: client.ObjectKey{Namespace: namespace, Name: testAgentName}},
@@ -309,7 +423,7 @@ var _ = Describe("CanyonAgent controller", func() {
 		pod := &corev1.Pod{
 			ObjectMeta: metav1.ObjectMeta{
 				Name: testAgentName + "-0", Namespace: namespace,
-				Labels: map[string]string{builders.LabelAgent: testAgentName},
+				Labels: map[string]string{builders.LabelAgent: testAgentName, builders.LabelProject: testProjectName},
 			},
 			Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: testContainer, Image: testAgentImage}}},
 		}
@@ -468,11 +582,11 @@ var _ = Describe("Scheduling problems", func() {
 		Expect(k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}})).To(Succeed())
 		pod := &corev1.Pod{
 			ObjectMeta: metav1.ObjectMeta{Name: testAgentName + "-0", Namespace: namespace,
-				Labels: map[string]string{builders.LabelAgent: testAgentName}},
+				Labels: map[string]string{builders.LabelAgent: testAgentName, builders.LabelProject: testProjectName}},
 			Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: testContainer, Image: testAgentImage}}},
 		}
 		Expect(k8sClient.Create(ctx, pod)).To(Succeed())
-		selector := map[string]string{builders.LabelAgent: testAgentName}
+		selector := map[string]string{builders.LabelAgent: testAgentName, builders.LabelProject: testProjectName}
 		Expect(unschedulable(ctx, k8sClient, namespace, selector)).To(BeEmpty())
 
 		pod.Status.Conditions = []corev1.PodCondition{{
@@ -481,6 +595,6 @@ var _ = Describe("Scheduling problems", func() {
 		}}
 		Expect(k8sClient.Status().Update(ctx, pod)).To(Succeed())
 		Expect(unschedulable(ctx, k8sClient, namespace, selector)).To(
-			Equal("helloagent-0 has no node to run on: 0/2 nodes are available: 2 Insufficient cpu."))
+			Equal(testAgentName + "-0 has no node to run on: 0/2 nodes are available: 2 Insufficient cpu."))
 	})
 })

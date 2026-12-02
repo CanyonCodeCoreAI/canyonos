@@ -166,7 +166,9 @@ type AuthSpec struct {
 	APIKeyHash string `json:"apiKeyHash,omitempty"`
 }
 
-// CanyonProjectSpec is one CanyonOS project, which runs in its own namespace.
+// CanyonProjectSpec is one CanyonOS project. Several may share a namespace: each of its
+// objects is named after the project (`<project>-canyonos-redis`) and labelled
+// canyonos.canyoncode.ai/project=<project>.
 type CanyonProjectSpec struct {
 	// projectID names the project in telemetry and the dashboard. The CLI writes
 	// it into the project's config once; it never changes.
@@ -248,7 +250,9 @@ type CanyonProjectStatus struct {
 	// +optional
 	RedisAddress string `json:"redisAddress,omitempty"`
 
-	// endpointURL is where callers reach the endpoint.
+	// endpointURL is where callers reach the endpoint: spec.endpoint.url, else its
+	// Ingress host, else its Service inside the cluster,
+	// http://<project>-canyonos-endpoint.<namespace>.svc:8080.
 	// +optional
 	EndpointURL string `json:"endpointURL,omitempty"`
 

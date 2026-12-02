@@ -18,7 +18,9 @@
 #   - a second install, in another namespace, is refused, saying why, before anything
 #     is applied.
 # The project is a CanyonProject alone, with no config or agents: the operator still
-# runs its Redis, whose pod shows whether the project kept running.
+# runs its Redis, whose pod shows whether the project kept running. The upgrade renames
+# that pod (`<project>-canyonos-redis-0`, from `canyonos-redis-0`) on the same disk: a key
+# written before it is read after it.
 # It leaves this checkout's CanyonOS installed, as scripts/kind/operator.sh does, so
 # scripts/kind/e2e.sh can run next.
 #
@@ -73,17 +75,25 @@ helm() {
 
 project_uid() { k -n "${NS}" get canyonproject chart-e2e -o jsonpath='{.metadata.uid}'; }
 redis_ready() { k -n "${NS}" get canyonproject chart-e2e -o jsonpath='{.status.conditions[?(@.type=="RedisReady")].status}'; }
-redis_pod() {  # the project's Redis pod: its UID and whether it is ready
-  k -n "${NS}" get pod canyonos-redis-0 -o jsonpath='{.metadata.uid} {.status.containerStatuses[0].ready}' 2>/dev/null || true
+# The project's Redis pod, as the published release names it and as this checkout does.
+OLD_REDIS_POD="canyonos-redis-0"
+REDIS_POD="chart-e2e-canyonos-redis-0"
+redis_pod() {  # [pod]: the project's Redis pod's UID and whether it is ready
+  k -n "${NS}" get pod "${1:-${REDIS_POD}}" -o jsonpath='{.metadata.uid} {.status.containerStatuses[0].ready}' 2>/dev/null || true
 }
-until_redis_ready() {  # what for: the pod's UID once ready, and the project says so
+redis_cli() {  # pod, args...: redis-cli in the project's Redis, with its password
+  local pod="$1"
+  shift
+  k -n "${NS}" exec "${pod}" -c redis -- redis-cli "$@"
+}
+until_redis_ready() {  # pod, what for: the pod's UID once ready, and the project says so
   for _ in $(seq 150); do
-    case "$(redis_pod)" in
-      *" true") [ "$(redis_ready)" = True ] && { redis_pod | cut -d' ' -f1; return 0; } ;;
+    case "$(redis_pod "$1")" in
+      *" true") [ "$(redis_ready)" = True ] && { redis_pod "$1" | cut -d' ' -f1; return 0; } ;;
     esac
     sleep 2
   done
-  fail "$1: the project's Redis is not ready ($(redis_pod), RedisReady $(redis_ready))"
+  fail "$2: the project's Redis is not ready ($(redis_pod "$1"), RedisReady $(redis_ready))"
 }
 same_project() {  # what: the project and its Redis pod are the ones from before
   [ "$(project_uid)" = "${uid}" ] || fail "$1: the CanyonProject is gone or was made again"
@@ -123,7 +133,9 @@ project "{routes: [{agent: chart-e2e, method: main}]}" 2>/dev/null \
   || project "{agent: chart-e2e, method: main}" \
   || fail "the ${FROM} CRD takes neither endpoint"
 uid="$(project_uid)"
-until_redis_ready "on ${FROM}" >/dev/null
+until_redis_ready "${OLD_REDIS_POD}" "on ${FROM}" >/dev/null
+[ "$(redis_cli "${OLD_REDIS_POD}" SET chart-e2e-kept before-the-upgrade)" = OK ] \
+  || fail "could not write to the project's Redis on ${FROM}"
 
 log "Upgrading to this checkout as the guide says (--reset-then-reuse-values), with --take-ownership"
 (cd "${REPO}" && bun run canyonos:dev --images-only)
@@ -133,13 +145,15 @@ for crd in "${CRDS[@]}"; do
   [ "${owner}" = "canyonos/${NAMESPACE}/keep" ] || fail "CRD ${crd} is not the release's, kept: ${owner}"
 done
 [ "$(project_uid)" = "${uid}" ] || fail "the upgrade lost the CanyonProject"
-pod="$(until_redis_ready "after the upgrade")"
+pod="$(until_redis_ready "${REDIS_POD}" "after the upgrade")"
+[ "$(redis_cli "${REDIS_POD}" GET chart-e2e-kept)" = before-the-upgrade ] \
+  || fail "the project's Redis lost its data in the upgrade: $(redis_cli "${REDIS_POD}" GET chart-e2e-kept)"
 # --reset-then-reuse-values keeps only the settings the release was given: a default
 # this chart changed, such as the builder's image, replaces the earlier release's.
 want="$(awk '/^builder:/{b=1} b&&/^  image:/{print $2; exit}' "${REPO}/packages/operator/charts/canyonos-operator/values.yaml")"
 got="$(k -n canyonos-build get deploy buildkitd -o jsonpath='{.spec.template.spec.containers[0].image}')"
 [ "${got}" = "${want}" ] || fail "the upgrade kept the builder image ${got}, not this chart's ${want}"
-echo "the CRDs are the release's, kept by Helm; the project stayed; the builder runs ${got}"
+echo "the CRDs are the release's, kept by Helm; the project and its Redis data stayed; the builder runs ${got}"
 
 log "A chart whose CRD adds a field: helm upgrade alone brings it"
 probe='{"spec":{"chartE2eProbe":"kept"}}'

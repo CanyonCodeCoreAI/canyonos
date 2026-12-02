@@ -21,17 +21,18 @@ import (
 )
 
 const (
-	// EndpointName is the Service callers reach the endpoint at.
-	EndpointName = "canyonos-endpoint"
+	// EndpointComponent is the app.kubernetes.io/name label of the endpoint's Service
+	// and Ingress, which callers reach it at (EndpointName).
+	EndpointComponent = "canyonos-endpoint"
 	// EndpointPort is where the endpoint serves HTTP inside the cluster.
 	EndpointPort = 8080
 	// EndpointAgentName is the endpoint's agent name in replica records and
 	// routing, as core names its replica spec (canyonos_core.endpoint.SERVICE_NAME).
 	EndpointAgentName = "endpoint"
-	// EndpointWorkload names the endpoint's StatefulSet and headless Service, by the
-	// rule agents follow (ResourceName of its agent name): its replica is
-	// endpoint-0.endpoint.<ns>.svc.
-	EndpointWorkload = "endpoint"
+	// WorkloadComponent is the app.kubernetes.io/name label of the endpoint's
+	// StatefulSet, headless Service and pod (EndpointWorkload): its replica is
+	// <project>-endpoint-0.<project>-endpoint.<ns>.svc.
+	WorkloadComponent = "endpoint"
 	// endpointGrace is how long a stopping endpoint finishes its HTTP requests (its
 	// gunicorn allows 30 s) and the calls it forwarded: an agent's default, as on Docker.
 	endpointGrace = 180
@@ -43,7 +44,7 @@ const (
 // EndpointServiceURL is the endpoint's address inside the cluster, published while
 // it has no Route or Ingress.
 func EndpointServiceURL(p *canyonosv1alpha1.CanyonProject) string {
-	return fmt.Sprintf("http://%s.%s.svc:%d", EndpointName, p.Namespace, EndpointPort)
+	return fmt.Sprintf("http://%s.%s.svc:%d", EndpointName(p.Name), p.Namespace, EndpointPort)
 }
 
 // EndpointURL is where callers reach the endpoint, published in the project's status
@@ -71,8 +72,8 @@ func EndpointIngress(p *canyonosv1alpha1.CanyonProject) *networkingv1.Ingress {
 	spec := p.Spec.Endpoint.Ingress
 	ingress := &networkingv1.Ingress{
 		ObjectMeta: metav1.ObjectMeta{
-			Name: EndpointName, Namespace: p.Namespace,
-			Labels: ProjectLabels(p, EndpointName), Annotations: spec.Annotations,
+			Name: EndpointName(p.Name), Namespace: p.Namespace,
+			Labels: ProjectLabels(p, EndpointComponent), Annotations: spec.Annotations,
 		},
 		Spec: networkingv1.IngressSpec{
 			IngressClassName: spec.ClassName,
@@ -83,7 +84,7 @@ func EndpointIngress(p *canyonosv1alpha1.CanyonProject) *networkingv1.Ingress {
 						Path:     "/",
 						PathType: new(networkingv1.PathTypePrefix),
 						Backend: networkingv1.IngressBackend{Service: &networkingv1.IngressServiceBackend{
-							Name: EndpointName, Port: networkingv1.ServiceBackendPort{Number: EndpointPort},
+							Name: EndpointName(p.Name), Port: networkingv1.ServiceBackendPort{Number: EndpointPort},
 						}},
 					}},
 				}},
@@ -104,14 +105,16 @@ func EndpointIngress(p *canyonosv1alpha1.CanyonProject) *networkingv1.Ingress {
 
 // EndpointSelector selects the project's endpoint pod.
 func EndpointSelector(p *canyonosv1alpha1.CanyonProject) map[string]string {
-	return map[string]string{LabelName: EndpointWorkload, LabelProject: p.Name}
+	return map[string]string{LabelName: WorkloadComponent, LabelProject: p.Name}
 }
 
 // EndpointService is where callers reach the endpoint's HTTP API, by a name that
 // stays the same whichever pod serves it.
 func EndpointService(p *canyonosv1alpha1.CanyonProject) *corev1.Service {
 	return &corev1.Service{
-		ObjectMeta: metav1.ObjectMeta{Name: EndpointName, Namespace: p.Namespace, Labels: ProjectLabels(p, EndpointName)},
+		ObjectMeta: metav1.ObjectMeta{
+			Name: EndpointName(p.Name), Namespace: p.Namespace, Labels: ProjectLabels(p, EndpointComponent),
+		},
 		Spec: corev1.ServiceSpec{
 			Selector: EndpointSelector(p),
 			Ports: []corev1.ServicePort{{
@@ -127,7 +130,7 @@ func EndpointService(p *canyonosv1alpha1.CanyonProject) *corev1.Service {
 func EndpointHeadlessService(p *canyonosv1alpha1.CanyonProject) *corev1.Service {
 	return &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{
-			Name: EndpointWorkload, Namespace: p.Namespace, Labels: ProjectLabels(p, EndpointWorkload),
+			Name: EndpointWorkload(p.Name), Namespace: p.Namespace, Labels: ProjectLabels(p, WorkloadComponent),
 		},
 		Spec: corev1.ServiceSpec{
 			ClusterIP:                corev1.ClusterIPNone,
@@ -145,7 +148,7 @@ func EndpointHeadlessService(p *canyonosv1alpha1.CanyonProject) *corev1.Service 
 // 8080, beside a LocalController with no agent that routes its calls. One replica,
 // as on every target; no app image and no app Secret.
 func EndpointStatefulSet(p *canyonosv1alpha1.CanyonProject, image string) *appsv1.StatefulSet {
-	labels := ProjectLabels(p, EndpointWorkload)
+	labels := ProjectLabels(p, WorkloadComponent)
 	probe := func(path string, period, failures int32) *corev1.Probe {
 		return &corev1.Probe{
 			ProbeHandler: corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{
@@ -203,9 +206,9 @@ func EndpointStatefulSet(p *canyonosv1alpha1.CanyonProject, image string) *appsv
 	quickEviction(&pod)
 
 	return &appsv1.StatefulSet{
-		ObjectMeta: metav1.ObjectMeta{Name: EndpointWorkload, Namespace: p.Namespace, Labels: labels},
+		ObjectMeta: metav1.ObjectMeta{Name: EndpointWorkload(p.Name), Namespace: p.Namespace, Labels: labels},
 		Spec: appsv1.StatefulSetSpec{
-			ServiceName: EndpointWorkload,
+			ServiceName: EndpointWorkload(p.Name),
 			Replicas:    new(int32(1)),
 			// The operator replaces its pod with a second one already serving (a surge
 			// update), so an upgrade does not leave callers without an endpoint.
@@ -251,7 +254,7 @@ func endpointEnv(p *canyonosv1alpha1.CanyonProject) []corev1.EnvVar {
 		{Name: "POD_NAME", ValueFrom: &corev1.EnvVarSource{
 			FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.name"},
 		}},
-		{Name: "CANYONOS_AGENT_HOST", Value: "$(POD_NAME)." + EndpointWorkload + "." + p.Namespace + ".svc"},
+		{Name: "CANYONOS_AGENT_HOST", Value: "$(POD_NAME)." + EndpointWorkload(p.Name) + "." + p.Namespace + ".svc"},
 		{Name: "CANYONOS_AGENT_PORT", Value: strconv.Itoa(AgentPort)},
 		{Name: "CANYONOS_ENDPOINT_ROUTES", Value: routes},
 		pollIntervalEnv(p),

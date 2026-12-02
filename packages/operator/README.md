@@ -7,6 +7,14 @@ writes each ready replica's record and the routing table into the project's Redi
 in the same format the Docker and EC2 deploys write, so the Python runtime reads
 both alike.
 
+Several projects share a namespace: every object a project gets is named after it
+(`<project>-canyonos-redis`, `<project>-canyonos-endpoint`, `<project>-<agent>`, by
+`internal/builders/names.go`), every selector carries its project's label, and its
+NetworkPolicy `<project>-canyonos-pods` admits its pods to each other only. The names,
+the NetworkPolicy contract a namespace's owner can rely on, and how a project from
+before moves to its own names are in
+[Operator](../../docs/architecture/OPERATOR.md#names).
+
 ## Layout
 
 - `api/v1alpha1/`: the CRD types (`canyonos.canyoncode.ai/v1alpha1`): CanyonProject,

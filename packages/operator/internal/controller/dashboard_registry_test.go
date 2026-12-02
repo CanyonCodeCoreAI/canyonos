@@ -57,7 +57,7 @@ var _ = Describe("Dashboard registry", func() {
 		}
 		if withSecret {
 			Expect(k8sClient.Create(ctx, &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Name: builders.RedisName, Namespace: namespace},
+				ObjectMeta: metav1.ObjectMeta{Name: builders.RedisName(testProjectName), Namespace: namespace},
 				Data:       map[string][]byte{builders.RedisPasswordKey: []byte("s3cret")},
 			})).To(Succeed())
 		}
@@ -78,7 +78,7 @@ var _ = Describe("Dashboard registry", func() {
 
 		Expect(listed()).To(ConsistOf(registeredProject{
 			ProjectID: readyID, Name: testProjectName,
-			Redis: registeredRedis{Host: "canyonos-redis.registry-a.svc", Port: 6379, Password: "s3cret"},
+			Redis: registeredRedis{Host: "acme-canyonos-redis.registry-a.svc", Port: 6379, Password: "s3cret"},
 		}))
 
 		By("a project whose password cannot be read is left out and tried again, the others stay")
@@ -124,15 +124,16 @@ var _ = Describe("Dashboard registry", func() {
 
 	It("is listed again when a project's Redis rolls to a new password", func() {
 		rolled := func(name, oldHash, newHash string) bool {
-			old := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: name}}
+			old := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: name,
+				Labels: map[string]string{builders.LabelName: name}}}
 			old.Spec.Template.Annotations = map[string]string{builders.ConfigHashAnnotation: oldHash}
 			updated := old.DeepCopy()
 			updated.Spec.Template.Annotations = map[string]string{builders.ConfigHashAnnotation: newHash}
 			return passwordRotated(event.TypedUpdateEvent[client.Object]{ObjectOld: old, ObjectNew: updated})
 		}
 
-		Expect(rolled(builders.RedisName, "a", "b")).To(BeTrue())
-		Expect(rolled(builders.RedisName, "a", "a")).To(BeFalse())
+		Expect(rolled(builders.RedisComponent, "a", "b")).To(BeTrue())
+		Expect(rolled(builders.RedisComponent, "a", "a")).To(BeFalse())
 		Expect(rolled("helloagent", "a", "b")).To(BeFalse())
 	})
 })

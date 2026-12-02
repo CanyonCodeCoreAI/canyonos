@@ -16,6 +16,16 @@ rules:
 - apiGroups:
   - ""
   resources:
+  - persistentvolumeclaims
+  verbs:
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - ""
+  resources:
   - pods
   verbs:
   - delete
@@ -28,6 +38,7 @@ rules:
   - secrets
   verbs:
   - create
+  - delete
   - get
   - update
 - apiGroups:
@@ -37,6 +48,7 @@ rules:
   - services
   verbs:
   - create
+  - delete
   - get
   - list
   - patch
@@ -46,16 +58,6 @@ rules:
   - apps
   resources:
   - deployments
-  verbs:
-  - create
-  - get
-  - list
-  - patch
-  - update
-  - watch
-- apiGroups:
-  - apps
-  resources:
   - statefulsets
   verbs:
   - create
@@ -153,20 +155,10 @@ rules:
   - networking.k8s.io
   resources:
   - ingresses
-  verbs:
-  - create
-  - delete
-  - get
-  - list
-  - patch
-  - update
-  - watch
-- apiGroups:
-  - networking.k8s.io
-  resources:
   - networkpolicies
   verbs:
   - create
+  - delete
   - get
   - list
   - patch
@@ -179,6 +171,7 @@ rules:
   - roles
   verbs:
   - create
+  - delete
   - get
   - list
   - patch

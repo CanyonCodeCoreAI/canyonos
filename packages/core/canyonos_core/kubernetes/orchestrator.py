@@ -16,8 +16,14 @@ from canyonos_core.kubernetes.api import (
     KubernetesError,
     pod_machine_rows,
 )
+from canyonos_core.kubernetes.names import agent_object_name, resource_name
 
 logger = logging.getLogger(__name__)
+
+# The CanyonProject this Global Controller runs, as the operator names it; unset by an
+# operator from before projects shared a namespace, whose CanyonAgents are named by
+# their agent alone.
+PROJECT_ENV = "CANYONOS_CANYON_PROJECT"
 
 
 class KubernetesOrchestrator:
@@ -26,10 +32,17 @@ class KubernetesOrchestrator:
     each CanyonAgent's /scale subresource. It starts nothing and removes nothing: when
     it stops the agents keep running, and removing a project is the operator's job."""
 
-    def __init__(self, gc, api=None):
+    def __init__(self, gc, api=None, project=None):
         self.gc = gc
         self.api = api if api is not None else KubernetesApi.from_environment()
+        self.project = project if project is not None else os.environ.get(PROJECT_ENV)
         self._metrics_unavailable = False
+
+    def _canyon_agent(self, agent_name):
+        """The name of the agent's CanyonAgent."""
+        if self.project:
+            return agent_object_name(self.project, agent_name)
+        return resource_name(agent_name)
 
     def remove_stale_containers(self):
         """Nothing: Kubernetes removes what the operator no longer wants."""
@@ -55,7 +68,14 @@ class KubernetesOrchestrator:
     def set_replicas(self, agent_name, count):
         """Patch the agent's CanyonAgent /scale; the operator mirrors it into Redis."""
         count = max(0, int(count))
-        self.api.scale_canyon_agent(agent_name, count)
+        try:
+            self.api.scale_canyon_agent(self._canyon_agent(agent_name), count)
+        except KubernetesError as e:
+            # A CanyonAgent of the name it had before projects shared a namespace, which
+            # keeps it until the workflow group is deployed again.
+            if e.status != 404 or not self.project:
+                raise
+            self.api.scale_canyon_agent(resource_name(agent_name), count)
         return count
 
     def apply_configured_replicas(self, counts):
@@ -87,7 +107,7 @@ class KubernetesOrchestrator:
         once and record none until it answers again."""
         try:
             rows = pod_machine_rows(
-                self.api.project_pods(),
+                self.api.project_pods(self.project),
                 self.api.pod_metrics(),
                 self.gc.config.get("workflow_group_id"),
             )

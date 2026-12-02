@@ -75,7 +75,7 @@ func projectRedisGoes(ctx context.Context, c client.Reader, project *canyonosv1a
 		return false
 	}
 	redis := &appsv1.StatefulSet{}
-	err := c.Get(ctx, client.ObjectKey{Namespace: project.Namespace, Name: builders.RedisName}, redis)
+	err := c.Get(ctx, client.ObjectKey{Namespace: project.Namespace, Name: builders.RedisName(project.Name)}, redis)
 	if apierrors.IsNotFound(err) {
 		return true
 	}
@@ -150,9 +150,13 @@ func (r *CanyonAgentReconciler) finalizeAgent(
 func (r *CanyonAgentReconciler) unrouteAgent(
 	ctx context.Context, project *canyonosv1alpha1.CanyonProject, agent *canyonosv1alpha1.CanyonAgent, present []string,
 ) error {
-	if agent.Name != builders.ResourceName(agent.Spec.AgentName) ||
-		!meta.IsStatusConditionTrue(project.Status.Conditions, ConditionRedisReady) {
+	if !wellNamed(agent) || !meta.IsStatusConditionTrue(project.Status.Conditions, ConditionRedisReady) {
 		return nil
+	}
+	// Another CanyonAgent runs the same agent (one of the new name took over from one of
+	// the old): the agent's records are its.
+	if others, err := r.siblings(ctx, agent); err != nil || others {
+		return err
 	}
 	rdb, err := r.RedisFor(ctx, project)
 	if err != nil {
@@ -168,6 +172,21 @@ func (r *CanyonAgentReconciler) unrouteAgent(
 	return redisstate.PublishRouting(ctx, rdb, agents)
 }
 
+// siblings says whether a CanyonAgent other than agent, not being deleted, runs the
+// same agent of the same project.
+func (r *CanyonAgentReconciler) siblings(ctx context.Context, agent *canyonosv1alpha1.CanyonAgent) (bool, error) {
+	agents := &canyonosv1alpha1.CanyonAgentList{}
+	if err := r.List(ctx, agents, client.InNamespace(agent.Namespace)); err != nil {
+		return false, err
+	}
+	for _, other := range agents.Items {
+		if other.Name != agent.Name && sameAgent(&other, agent) && routable(&other) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // finalizeProject takes a deleted project down in order: the endpoint first, so no
 // new request comes in; then its CanyonAgents, each unrouted and drained; and only
 // once their pods are gone its Redis and global controller, which the draining
@@ -178,7 +197,7 @@ func (r *CanyonProjectReconciler) finalizeProject(
 	if !controllerutil.ContainsFinalizer(project, Finalizer) {
 		return ctrl.Result{}, nil
 	}
-	if err := deleteControlled(ctx, r.Client, project, &appsv1.StatefulSet{}, builders.EndpointWorkload); err != nil {
+	if err := deleteControlled(ctx, r.Client, project, &appsv1.StatefulSet{}, builders.EndpointWorkload(project.Name)); err != nil {
 		return ctrl.Result{}, err
 	}
 	agents := &canyonosv1alpha1.CanyonAgentList{}
@@ -232,7 +251,7 @@ func (r *CanyonProjectReconciler) podsStillDraining(
 	draining := 0
 	for _, pod := range pods.Items {
 		switch pod.Labels[builders.LabelName] {
-		case builders.RedisName, builders.GCName:
+		case builders.RedisComponent, builders.GCComponent:
 			continue // they go last
 		}
 		if podExists(&pod) {

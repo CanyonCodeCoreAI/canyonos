@@ -62,15 +62,19 @@ const EXPLAINED_FAILURE_EXIT_CODE = 1;
 const ERROR_TEXT_CHARACTERS = 300;
 // Reasons the operator gives for a CanyonAgent that will never start as configured.
 const FATAL_REASONS = ['NameMismatch', 'Unsupported', 'ProjectNotFound'];
-// Reasons the operator gives for a CanyonProject that will never start as it is: another
-// workflow group runs in its namespace.
+// Reasons the operator gives for a CanyonProject that will never start as it is: an operator
+// from before workflow groups shared a namespace runs one per namespace.
 const PROJECT_FATAL_REASONS = ['NamespaceInUse'];
 const LABEL_PROJECT = `${k8s.API_GROUP}/project`;
 const LABEL_AGENT = `${k8s.API_GROUP}/agent`;
+// The index Kubernetes labels each pod of a StatefulSet with, its replica's number.
+const POD_INDEX_LABEL = 'apps.kubernetes.io/pod-index';
 // The fingerprints a workflow group runs, kept on its CanyonProject for after a restart.
 const DEPLOYED_ANNOTATION = `${k8s.API_GROUP}/deployed`;
 // What the operator labels the pods it runs with.
 const OPERATOR_MANAGED_BY = 'canyonos-operator';
+// The operator's app.kubernetes.io/name label of a Global Controller's pod; with the project
+// label it finds one workflow group's.
 const GC_NAME = 'canyonos-gc';
 const GC_CONTAINER = 'global-controller';
 const BUILD_CONTAINER = 'build';
@@ -282,8 +286,8 @@ function never_starting(agents: CanyonAgent[]): string[] {
 }
 
 /** A CanyonProject in `namespace`, with `labels`, of another workflow group than
- * `workflow_group_id`; null when there is none. Each namespace runs one workflow group: its
- * Redis, Global Controller and endpoint have the same names in every namespace. */
+ * `workflow_group_id`; null when there is none. Several workflow groups share a namespace, each
+ * with objects named after its project, so only one of the same project name is in the way. */
 async function other_workflow_group(
   namespace: string,
   workflow_group_id: string,
@@ -293,13 +297,15 @@ async function other_workflow_group(
   return projects.find((project) => project.spec?.projectID !== workflow_group_id) ?? null;
 }
 
-/** Why a workflow group can't deploy to `namespace`, where `other` runs, and what to do. */
+/** Why a workflow group can't deploy to `namespace`, where `other` runs under the same project
+ * name, and what to do. */
 function runs_there(namespace: string, other: CanyonProject): string {
   const name = other.spec?.displayName ?? other.metadata.name;
   return (
-    `Namespace ${namespace} already runs the workflow group ${name} (${other.spec?.projectID}). ` +
-    'Each namespace runs one workflow group: set another namespace in the kubernetes: section ' +
-    `of workflow_group.yaml, or stop ${name} first.`
+    `Namespace ${namespace} already runs the workflow group ${name} (${other.spec?.projectID}) ` +
+    `as CanyonProject ${other.metadata.name}, the name this one would have: rename this ` +
+    `workflow group, set another namespace in the kubernetes: section of workflow_group.yaml, ` +
+    `or stop ${name} first.`
   );
 }
 
@@ -624,7 +630,9 @@ async function start(
     deploy.finished = true;
     return null;
   }
-  const other = await other_workflow_group(planned.plan.namespace, row.id);
+  const other = await other_workflow_group(planned.plan.namespace, row.id, {
+    [LABEL_PROJECT]: planned.plan.project,
+  });
   if (other) {
     fail(deploy, 'Deploy failed.', 'deploy_failed', runs_there(planned.plan.namespace, other));
     deploy.finished = true;
@@ -1279,21 +1287,38 @@ export const kubernetes_target: WorkflowGroupTarget = {
       objects = new Set(
         agents.filter((agent) => agent.spec?.agentName === name).map((a) => a.metadata.name)
       );
-      // One replica: its pod has its name, as Kubernetes writes it.
+      // One replica, by its pod's name or its replica id (`HelloAgent-0`): its agent's name
+      // and its pod's index, as the operator names it.
       let replica: string | null = null;
       try {
         replica = k8s.resource_name(name);
       } catch {
         replica = null;
       }
+      const agent_names = new Map(
+        agents.map((agent) => [agent.metadata.name, agent.spec?.agentName ?? ''])
+      );
+      const replica_id = (pod: Pod): string | null => {
+        const agent_name = agent_names.get(pod.metadata.labels?.[LABEL_AGENT] ?? '');
+        const index = pod.metadata.labels?.[POD_INDEX_LABEL];
+        if (!agent_name || index === undefined) return null;
+        try {
+          return k8s.resource_name(`${agent_name}-${index}`);
+        } catch {
+          return null;
+        }
+      };
       pods = (
         await k8s.list<Pod>(core_path(namespace, 'pods'), {
           [k8s.MANAGED_BY_LABEL]: OPERATOR_MANAGED_BY,
+          [LABEL_PROJECT]: project,
         })
       )
         .filter(
           (pod) =>
-            pod.metadata.name === replica || objects.has(pod.metadata.labels?.[LABEL_AGENT] ?? '')
+            pod.metadata.name === replica ||
+            (replica !== null && replica_id(pod) === replica) ||
+            objects.has(pod.metadata.labels?.[LABEL_AGENT] ?? '')
         )
         .map((pod) => pod.metadata.name);
     } catch (error) {

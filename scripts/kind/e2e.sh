@@ -276,7 +276,8 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
   canyonos logs "${workflow}.HelloAgent-0" --no-follow --tail 5 >/dev/null || fail "logs ${workflow}.HelloAgent-0"
 
   log "The endpoint stays on 127.0.0.1:8080 when its pod is replaced"
-  selector="$(as_deployer kubectl -n "${NS}" get svc canyonos-endpoint \
+  project="$(as_deployer kubectl -n "${NS}" get canyonprojects -o jsonpath='{.items[0].metadata.name}')"
+  selector="$(as_deployer kubectl -n "${NS}" get svc "${project}-canyonos-endpoint" \
     -o go-template='{{range $k, $v := .spec.selector}}{{$k}}={{$v}},{{end}}')"
   as_deployer kubectl -n "${NS}" delete pods -l "${selector%,}" --wait=true >/dev/null \
     || fail "could not delete the endpoint's pod"
@@ -288,7 +289,7 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
   requests() {  # with the API key
     # kubectl itself in the background, not a function's subshell, so the kill below stops
     # it and the next call's forward can take the port.
-    KUBECONFIG="${DEPLOYER}" kubectl -n "${NS}" port-forward svc/canyonos-endpoint 18080:8080 >/dev/null 2>&1 &
+    KUBECONFIG="${DEPLOYER}" kubectl -n "${NS}" port-forward "svc/${project}-canyonos-endpoint" 18080:8080 >/dev/null 2>&1 &
     local forward=$! ok=0 id sent answer
     endpoint_up http://127.0.0.1:18080 "${api_key}" || { kill "${forward}"; return 1; }
     for n in 1 2 3 4 5; do
@@ -341,31 +342,38 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
   canyonos status --json | grep -q "\"url\": \"[^\"]*/${workflow_id}\"" \
     || fail "status gives no /${workflow_id} URL: $(canyonos status --json | grep '"url"')"
 
-  log "One workflow group per namespace: another is refused, and the first keeps running"
-  project="$(as_deployer kubectl -n "${NS}" get canyonprojects -o jsonpath='{.items[0].metadata.name}')"
+  log "Two workflow groups share a namespace: the second runs beside the first, which keeps running"
   first() {  # the first workflow group's CanyonProject and Redis pod, and its config's version
-    as_deployer kubectl -n "${NS}" get "canyonproject/${project}" pod/canyonos-redis-0 \
+    as_deployer kubectl -n "${NS}" get "canyonproject/${project}" "pod/${project}-canyonos-redis-0" \
       -o jsonpath='{range .items[*]}{.metadata.uid} {end}'
     as_deployer kubectl -n "${NS}" get "configmap/${project}-config" -o jsonpath='{.metadata.resourceVersion}'
   }
   before="$(first)"
-  refused() {  # workflow group folder: its deploy into ${NS} fails at once, naming the one there
-    local start="${SECONDS}" said
-    said="$(canyonos_in "${DEPLOYER}" "$1" deploy helloworld --serve false --yes 2>&1)" \
-      && fail "a second workflow group deployed into ${NS}: ${said}"
-    echo "${said}" | grep -q "already runs the workflow group" || fail "the refusal did not say why: ${said}"
-    [ $((SECONDS - start)) -lt 180 ] || fail "the refusal took $((SECONDS - start)) s"
-  }
   cp -r /w/examples/helloworld /Second
   kubernetes_block /Second "${NS}"
-  refused /Second
+  said="$(canyonos_in "${DEPLOYER}" /Second deploy helloworld --serve false --yes 2>&1)" \
+    || fail "a second workflow group did not deploy beside the first: ${said}"
+  second="$(as_deployer kubectl -n "${NS}" get canyonprojects \
+    -o jsonpath="{range .items[?(@.metadata.name!='${project}')]}{.metadata.name}{end}")"
+  [ -n "${second}" ] || fail "no second CanyonProject in ${NS}"
+  for object in "statefulset/${second}-canyonos-redis" "service/${second}-canyonos-endpoint" \
+      "deployment/${second}-canyonos-gc" "networkpolicy/${second}-canyonos-pods"; do
+    as_deployer kubectl -n "${NS}" get "${object}" >/dev/null 2>&1 || fail "the second workflow group has no ${object}"
+  done
+  as_deployer kubectl -n "${NS}" get "canyonproject/${second}" -o jsonpath='{.status.endpointURL}' \
+    | grep -q "^http://${second}-canyonos-endpoint\.${NS}\.svc:8080$" \
+    || fail "the second workflow group's endpointURL is not its own Service"
+  requests || fail "requests to the first workflow group beside the second"
   # A folder of the first one's name: its objects would have the first one's names.
   mkdir -p /other && cp -r /w/examples/helloworld /other/hw
   kubernetes_block /other/hw "${NS}"
-  refused /other/hw
+  said="$(canyonos_in "${DEPLOYER}" /other/hw deploy helloworld --serve false --yes 2>&1)" \
+    && fail "a workflow group of the first one's name deployed into ${NS}: ${said}"
+  echo "${said}" | grep -q "already runs the workflow group" || fail "the refusal did not say why: ${said}"
   canyonos_in "${DEPLOYER}" /other/hw stop >/dev/null || fail "stop of the refused workflow group"
-  # A CanyonProject applied by hand: the operator gives it NamespaceInUse, and nothing else.
-  # Its route's workflowID is upper case, which the CanyonOS API takes on Docker too.
+  canyonos_in "${DEPLOYER}" /Second stop >/dev/null || fail "stop of the second workflow group"
+  # A CanyonProject applied by hand runs too, on objects of its own name. Its route's
+  # workflowID is upper case, which the CanyonOS API takes on Docker too.
   as_deployer kubectl -n "${NS}" apply -f - >/dev/null <<EOF || fail "the cluster refused an upper-case workflowID"
 apiVersion: canyonos.canyoncode.ai/v1alpha1
 kind: CanyonProject
@@ -375,18 +383,16 @@ spec:
   configRef: e2e-second
   endpoint: {routes: [{workflow: second, workflowID: 6F1E2D3C-0000-4000-8000-0000000000E2, agent: Workflow, method: main}]}
 EOF
-  reason=""
+  found=""
   for _ in $(seq 30); do
-    reason="$(as_deployer kubectl -n "${NS}" get canyonproject e2e-second \
-      -o jsonpath='{.status.conditions[?(@.type=="Ready")].reason}')"
-    [ "${reason}" = NamespaceInUse ] && break
+    as_deployer kubectl -n "${NS}" get statefulset/e2e-second-canyonos-redis >/dev/null 2>&1 && { found=1; break; }
     sleep 2
   done
-  [ "${reason}" = NamespaceInUse ] || fail "a second CanyonProject reports ${reason:-nothing}, not NamespaceInUse"
-  as_deployer kubectl -n "${NS}" delete canyonproject e2e-second --timeout=60s >/dev/null \
+  [ -n "${found}" ] || fail "a second CanyonProject got no Redis of its own"
+  as_deployer kubectl -n "${NS}" delete canyonproject e2e-second --timeout=120s >/dev/null \
     || fail "the second CanyonProject was not deleted"
   [ "$(first)" = "${before}" ] || fail "the first workflow group changed: ${before} -> $(first)"
-  requests || fail "requests after another workflow group was refused"
+  requests || fail "requests after the second workflow group stopped"
 
   log "canyonos test sends the workflow group's API key and never shows it"
   said="$(canyonos test 2>&1)" || fail "canyonos test: ${said}"
@@ -406,7 +412,7 @@ EOF
   [[ "${api_spec}" == *CANYONOS_API_KEY_HASH* ]] && fail "the CanyonOS API still gets CANYONOS_API_KEY_HASH"
 
   log "The Global Controller sends telemetry over OTLP only: no dashboard database, no receiver it cannot reach"
-  gc_log="$(as_deployer kubectl -n "${NS}" logs deploy/canyonos-gc -c global-controller --tail=-1)"     || fail "could not read the Global Controller's log"
+  gc_log="$(as_deployer kubectl -n "${NS}" logs "deploy/${project}-canyonos-gc" -c global-controller --tail=-1)"     || fail "could not read the Global Controller's log"
   [[ "${gc_log}" == *"dashboard's database"* ]]     && fail "the Global Controller tried a dashboard database: $(grep -m1 "dashboard's database" <<<"${gc_log}")"
   [[ "${gc_log}" == *"Skipping OTel destination docker-host"* ]]     || fail "the Global Controller did not leave out the host.docker.internal receiver"
   # The API finds the workflow groups running on the cluster again from their
@@ -488,21 +494,21 @@ EOF
   code="$(api_call DELETE "/v1/workflow-groups/${project_id}/workflows/${workflow_id}/scaling" "${dashboard_key}")"
   [ "${code}" = 200 ] || fail "deleting the scaling policy answered ${code}: $(cat /tmp/api.json)"
 
-  until_found "/v1/workflow-groups/${project_id}/workflows/${workflow_id}/monitoring/endpoint" "canyonos-endpoint.${NS}.svc" \
+  until_found "/v1/workflow-groups/${project_id}/workflows/${workflow_id}/monitoring/endpoint" "${project}-canyonos-endpoint.${NS}.svc" \
     "the dashboard could not read the project's Redis"
   until_found "/v1/workflow-groups/${project_id}/workflows/${workflow_id}/monitoring/replicas" '"replica":' "no telemetry reached the dashboard"
   echo "listed, Redis read, telemetry in"
 
   log "A rotated Redis password restarts every pod that uses it"
   login() {
-    as_deployer kubectl -n "${NS}" get deploy canyonos-gc \
+    as_deployer kubectl -n "${NS}" get deploy "${project}-canyonos-gc" \
       -o jsonpath='{.spec.template.metadata.annotations.canyonos\.canyoncode\.ai/redis-login}'
   }
   pods_on() {  # every pod that signs in to Redis: its login, ready, not terminating
     as_deployer kubectl -n "${NS}" get pods -l canyonos.canyoncode.ai/project -o jsonpath='{range .items[?(@.metadata.annotations.canyonos\.canyoncode\.ai/redis-login)]}{.metadata.annotations.canyonos\.canyoncode\.ai/redis-login},{.status.containerStatuses[0].ready},{.metadata.deletionTimestamp}{"\n"}{end}'
   }
   before="$(login)"
-  as_deployer kubectl -n "${NS}" delete secret canyonos-redis >/dev/null
+  as_deployer kubectl -n "${NS}" delete secret "${project}-canyonos-redis" >/dev/null
   rolled=""
   for _ in $(seq 120); do
     now="$(login)"
@@ -514,7 +520,7 @@ EOF
   done
   [ -n "${rolled}" ] || fail "pods still sign in with the old password: $(pods_on)"
   requests || fail "requests after the rotation"
-  until_found "/v1/workflow-groups/${project_id}/workflows/${workflow_id}/monitoring/endpoint" "canyonos-endpoint.${NS}.svc" \
+  until_found "/v1/workflow-groups/${project_id}/workflows/${workflow_id}/monitoring/endpoint" "${project}-canyonos-endpoint.${NS}.svc" \
     "the dashboard lost the project's Redis after the rotation"
 
   log "A deploy with a new key refuses the old one"
@@ -632,13 +638,13 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
     || fail "the deploy recorded no workflows: $(cat ~/.canyonos/workflows/*/workflow_group.yaml)"
   pods_of() {  # workflow: its pods, as name=uid
     as_deployer kubectl -n "${NS}" get pods \
-      -o jsonpath='{range .items[*]}{.metadata.name}={.metadata.uid}{"\n"}{end}' | grep "^$1-" | sort
+      -o jsonpath='{range .items[*]}{.metadata.name}={.metadata.uid}{"\n"}{end}' | grep "^multi-$1-" | sort
   }
   shared() {  # the workflow group's CanyonProject and Redis pod, which a code change keeps
-    as_deployer kubectl -n "${NS}" get canyonproject/multi pod/canyonos-redis-0 \
+    as_deployer kubectl -n "${NS}" get canyonproject/multi pod/multi-canyonos-redis-0 \
       -o jsonpath='{range .items[*]}{.metadata.uid} {end}'
   }
-  KUBECONFIG="${DEPLOYER}" kubectl -n "${NS}" port-forward svc/canyonos-endpoint 18090:8080 >/dev/null 2>&1 &
+  KUBECONFIG="${DEPLOYER}" kubectl -n "${NS}" port-forward svc/multi-canyonos-endpoint 18090:8080 >/dev/null 2>&1 &
   multi_forward=$!
   endpoint_up http://127.0.0.1:18090 "${api_key}" >/dev/null || fail "the workflow group's endpoint is not up"
   (
@@ -691,7 +697,7 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
   [ "$(shared)" = "${shared_before}" ] || fail "taking ${beta} out replaced the CanyonProject or Redis"
   [ "$(pods_of "${alpha}")" = "${alpha_before}" ] || fail "taking ${beta} out replaced ${alpha}'s pods"
   for _ in $(seq 120); do
-    left="$(as_deployer kubectl -n "${NS}" get canyonagents,pods -o name | grep "/${beta}-" || true)"
+    left="$(as_deployer kubectl -n "${NS}" get canyonagents,pods -o name | grep "/multi-${beta}-" || true)"
     [ -z "${left}" ] && break
     sleep 2
   done
@@ -715,11 +721,12 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
     || fail "toy deploy"
   workflow="$(workflow_in /toy)"
   [ -n "${workflow}" ] || fail "the toy deploy wrote no workflow to its record"
-  [ "$(as_deployer kubectl -n "${NS}" get canyonagents -o name)" = "canyonagent.canyonos.canyoncode.ai/${workflow}-toy" ] \
-    && [ "$(as_deployer kubectl -n "${NS}" get statefulsets -l canyonos.canyoncode.ai/agent -o name)" = "statefulset.apps/${workflow}-toy" ] \
-    && as_deployer kubectl -n "${NS}" get statefulset endpoint >/dev/null \
+  toy="$(as_deployer kubectl -n "${NS}" get canyonprojects -o jsonpath='{.items[0].metadata.name}')"
+  [ "$(as_deployer kubectl -n "${NS}" get canyonagents -o name)" = "canyonagent.canyonos.canyoncode.ai/${toy}-${workflow}-toy" ] \
+    && [ "$(as_deployer kubectl -n "${NS}" get statefulsets -l canyonos.canyoncode.ai/agent -o name)" = "statefulset.apps/${toy}-${workflow}-toy" ] \
+    && as_deployer kubectl -n "${NS}" get statefulset "${toy}-endpoint" >/dev/null \
     || fail "toy runs: $(as_deployer kubectl -n "${NS}" get canyonagents,statefulsets -o name)"
-  [ "$(as_deployer kubectl -n "${NS}" get statefulset "${workflow}-toy" \
+  [ "$(as_deployer kubectl -n "${NS}" get statefulset "${toy}-${workflow}-toy" \
     -o jsonpath='{.spec.template.spec.imagePullSecrets[0].name}')" = registry-login ] \
     || fail "the toy's pods do not pull with its image_pull_secret"
   for _ in $(seq 60); do

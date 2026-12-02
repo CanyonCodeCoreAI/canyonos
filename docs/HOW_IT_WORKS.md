@@ -40,7 +40,7 @@ CLI keeps in the workflow group's record, `~/.canyonos/workflows/<workflow group
 | -------------------- | -------------------------------------------------------------------------------- | ---------------------------------- |
 | Locally, with Docker | Everything, by default                                                           | [Local](guides/LOCAL.md)           |
 | EC2                  | Your agents, on EC2 machines; the rest stays on the machine that runs the deploy | [EC2](guides/EC2.md)               |
-| Kubernetes           | Everything, in its own namespace, run by the CanyonOS operator                   | [Kubernetes](guides/KUBERNETES.md) |
+| Kubernetes           | Everything, in a namespace it may share, run by the CanyonOS operator            | [Kubernetes](guides/KUBERNETES.md) |
 
 ## Next
 

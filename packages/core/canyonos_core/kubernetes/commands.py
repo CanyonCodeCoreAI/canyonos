@@ -23,7 +23,8 @@ from canyonos_core.cli import (
 )
 from canyonos_core.controller.utils.config_env import read_dotenv
 from canyonos_core.kubernetes import registry_login
-from canyonos_core.kubernetes.api import KubernetesApi, resource_name
+from canyonos_core.kubernetes.api import LABEL_PROJECT, KubernetesApi
+from canyonos_core.kubernetes.names import resource_name
 from canyonos_core.schema import (
     DEPLOYMENT_CONFIG,
     SchemaError,
@@ -207,18 +208,20 @@ def _cmd_apply_project(args):
 
     api = KubernetesApi.from_environment()
     project = resource_name(args.project)
-    existing = {
-        agent["metadata"]["name"]: agent.get("spec", {}).get("replicas")
-        for agent in api.canyon_agents(project)
-    }
+    existing = api.canyon_agents(project)
     workspace = os.path.dirname(os.path.abspath(args.config))
     files = manifests.config_folder(workspace)
     # An autoscaled agent keeps the count the global controller gave it: the apply sets
     # that live count. (A /scale between this read and the apply is undone until the
     # global controller's next decision.)
+    # By the agent's name, not its CanyonAgent's: one named as before projects shared a
+    # namespace hands its count to the one of the new name.
     live = {}
     if any(name.endswith(".scaling.yaml") for name in files):
-        live = {name: count for name, count in existing.items() if count is not None}
+        for agent in existing:
+            spec = agent.get("spec", {})
+            if spec.get("replicas") is not None and spec.get("agentName"):
+                live.setdefault(spec["agentName"], spec["replicas"])
     try:
         objects, warnings = _render_project(
             workspace,
@@ -235,16 +238,38 @@ def _cmd_apply_project(args):
         sys.exit(1)
     for warning in warnings:
         logger.warning("%s", warning)
+    _refuse_another_projects(api, objects, project)
     for obj in objects:
         api.apply(obj, manifests.FIELD_MANAGER)
         logger.info("Applied %s %s", obj["kind"], obj["metadata"]["name"])
     wanted = {
         obj["metadata"]["name"] for obj in objects if obj["kind"] == "CanyonAgent"
     }
-    for name in existing:
+    for agent in existing:
+        name = agent["metadata"]["name"]
         if name not in wanted:
             api.delete_canyon_agent(name)
-            logger.info("Removed service %s", name)
+            logger.info("Removed agent %s", name)
+
+
+def _refuse_another_projects(api, objects, project):
+    """Exit before applying anything when one of the objects already exists for another
+    project of the namespace: several projects share one, and an apply would take it
+    over (`<project>-<agent>` of one project can be another's name)."""
+    for obj in objects:
+        current = api.get(obj)
+        if current is None:
+            continue
+        owner = (current["metadata"].get("labels") or {}).get(LABEL_PROJECT)
+        if owner and owner != project:
+            logger.error(
+                "%s %s already belongs to the workflow group %s in this namespace; "
+                "rename the workflow group or the agent",
+                obj["kind"],
+                obj["metadata"]["name"],
+                owner,
+            )
+            sys.exit(1)
 
 
 def _cmd_receive(args):

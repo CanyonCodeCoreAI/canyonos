@@ -72,7 +72,7 @@ func (r *CanyonAgentReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		return retryOnConflict(err)
 	}
 
-	ready, reason, message, err := r.reconcileAgent(ctx, agent)
+	ready, reason, message, err := r.checkAndReconcile(ctx, agent)
 	if err != nil {
 		return retryOnConflict(err)
 	}
@@ -93,15 +93,31 @@ func (r *CanyonAgentReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	return ctrl.Result{RequeueAfter: next}, nil
 }
 
-// reconcileAgent returns whether every wanted replica is ready, and why not.
-func (r *CanyonAgentReconciler) reconcileAgent(
+// checkAndReconcile runs a CanyonAgent named as its rule says, unless one of the new
+// name supersedes it, and a database once the disk it moves to is free: it returns
+// whether every wanted replica is ready, and why not.
+func (r *CanyonAgentReconciler) checkAndReconcile(
 	ctx context.Context, agent *canyonosv1alpha1.CanyonAgent,
 ) (bool, string, string, error) {
-	// Routing and the global controller name an agent's objects by this rule.
-	if want := builders.ResourceName(agent.Spec.AgentName); agent.Name != want {
-		return false, "NameMismatch", fmt.Sprintf(
-			"a CanyonAgent for agent %q must be named %q", agent.Spec.AgentName, want), nil
+	if reason, message, err := r.nameProblem(ctx, agent); err != nil || reason != "" {
+		return false, reason, message, err
 	}
+	claim := ""
+	if builders.IsDatabase(agent) {
+		var waiting string
+		var err error
+		if claim, waiting, err = r.databaseClaim(ctx, agent); err != nil || waiting != "" {
+			return false, "WaitingForOldDatabase", waiting, err
+		}
+	}
+	return r.reconcileAgent(ctx, agent, claim)
+}
+
+// reconcileAgent returns whether every wanted replica is ready, and why not. claim is
+// the disk a database mounts in place of its own (UseClaim), "" for its own.
+func (r *CanyonAgentReconciler) reconcileAgent(
+	ctx context.Context, agent *canyonosv1alpha1.CanyonAgent, claim string,
+) (bool, string, string, error) {
 	if agent.Spec.Type == typeDatabase && agent.Spec.Database == nil {
 		return false, "Unsupported", "a database agent needs spec.database", nil
 	}
@@ -156,6 +172,7 @@ func (r *CanyonAgentReconciler) reconcileAgent(
 	want := builders.AgentStatefulSet(project, agent)
 	if database {
 		want = builders.DatabaseStatefulSet(project, agent)
+		builders.UseClaim(want, claim)
 	} else if r.PlatformUsers {
 		builders.UsePlatformUsers(&want.Spec.Template)
 	}
@@ -306,6 +323,94 @@ func (r *CanyonAgentReconciler) agentsOfProject(ctx context.Context, obj client.
 	return requests
 }
 
+// nameProblem is why a CanyonAgent does not run under its name, or "": routing and
+// the global controller name an agent's objects by its rule (wellNamed), and one of
+// the old name gives way to one of the new.
+func (r *CanyonAgentReconciler) nameProblem(
+	ctx context.Context, agent *canyonosv1alpha1.CanyonAgent,
+) (reason, message string, err error) {
+	if !wellNamed(agent) {
+		return "NameMismatch", fmt.Sprintf("a CanyonAgent for agent %q of project %q must be named %q",
+			agent.Spec.AgentName, agent.Spec.ProjectRef, builders.AgentName(agent.Spec.ProjectRef, agent.Spec.AgentName)), nil
+	}
+	successor, err := r.successor(ctx, agent)
+	if err != nil || successor == "" {
+		return "", "", err
+	}
+	return "Superseded", fmt.Sprintf("CanyonAgent %s runs the agent now; delete this one, "+
+		"named as before projects shared a namespace", successor), nil
+}
+
+// databaseClaim is the disk of the database's StatefulSet of the old name for its
+// StatefulSet to mount, or "" for its own; and why it waits, while that StatefulSet's
+// pod still runs.
+func (r *CanyonAgentReconciler) databaseClaim(
+	ctx context.Context, agent *canyonosv1alpha1.CanyonAgent,
+) (claim, waiting string, err error) {
+	existing := &appsv1.StatefulSet{}
+	err = r.Get(ctx, types.NamespacedName{Namespace: agent.Namespace, Name: agent.Name}, existing)
+	if client.IgnoreNotFound(err) != nil {
+		return "", "", err
+	}
+	claim, wait, err := r.legacyDatabaseClaim(ctx, agent, existing)
+	if err != nil || !wait {
+		return claim, "", err
+	}
+	return "", fmt.Sprintf("starts on the disk of StatefulSet %s once its pod has stopped",
+		builders.ResourceName(agent.Spec.AgentName)), nil
+}
+
+// wellNamed is a CanyonAgent named for its agent and project (builders.AgentName), or
+// as it was before projects shared a namespace (builders.ResourceName), which a
+// project made then keeps until it is deployed again.
+func wellNamed(agent *canyonosv1alpha1.CanyonAgent) bool {
+	return agent.Name == builders.AgentName(agent.Spec.ProjectRef, agent.Spec.AgentName) ||
+		agent.Name == builders.ResourceName(agent.Spec.AgentName)
+}
+
+// successor is the name of the CanyonAgent of the new name that runs an agent of a
+// CanyonAgent of the old name, or "": the two never run the agent at once.
+func (r *CanyonAgentReconciler) successor(ctx context.Context, agent *canyonosv1alpha1.CanyonAgent) (string, error) {
+	name := builders.AgentName(agent.Spec.ProjectRef, agent.Spec.AgentName)
+	if agent.Name == name {
+		return "", nil
+	}
+	other := &canyonosv1alpha1.CanyonAgent{}
+	err := r.Get(ctx, types.NamespacedName{Namespace: agent.Namespace, Name: name}, other)
+	if apierrors.IsNotFound(err) {
+		return "", nil
+	}
+	if err != nil || other.DeletionTimestamp != nil || !sameAgent(other, agent) {
+		return "", err
+	}
+	return name, nil
+}
+
+// sameAgent says whether two CanyonAgents run the same agent of the same project.
+func sameAgent(a, b *canyonosv1alpha1.CanyonAgent) bool {
+	return a.Spec.ProjectRef == b.Spec.ProjectRef && a.Spec.AgentName == b.Spec.AgentName
+}
+
+// siblingsOfAgent wakes the other CanyonAgents of the same agent of a project when one
+// changes: a CanyonAgent of the new name supersedes one of the old.
+func (r *CanyonAgentReconciler) siblingsOfAgent(ctx context.Context, obj client.Object) []reconcile.Request {
+	changed, ok := obj.(*canyonosv1alpha1.CanyonAgent)
+	if !ok {
+		return nil
+	}
+	agents := &canyonosv1alpha1.CanyonAgentList{}
+	if err := r.List(ctx, agents, client.InNamespace(obj.GetNamespace())); err != nil {
+		return nil
+	}
+	var requests []reconcile.Request
+	for _, agent := range agents.Items {
+		if agent.Name != changed.Name && sameAgent(&agent, changed) {
+			requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&agent)})
+		}
+	}
+	return requests
+}
+
 // agentOfPod wakes the agent a pod belongs to, so a replica turning ready or
 // terminating reaches routing at once.
 func (r *CanyonAgentReconciler) agentOfPod(_ context.Context, obj client.Object) []reconcile.Request {
@@ -324,6 +429,7 @@ func (r *CanyonAgentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&appsv1.StatefulSet{}).
 		Owns(&corev1.Service{}).
 		Watches(&canyonosv1alpha1.CanyonProject{}, handler.EnqueueRequestsFromMapFunc(r.agentsOfProject)).
+		Watches(&canyonosv1alpha1.CanyonAgent{}, handler.EnqueueRequestsFromMapFunc(r.siblingsOfAgent)).
 		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(r.agentOfPod)).
 		Watches(&autoscalingv2.HorizontalPodAutoscaler{}, handler.EnqueueRequestsFromMapFunc(r.agentOfHPA)).
 		Named("canyonagent").

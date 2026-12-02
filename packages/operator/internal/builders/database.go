@@ -15,8 +15,8 @@ import (
 	canyonosv1alpha1 "github.com/CanyonCodeCoreAI/canyonos-internal/packages/operator/api/v1alpha1"
 )
 
-// databaseVolume is the disk a database keeps its data on.
-const databaseVolume = "data"
+// DatabaseVolume is the disk a database keeps its data on.
+const DatabaseVolume = "data"
 
 // IsDatabase says whether a CanyonAgent runs a stock database image rather than an
 // agent.
@@ -71,7 +71,7 @@ func DatabaseStatefulSet(p *canyonosv1alpha1.CanyonProject, agent *canyonosv1alp
 			ReadinessProbe: probe,
 			StartupProbe:   &corev1.Probe{ProbeHandler: probe.ProbeHandler, PeriodSeconds: 5, FailureThreshold: 60},
 			Resources:      agent.Spec.Resources,
-			VolumeMounts:   []corev1.VolumeMount{{Name: databaseVolume, MountPath: db.MountPath}},
+			VolumeMounts:   []corev1.VolumeMount{{Name: DatabaseVolume, MountPath: db.MountPath}},
 			// A stock image writes where it likes (its run and socket folders); not a
 			// read-only root. Everything else of the restricted profile applies.
 			SecurityContext: &corev1.SecurityContext{
@@ -95,7 +95,7 @@ func DatabaseStatefulSet(p *canyonosv1alpha1.CanyonProject, agent *canyonosv1alp
 			},
 			Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: labels}, Spec: pod},
 			VolumeClaimTemplates: []corev1.PersistentVolumeClaim{{
-				ObjectMeta: metav1.ObjectMeta{Name: databaseVolume, Labels: labels},
+				ObjectMeta: metav1.ObjectMeta{Name: DatabaseVolume, Labels: labels},
 				Spec: corev1.PersistentVolumeClaimSpec{
 					AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
 					StorageClassName: db.StorageClassName,

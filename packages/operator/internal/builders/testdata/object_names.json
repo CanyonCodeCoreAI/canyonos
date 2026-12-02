@@ -1,0 +1,85 @@
+{
+  "_comment": "builders.ObjectName(project, suffix): the operator's Go tests and core's and the CLI's names.py (bun run kubernetes-names:check) must all give `name`.",
+  "cases": [
+    {
+      "project": "acme",
+      "suffix": "canyonos-endpoint",
+      "name": "acme-canyonos-endpoint"
+    },
+    {
+      "project": "acme",
+      "suffix": "endpoint",
+      "name": "acme-endpoint"
+    },
+    {
+      "project": "acme",
+      "suffix": "canyonos-redis",
+      "name": "acme-canyonos-redis"
+    },
+    {
+      "project": "acme",
+      "suffix": "canyonos-gc",
+      "name": "acme-canyonos-gc"
+    },
+    {
+      "project": "acme",
+      "suffix": "canyonos-api-key",
+      "name": "acme-canyonos-api-key"
+    },
+    {
+      "project": "acme",
+      "suffix": "canyonos-pods",
+      "name": "acme-canyonos-pods"
+    },
+    {
+      "project": "acme",
+      "suffix": "helloagent",
+      "name": "acme-helloagent"
+    },
+    {
+      "project": "acme-stage-bob",
+      "suffix": "helloagent",
+      "name": "acme-stage-bob-helloagent"
+    },
+    {
+      "project": "checkout-workflows-for-the-production-org",
+      "suffix": "canyonos-endpoint",
+      "name": "checkout-workflows-for-th-4860afd5-canyonos-endpoint"
+    },
+    {
+      "project": "checkout-workflows-for-the-production-org-stage-2",
+      "suffix": "canyonos-endpoint",
+      "name": "checkout-workflows-for-th-49260d03-canyonos-endpoint"
+    },
+    {
+      "project": "0b6e2a1c-3d4f-4a5b-8c9d-0e1f2a3b4c5d",
+      "suffix": "canyonos-redis",
+      "name": "x0b6e2a1c-3d4f-4a5b-8c9d-0e1-7c0ffa65-canyonos-redis"
+    },
+    {
+      "project": "1st",
+      "suffix": "endpoint",
+      "name": "x1st-b107436b-endpoint"
+    },
+    {
+      "project": "team.payments",
+      "suffix": "canyonos-gc",
+      "name": "team-payments-bf44a020-canyonos-gc"
+    },
+    {
+      "project": "acme",
+      "suffix": "a-very-long-agent-name-that-alone-takes-up-most-of-the-room-there-is",
+      "name": "acme-a-very-long-agent-name-that-alone-take-500cec43"
+    },
+    {
+      "project": "project-of-exactly-thirty-four-chr",
+      "suffix": "canyonos-endpoint",
+      "name": "project-of-exactly-thirty-four-chr-canyonos-endpoint"
+    },
+    {
+      "project": "project-of-exactly-thirty-five-chrs",
+      "suffix": "canyonos-endpoint",
+      "name": "project-of-exactly-thirty-cbc4a8b5-canyonos-endpoint"
+    }
+  ]
+}

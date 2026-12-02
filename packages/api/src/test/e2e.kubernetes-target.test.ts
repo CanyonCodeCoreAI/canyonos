@@ -35,7 +35,7 @@ const DEPLOYED = {
   auth: { apiKeyHash: API_KEY_HASH },
 };
 const LEFTOVER_BUILD = 'hello-20260101-000000-abcd';
-const GC_POD = 'canyonos-gc-5f7d9';
+const GC_POD = `${PROJECT}-canyonos-gc-5f7d9`;
 const STOP_TIMEOUT_MS = 30_000;
 // Another workflow group, in its own namespace, with its own key.
 const OTHER_ID = crypto.randomUUID();
@@ -93,7 +93,7 @@ const project = () => ({
     },
   },
   status: {
-    endpointURL: 'http://canyonos-endpoint.team-a.svc:8080',
+    endpointURL: 'http://hello-canyonos-endpoint.team-a.svc:8080',
     conditions: [
       { type: 'Ready', status: 'True' },
       { type: 'ControllerReady', status: 'True', message: 'running' },
@@ -104,10 +104,24 @@ const project = () => ({
 });
 
 const agent = {
-  metadata: { name: 'hello-helloagent', namespace: NAMESPACE },
+  metadata: { name: `${PROJECT}-helloagent`, namespace: NAMESPACE },
   spec: { agentName: 'HelloAgent', replicas: 2 },
   status: { readyReplicas: 1, conditions: [{ type: 'Ready', status: 'False', reason: 'Scaling' }] },
 };
+
+// The agent's pods, named as the operator names them after the project.
+const AGENT_PODS = [`${PROJECT}-helloagent-0`, `${PROJECT}-helloagent-1`];
+const agent_pod = (name: string, agent_object: string, index: number) => ({
+  metadata: {
+    name,
+    namespace: NAMESPACE,
+    labels: {
+      'canyonos.canyoncode.ai/agent': agent_object,
+      'canyonos.canyoncode.ai/project': PROJECT,
+      'apps.kubernetes.io/pod-index': String(index),
+    },
+  },
+});
 
 const other_project = {
   metadata: {
@@ -195,12 +209,19 @@ async function kubernetes(request: Request): Promise<Response> {
   }
   if (path === `/api/v1/namespaces/${NAMESPACE}/pods`) {
     const selector = url.searchParams.get('labelSelector') ?? '';
-    return items(
-      selector.includes('app.kubernetes.io/name=canyonos-gc') && project_present
-        ? [{ metadata: { name: GC_POD, namespace: NAMESPACE } }]
-        : []
-    );
+    if (selector.includes('app.kubernetes.io/name=canyonos-gc') && project_present) {
+      return items([{ metadata: { name: GC_POD, namespace: NAMESPACE } }]);
+    }
+    // The agent's replicas, of this project only: another project shares the namespace.
+    if (selector.includes(`canyonos.canyoncode.ai/project=${PROJECT}`) && project_present) {
+      return items(AGENT_PODS.map((name, index) => agent_pod(name, agent.metadata.name, index)));
+    }
+    return items([]);
   }
+  const log_of = AGENT_PODS.find(
+    (name) => path === `/api/v1/namespaces/${NAMESPACE}/pods/${name}/log`
+  );
+  if (log_of) return new Response(`${log_of} serving\n`);
   if (path === `/api/v1/namespaces/${NAMESPACE}/pods/${GC_POD}/log`) {
     const lines = ['controller started', 'polling every 2s', 'all agents up'];
     const tail = Number(url.searchParams.get('tailLines') ?? lines.length);
@@ -399,7 +420,7 @@ describe('the Kubernetes target', () => {
       machine_errors: null,
       last_apply: null,
       endpoint: {
-        public_host: 'canyonos-endpoint.team-a.svc',
+        public_host: 'hello-canyonos-endpoint.team-a.svc',
         api_port: 8080,
         routes: [
           {
@@ -408,7 +429,7 @@ describe('the Kubernetes target', () => {
             agent: 'HelloAgent',
             method: 'hello',
             arguments: ['name'],
-            url: 'http://canyonos-endpoint.team-a.svc:8080/helloworld/HelloAgent/hello',
+            url: 'http://hello-canyonos-endpoint.team-a.svc:8080/helloworld/HelloAgent/hello',
           },
           {
             workflow: 'portfolio-6f1e2d3c',
@@ -416,7 +437,7 @@ describe('the Kubernetes target', () => {
             agent: 'Workflow',
             method: 'main',
             arguments: ['query'],
-            url: `http://canyonos-endpoint.team-a.svc:8080/${WORKFLOW_ID}`,
+            url: `http://hello-canyonos-endpoint.team-a.svc:8080/${WORKFLOW_ID}`,
           },
         ],
       },
@@ -459,6 +480,14 @@ describe('the Kubernetes target', () => {
           fix: `see \`kubectl -n ${NAMESPACE} describe canyonproject ${PROJECT}\``,
         },
       ],
+    });
+
+    // One replica by its id, the agent's name and its index, though its pod is named after
+    // the project.
+    const replica = await v1(`/${RESTORED_ID}/logs/agents/HelloAgent-1`, BOB);
+    expect(replica.status).toBe(200);
+    expect(await replica.json()).toEqual({
+      logs: { [`${PROJECT}-helloagent-1`]: [`${PROJECT}-helloagent-1 serving`] },
     });
 
     const log = await v1(`/${RESTORED_ID}/logs/controller?tail=2`, BOB);

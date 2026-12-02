@@ -1379,7 +1379,10 @@ spec:
                 - type
                 x-kubernetes-list-type: map
               endpointURL:
-                description: endpointURL is where callers reach the endpoint.
+                description: |-
+                  endpointURL is where callers reach the endpoint: spec.endpoint.url, else its
+                  Ingress host, else its Service inside the cluster,
+                  http://<project>-canyonos-endpoint.<namespace>.svc:8080.
                 type: string
               observedGeneration:
                 description: observedGeneration is the spec generation the status

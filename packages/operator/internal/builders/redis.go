@@ -20,7 +20,9 @@ import (
 )
 
 const (
-	RedisName        = "canyonos-redis"
+	// RedisComponent is the app.kubernetes.io/name label of the project's Redis
+	// objects and pod, named RedisName.
+	RedisComponent   = "canyonos-redis"
 	RedisPort        = 6379
 	RedisImage       = "redis:7.4-alpine"
 	RedisPasswordKey = "password"
@@ -47,7 +49,7 @@ const (
 // RedisAddress is where the project's pods reach its internal Redis, independent
 // of the cluster's DNS domain.
 func RedisAddress(p *canyonosv1alpha1.CanyonProject) string {
-	return fmt.Sprintf("%s.%s.svc:%d", RedisName, p.Namespace, RedisPort)
+	return fmt.Sprintf("%s.%s.svc:%d", RedisName(p.Name), p.Namespace, RedisPort)
 }
 
 // RedisHostPort is the Redis the project's pods use, internal or external.
@@ -55,12 +57,12 @@ func RedisHostPort(p *canyonosv1alpha1.CanyonProject) (string, int32) {
 	if p.Spec.Redis.Mode == "external" {
 		return p.Spec.Redis.Host, p.Spec.Redis.Port
 	}
-	return fmt.Sprintf("%s.%s.svc", RedisName, p.Namespace), RedisPort
+	return fmt.Sprintf("%s.%s.svc", RedisName(p.Name), p.Namespace), RedisPort
 }
 
 // RedisSelector selects the project's Redis pod.
 func RedisSelector(p *canyonosv1alpha1.CanyonProject) map[string]string {
-	return map[string]string{LabelName: RedisName, LabelProject: p.Name}
+	return map[string]string{LabelName: RedisComponent, LabelProject: p.Name}
 }
 
 // RedisConfig is redis.conf: the password comes from this file, never a command
@@ -98,9 +100,9 @@ func StampRedisLogin(template *corev1.PodTemplateSpec, login string) {
 func RedisSecret(p *canyonosv1alpha1.CanyonProject, password string) *corev1.Secret {
 	return &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      RedisName,
+			Name:      RedisName(p.Name),
 			Namespace: p.Namespace,
-			Labels:    ProjectLabels(p, RedisName),
+			Labels:    ProjectLabels(p, RedisComponent),
 		},
 		Type: corev1.SecretTypeOpaque,
 		Data: map[string][]byte{
@@ -113,7 +115,7 @@ func RedisSecret(p *canyonosv1alpha1.CanyonProject, password string) *corev1.Sec
 // RedisStatefulSet runs one Redis pod with its data on a persistent volume, under
 // the restricted Pod Security profile.
 func RedisStatefulSet(p *canyonosv1alpha1.CanyonProject, image, secretVersion string) *appsv1.StatefulSet {
-	labels := ProjectLabels(p, RedisName)
+	labels := ProjectLabels(p, RedisComponent)
 	ping := &corev1.ExecAction{Command: []string{"redis-cli", "ping"}}
 
 	volumeClaim := corev1.PersistentVolumeClaim{
@@ -147,7 +149,7 @@ func RedisStatefulSet(p *canyonosv1alpha1.CanyonProject, image, secretVersion st
 			Env: []corev1.EnvVar{{
 				Name: "REDISCLI_AUTH",
 				ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
-					LocalObjectReference: corev1.LocalObjectReference{Name: RedisName},
+					LocalObjectReference: corev1.LocalObjectReference{Name: RedisName(p.Name)},
 					Key:                  RedisPasswordKey,
 				}},
 			}},
@@ -171,7 +173,7 @@ func RedisStatefulSet(p *canyonosv1alpha1.CanyonProject, image, secretVersion st
 		Volumes: []corev1.Volume{{
 			Name: volumeConfig,
 			VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
-				SecretName: RedisName,
+				SecretName: RedisName(p.Name),
 				Items:      []corev1.KeyToPath{{Key: RedisConfigKey, Path: RedisConfigKey}},
 			}},
 		}},
@@ -179,9 +181,9 @@ func RedisStatefulSet(p *canyonosv1alpha1.CanyonProject, image, secretVersion st
 	applyPlacement(&pod, p.Spec.Placement)
 
 	return &appsv1.StatefulSet{
-		ObjectMeta: metav1.ObjectMeta{Name: RedisName, Namespace: p.Namespace, Labels: labels},
+		ObjectMeta: metav1.ObjectMeta{Name: RedisName(p.Name), Namespace: p.Namespace, Labels: labels},
 		Spec: appsv1.StatefulSetSpec{
-			ServiceName: RedisName,
+			ServiceName: RedisName(p.Name),
 			Replicas:    new(int32(1)),
 			Selector:    &metav1.LabelSelector{MatchLabels: RedisSelector(p)},
 			Template: corev1.PodTemplateSpec{
@@ -205,7 +207,7 @@ func RedisStatefulSet(p *canyonosv1alpha1.CanyonProject, image, secretVersion st
 func RedisService(p *canyonosv1alpha1.CanyonProject) *corev1.Service {
 	return &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{
-			Name: RedisName, Namespace: p.Namespace, Labels: ProjectLabels(p, RedisName),
+			Name: RedisName(p.Name), Namespace: p.Namespace, Labels: ProjectLabels(p, RedisComponent),
 		},
 		Spec: corev1.ServiceSpec{
 			Selector: RedisSelector(p),
@@ -230,7 +232,7 @@ func RedisNetworkPolicy(
 	}
 	return &networkingv1.NetworkPolicy{
 		ObjectMeta: metav1.ObjectMeta{
-			Name: RedisName, Namespace: p.Namespace, Labels: ProjectLabels(p, RedisName),
+			Name: RedisName(p.Name), Namespace: p.Namespace, Labels: ProjectLabels(p, RedisComponent),
 		},
 		Spec: networkingv1.NetworkPolicySpec{
 			PodSelector: metav1.LabelSelector{MatchLabels: RedisSelector(p)},

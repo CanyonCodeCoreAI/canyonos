@@ -26,6 +26,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from canyonos.kubernetes_names import endpoint_service, resource_name
+
 from .harness import CliCase, workflow_config_dir
 
 WORKFLOW_GROUP_ID = "5c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f"
@@ -662,12 +664,24 @@ def test_a_deploy_that_is_up_waits_for_its_endpoint(cli_case: CliCase, close_for
     assert result.returncode == 0, said
     assert "Could not read the running workflow group's endpoint" not in said, said
     assert "/alpha -H" in said, said
+    requests = _lines(records / "requests.jsonl")
     reads = [
         request
-        for request in _lines(records / "requests.jsonl")
+        for request in requests
         if request["method"] == "GET" and request["path"].split("?")[0] == status_path
     ]
     assert len(reads) >= 3, reads
+    # The workflow group's own endpoint Service: several share a namespace.
+    forwards = cli_case.home / ".canyonos" / "forwards"
+    endpoint_forwards = [
+        json.loads(record.read_text()) for record in forwards.glob("endpoint-*.json")
+    ]
+    assert [forward["namespace"] for forward in endpoint_forwards] == [NAMESPACE]
+    # The API names the CanyonProject by the name the upload gives the workflow group.
+    (name,) = {r["body"]["name"] for r in requests if "name" in r.get("body", {})}
+    assert endpoint_forwards[0]["service"] == "svc/" + endpoint_service(
+        resource_name(name)
+    ), endpoint_forwards
 
 
 def test_stop_in_a_workflow_folder_reaches_its_workflow_group_s_cluster(
