@@ -31,7 +31,10 @@ export const promptsRoutes = new Elysia({ name: 'prompts.routes' })
       response: { 200: z.array(PromptListItemSchema) },
       detail: {
         ...doc,
-        summary: 'List the prompts of the running workflow with the system prompt agents get',
+        summary: 'List prompts',
+        description:
+          'Returns the prompts of the running workflow. Each prompt includes the live system ' +
+          'prompt that agents receive.',
       },
     }
   )
@@ -41,7 +44,11 @@ export const promptsRoutes = new Elysia({ name: 'prompts.routes' })
     {
       params: PromptParams,
       response: { 200: PromptSchema },
-      detail: { ...doc, summary: 'Get one prompt with every stored system prompt' },
+      detail: {
+        ...doc,
+        summary: 'Get a prompt',
+        description: 'Returns one prompt with all its stored system prompt versions.',
+      },
     }
   )
   .post(
@@ -55,7 +62,13 @@ export const promptsRoutes = new Elysia({ name: 'prompts.routes' })
       params: PromptParams,
       body: SystemPromptCreateSchema,
       response: { 201: SystemPromptSchema },
-      detail: { ...doc, summary: 'Store a new system prompt for a prompt without making it live' },
+      detail: {
+        ...doc,
+        summary: 'Add a system prompt version',
+        description:
+          'Stores a new system prompt version. The new version does not go live. Call `PUT ' +
+          '.../prompts/{name}/live` to make it live.',
+      },
     }
   )
   .put(
@@ -65,6 +78,11 @@ export const promptsRoutes = new Elysia({ name: 'prompts.routes' })
       params: PromptParams,
       body: PromptLiveSchema,
       response: { 200: PromptListItemSchema },
-      detail: { ...doc, summary: 'Make one stored system prompt the live one' },
+      detail: {
+        ...doc,
+        summary: 'Set the live system prompt',
+        description:
+          'Makes one stored system prompt version live. Agents receive the live version.',
+      },
     }
   );

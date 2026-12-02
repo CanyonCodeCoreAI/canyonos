@@ -15,10 +15,11 @@ const checkRoute = new Elysia({ name: 'auth.check.routes' })
     detail: {
       tags: ['Auth'],
       security: [{ bearerAuth: [] }],
-      summary: 'Answers 200 when the key opens a workflow group; what sign-in checks a key with',
+      summary: 'Check an API key',
       description:
-        'Also 200 with no key while no workflow group has one; 401 `auth.missing_key` or ' +
-        '`auth.invalid_key` otherwise.',
+        'Returns 200 when the key opens a workflow group. Returns 200 without a key when no ' +
+        'workflow group has a key. Otherwise returns 401 `auth.missing_key` or ' +
+        '`auth.invalid_key`. The dashboard sign-in uses this route to test a key.',
     },
   });
 
@@ -27,8 +28,11 @@ export const authRoutes = new Elysia({ prefix: '/v1/auth', name: 'auth.routes' }
     response: { 200: AuthStatusSchema },
     detail: {
       tags: ['Auth'],
-      summary: 'Whether any workflow group needs a key; asked before sign-in',
-      description: 'True too while the database is not ready to say.',
+      summary: 'Find out whether an API key is required',
+      description:
+        'Returns `api_key_required: true` when at least one workflow group has a key. Call this ' +
+        'route before sign-in. It needs no key. It returns `true` while the database is not ' +
+        'ready.',
     },
   })
   .use(checkRoute);

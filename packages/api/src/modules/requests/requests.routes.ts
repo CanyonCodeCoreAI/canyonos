@@ -27,7 +27,13 @@ export const requestsRoutes = new Elysia({ name: 'requests.routes' })
       params: GroupWorkflowParams,
       query: ListRequestsQuerySchema,
       response: { 200: RequestListSchema },
-      detail: { ...doc, summary: 'List OTEL request traces with per-trace rollups' },
+      detail: {
+        ...doc,
+        summary: 'List requests',
+        description:
+          'Returns the requests of the workflow in the time range. Each request includes totals ' +
+          'from its trace, such as cost, tokens and duration.',
+      },
     }
   )
   .get(
@@ -43,9 +49,10 @@ export const requestsRoutes = new Elysia({ name: 'requests.routes' })
       response: { 200: RequestTraceSchema },
       detail: {
         ...doc,
-        summary: 'Get a single request trace',
+        summary: 'Get one request trace',
         description:
-          'The trace reads whole; its medians cover the requests that started in from/to.',
+          'Returns the full trace of one request. The median values compare the request with the ' +
+          'requests that started between `from` and `to`.',
       },
     }
   );

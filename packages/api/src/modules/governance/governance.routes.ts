@@ -24,7 +24,12 @@ export const governanceRoutes = new Elysia({ name: 'governance.routes' })
     {
       params: GroupWorkflowParams,
       response: { 200: GovernanceResponseSchema },
-      detail: { ...doc, summary: 'Get every agent state, rules and spend, and who calls whom' },
+      detail: {
+        ...doc,
+        summary: 'Get agent rules and spend',
+        description:
+          'Returns the state, rules and spend of each agent, and which agents call each other.',
+      },
     }
   )
   .put(
@@ -34,7 +39,11 @@ export const governanceRoutes = new Elysia({ name: 'governance.routes' })
       params: AgentParams,
       body: AgentRulesSchema,
       response: { 200: GovernanceResponseSchema },
-      detail: { ...doc, summary: "Replace one agent's requirements, spend rules and review gate" },
+      detail: {
+        ...doc,
+        summary: 'Set the rules of an agent',
+        description: 'Replaces the requirements, spend rules and review gate of one agent.',
+      },
     }
   )
   .put(
@@ -44,6 +53,12 @@ export const governanceRoutes = new Elysia({ name: 'governance.routes' })
       params: AgentParams,
       body: StoppedBodySchema,
       response: { 200: GovernanceResponseSchema },
-      detail: { ...doc, summary: 'Stop an agent, or start it again with its configured replicas' },
+      detail: {
+        ...doc,
+        summary: 'Stop or start an agent',
+        description:
+          'Stops an agent, or starts it again. A started agent runs its configured number of ' +
+          'replicas.',
+      },
     }
   );

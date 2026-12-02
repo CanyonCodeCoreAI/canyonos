@@ -22,6 +22,33 @@ describe('docs', () => {
     // The spec, with the apostrophes that cut the plugin's own page short, comes from its URL.
     const spec = await (await fetch(new URL(configuration.url, page))).json();
     expect(spec.info.title).toBe('CanyonOS API');
-    expect(spec.info.description).toContain("workflow group's own key");
+    expect(spec.info.description).toContain("the group's telemetry");
+  });
+
+  test('the spec declares its tags in reading order, and each route uses a declared tag', async () => {
+    const spec = await (await fetch(`${config.app.apiUrl}/docs/json`)).json();
+    const declared: string[] = spec.tags.map((tag: { name: string }) => tag.name);
+    expect(declared).toEqual([
+      'System',
+      'Auth',
+      'Workflows',
+      'Resources',
+      'WorkflowGroups',
+      'Requests',
+      'Metrics',
+      'Monitoring',
+      'Prompts',
+      'Scaling',
+      'Governance',
+      'Telemetry',
+    ]);
+    const operations = Object.values(spec.paths).flatMap((path) =>
+      Object.values(path as Record<string, { tags?: string[]; summary?: string }>)
+    );
+    for (const operation of operations) {
+      expect(operation.summary).toBeTruthy();
+      for (const tag of operation.tags ?? []) expect(declared).toContain(tag);
+    }
+    expect(spec.paths['/v1/workflows/'].get.summary).toBe('List workflows');
   });
 });

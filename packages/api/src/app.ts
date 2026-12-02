@@ -66,6 +66,118 @@ const API_REFERENCE_PAGE = `<!doctype html>
 </html>
 `;
 
+// The overview at the top of /docs, in Markdown. It is written for a developer new to CanyonOS.
+const API_OVERVIEW = `The CanyonOS API deploys workflow groups and reports on the workflows they run. The CanyonOS dashboard and the \`canyonos\` CLI both use this API.
+
+## Terms
+
+- **Workflow**: one folder deployed with \`canyonos deploy\`. The \`workflow_id\` identifies it.
+- **Workflow group**: the workflows deployed together. The \`workflow_group_id\` identifies it.
+- **Agent**: one entry under \`agents:\` in \`workflow_config.yaml\`.
+- **Replica**: one running copy of an agent. An agent can have many replicas.
+- **Global Controller**: the process that runs a workflow group. It sends the group's telemetry to this API.
+- **Target**: where the API runs workflow groups. The default target is Docker. Set \`CANYONOS_TARGET=kubernetes\` to use Kubernetes.
+
+## Get started
+
+1. Call \`GET /v1/readyz\`. A 200 response means the API is ready.
+2. Call \`GET /v1/auth/status\`. If \`api_key_required\` is \`true\`, send an API key with each request.
+3. Call \`GET /v1/auth/check\` with your key. A 200 response means the key is valid.
+4. Call \`GET /v1/workflows\` to list the workflows your key can read.
+5. Use the \`workflow_group_id\` and \`workflow_id\` of a workflow to call its routes under \`/v1/workflow-groups/{workflow_group_id}/workflows/{workflow_id}\`.
+
+## Authentication
+
+Send your key or token in the \`Authorization: Bearer <key>\` header.
+
+### API keys
+
+Each workflow group has its own API key. The deploy sets the key. A workflow group deployed without a key is open to every caller.
+
+The API checks the key before it reads the rest of the request. When workflow groups have keys, a key that opens none of them returns 401. A missing key also returns 401, except on \`/v1/workflows\` and \`GET /v1/resources/overview\`. Without a key, those routes return only the workflows of open workflow groups.
+
+| Routes | Access |
+| --- | --- |
+| \`GET /v1/healthz\`, \`GET /v1/readyz\`, \`GET /v1/auth/status\` | No key needed. |
+| \`GET /v1/auth/check\` | Needs a key that opens a workflow group. If no workflow group has a key, every caller gets 200. |
+| \`/v1/workflows\` | Returns the workflows of open workflow groups and of the groups your key opens. |
+| \`GET /v1/resources/overview\` | Returns the totals for each workflow of open workflow groups and of the groups your key opens. |
+| \`/v1/workflow-groups/{workflow_group_id}/workflows/{workflow_id}/\` followed by \`requests\`, \`metrics\`, \`monitoring\`, \`prompts\`, \`scaling\`, \`governance\`, \`history\` or \`sample-data\` | Need the key of that workflow group. A key that opens a different workflow group returns 404 \`workflows.not_found\`. |
+| \`POST /v1/workflow-groups/{workflow_group_id}/traces\`, \`/metrics\` and \`/logs\` | No key needed. The Global Controller sends telemetry to these routes and holds no key. |
+| Other \`/v1/workflow-groups\` routes | Depend on the target. The next two sections describe each target. |
+
+### Workflow group routes on Docker
+
+These routes accept the deploy key of the machine or the key of the workflow group. \`CANYONOS_DEPLOY_KEY_HASH\` holds the SHA-256 hash of the deploy key.
+
+- A workflow group without a key is open.
+- A new workflow group that the API has no record of accepts only the deploy key.
+- \`GET /v1/workflow-groups\` lists every workflow group for the deploy key. For any other key, it lists the open groups and the groups the key opens.
+- If \`CANYONOS_DEPLOY_KEY_HASH\` is not set, routes that need the deploy key accept every caller.
+
+### Workflow group routes on Kubernetes
+
+Send your Kubernetes token as \`Authorization: Bearer <token>\`. Your Kubernetes account needs permissions on CanyonProjects in the namespace of the workflow group:
+
+- \`get\` to read a workflow group.
+- \`update\` to change a workflow group.
+
+## Time ranges
+
+Most read routes take \`from\` and \`to\` query parameters as ISO 8601 date-times. The API returns 422 when the range breaks one of these rules:
+
+- \`from\` must be earlier than \`to\`.
+- \`from\` must not be earlier than 2000-01-01.
+- \`to\` must not be more than one day in the future.
+- The range must not span more than 366 days.
+
+The API counts a request in the range where the request started. It includes the whole request, even if the request ended after \`to\`. Log records and machine samples use their own timestamps.
+
+## Errors
+
+Each error response is JSON with an \`error\` code and a \`message\`. Some errors also include \`details\`, \`findings\` or \`warnings\`. Each response has an \`x-request-id\` header. Include it when you report a problem.
+
+The API starts before its database is ready. Until the database is migrated and reachable, each route that reads the database returns 503 \`database.unavailable\`. The key checks read the database too. Call \`GET /v1/readyz\` to find out when the API is ready.`;
+
+// The sections of /docs, in the order a new developer reads them.
+const API_TAGS = [
+  { name: 'System', description: 'Check that the API is running and ready.' },
+  { name: 'Auth', description: 'Find out whether you need an API key, and test a key.' },
+  {
+    name: 'Workflows',
+    description: 'List the workflows your key can read, and manage the stored data of a workflow.',
+  },
+  { name: 'Resources', description: 'Compare cost, requests and tokens across your workflows.' },
+  {
+    name: 'WorkflowGroups',
+    description:
+      'Upload, deploy, check and stop workflow groups. The `canyonos` CLI uses these routes.',
+  },
+  {
+    name: 'Requests',
+    description: 'List the requests a workflow handled, and read the trace of each request.',
+  },
+  { name: 'Metrics', description: 'Read the cost, token use and latency of a workflow.' },
+  {
+    name: 'Monitoring',
+    description: 'Read the traffic, errors, logs, model calls and resource use of a workflow.',
+  },
+  {
+    name: 'Prompts',
+    description: 'Read the prompts of a workflow, and choose which system prompt is live.',
+  },
+  { name: 'Scaling', description: 'Read and change how the agents of a workflow scale.' },
+  {
+    name: 'Governance',
+    description: 'Set rules and spend limits for agents, and stop or start agents.',
+  },
+  {
+    name: 'Telemetry',
+    description:
+      'Receive OpenTelemetry (OTLP) traces, metrics and logs from a Global Controller. These routes need no key.',
+  },
+];
+
 // The error every route answers: one component, which each error answer refers to.
 const ERROR_COMPONENT = 'ApiError';
 // Each registered model, by its schema, so a model nested in another is a reference to its
@@ -138,17 +250,9 @@ export const app = new Elysia({ name: 'canyonos.api' })
           title: 'CanyonOS API',
           // The version every CanyonOS package shares, which `bun run version:set` writes.
           version: packageJson.version,
-          description:
-            "Each workflow group has its own API key, the one it was deployed with, sent as `Authorization: Bearer <key>` and checked before the request is read: a request without it is 401 whatever it sends. A workflow group deployed with no key is open. The requests, metrics, monitoring, prompts, scaling, governance, history and sample-data routes of a workflow under /v1/workflow-groups/<workflow_group_id> take that workflow group's key; a workflow group this API has no record of is 401. /v1/workflows and /v1/resources answer with the workflows of the workflow groups the key opens and of the open ones; a key that opens none of the workflow groups that have one is 401. /v1/auth/check answers 200 to a key that opens a workflow group, and to anyone while none has a key. The telemetry routes of a workflow group (POST traces, metrics and logs under /v1/workflow-groups/<workflow_group_id>) take no key: the Global Controller that sends them holds none. On Docker every other /v1/workflow-groups route takes the machine's deploy key (the sha256 of which is CANYONOS_DEPLOY_KEY_HASH) or the workflow group's own key, and is open on a workflow group with none; a workflow group this API has no record of yet takes the deploy key only, and the list shows each caller the workflow groups its key opens, the deploy key every one. On Kubernetes (CANYONOS_TARGET=kubernetes) each of those routes needs the Kubernetes login of its caller as `Authorization: Bearer <token>`, and a route on a workflow group needs the right to get (to read) or update (to change) CanyonProjects in its namespace. Until its database is migrated and answers, every route that reads it, the key checks included, answers 503 `database.unavailable`; /v1/readyz says when the API is ready.",
+          description: API_OVERVIEW,
         },
-        tags: [
-          { name: 'Auth' },
-          { name: 'Workflows' },
-          { name: 'Requests' },
-          { name: 'Metrics' },
-          { name: 'Telemetry' },
-          { name: 'WorkflowGroups' },
-        ],
+        tags: API_TAGS,
         components: {
           schemas: {
             [ERROR_COMPONENT]: zodToJsonSchema(ApiErrorSchema, {

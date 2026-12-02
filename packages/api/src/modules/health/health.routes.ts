@@ -11,7 +11,13 @@ import { HealthSchema, ReadinessSchema } from './health.types';
 export const healthRoutes = new Elysia({ prefix: '/v1', name: 'health.routes' })
   .get('/healthz', health, {
     response: { 200: HealthSchema },
-    detail: { summary: 'Health Check', tags: ['system'] },
+    detail: {
+      summary: 'Check that the API is running',
+      description:
+        'Returns 200 while the API process runs. Use it as a liveness probe. It needs no key ' +
+        'and does not read the database.',
+      tags: ['System'],
+    },
   })
   .get(
     '/readyz',
@@ -22,8 +28,12 @@ export const healthRoutes = new Elysia({ prefix: '/v1', name: 'health.routes' })
     {
       response: { 200: ReadinessSchema, 503: ReadinessSchema },
       detail: {
-        summary: 'Ready once the database is migrated and answers; also says whether Docker does',
-        tags: ['system'],
+        summary: 'Check that the API is ready',
+        description:
+          'Returns 200 when the database is migrated and reachable, and 503 until then. The ' +
+          'response also reports whether the API can reach Docker. The Docker check does not ' +
+          'change the readiness status. It needs no key.',
+        tags: ['System'],
       },
     }
   );

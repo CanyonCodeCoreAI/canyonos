@@ -31,7 +31,11 @@ export const scalingRoutes = new Elysia({ name: 'scaling.routes' })
     {
       params: GroupWorkflowParams,
       response: { 200: ScalingResponseSchema },
-      detail: { ...doc, summary: "Get the workflow's autoscaling policy" },
+      detail: {
+        ...doc,
+        summary: 'Get the scaling policy',
+        description: 'Returns the autoscaling policy of the workflow.',
+      },
     }
   )
   .put(
@@ -43,7 +47,10 @@ export const scalingRoutes = new Elysia({ name: 'scaling.routes' })
       response: { 200: ScalingPolicySchema },
       detail: {
         ...doc,
-        summary: "Create or replace a workflow's autoscaling policy, applied to each of its agents",
+        summary: 'Set the scaling policy',
+        description:
+          'Creates or replaces the autoscaling policy of the workflow. The policy applies to each ' +
+          'agent of the workflow.',
       },
     }
   )
@@ -53,7 +60,11 @@ export const scalingRoutes = new Elysia({ name: 'scaling.routes' })
     {
       params: GroupWorkflowParams,
       response: { 200: ScalingDeleteResponseSchema },
-      detail: { ...doc, summary: "Delete a workflow's autoscaling policy" },
+      detail: {
+        ...doc,
+        summary: 'Delete the scaling policy',
+        description: 'Deletes the autoscaling policy of the workflow.',
+      },
     }
   )
   .get(
@@ -64,7 +75,10 @@ export const scalingRoutes = new Elysia({ name: 'scaling.routes' })
       response: { 200: ScalingAgentsResponseSchema },
       detail: {
         ...doc,
-        summary: 'List the agents the policy applies to and their current replicas',
+        summary: 'List scaled agents',
+        description:
+          'Returns the agents the scaling policy applies to, with the current replica count of ' +
+          'each agent.',
       },
     }
   );

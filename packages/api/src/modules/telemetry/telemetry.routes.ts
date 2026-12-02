@@ -47,7 +47,12 @@ export const telemetryRoutes = new Elysia({ name: 'telemetry.routes' })
       parse: 'arrayBuffer',
       detail: {
         tags: ['Telemetry'],
-        summary: "Ingest an OTLP trace export of the workflow group's as `application/x-protobuf`",
+        summary: 'Receive traces',
+        description:
+          'Receives an OTLP trace export from the Global Controller of the workflow group. Send ' +
+          'the body as `application/x-protobuf`. The response reports how many spans the API ' +
+          'rejected. Each span needs a span ID, a trace ID, a non-zero end time and the ID of ' +
+          'the workflow group.',
       },
     }
   )
@@ -65,7 +70,10 @@ export const telemetryRoutes = new Elysia({ name: 'telemetry.routes' })
       parse: 'arrayBuffer',
       detail: {
         tags: ['Telemetry'],
-        summary: "Ingest an OTLP metric export of the workflow group's as `application/x-protobuf`",
+        summary: 'Receive metrics',
+        description:
+          'Receives an OTLP metric export from the Global Controller of the workflow group. Send ' +
+          'the body as `application/x-protobuf`. The API keeps each data point it can decode.',
       },
     }
   )
@@ -83,7 +91,10 @@ export const telemetryRoutes = new Elysia({ name: 'telemetry.routes' })
       parse: 'arrayBuffer',
       detail: {
         tags: ['Telemetry'],
-        summary: "Ingest an OTLP logs export of the workflow group's as `application/x-protobuf`",
+        summary: 'Receive logs',
+        description:
+          'Receives an OTLP log export from the Global Controller of the workflow group. Send the ' +
+          'body as `application/x-protobuf`. The API keeps each log record it can decode.',
       },
     }
   );

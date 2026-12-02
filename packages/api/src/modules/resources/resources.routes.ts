@@ -20,9 +20,9 @@ export const resourcesRoutes = new Elysia({ prefix: '/v1/resources', name: 'reso
     detail: {
       tags: ['Resources'],
       security: [{ bearerAuth: [] }],
-      summary: 'Fleet overview: per-workflow cost/requests/tokens over a time range',
+      summary: 'Get cost, requests and tokens for each workflow',
       description:
-        'Counts the requests that started in the range, each whole, of the workflows of the ' +
-        'workflow groups the key opens, the open ones included.',
+        'Returns the totals for each workflow your key can read in the time range. The ' +
+        'workflows of open workflow groups are included.',
     },
   });

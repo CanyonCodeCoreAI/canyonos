@@ -29,12 +29,24 @@ export const workflowsRoutes = new Elysia({ prefix: '/v1/workflows', name: 'work
   .derive(async ({ request }) => ({ opened: await opened_by_key(request) }))
   .get('/', ({ opened }) => list_workflows(opened.ids), {
     response: { 200: z.array(WorkflowSummarySchema) },
-    detail: doc,
+    detail: {
+      ...doc,
+      summary: 'List workflows',
+      description:
+        'Returns the workflows your key can read, including the workflows of open workflow ' +
+        'groups. Use the `workflow_group_id` of a workflow to call its other routes.',
+    },
   })
   .get('/:workflow_id', ({ params, opened }) => get_workflow(params.workflow_id, opened.ids), {
     params: WorkflowIdParams,
     response: { 200: WorkflowSummarySchema },
-    detail: doc,
+    detail: {
+      ...doc,
+      summary: 'Get a workflow',
+      description:
+        'Returns one workflow your key can read. Use its `workflow_group_id` to call its other ' +
+        'routes.',
+    },
   });
 
 // Prefix-less: composed into workflow-groups.routes, with a workflow's other dashboard routes.
@@ -49,7 +61,9 @@ export const workflowHistoryRoutes = new Elysia({ name: 'workflows.history.route
       response: { 200: WorkflowDeletedSchema },
       detail: {
         ...doc,
-        summary: 'Delete a workflow that is not running, with its telemetry',
+        summary: 'Delete a stopped workflow and its history',
+        description:
+          'Deletes the workflow record and all its telemetry. The workflow must not be running.',
       },
     }
   )
@@ -62,12 +76,12 @@ export const workflowHistoryRoutes = new Elysia({ name: 'workflows.history.route
       response: { 200: SampleDataSchema },
       detail: {
         ...doc,
-        summary: 'Add the recorded example run to this workflow',
+        summary: 'Add sample data to a workflow',
         description:
-          'Replays a run of the named bundled workflow that this API ships, spread across the ' +
-          'week ending now, so a first run opens a dashboard with history rather than one ' +
-          'request. The body names a workflow, never data: the only rows it can write are its ' +
-          'own. Repeatable, and it never touches rows the workflow produced itself.',
+          'Adds a recorded run of a bundled example workflow, `helloworld` or `portfolio`. The ' +
+          'API spreads the run across the past week, so the dashboard shows a week of history. ' +
+          'You can call this route more than once. It does not change the data the workflow ' +
+          'recorded itself.',
       },
     }
   );

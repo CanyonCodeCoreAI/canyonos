@@ -146,7 +146,7 @@ export const workflowCallRoutes = new Elysia({ name: 'runtime.call-routes' })
       detail: {
         ...doc,
         operationId: 'getRequestStatus',
-        summary: "Read a workflow call's status",
+        summary: 'Get the status of a workflow call',
         description:
           '`pending`, `input_required` with the questions it waits on, `done` with its result ' +
           "or `error` with its error. Takes the key of its workflow's group. 404 " +
@@ -205,8 +205,10 @@ export const runtimeRoutes = new Elysia({ name: 'runtime.routes' })
       detail: {
         ...doc,
         operationId: 'listQuestions',
-        summary: "The questions the workflow's calls wait on",
-        description: 'Oldest first, at most 1000, each with its request id and its own id.',
+        summary: 'List waiting questions',
+        description:
+          "Returns the questions the workflow's calls wait on, oldest first, at most 1000. " +
+          'Each question includes its request id and its own id.',
       },
     }
   )
@@ -225,7 +227,7 @@ export const runtimeRoutes = new Elysia({ name: 'runtime.routes' })
       detail: {
         tags: ['Requests'],
         operationId: 'receiveWebhook',
-        summary: "Take a delivery of a workflow's webhook",
+        summary: 'Receive a webhook event',
         description:
           "Takes no key: the provider's signature is checked with the webhook's secret, 401 " +
           'when it does not match. Answers a setup challenge, skips (200) an event type the ' +

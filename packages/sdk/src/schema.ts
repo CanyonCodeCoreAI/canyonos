@@ -11,7 +11,10 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Health Check */
+    /**
+     * Check that the API is running
+     * @description Returns 200 while the API process runs. Use it as a liveness probe. It needs no key and does not read the database.
+     */
     get: operations['getV1Healthz'];
     put?: never;
     post?: never;
@@ -28,7 +31,10 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Ready once the database is migrated and answers; also says whether Docker does */
+    /**
+     * Check that the API is ready
+     * @description Returns 200 when the database is migrated and reachable, and 503 until then. The response also reports whether the API can reach Docker. The Docker check does not change the readiness status. It needs no key.
+     */
     get: operations['getV1Readyz'];
     put?: never;
     post?: never;
@@ -46,8 +52,8 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * Whether any workflow group needs a key; asked before sign-in
-     * @description True too while the database is not ready to say.
+     * Find out whether an API key is required
+     * @description Returns `api_key_required: true` when at least one workflow group has a key. Call this route before sign-in. It needs no key. It returns `true` while the database is not ready.
      */
     get: operations['getV1AuthStatus'];
     put?: never;
@@ -66,8 +72,8 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * Answers 200 when the key opens a workflow group; what sign-in checks a key with
-     * @description Also 200 with no key while no workflow group has one; 401 `auth.missing_key` or `auth.invalid_key` otherwise.
+     * Check an API key
+     * @description Returns 200 when the key opens a workflow group. Returns 200 without a key when no workflow group has a key. Otherwise returns 401 `auth.missing_key` or `auth.invalid_key`. The dashboard sign-in uses this route to test a key.
      */
     get: operations['getV1AuthCheck'];
     put?: never;
@@ -86,8 +92,8 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * Fleet overview: per-workflow cost/requests/tokens over a time range
-     * @description Counts the requests that started in the range, each whole, of the workflows of the workflow groups the key opens, the open ones included.
+     * Get cost, requests and tokens for each workflow
+     * @description Returns the totals for each workflow your key can read in the time range. The workflows of open workflow groups are included.
      */
     get: operations['getV1ResourcesOverview'];
     put?: never;
@@ -105,6 +111,10 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
+    /**
+     * List workflows
+     * @description Returns the workflows your key can read, including the workflows of open workflow groups. Use the `workflow_group_id` of a workflow to call its other routes.
+     */
     get: operations['getV1Workflows'];
     put?: never;
     post?: never;
@@ -121,6 +131,10 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
+    /**
+     * Get a workflow
+     * @description Returns one workflow your key can read. Use its `workflow_group_id` to call its other routes.
+     */
     get: operations['getV1WorkflowsByWorkflow_id'];
     put?: never;
     post?: never;
@@ -138,8 +152,8 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * List the workflow groups
-     * @description Every workflow group with an upload here or a deploy (a Global Controller container on Docker, a CanyonProject on Kubernetes), with the name its last PUT gave it, empty before one. On Docker, the machine's deploy key lists every one; any other caller the workflow groups its key opens and the open ones.
+     * List workflow groups
+     * @description Returns each workflow group that has an upload or a deploy. A deploy is a Global Controller container on Docker, or a CanyonProject on Kubernetes. Each group shows the name from its last `PUT`. The name is empty before the first `PUT`. On Docker, the deploy key lists every workflow group. Any other key lists the open workflow groups and the groups the key opens.
      */
     get: operations['listWorkflowGroups'];
     put?: never;
@@ -158,19 +172,24 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * Read the workflow group's status
-     * @description The workflow group's name and `workflow_group.yaml` as last uploaded, how far the apply loop got, the deploy's phase, progress and verdict, and while it runs, its endpoint, agents and machine errors; a part that could not be read is left null and named under `errors`.
+     * Get the status of a workflow group
+     * @description Returns the name and the last uploaded `workflow_group.yaml` of the workflow group. It also returns the deploy progress, phase and result. While the deploy runs, it returns the endpoint, the agents and any machine errors. When the API cannot read a field, the field is null and `errors` names it.
      */
     get: operations['getWorkflowGroupStatus'];
     /**
-     * Upload workflow_group.yaml and its .env
-     * @description Writes `workflow_group.yaml` and the `.env` beside it into the workflow group's workspace, removing that `.env` when `env` is null, and keeps `name` as the workflow group's name. With `workflows`, removes the uploaded workflows it leaves out; with `api_key_hash`, keeps it as the API key its endpoint checks, none when it is empty. On Docker, 409 `controller_missing` when the CLI has not created the Global Controller container. On Kubernetes, 403 unless the caller may update CanyonProjects in the namespace `config` names, and 409 `reupload_needed` for a PUT without `workflows` while the API holds none of the workflows, as after it restarted.
+     * Upload the workflow group configuration
+     * @description Writes `workflow_group.yaml` and its `.env` file to the workspace of the workflow group. Set `env` to null to delete the `.env` file. The API stores `name` as the name of the workflow group.
+     *
+     *     - `workflows`: the API removes uploaded workflows that this list leaves out.
+     *     - `api_key_hash`: the API stores this hash as the key the endpoint checks. An empty value removes the key.
+     *
+     *     On Docker, returns 409 `controller_missing` when the CLI has not created the Global Controller container. On Kubernetes, returns 403 when the caller cannot update CanyonProjects in the namespace that `config` names. On Kubernetes, it also returns 409 `reupload_needed` when the request has no `workflows` and the API holds none of the workflows. This happens after the API restarts.
      */
     put: operations['putWorkflowGroup'];
     post?: never;
     /**
-     * Stop the deploy and forget the upload
-     * @description Waits for the apply loop to stop the deploy, then forgets the upload; 504 when it did not stop in time and 500 when stopping it failed, keeping the upload. A deploy this API holds no upload for is stopped all the same.
+     * Delete a workflow group
+     * @description Stops the deploy, then deletes the upload. The request waits until the deploy stops. Returns 504 when the deploy does not stop in time. Returns 500 when the stop fails. In both cases the API keeps the upload. The API also stops a deploy that has no upload.
      */
     delete: operations['deleteWorkflowGroup'];
     options?: never;
@@ -188,13 +207,15 @@ export interface paths {
     get?: never;
     /**
      * Upload a workflow
-     * @description Checks the gzip tar of the workflow as `canyonos validate` does, then unpacks it into the workflow group's workspace, removing what its last upload had and this one lacks; on a 400 (bad archive, unsafe path or findings) the old files stay. 404 when the uploaded `workflow_group.yaml` gives no workflow this workflow_id.
+     * @description Send the workflow folder as a gzip tar archive. The API validates it the same way `canyonos validate` does. It then unpacks the archive into the workspace of the workflow group. Files from the last upload that are missing from this archive are deleted.
+     *
+     *     Returns 400 for a bad archive, an unsafe path or a validation finding. In that case the API keeps the old files. Returns 404 when the uploaded `workflow_group.yaml` has no workflow with this `workflow_id`.
      */
     put: operations['putWorkflow'];
     post?: never;
     /**
-     * Remove a workflow
-     * @description Removes from the workflow group's workspace what the workflow's last upload put there; 404 if it was never uploaded.
+     * Delete the uploaded files of a workflow
+     * @description Deletes the files of the last upload of the workflow from the workspace of the workflow group. Returns 404 if the workflow was never uploaded.
      */
     delete: operations['deleteWorkflow'];
     options?: never;
@@ -210,8 +231,8 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * List the uploaded workflows
-     * @description Every uploaded workflow, by workflow_id.
+     * List uploaded workflows
+     * @description Returns each uploaded workflow of the workflow group, by `workflow_id`.
      */
     get: operations['listWorkflows'];
     put?: never;
@@ -230,8 +251,10 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * Read a workflow's agent graph
-     * @description Which agents each agent of the workflow can call, and each call between them with the earlier calls it waits for, read from its code without running it when it was last uploaded. Whether a call runs, how often, and its order beyond that are what a request's trace shows. 404 `unknown_workflow` if it was never uploaded, `graph_unavailable` if its code couldn't be read then or it was uploaded before the API read graphs.
+     * Get the agent graph of a workflow
+     * @description Returns the agents of the workflow and the agents each one can call. Each call lists the earlier calls it waits for. The API builds the graph from the code of the last upload. It does not run the code. A request trace shows which calls ran, how often and in what order.
+     *
+     *     Returns 404 `unknown_workflow` if the workflow was never uploaded. Returns 404 `graph_unavailable` if the API could not read the code, or if the upload happened before the API supported graphs.
      */
     get: operations['getWorkflowGraph'];
     put?: never;
@@ -250,8 +273,8 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * Read the controller log
-     * @description The deploy's log, the last `tail` lines of it, as text; with `follow=true`, keeps streaming new lines until the deploy stops. On Docker, the Global Controller container's log since it last started; on Kubernetes, the build pod's while it builds, then the Global Controller pod's. Empty before there is one.
+     * Get the controller log
+     * @description Returns the last `tail` lines of the deploy log as text. Set `follow=true` to keep streaming new lines until the deploy stops. On Docker, the log comes from the Global Controller container since its last start. On Kubernetes, the log comes from the build pod during the build, then from the Global Controller pod. The response is empty before the deploy starts.
      */
     get: operations['getControllerLog'];
     put?: never;
@@ -270,8 +293,8 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * Read an agent's replica logs
-     * @description The last `tail` lines of each running replica of the agent whose ID is `agent_id`, or of the one replica whose ID it is, read on its machine; 409 if the deploy is not running, 404 naming the agents when it is neither, 503 when its Redis cannot be read.
+     * Get the logs of an agent
+     * @description Returns the last `tail` lines of each running replica of the agent. Set `agent_id` to an agent ID for all its replicas, or to a replica ID for one replica. Returns 409 if the deploy is not running. Returns 404 with the list of agents if `agent_id` matches no agent or replica. Returns 503 if the API cannot read Redis.
      */
     get: operations['getAgentLogs'];
     put?: never;
@@ -290,8 +313,8 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * Check the running deploy
-     * @description Checks the running deploy's Global Controller, Redis, each agent's replica count and its endpoint, each with how to fix it when it fails; 409 if it is not running.
+     * Check the health of a deploy
+     * @description Checks the Global Controller, Redis, the replica count of each agent and the endpoint. Each failed check includes the steps to fix it. Returns 409 if the deploy is not running.
      */
     get: operations['getWorkflowGroupHealth'];
     put?: never;
@@ -311,8 +334,12 @@ export interface paths {
     };
     get?: never;
     /**
-     * Register the workflow group's workflows with this dashboard
-     * @description Stores each workflow's name by its workflow_id with the workflow group's Redis: its container name, port and password, and a client certificate its CA signs when it takes only TLS. `canyonos deploy` sends it once the Global Controller container exists, before it starts: nothing connects to the Redis here; the status and the dashboard read it once the deploy runs. Returns the workflows as the dashboard names them; a workflow registered before keeps its name. A workflow of another workflow group moves in only when the caller opens that one too: with its key, the deploy key, or while it has no key; 409 `registry.workflow_taken` otherwise. On Docker, 404 without the workflow group's container or upload. On Kubernetes the operator's registry already lists the workflow group: the body is optional and not used, and the workflows the dashboard knows of it are returned; on Docker a request without it is 422 `workflow_groups.registration_required`.
+     * Register workflows with the dashboard
+     * @description Stores the name of each workflow, by `workflow_id`, with the Redis connection of the workflow group. The connection includes the container name, port and password. It also includes a client certificate when Redis accepts only TLS. `canyonos deploy` calls this route after it creates the Global Controller container and before it starts it. The API does not connect to Redis during this call. The status route and the dashboard use the connection once the deploy runs.
+     *
+     *     Returns the workflows with their dashboard names. A workflow that is already registered keeps its name. To move a workflow from another workflow group, the caller must also open that group with its key, the deploy key, or because it has no key. Otherwise the API returns 409 `registry.workflow_taken`.
+     *
+     *     On Docker, the body is required. A request without a body returns 422 `workflow_groups.registration_required`. Returns 404 if the workflow group has no container or upload. On Kubernetes, the registry of the operator already lists the workflow group. The API ignores the body and returns the workflows the dashboard knows for the group.
      */
     put: operations['putWorkflowGroupDashboard'];
     post?: never;
@@ -329,7 +356,10 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** List OTEL request traces with per-trace rollups */
+    /**
+     * List requests
+     * @description Returns the requests of the workflow in the time range. Each request includes totals from its trace, such as cost, tokens and duration.
+     */
     get: operations['getV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idRequests'];
     put?: never;
     post?: never;
@@ -347,8 +377,8 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * Get a single request trace
-     * @description The trace reads whole; its medians cover the requests that started in from/to.
+     * Get one request trace
+     * @description Returns the full trace of one request. The median values compare the request with the requests that started between `from` and `to`.
      */
     get: operations['getV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idRequestsByRequest_id'];
     put?: never;
@@ -366,7 +396,10 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Range-scoped KPI aggregates (tokens, costs, per-block latency) */
+    /**
+     * Get key metrics
+     * @description Returns the token use, cost and latency of the workflow in the time range.
+     */
     get: operations['getV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idMetricsKpis'];
     put?: never;
     post?: never;
@@ -383,7 +416,10 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Per-request distribution (histogram, mean, std, percentiles) for a KPI */
+    /**
+     * Get the distribution of a metric
+     * @description Returns a histogram, the mean, the standard deviation and percentiles of one metric. Each request counts as one value.
+     */
     get: operations['getV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idMetricsDistribution'];
     put?: never;
     post?: never;
@@ -400,7 +436,10 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Cost and volume per time bucket, each request in the bucket it started in */
+    /**
+     * Get cost and request count over time
+     * @description Returns the cost and the request count for each time bucket. Each request counts in the bucket where it started.
+     */
     get: operations['getV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idMetricsTimeseries'];
     put?: never;
     post?: never;
@@ -417,7 +456,10 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Per-agent, per-model cost breakdown with retry, failure, and latency rates */
+    /**
+     * Get cost by agent and model
+     * @description Returns the cost of each agent and model, with its retry rate, failure rate and latency.
+     */
     get: operations['getV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idMetricsBlocks'];
     put?: never;
     post?: never;
@@ -434,7 +476,10 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Selected agent metrics across its replicas, with per-request histograms */
+    /**
+     * Get the metrics of one agent
+     * @description Returns the metrics of one agent across all its replicas, with histograms of its requests.
+     */
     get: operations['getV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idMetricsAgentsByAgent_id'];
     put?: never;
     post?: never;
@@ -452,8 +497,8 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * Golden-signal series on one shared time grid
-     * @description Traffic, errors and latency count each request whole in the bucket it started in; saturation samples sit at their own time.
+     * Get traffic, errors, latency and saturation
+     * @description Returns the four golden signals on one time grid. Traffic, errors and latency count each request in the bucket where it started. Saturation samples use their own timestamps.
      */
     get: operations['getV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idMonitoringSeries'];
     put?: never;
@@ -472,8 +517,8 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * Recent log records for the workflow, newest first
-     * @description Each log record is in the range by its own timestamp.
+     * List logs
+     * @description Returns the log records of the workflow in the time range, newest first.
      */
     get: operations['getV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idMonitoringLogs'];
     put?: never;
@@ -492,8 +537,8 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * Agents and replicas that wrote logs in the range
-     * @description Each log record is in the range by its own timestamp.
+     * List log sources
+     * @description Returns the agents and replicas that wrote logs in the time range.
      */
     get: operations['getV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idMonitoringLogsSources'];
     put?: never;
@@ -512,8 +557,8 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * Spans carrying a model call, newest first
-     * @description The model calls of the requests that started in the range, each whole.
+     * List model calls
+     * @description Returns the model calls of the requests that started in the time range, newest first.
      */
     get: operations['getV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idMonitoringLlm'];
     put?: never;
@@ -532,8 +577,8 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * Recent traces with their spans, newest first
-     * @description The requests that started in the range, each whole.
+     * List traces
+     * @description Returns the traces of the requests that started in the time range, with their spans, newest first.
      */
     get: operations['getV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idMonitoringTraces'];
     put?: never;
@@ -552,8 +597,8 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * Error counts grouped by exception type and by agent
-     * @description Counts error log records, each in the range by its own timestamp.
+     * Get error counts
+     * @description Returns the number of error log records in the time range, by exception type and by agent.
      */
     get: operations['getV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idMonitoringErrorsSummary'];
     put?: never;
@@ -572,8 +617,8 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * Resource utilization per machine and per agent
-     * @description Machine samples sit at their own time; agent CPU comes from the requests that started in the range, in the bucket each started in.
+     * Get resource use
+     * @description Returns resource use for each machine and each agent. Machine samples use their own timestamps. Agent CPU comes from the requests that started in the time range.
      */
     get: operations['getV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idMonitoringResources'];
     put?: never;
@@ -591,7 +636,10 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Replicas reporting up, with their queue lengths */
+    /**
+     * List running replicas
+     * @description Returns the replicas that report as up, with the queue length of each replica.
+     */
     get: operations['getV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idMonitoringReplicas'];
     put?: never;
     post?: never;
@@ -608,7 +656,10 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Where this API calls the workflow's routes and webhooks */
+    /**
+     * Get the workflow addresses
+     * @description Returns the addresses where this API calls the workflow's routes and webhooks, and its status address. The endpoint is null while the workflow publishes none.
+     */
     get: operations['getV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idMonitoringEndpoint'];
     put?: never;
     post?: never;
@@ -625,7 +676,10 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** List the prompts of the running workflow with the system prompt agents get */
+    /**
+     * List prompts
+     * @description Returns the prompts of the running workflow. Each prompt includes the live system prompt that agents receive.
+     */
     get: operations['getV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idPrompts'];
     put?: never;
     post?: never;
@@ -642,7 +696,10 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Get one prompt with every stored system prompt */
+    /**
+     * Get a prompt
+     * @description Returns one prompt with all its stored system prompt versions.
+     */
     get: operations['getV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idPromptsByName'];
     put?: never;
     post?: never;
@@ -661,7 +718,10 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Store a new system prompt for a prompt without making it live */
+    /**
+     * Add a system prompt version
+     * @description Stores a new system prompt version. The new version does not go live. Call `PUT .../prompts/{name}/live` to make it live.
+     */
     post: operations['postV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idPromptsByNameVersions'];
     delete?: never;
     options?: never;
@@ -677,7 +737,10 @@ export interface paths {
       cookie?: never;
     };
     get?: never;
-    /** Make one stored system prompt the live one */
+    /**
+     * Set the live system prompt
+     * @description Makes one stored system prompt version live. Agents receive the live version.
+     */
     put: operations['putV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idPromptsByNameLive'];
     post?: never;
     delete?: never;
@@ -693,12 +756,21 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Get the workflow's autoscaling policy */
+    /**
+     * Get the scaling policy
+     * @description Returns the autoscaling policy of the workflow.
+     */
     get: operations['getV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idScaling'];
-    /** Create or replace a workflow's autoscaling policy, applied to each of its agents */
+    /**
+     * Set the scaling policy
+     * @description Creates or replaces the autoscaling policy of the workflow. The policy applies to each agent of the workflow.
+     */
     put: operations['putV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idScaling'];
     post?: never;
-    /** Delete a workflow's autoscaling policy */
+    /**
+     * Delete the scaling policy
+     * @description Deletes the autoscaling policy of the workflow.
+     */
     delete: operations['deleteV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idScaling'];
     options?: never;
     head?: never;
@@ -712,7 +784,10 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** List the agents the policy applies to and their current replicas */
+    /**
+     * List scaled agents
+     * @description Returns the agents the scaling policy applies to, with the current replica count of each agent.
+     */
     get: operations['getV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idScalingAgents'];
     put?: never;
     post?: never;
@@ -729,7 +804,10 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Get every agent state, rules and spend, and who calls whom */
+    /**
+     * Get agent rules and spend
+     * @description Returns the state, rules and spend of each agent, and which agents call each other.
+     */
     get: operations['getV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idGovernance'];
     put?: never;
     post?: never;
@@ -747,7 +825,10 @@ export interface paths {
       cookie?: never;
     };
     get?: never;
-    /** Replace one agent's requirements, spend rules and review gate */
+    /**
+     * Set the rules of an agent
+     * @description Replaces the requirements, spend rules and review gate of one agent.
+     */
     put: operations['putV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idGovernanceAgentsByAgent_id'];
     post?: never;
     delete?: never;
@@ -764,7 +845,10 @@ export interface paths {
       cookie?: never;
     };
     get?: never;
-    /** Stop an agent, or start it again with its configured replicas */
+    /**
+     * Stop or start an agent
+     * @description Stops an agent, or starts it again. A started agent runs its configured number of replicas.
+     */
     put: operations['putV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idGovernanceAgentsByAgent_idStopped'];
     post?: never;
     delete?: never;
@@ -783,7 +867,10 @@ export interface paths {
     get?: never;
     put?: never;
     post?: never;
-    /** Delete a workflow that is not running, with its telemetry */
+    /**
+     * Delete a stopped workflow and its history
+     * @description Deletes the workflow record and all its telemetry. The workflow must not be running.
+     */
     delete: operations['deleteV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idHistory'];
     options?: never;
     head?: never;
@@ -800,8 +887,8 @@ export interface paths {
     get?: never;
     put?: never;
     /**
-     * Add the recorded example run to this workflow
-     * @description Replays a run of the named bundled workflow that this API ships, spread across the week ending now, so a first run opens a dashboard with history rather than one request. The body names a workflow, never data: the only rows it can write are its own. Repeatable, and it never touches rows the workflow produced itself.
+     * Add sample data to a workflow
+     * @description Adds a recorded run of a bundled example workflow, `helloworld` or `portfolio`. The API spreads the run across the past week, so the dashboard shows a week of history. You can call this route more than once. It does not change the data the workflow recorded itself.
      */
     post: operations['postV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idSample-data'];
     delete?: never;
@@ -838,8 +925,8 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * The questions the workflow's calls wait on
-     * @description Oldest first, at most 1000, each with its request id and its own id.
+     * List waiting questions
+     * @description Returns the questions the workflow's calls wait on, oldest first, at most 1000. Each question includes its request id and its own id.
      */
     get: operations['listQuestions'];
     put?: never;
@@ -860,7 +947,7 @@ export interface paths {
     get?: never;
     put?: never;
     /**
-     * Take a delivery of a workflow's webhook
+     * Receive a webhook event
      * @description Takes no key: the provider's signature is checked with the webhook's secret, 401 when it does not match. Answers a setup challenge, skips (200) an event type the webhook does not take and an event already queued, and queues a call to its agent method with `{"event": {provider, type, id, data}}` (202). 400 for an unreadable event, 404 for a webhook the workflow does not serve, 413 past 25 MiB.
      */
     post: operations['receiveWebhook'];
@@ -879,7 +966,10 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Ingest an OTLP trace export of the workflow group's as `application/x-protobuf` */
+    /**
+     * Receive traces
+     * @description Receives an OTLP trace export from the Global Controller of the workflow group. Send the body as `application/x-protobuf`. The response reports how many spans the API rejected. Each span needs a span ID, a trace ID, a non-zero end time and the ID of the workflow group.
+     */
     post: operations['postV1Workflow-groupsByWorkflow_group_idTraces'];
     delete?: never;
     options?: never;
@@ -896,7 +986,10 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Ingest an OTLP metric export of the workflow group's as `application/x-protobuf` */
+    /**
+     * Receive metrics
+     * @description Receives an OTLP metric export from the Global Controller of the workflow group. Send the body as `application/x-protobuf`. The API keeps each data point it can decode.
+     */
     post: operations['postV1Workflow-groupsByWorkflow_group_idMetrics'];
     delete?: never;
     options?: never;
@@ -913,7 +1006,10 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Ingest an OTLP logs export of the workflow group's as `application/x-protobuf` */
+    /**
+     * Receive logs
+     * @description Receives an OTLP log export from the Global Controller of the workflow group. Send the body as `application/x-protobuf`. The API keeps each log record it can decode.
+     */
     post: operations['postV1Workflow-groupsByWorkflow_group_idLogs'];
     delete?: never;
     options?: never;
@@ -949,7 +1045,7 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * Read a workflow call's status
+     * Get the status of a workflow call
      * @description `pending`, `input_required` with the questions it waits on, `done` with its result or `error` with its error. Takes the key of its workflow's group. 404 `{error: "Request not found"}` for a request this API did not submit, or of which nothing is left.
      */
     get: operations['getRequestStatus'];
@@ -2735,7 +2831,7 @@ export interface operations {
       };
       cookie?: never;
     };
-    /** @description A gzip tar of the workflow's folder, paths relative to it, with its `.env` */
+    /** @description A gzip tar archive of the workflow folder. Paths are relative to the folder. Include the `.env` file. */
     requestBody: {
       content: {
         'application/gzip': string;

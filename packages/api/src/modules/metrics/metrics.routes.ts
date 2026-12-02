@@ -42,7 +42,11 @@ export const metricsRoutes = new Elysia({ name: 'metrics.routes' })
       params: GroupWorkflowParams,
       query: TimeRangeQuerySchema,
       response: { 200: MetricsKpisSchema },
-      detail: { ...doc, summary: 'Range-scoped KPI aggregates (tokens, costs, per-block latency)' },
+      detail: {
+        ...doc,
+        summary: 'Get key metrics',
+        description: 'Returns the token use, cost and latency of the workflow in the time range.',
+      },
     }
   )
   .get(
@@ -54,7 +58,10 @@ export const metricsRoutes = new Elysia({ name: 'metrics.routes' })
       response: { 200: MetricsDistributionSchema },
       detail: {
         ...doc,
-        summary: 'Per-request distribution (histogram, mean, std, percentiles) for a KPI',
+        summary: 'Get the distribution of a metric',
+        description:
+          'Returns a histogram, the mean, the standard deviation and percentiles of one metric. ' +
+          'Each request counts as one value.',
       },
     }
   )
@@ -67,7 +74,10 @@ export const metricsRoutes = new Elysia({ name: 'metrics.routes' })
       response: { 200: MetricsTimeseriesSchema },
       detail: {
         ...doc,
-        summary: 'Cost and volume per time bucket, each request in the bucket it started in',
+        summary: 'Get cost and request count over time',
+        description:
+          'Returns the cost and the request count for each time bucket. Each request counts in ' +
+          'the bucket where it started.',
       },
     }
   )
@@ -80,7 +90,10 @@ export const metricsRoutes = new Elysia({ name: 'metrics.routes' })
       response: { 200: MetricsBlocksSchema },
       detail: {
         ...doc,
-        summary: 'Per-agent, per-model cost breakdown with retry, failure, and latency rates',
+        summary: 'Get cost by agent and model',
+        description:
+          'Returns the cost of each agent and model, with its retry rate, failure rate and ' +
+          'latency.',
       },
     }
   )
@@ -93,7 +106,10 @@ export const metricsRoutes = new Elysia({ name: 'metrics.routes' })
       response: { 200: MetricsAgentDetailsSchema },
       detail: {
         ...doc,
-        summary: 'Selected agent metrics across its replicas, with per-request histograms',
+        summary: 'Get the metrics of one agent',
+        description:
+          'Returns the metrics of one agent across all its replicas, with histograms of its ' +
+          'requests.',
       },
     }
   );

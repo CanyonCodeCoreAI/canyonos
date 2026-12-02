@@ -47,9 +47,11 @@ export const monitoringRoutes = new Elysia({ name: 'monitoring.routes' })
       response: { 200: MonitoringSeriesResponseSchema },
       detail: {
         ...doc,
-        summary: 'Golden-signal series on one shared time grid',
+        summary: 'Get traffic, errors, latency and saturation',
         description:
-          'Traffic, errors and latency count each request whole in the bucket it started in; saturation samples sit at their own time.',
+          'Returns the four golden signals on one time grid. Traffic, errors and latency count ' +
+          'each request in the bucket where it started. Saturation samples use their own ' +
+          'timestamps.',
       },
     }
   )
@@ -62,8 +64,8 @@ export const monitoringRoutes = new Elysia({ name: 'monitoring.routes' })
       response: { 200: MonitoringLogsResponseSchema },
       detail: {
         ...doc,
-        summary: 'Recent log records for the workflow, newest first',
-        description: 'Each log record is in the range by its own timestamp.',
+        summary: 'List logs',
+        description: 'Returns the log records of the workflow in the time range, newest first.',
       },
     }
   )
@@ -76,8 +78,8 @@ export const monitoringRoutes = new Elysia({ name: 'monitoring.routes' })
       response: { 200: MonitoringLogSourcesResponseSchema },
       detail: {
         ...doc,
-        summary: 'Agents and replicas that wrote logs in the range',
-        description: 'Each log record is in the range by its own timestamp.',
+        summary: 'List log sources',
+        description: 'Returns the agents and replicas that wrote logs in the time range.',
       },
     }
   )
@@ -90,8 +92,9 @@ export const monitoringRoutes = new Elysia({ name: 'monitoring.routes' })
       response: { 200: MonitoringLlmCallsResponseSchema },
       detail: {
         ...doc,
-        summary: 'Spans carrying a model call, newest first',
-        description: 'The model calls of the requests that started in the range, each whole.',
+        summary: 'List model calls',
+        description:
+          'Returns the model calls of the requests that started in the time range, newest first.',
       },
     }
   )
@@ -104,8 +107,10 @@ export const monitoringRoutes = new Elysia({ name: 'monitoring.routes' })
       response: { 200: MonitoringTracesResponseSchema },
       detail: {
         ...doc,
-        summary: 'Recent traces with their spans, newest first',
-        description: 'The requests that started in the range, each whole.',
+        summary: 'List traces',
+        description:
+          'Returns the traces of the requests that started in the time range, with their spans, ' +
+          'newest first.',
       },
     }
   )
@@ -118,8 +123,10 @@ export const monitoringRoutes = new Elysia({ name: 'monitoring.routes' })
       response: { 200: MonitoringErrorSummaryResponseSchema },
       detail: {
         ...doc,
-        summary: 'Error counts grouped by exception type and by agent',
-        description: 'Counts error log records, each in the range by its own timestamp.',
+        summary: 'Get error counts',
+        description:
+          'Returns the number of error log records in the time range, by exception type and by ' +
+          'agent.',
       },
     }
   )
@@ -132,9 +139,10 @@ export const monitoringRoutes = new Elysia({ name: 'monitoring.routes' })
       response: { 200: MonitoringResourceUtilizationResponseSchema },
       detail: {
         ...doc,
-        summary: 'Resource utilization per machine and per agent',
+        summary: 'Get resource use',
         description:
-          'Machine samples sit at their own time; agent CPU comes from the requests that started in the range, in the bucket each started in.',
+          'Returns resource use for each machine and each agent. Machine samples use their own ' +
+          'timestamps. Agent CPU comes from the requests that started in the time range.',
       },
     }
   )
@@ -144,7 +152,12 @@ export const monitoringRoutes = new Elysia({ name: 'monitoring.routes' })
     {
       params: GroupWorkflowParams,
       response: { 200: MonitoringReplicasResponseSchema },
-      detail: { ...doc, summary: 'Replicas reporting up, with their queue lengths' },
+      detail: {
+        ...doc,
+        summary: 'List running replicas',
+        description:
+          'Returns the replicas that report as up, with the queue length of each replica.',
+      },
     }
   )
   .get(
@@ -153,6 +166,12 @@ export const monitoringRoutes = new Elysia({ name: 'monitoring.routes' })
     {
       params: GroupWorkflowParams,
       response: { 200: MonitoringEndpointResponseSchema },
-      detail: { ...doc, summary: "Where this API calls the workflow's routes and webhooks" },
+      detail: {
+        ...doc,
+        summary: 'Get the workflow addresses',
+        description:
+          "Returns the addresses where this API calls the workflow's routes and webhooks, " +
+          'and its status address. The endpoint is null while the workflow publishes none.',
+      },
     }
   );

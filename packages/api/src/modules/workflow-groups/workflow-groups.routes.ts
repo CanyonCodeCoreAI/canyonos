@@ -64,7 +64,9 @@ const refusals = { 401: refused, 403: refused, 422: refused, 502: refused, 503: 
 
 const GZIP_BODY = {
   required: true,
-  description: "A gzip tar of the workflow's folder, paths relative to it, with its `.env`",
+  description:
+    'A gzip tar archive of the workflow folder. Paths are relative to the folder. Include the ' +
+    '`.env` file.',
   content: { 'application/gzip': { schema: { type: 'string', format: 'binary' } } },
 } as const;
 
@@ -108,12 +110,13 @@ export const workflowGroupsRoutes = new Elysia({ prefix: PREFIX, name: 'workflow
     detail: {
       ...doc,
       operationId: 'listWorkflowGroups',
-      summary: 'List the workflow groups',
+      summary: 'List workflow groups',
       description:
-        'Every workflow group with an upload here or a deploy (a Global Controller container on ' +
-        'Docker, a CanyonProject on Kubernetes), with the name its last PUT gave it, empty ' +
-        "before one. On Docker, the machine's deploy key lists every one; any other caller the " +
-        'workflow groups its key opens and the open ones.',
+        'Returns each workflow group that has an upload or a deploy. A deploy is a Global ' +
+        'Controller container on Docker, or a CanyonProject on Kubernetes. Each group shows the ' +
+        'name from its last `PUT`. The name is empty before the first `PUT`. On Docker, the ' +
+        'deploy key lists every workflow group. Any other key lists the open workflow groups ' +
+        'and the groups the key opens.',
     },
   })
   .put(
@@ -131,16 +134,18 @@ export const workflowGroupsRoutes = new Elysia({ prefix: PREFIX, name: 'workflow
       detail: {
         ...doc,
         operationId: 'putWorkflowGroup',
-        summary: 'Upload workflow_group.yaml and its .env',
+        summary: 'Upload the workflow group configuration',
         description:
-          "Writes `workflow_group.yaml` and the `.env` beside it into the workflow group's " +
-          'workspace, removing that `.env` when `env` is null, and keeps `name` as the workflow ' +
-          "group's name. With `workflows`, removes the uploaded workflows it leaves out; with " +
-          '`api_key_hash`, keeps it as the API key its endpoint checks, none when it is empty. ' +
-          'On Docker, 409 `controller_missing` when the CLI has not created the Global ' +
-          'Controller container. On Kubernetes, 403 unless the caller may update CanyonProjects ' +
-          'in the namespace `config` names, and 409 `reupload_needed` for a PUT without ' +
-          '`workflows` while the API holds none of the workflows, as after it restarted.',
+          'Writes `workflow_group.yaml` and its `.env` file to the workspace of the workflow ' +
+          'group. Set `env` to null to delete the `.env` file. The API stores `name` as the name ' +
+          'of the workflow group.\n\n- `workflows`: the API removes uploaded workflows that this ' +
+          'list leaves out.\n- `api_key_hash`: the API stores this hash as the key the endpoint ' +
+          'checks. An empty value removes the key.\n\nOn Docker, returns 409 `controller_missing` ' +
+          'when the CLI has not created the Global Controller container. On Kubernetes, returns ' +
+          '403 when the caller cannot update CanyonProjects in the namespace that `config` names. ' +
+          'On Kubernetes, it also returns 409 `reupload_needed` when the request has no ' +
+          '`workflows` and the API holds none of the workflows. This happens after the API ' +
+          'restarts.',
       },
     }
   )
@@ -156,11 +161,11 @@ export const workflowGroupsRoutes = new Elysia({ prefix: PREFIX, name: 'workflow
       detail: {
         ...doc,
         operationId: 'deleteWorkflowGroup',
-        summary: 'Stop the deploy and forget the upload',
+        summary: 'Delete a workflow group',
         description:
-          'Waits for the apply loop to stop the deploy, then forgets the upload; 504 when it did ' +
-          'not stop in time and 500 when stopping it failed, keeping the upload. A deploy this ' +
-          'API holds no upload for is stopped all the same.',
+          'Stops the deploy, then deletes the upload. The request waits until the deploy stops. ' +
+          'Returns 504 when the deploy does not stop in time. Returns 500 when the stop fails. In ' +
+          'both cases the API keeps the upload. The API also stops a deploy that has no upload.',
       },
     }
   )
@@ -170,12 +175,12 @@ export const workflowGroupsRoutes = new Elysia({ prefix: PREFIX, name: 'workflow
     detail: {
       ...doc,
       operationId: 'getWorkflowGroupStatus',
-      summary: "Read the workflow group's status",
+      summary: 'Get the status of a workflow group',
       description:
-        "The workflow group's name and `workflow_group.yaml` as last uploaded, how far the apply " +
-        "loop got, the deploy's phase, progress and verdict, and while it runs, its endpoint, " +
-        'agents and machine errors; a part that could not be read is left null and named under ' +
-        '`errors`.',
+        'Returns the name and the last uploaded `workflow_group.yaml` of the workflow group. It ' +
+        'also returns the deploy progress, phase and result. While the deploy runs, it returns ' +
+        'the endpoint, the agents and any machine errors. When the API cannot read a field, ' +
+        'the field is null and `errors` names it.',
     },
   })
   .put(
@@ -202,10 +207,12 @@ export const workflowGroupsRoutes = new Elysia({ prefix: PREFIX, name: 'workflow
         operationId: 'putWorkflow',
         summary: 'Upload a workflow',
         description:
-          'Checks the gzip tar of the workflow as `canyonos validate` does, then unpacks it ' +
-          "into the workflow group's workspace, removing what its last upload had and this one " +
-          'lacks; on a 400 (bad archive, unsafe path or findings) the old files stay. 404 when ' +
-          'the uploaded `workflow_group.yaml` gives no workflow this workflow_id.',
+          'Send the workflow folder as a gzip tar archive. The API validates it the same way ' +
+          '`canyonos validate` does. It then unpacks the archive into the workspace of the ' +
+          'workflow group. Files from the last upload that are missing from this archive are ' +
+          'deleted.\n\nReturns 400 for a bad archive, an unsafe path or a validation finding. In ' +
+          'that case the API keeps the old files. Returns 404 when the uploaded ' +
+          '`workflow_group.yaml` has no workflow with this `workflow_id`.',
         requestBody: GZIP_BODY,
       },
     }
@@ -222,10 +229,10 @@ export const workflowGroupsRoutes = new Elysia({ prefix: PREFIX, name: 'workflow
       detail: {
         ...doc,
         operationId: 'deleteWorkflow',
-        summary: 'Remove a workflow',
+        summary: 'Delete the uploaded files of a workflow',
         description:
-          "Removes from the workflow group's workspace what the workflow's last upload put " +
-          'there; 404 if it was never uploaded.',
+          'Deletes the files of the last upload of the workflow from the workspace of the ' +
+          'workflow group. Returns 404 if the workflow was never uploaded.',
       },
     }
   )
@@ -235,8 +242,8 @@ export const workflowGroupsRoutes = new Elysia({ prefix: PREFIX, name: 'workflow
     detail: {
       ...doc,
       operationId: 'listWorkflows',
-      summary: 'List the uploaded workflows',
-      description: 'Every uploaded workflow, by workflow_id.',
+      summary: 'List uploaded workflows',
+      description: 'Returns each uploaded workflow of the workflow group, by `workflow_id`.',
     },
   })
   .get(
@@ -248,14 +255,14 @@ export const workflowGroupsRoutes = new Elysia({ prefix: PREFIX, name: 'workflow
       detail: {
         ...doc,
         operationId: 'getWorkflowGraph',
-        summary: "Read a workflow's agent graph",
+        summary: 'Get the agent graph of a workflow',
         description:
-          'Which agents each agent of the workflow can call, and each call between them with ' +
-          'the earlier calls it waits for, read from its code without running it when it was ' +
-          'last uploaded. Whether a call runs, how often, and its order beyond that are what a ' +
-          "request's trace shows. 404 `unknown_workflow` if it was never uploaded, " +
-          "`graph_unavailable` if its code couldn't be read then or it was uploaded before the " +
-          'API read graphs.',
+          'Returns the agents of the workflow and the agents each one can call. Each call lists ' +
+          'the earlier calls it waits for. The API builds the graph from the code of the last ' +
+          'upload. It does not run the code. A request trace shows which calls ran, how often and ' +
+          'in what order.\n\nReturns 404 `unknown_workflow` if the workflow was never uploaded. ' +
+          'Returns 404 `graph_unavailable` if the API could not read the code, or if the upload ' +
+          'happened before the API supported graphs.',
       },
     }
   )
@@ -274,12 +281,13 @@ export const workflowGroupsRoutes = new Elysia({ prefix: PREFIX, name: 'workflow
       detail: {
         ...doc,
         operationId: 'getControllerLog',
-        summary: 'Read the controller log',
+        summary: 'Get the controller log',
         description:
-          "The deploy's log, the last `tail` lines of it, as text; with `follow=true`, keeps " +
-          'streaming new lines until the deploy stops. On Docker, the Global Controller ' +
-          "container's log since it last started; on Kubernetes, the build pod's while it " +
-          "builds, then the Global Controller pod's. Empty before there is one.",
+          'Returns the last `tail` lines of the deploy log as text. Set `follow=true` to keep ' +
+          'streaming new lines until the deploy stops. On Docker, the log comes from the Global ' +
+          'Controller container since its last start. On Kubernetes, the log comes from the build ' +
+          'pod during the build, then from the Global Controller pod. The response is empty ' +
+          'before the deploy starts.',
       },
     }
   )
@@ -297,11 +305,12 @@ export const workflowGroupsRoutes = new Elysia({ prefix: PREFIX, name: 'workflow
       detail: {
         ...doc,
         operationId: 'getAgentLogs',
-        summary: "Read an agent's replica logs",
+        summary: 'Get the logs of an agent',
         description:
-          'The last `tail` lines of each running replica of the agent whose ID is `agent_id`, ' +
-          'or of the one replica whose ID it is, read on its machine; 409 if the deploy is not ' +
-          'running, 404 naming the agents when it is neither, 503 when its Redis cannot be read.',
+          'Returns the last `tail` lines of each running replica of the agent. Set `agent_id` to ' +
+          'an agent ID for all its replicas, or to a replica ID for one replica. Returns 409 if ' +
+          'the deploy is not running. Returns 404 with the list of agents if `agent_id` matches ' +
+          'no agent or replica. Returns 503 if the API cannot read Redis.',
       },
     }
   )
@@ -317,10 +326,11 @@ export const workflowGroupsRoutes = new Elysia({ prefix: PREFIX, name: 'workflow
       detail: {
         ...doc,
         operationId: 'getWorkflowGroupHealth',
-        summary: 'Check the running deploy',
+        summary: 'Check the health of a deploy',
         description:
-          "Checks the running deploy's Global Controller, Redis, each agent's replica count and " +
-          'its endpoint, each with how to fix it when it fails; 409 if it is not running.',
+          'Checks the Global Controller, Redis, the replica count of each agent and the endpoint. ' +
+          'Each failed check includes the steps to fix it. Returns 409 if the deploy is not ' +
+          'running.',
       },
     }
   )
@@ -341,20 +351,22 @@ export const workflowGroupsRoutes = new Elysia({ prefix: PREFIX, name: 'workflow
       detail: {
         ...doc,
         operationId: 'putWorkflowGroupDashboard',
-        summary: "Register the workflow group's workflows with this dashboard",
+        summary: 'Register workflows with the dashboard',
         description:
-          "Stores each workflow's name by its workflow_id with the workflow group's Redis: its " +
-          'container name, port and password, and a client certificate its CA signs when it ' +
-          'takes only TLS. `canyonos deploy` sends it once the Global Controller container ' +
-          'exists, before it starts: nothing connects to the Redis here; the status and the ' +
-          'dashboard read it once the deploy runs. Returns the workflows as the dashboard ' +
-          'names them; a workflow registered before keeps its name. A workflow of another ' +
-          'workflow group moves in only when the caller opens that one too: with its key, the ' +
-          'deploy key, or while it has no key; 409 `registry.workflow_taken` otherwise. On ' +
-          "Docker, 404 without the workflow group's container or upload. On Kubernetes the operator's registry " +
-          'already lists the workflow group: the body is optional and not used, and the ' +
-          'workflows the dashboard knows of it are returned; on Docker a request without it is ' +
-          '422 `workflow_groups.registration_required`.',
+          'Stores the name of each workflow, by `workflow_id`, with the Redis connection of the ' +
+          'workflow group. The connection includes the container name, port and password. It also ' +
+          'includes a client certificate when Redis accepts only TLS. `canyonos deploy` calls ' +
+          'this route after it creates the Global Controller container and before it starts it. ' +
+          'The API does not connect to Redis during this call. The status route and the dashboard ' +
+          'use the connection once the deploy runs.\n\nReturns the workflows with their dashboard ' +
+          'names. A workflow that is already registered keeps its name. To move a workflow from ' +
+          'another workflow group, the caller must also open that group with its key, the deploy ' +
+          'key, or because it has no key. Otherwise the API returns 409 ' +
+          '`registry.workflow_taken`.\n\nOn Docker, the body is required. A request without a body ' +
+          'returns 422 `workflow_groups.registration_required`. Returns 404 if the workflow group ' +
+          'has no container or upload. On Kubernetes, the registry of the operator already lists ' +
+          'the workflow group. The API ignores the body and returns the workflows the dashboard ' +
+          'knows for the group.',
       },
     }
   )
