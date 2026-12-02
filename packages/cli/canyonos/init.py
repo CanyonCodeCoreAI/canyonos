@@ -427,6 +427,64 @@ def _create_container(
     return container_id, active_socket
 
 
+def _start_sandbox_manager(image):
+    """Replace this workflow group's sandbox manager, the container `run_python` calls,
+    with a new one from `image` when `workflow_group.yaml` has a `sandbox:` section. It
+    joins the workflow group's network, so only its containers reach it, and runs each
+    sandbox on `sandbox.host` over SSH, or on this machine's Docker without one."""
+    name = deployment.sandbox_manager_container_name()
+    cleanup_docker(
+        ["docker", "rm", "-f", name],
+        action=f"Removing sandbox manager {name}",
+        missing_text="No such container",
+    )
+    sandbox = read_config(deployment_config_path()).get("sandbox")
+    if sandbox is None:
+        return
+    host = sandbox.get("host")
+    if host:
+        ssh_key = os.path.expanduser(sandbox.get("ssh_key") or "~/.ssh/id_ed25519")
+        # Keep the path in sync with canyonos_core/sandbox_manager.py.
+        machine_args = [
+            *("-e", f"CANYONOS_SANDBOX_HOST={host}"),
+            *("-v", f"{ssh_key}:/run/canyonos-sandbox/ssh_key:ro"),
+        ]
+    else:
+        machine_args = [
+            *("-v", f"{mounted_docker_socket()}:{DOCKER_SOCKET}"),
+            *("-e", f"DOCKER_HOST=unix://{DOCKER_SOCKET}"),
+        ]
+    result = run_docker(
+        [
+            "docker",
+            "run",
+            "--detach",
+            *deployment.deployment_label_args(),
+            "--name",
+            name,
+            "--network",
+            deployment.deployment_group(),
+            "--network-alias",
+            deployment.SANDBOX_MANAGER_HOST,
+            "-e",
+            f"CANYONOS_SANDBOX_GROUP={deployment.deployment_group()}",
+            *machine_args,
+            "--entrypoint",
+            "python",
+            image,
+            "-m",
+            "canyonos_core.sandbox_manager",
+        ],
+        timeout=DOCKER_RUN_TIMEOUT,
+        action="Starting the sandbox manager",
+    )
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"Could not start the sandbox manager: {result.stderr.strip()}"
+        )
+    ui.ok(f"Sandbox manager started; sandboxes run on {host or 'this machine'}")
+
+
 def _save_state(
     container_id,
     docker_socket=None,
@@ -644,6 +702,7 @@ def run_init(banner=True, image=GC_IMAGE, auth_env=(), auth_disabled=False):
         running = (container.get("State") or {}).get("Running")
         kept = "already running" if running else "kept"
         ui.ok(f"Global Controller {kept} in container {saved['container_id'][:12]}")
+        _start_sandbox_manager(image)
         return
     stop_existing()
 
@@ -705,3 +764,4 @@ def run_init(banner=True, image=GC_IMAGE, auth_env=(), auth_disabled=False):
                 f"{e}. Removed container {container_id[:12]}.{detail}"
             ) from None
     ui.ok(f"Global Controller created in container {container_id[:12]}")
+    _start_sandbox_manager(image)

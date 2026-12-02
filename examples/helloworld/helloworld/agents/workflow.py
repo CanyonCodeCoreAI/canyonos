@@ -11,10 +11,12 @@
 #   curl -H "Authorization: Bearer <your api key>" http://localhost:8080/status/<request_id>
 
 from agents.hello_agent import HelloAgent
+from canyonos_sandbox import run_python
 
 
 class Workflow(object):
     def main(self, query: str = "World"):
         agent = HelloAgent()
         greeting = agent.hello(name=query)
-        return {"greeting": greeting}
+        # Runs the query as Python in a sandbox on the machine `sandbox.host` a fresh sandbox is created and destroyed for the call.
+        return {"greeting": greeting, "sandbox": run_python(query)}

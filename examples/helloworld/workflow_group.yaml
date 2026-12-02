@@ -13,3 +13,8 @@ provider: local
 
 # Stream failure/log detail into each future's `logs` field; on by default, off here to save bandwidth.
 logs: false
+
+# Where `run_python`'s sandboxes run: on `host` over SSH with `sudo docker`
+sandbox:
+  host: tyarram@clnode158.clemson.cloudlab.us
+  ssh_key: ~/.ssh/cloudlab_sandbox
