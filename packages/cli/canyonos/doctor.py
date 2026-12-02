@@ -11,7 +11,7 @@ nothing here attempts to auto-fix anything.
 import shutil
 import subprocess
 
-from canyonos import deployment, ui
+from canyonos import ui
 from canyonos.api import ApiError, deploy_health, is_running, workflow_group_status
 from canyonos.dashboard_stack import (
     _container_health,
@@ -21,6 +21,7 @@ from canyonos.dashboard_stack import (
     running_web_port,
 )
 from canyonos.init import docker_running, docker_start_command, load_state
+from canyonos.targets import target
 
 
 def _compose_available():
@@ -144,11 +145,7 @@ def _print_post_deploy(state):
     whole report.
     """
     results = [_guard("Global Controller", lambda: _print_health(state))]
-    if deployment.configured_target() != "kubernetes":
-        results += [
-            _guard("CanyonOS API", _api_checks),
-            _guard("Dashboard", _web_check),
-        ]
+    results += target().doctor_after_deploy()
     return all(results)
 
 
@@ -192,10 +189,4 @@ def run_doctor():
         ui.say("Deploy is up -- post-deploy checks:")
         return _print_post_deploy(state)
 
-    if deployment.configured_target() == "kubernetes":
-        ui.say(
-            "No workflow group running -- run `canyonos deploy <workflow folder>...`"
-        )
-        return api_ok
-    ui.say("No workflow group running -- pre-deploy checks:")
-    return _run_checks(_pre_deploy_checks()) and api_ok
+    return target().doctor_before_deploy() and api_ok

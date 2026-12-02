@@ -22,6 +22,7 @@ canyonos_core image ship separately and cannot share an import, so keep the
 two in step.
 """
 
+import importlib
 import os
 import re
 import uuid
@@ -38,6 +39,7 @@ from canyonos.constants import (
     write_config,
 )
 from canyonos.docker_cmd import DOCKER_QUICK_TIMEOUT, run_docker
+from canyonos.targets import TARGETS
 
 DOCKER_PROJECT_ENV = "CANYONOS_DOCKER_PROJECT"
 PROJECT_LABEL = "com.docker.compose.project"
@@ -47,9 +49,7 @@ GC_ROLE = "global-controller"
 WORKFLOW_GROUP_LABEL = "canyonos.workflow_group_id"
 NETWORK_ROLE = "deployment-network"
 
-# Keep in sync with canyonos_core/schema/manifest.py.
-TARGETS = ("docker", "kubernetes")
-DEFAULT_TARGET = TARGETS[0]
+DEFAULT_TARGET = "docker"
 
 MAX_NAME_LENGTH = 24
 DEFAULT_NAME = "default"
@@ -103,13 +103,6 @@ def deployment_name():
     return f"{name}-{deployment_id[:8]}" if deployment_id else name
 
 
-# The `kubernetes:` block `deploy --target kubernetes` gives a workflow group without
-# one: the local cluster `canyonos cluster up` makes, and its registry. Its own namespace,
-# apart from those the platform's local stack deploys orgs' workflows to on the same k3d
-# cluster (`<org>-<6 hex>`).
-LOCAL_KUBERNETES = {"namespace": "canyonos-local-dev", "registry": "localhost:5001"}
-
-
 def set_target(target, config_path=None):
     """Make `target` the workflow group's, in its `workflow_group.yaml` (the record's,
     as `deploy` runs from it), for this deploy and the commands after it. A Kubernetes
@@ -122,8 +115,7 @@ def set_target(target, config_path=None):
     if not isinstance(data, dict):
         data = {}
     data["target"] = target
-    if target == "kubernetes" and not data.get("kubernetes"):
-        data["kubernetes"] = dict(LOCAL_KUBERNETES)
+    importlib.import_module(TARGETS[target]).add_default_settings(data)
     write_config(config_path, data, yaml_rt)
 
 

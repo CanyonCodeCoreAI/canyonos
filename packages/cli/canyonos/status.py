@@ -17,11 +17,8 @@ from canyonos.api import (
     require_state,
     workflow_group_status,
 )
-from canyonos.constants import deployment_config_path, read_config
-from canyonos.dashboard_stack import dashboard_url, running_web_port
 from canyonos.deploy import summary_body
-from canyonos.forwards import DASHBOARD, forward_port
-from canyonos.kubernetes_target import current_context
+from canyonos.targets import target
 
 
 def run_status(as_json=False):
@@ -50,24 +47,16 @@ def _report_status():
     return report
 
 
-def _kubernetes_place():
-    """Where on Kubernetes the workflow group deploys: kubectl's context, as its commands
-    reach the cluster, and its `kubernetes:` block's namespace."""
-    block = read_config(deployment_config_path()).get("kubernetes") or {}
-    return {"context": current_context(), "namespace": block.get("namespace")}
-
-
 def _read_status():
     """Show the status in the terminal and return it: the CanyonOS API's status of the
     deploy, with why any part of it could not be read under `errors`, plus the target
     (on Kubernetes, the cluster's kubectl context and the namespace), the workflow group
     and where the API and the dashboard answer; and the error that kept it from being
     read at all, or None."""
-    target = deployment.configured_target()
     report = {
         "running": False,
-        "target": target,
-        "kubernetes": _kubernetes_place() if target == "kubernetes" else None,
+        "target": deployment.configured_target(),
+        "kubernetes": target().place(),
         "workflow_group": deployment.deployment_name(),
         "controller_url": None,
         "endpoint": None,
@@ -109,13 +98,7 @@ def _read_status():
                 f"{agent['name']} could not start a replica: {agent['launch_error']}"
             )
 
-    if target == "kubernetes":
-        # The cluster's dashboard, once `canyonos serve` or `dashboard` forwarded it here.
-        port = forward_port(DASHBOARD)
-        report["dashboard_url"] = f"http://127.0.0.1:{port}" if port else None
-    else:
-        port = running_web_port()
-        report["dashboard_url"] = dashboard_url(port) if port else None
+    report["dashboard_url"] = target().dashboard_url()
     ui.blank()
     keyed = not state.get("auth_disabled", False)
     ui.panel(

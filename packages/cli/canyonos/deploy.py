@@ -30,16 +30,14 @@ from urllib.parse import urlsplit
 from rich.panel import Panel
 from rich.text import Text
 
-from canyonos import deployment, internal_ca, records, ui
+from canyonos import deployment, records, ui
 from canyonos.auth import (
     check_api_key_options,
     curl_auth,
-    gc_env,
     hash_api_key,
     resolve_api_key,
 )
 from canyonos.constants import (
-    dashboard_port,
     deployment_config_path,
     load_yaml,
     read_config,
@@ -54,25 +52,12 @@ from canyonos.api import (
     deploy_status,
     reachable_endpoint,
 )
-from canyonos.dashboard_stack import (
-    _dashboard_lock,
-    dashboard_url,
-    run_dashboard,
-    running_web_port,
-    stop_dashboard,
-)
-from canyonos.kubernetes_target import _open_dashboard
+from canyonos.targets import target
 from canyonos.theme import GREEN, WHITE
-from canyonos.init import _ensure_docker_running, load_state, run_init
+from canyonos.init import load_state
 from canyonos.new_app import deployment_template
 from canyonos.os_support import is_terminal
 from canyonos.resources import configure_resources
-from canyonos.serve import (
-    _warn_if_dashboard_port_ignored,
-    ensure_api,
-    register_with_dashboard,
-    serve_dashboard,
-)
 from canyonos.sync import run_sync
 
 _STATUS_POLL_SECONDS = 1.0
@@ -82,13 +67,6 @@ _STATUS_POLL_SECONDS = 1.0
 # has no endpoint, which a deploy that just came up does not take for its verdict.
 _ENDPOINT_WAIT_SECONDS = 30.0
 _IDLE_WARN_SECONDS = 180.0
-
-
-class DockerUnavailableError(RuntimeError):
-    """Docker isn't installed, running or usable here; `canyonos` exits with 4."""
-
-    exit_code = 4
-    error_code = "docker_unavailable"
 
 
 def _save_id(config_path, key):
@@ -166,13 +144,8 @@ def run_deploy(
     # Before the key: outside a record, the workflow_group_id names the one it goes in.
     save_deployment_config(config_path)
     key = resolve_api_key(api_key, no_api_key)
-    kubernetes = deployment.configured_target() == "kubernetes"
-    if not kubernetes:
-        try:
-            _ensure_docker_running()
-        except RuntimeError as e:
-            raise DockerUnavailableError(str(e)) from None
-    internal_ca.refuse_redis_that_outlived_its_ca()
+    deploy_target = target()
+    deploy_target.ensure_ready()
 
     deployment.save_workflows(config_path, workflows, ids)
     records.import_workflow_configs(workflows)
@@ -184,20 +157,7 @@ def run_deploy(
         ui.say("Deploy cancelled.")
         return None
 
-    # On Kubernetes, load_state forwards to the cluster's CanyonOS API instead.
-    if not kubernetes:
-        # First: replacing an old Global Controller and running the new one both go
-        # through it.
-        started_api = ensure_api()
-        try:
-            run_init(banner=banner, auth_env=gc_env(key), auth_disabled=key is None)
-        except (Exception, KeyboardInterrupt):
-            _stop_the_stack_it_started(started_api)
-            raise
-        # Before the upload starts the Global Controller, so the dashboard knows its
-        # Redis by the time it publishes there, toy and --serve false deploys included;
-        # a deploy it fails for stops here, as its status could not be read.
-        register_with_dashboard(load_state(), required=True)
+    deploy_target.bring_up(key, banner)
 
     # Upload the workflow group into the container before building/deploying.
     if not run_sync(workflows, api_key_hash=hash_api_key(key)):
@@ -213,7 +173,7 @@ def run_deploy(
         )
         return state
 
-    if serve and not kubernetes and running_web_port() is None:
+    if serve and not deploy_target.dashboard_running():
         # A toy deploy doesn't wait for a dashboard that isn't up; `canyonos serve` starts it.
         if str(read_config(config_path).get("deploy_mode")).casefold() == "toy":
             ui.say(
@@ -222,21 +182,9 @@ def run_deploy(
             )
             serve = False
         else:
-            # A daemon, so a failed deploy exits without waiting.
-            threading.Thread(
-                target=run_dashboard,
-                args=(None, dashboard_port(config_path)),
-                daemon=True,
-            ).start()
+            deploy_target.start_dashboard_in_background()
     _watch_deploy(state, serve=serve, verbose=verbose, key=key)
     return state
-
-
-def _stop_the_stack_it_started(started_api):
-    """Stop the local stack after a deploy that never created its Global Controller,
-    when `started_api`, this deploy started it, and no other workflow group needs it."""
-    if started_api and not deployment.other_global_controllers_running(None):
-        stop_dashboard()
 
 
 def _curl_example(url, body, keyed):
@@ -277,7 +225,8 @@ def summary_body(dashboard_url, endpoint, keyed, workflow_group_id):
                 body.append("\n                  ")
             example = {name: "your query" for name in route["arguments"]}
             body.append(_curl_example(route["url"], example, keyed), WHITE)
-        for webhook in endpoint["webhooks"]:
+        # An API from before webhooks, as an older chart's or dashboard's, gives none.
+        for webhook in endpoint.get("webhooks", []):
             body.append(f"\n{webhook['provider'] + ' webhook':<18}", "dim")
             body.append(webhook["url"], WHITE)
         body.append("\nrespond to agent  ", "dim")
@@ -326,28 +275,15 @@ def _start_dashboard():
     Its web app starts unless it runs already, in front of the API the deploy brought
     up and registered the workflow group with."""
     try:
-        if deployment.configured_target() == "kubernetes":
-            return f"http://127.0.0.1:{_open_dashboard()}"
-        # Waits out a background start, so a half-started dashboard is not taken as up.
-        with ui.status("Starting the dashboard..."), _dashboard_lock():
-            port = running_web_port()
-        if port is not None:
-            _warn_if_dashboard_port_ignored()
-            return dashboard_url(port)
-        result = serve_dashboard()
+        return target().start_dashboard()
     except Exception as e:
         ui.fail(f"Could not start the dashboard automatically: {e}")
         ui.hint("Run `canyonos serve` manually to view it.")
         return None
-    return result.url
 
 
 def _deploy_summary(state, endpoint, serve, key):
-    if serve:
-        dashboard = _start_dashboard()
-    else:
-        port = running_web_port()
-        dashboard = dashboard_url(port) if port else None
+    dashboard = _start_dashboard() if serve else target().dashboard_url()
     if endpoint is None:
         ui.warn(
             "Could not read the running workflow group's endpoint. Run `canyonos logs` to see why."

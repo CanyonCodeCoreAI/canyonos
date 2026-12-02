@@ -8,11 +8,9 @@ read a workflow group don't each restate the same routes, payloads and failure m
 On Docker the API is the local stack's (`dashboard_stack`), on 127.0.0.1 at its host
 port, and every call sends this machine's deploy key, which opens every workflow
 group's routes here and is the only key that creates one; the API runs each workflow
-group's Global Controller container through Docker. On Kubernetes it is the cluster's,
-the one the operator's chart installs, reached through a port-forward with the user's
-kubectl login (`kubernetes_target.kubernetes_state`); it runs each workflow group as a
-CanyonProject. Both answer the same routes and shapes, and an error is
-`{error, message, findings?, warnings?}`.
+group's Global Controller container through Docker. Another target's API is elsewhere,
+at the URL and with the headers its `state()` gives (`canyonos.targets`). All answer the
+same routes and shapes, and an error is `{error, message, findings?, warnings?}`.
 """
 
 import json
@@ -28,10 +26,9 @@ from canyonos.init import load_state
 
 REQUEST_TIMEOUT_SECONDS = 60
 STATUS_TIMEOUT_SECONDS = 5
-# Longer than the API's wait for the deploy to stop, which drains every replica first:
-# on Docker, and on Kubernetes, where it waits up to 15 minutes for the operator.
+# Longer than this machine's API's wait for the deploy to stop, which drains every
+# replica first.
 CLEAN_REQUEST_TIMEOUT_SECONDS = 270
-KUBERNETES_CLEAN_REQUEST_TIMEOUT_SECONDS = 905
 # Longer than one log read on a replica's machine, which may take up to 180s over SSH.
 LOGS_REQUEST_TIMEOUT_SECONDS = 200
 # The API stores a registration without reaching the workflow group's Redis.
@@ -45,10 +42,10 @@ PREFIX = "/v1/workflow-groups"
 # The CanyonOS API names its errors `workflow_groups.<code>`.
 ERROR_PREFIX = "workflow_groups."
 UNKNOWN_WORKFLOW_GROUP = "unknown_workflow_group"
-# What an older chart's API answers on Kubernetes: no route there (a release before
-# the /v1 routes), or the /v1 routes of an API that drives only Docker, without Docker
-# or the control key those releases asked for.
-OLDER_CHART_ERRORS = {
+# What an older API elsewhere answers: no route there (a release before the /v1
+# routes), or the /v1 routes of an API that drives only Docker, without Docker or the
+# control key those releases asked for.
+OLDER_API_ERRORS = {
     404: (None, "not_found"),
     503: ("docker.disabled",),
     401: ("auth.control_key_unset",),
@@ -111,8 +108,9 @@ def forget_api_url():
     _docker_url = None
 
 
-def _on_kubernetes(state):
-    """Whether `state`'s workflow group is reached through the cluster's API."""
+def _api_elsewhere(state):
+    """Whether `state`'s workflow group is reached through a CanyonOS API that is not
+    this machine's."""
     return bool(state and "api_url" in state)
 
 
@@ -126,9 +124,9 @@ def docker_api_headers():
 
 def _connection(state):
     """The base URL and headers a call about `state`'s workflow group goes to: the
-    cluster's API on Kubernetes, else this machine's with its deploy key; this
+    API elsewhere that `state` names, else this machine's with its deploy key; this
     machine's when `state` is None."""
-    if _on_kubernetes(state):
+    if _api_elsewhere(state):
         return state["api_url"], state["api_headers"]
     return docker_api_url(), docker_api_headers()
 
@@ -168,8 +166,8 @@ def error_detail(body, status):
 
 def _database_hint(state):
     """What to do about the API's database being down: on this machine, `canyonos
-    serve` starts it again; "" on Kubernetes, where it is the cluster's."""
-    if _on_kubernetes(state):
+    serve` starts it again; "" for an API elsewhere, whose database is not here."""
+    if _api_elsewhere(state):
         return ""
     return " If it stays down, run `canyonos serve`, which starts it again."
 
@@ -177,7 +175,7 @@ def _database_hint(state):
 def _next_step(state, code):
     """What to do about the API refusing a call with `code`, as a sentence to add to
     its message; "" when there is nothing to add."""
-    if _on_kubernetes(state):
+    if _api_elsewhere(state):
         return ""
     if code in API_KEY_REFUSALS:
         # deploy, sync and stop restart an API on another deploy key themselves
@@ -208,13 +206,10 @@ def _open(state, method, path, action, data=None, headers=None, timeout=None):
     except urllib.error.HTTPError as e:
         detail = error_detail(e.read(), e.code)
         message = detail["error"]
-        if _on_kubernetes(state) and detail["code"] in OLDER_CHART_ERRORS.get(
-            e.code, ()
-        ):
-            # Imported here: kubernetes_target imports this module.
-            from canyonos.kubernetes_target import UPGRADE_CHART
-
-            message = f"{UPGRADE_CHART} (the cluster's API answered: {message})"
+        if _api_elsewhere(state) and detail["code"] in OLDER_API_ERRORS.get(e.code, ()):
+            message = (
+                f"{state['older_api_fix']} ({state['api_name']} answered: {message})"
+            )
         next_step = _next_step(state, detail["code"])
         if next_step:
             message = f"{message.rstrip('.')}.{next_step}"
@@ -234,7 +229,7 @@ def _open(state, method, path, action, data=None, headers=None, timeout=None):
         reason = getattr(e, "reason", e)
         hint = (
             ""
-            if _on_kubernetes(state)
+            if _api_elsewhere(state)
             else "Run `canyonos deploy` or `canyonos serve` to start it."
         )
         raise ApiError(
@@ -303,7 +298,7 @@ def start_api_for(state):
     `state` records is on this machine, so a command that only reads can ask it. A
     running API is left as it is, and one that won't start is left to the request that
     follows to report."""
-    if _on_kubernetes(state):
+    if _api_elsewhere(state):
         return
     # Imported here: serve imports this module.
     from canyonos.serve import start_api_if_down
@@ -444,8 +439,8 @@ def delete_workflow_group(state):
         "DELETE",
         _group_path(state),
         "Stop",
-        timeout=KUBERNETES_CLEAN_REQUEST_TIMEOUT_SECONDS
-        if _on_kubernetes(state)
+        timeout=state["clean_timeout"]
+        if _api_elsewhere(state)
         else CLEAN_REQUEST_TIMEOUT_SECONDS,
     )
 
@@ -468,13 +463,12 @@ def workflow_group_status(state):
             return None
         raise
     version = status.get("version")
-    # A checkout's CLI runs whatever core image it is pointed at, as on Kubernetes.
+    # A checkout's CLI runs whatever core image it is pointed at.
     # A Global Controller that has not reported yet has no version to compare.
     if not env.is_development and version is not None and version != env.VERSION:
-        # On Kubernetes it is the cluster's API's, the chart's, which a deploy keeps.
-        if _on_kubernetes(state):
-            runs = "The cluster's CanyonOS API runs"
-            fix = f"Upgrade the CanyonOS operator chart to {env.VERSION}."
+        # Elsewhere it is that API's own release, which a deploy keeps.
+        if _api_elsewhere(state):
+            runs, fix = state["other_release"]
         else:
             runs = "This workflow group's Global Controller runs"
             fix = (
@@ -522,10 +516,10 @@ def reachable_endpoint(state, endpoint):
     `webhooks` and the `status_url` a request's status is read under, as the CanyonOS
     API reports them, with every URL reachable from here: on Kubernetes the ones that
     name the cluster's in-cluster API Service point at this machine's forward to it."""
-    if not _on_kubernetes(state):
+    if not _api_elsewhere(state):
         return endpoint
-    # Imported here: kubernetes_target imports this module.
-    from canyonos.kubernetes_target import local_api_url
+    # Imported here: canyonos.targets.kubernetes imports this module.
+    from canyonos.targets.kubernetes import local_api_url
 
     def reachable(url):
         return local_api_url(url, state["api_url"])

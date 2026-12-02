@@ -1,0 +1,183 @@
+# SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""The Docker target: the workflow group, the CanyonOS API that runs it and the
+dashboard run in Docker on this machine, so the CLI reaches them directly and starts
+what is not running. See `canyonos.targets` for what each name answers."""
+
+import threading
+
+import yaml
+
+from canyonos import dashboard_stack, deployment, env, internal_ca, ui
+from canyonos.constants import dashboard_port, deployment_config_path
+
+# Providers whose agents run on machines other than this one.
+_REMOTE_PROVIDERS = ("ec2-pool", "ec2-assign")
+
+
+def state():
+    from canyonos.init import load_state
+
+    return load_state(deployment.state_path())
+
+
+def add_default_settings(config):
+    pass
+
+
+class DockerUnavailableError(RuntimeError):
+    """Docker isn't installed, running or usable here; `canyonos` exits with 4."""
+
+    exit_code = 4
+    error_code = "docker_unavailable"
+
+
+def ensure_ready():
+    from canyonos.init import _ensure_docker_running
+
+    try:
+        _ensure_docker_running()
+    except RuntimeError as e:
+        raise DockerUnavailableError(str(e)) from None
+    internal_ca.refuse_redis_that_outlived_its_ca()
+
+
+def bring_up(key, banner):
+    """Start the CanyonOS API here, create the Global Controller, and register the
+    workflow group with the dashboard before the upload starts it."""
+    from canyonos.auth import gc_env
+    from canyonos.init import load_state, run_init
+    from canyonos.serve import ensure_api, register_with_dashboard
+
+    # First: replacing an old Global Controller and running the new one go through it.
+    started_api = ensure_api()
+    try:
+        run_init(banner=banner, auth_env=gc_env(key), auth_disabled=key is None)
+    except (Exception, KeyboardInterrupt):
+        _stop_the_stack_it_started(started_api)
+        raise
+    # Before the upload, so the dashboard knows the Global Controller's Redis in time.
+    register_with_dashboard(load_state(), required=True)
+
+
+def _stop_the_stack_it_started(started_api):
+    """Stop the local stack after a deploy that never created its Global Controller,
+    when `started_api`, this deploy started it, and no other workflow group needs it."""
+    if started_api and not deployment.other_global_controllers_running(None):
+        dashboard_stack.stop_dashboard()
+
+
+def dashboard_running():
+    return dashboard_stack.running_web_port() is not None
+
+
+def start_dashboard_in_background():
+    """Start the dashboard in the background while `deploy` waits."""
+    # A daemon, so a failed deploy exits without waiting.
+    threading.Thread(
+        target=dashboard_stack.run_dashboard,
+        args=(None, dashboard_port(deployment_config_path())),
+        daemon=True,
+    ).start()
+
+
+def stop(refs, from_folder):
+    from canyonos.stop import run_stop
+
+    return run_stop(refs=refs, from_folder=from_folder)
+
+
+def stop_all():
+    from canyonos.stop import run_stop
+
+    return run_stop(all_deployments=True)
+
+
+def clean(refs):
+    from canyonos.clean import run_clean
+
+    return run_clean(refs=refs)
+
+
+def clean_all(yes):
+    from canyonos.clean import run_clean
+
+    return run_clean(all_deployments=True, yes=yes)
+
+
+def serve():
+    from canyonos.serve import run_serve
+
+    return run_serve()
+
+
+def open_dashboard():
+    port = dashboard_stack.running_web_port()
+    if port is None:
+        return None
+    api_port = dashboard_stack.running_api_port()
+    return (
+        dashboard_stack.dashboard_url(port),
+        f"http://127.0.0.1:{api_port}" if api_port else None,
+    )
+
+
+def start_dashboard():
+    """Its web app starts unless it runs already, in front of the API the deploy brought
+    up and registered the workflow group with."""
+    from canyonos.serve import _warn_if_dashboard_port_ignored, serve_dashboard
+
+    # Waits out a background start, so a half-started dashboard is not taken as up.
+    with ui.status("Starting the dashboard..."), dashboard_stack._dashboard_lock():
+        port = dashboard_stack.running_web_port()
+    if port is not None:
+        _warn_if_dashboard_port_ignored()
+        return dashboard_stack.dashboard_url(port)
+    return serve_dashboard().url
+
+
+def dashboard_url():
+    port = dashboard_stack.running_web_port()
+    return dashboard_stack.dashboard_url(port) if port else None
+
+
+def upload_warnings(config_text):
+    """Machines other than this one run their metrics collector from the official
+    release image; warn when this deploy's Global Controller runs another core image,
+    such as a dev build, and `config_text`, the workflow group's config, puts agents
+    on such machines."""
+    if env.core_image == env.PROD_CORE_IMAGE:
+        return []
+    try:
+        config = yaml.safe_load(config_text)
+    except yaml.YAMLError:
+        config = None
+    provider = config.get("provider") if isinstance(config, dict) else None
+    if str(provider or "").casefold() not in _REMOTE_PROVIDERS:
+        return []
+    return [
+        f"Agent machines run the machine metrics collector from {env.PROD_CORE_IMAGE}, "
+        f"not {env.core_image}: changes to it here don't reach them, and if "
+        f"{env.VERSION} isn't published they report no machine metrics."
+    ]
+
+
+def doctor_before_deploy():
+    from canyonos.doctor import _pre_deploy_checks, _run_checks
+
+    ui.say("No workflow group running -- pre-deploy checks:")
+    return _run_checks(_pre_deploy_checks())
+
+
+def doctor_after_deploy():
+    from canyonos.doctor import _api_checks, _guard, _web_check
+
+    return [
+        _guard("CanyonOS API", _api_checks),
+        _guard("Dashboard", _web_check),
+    ]
+
+
+def place():
+    return None

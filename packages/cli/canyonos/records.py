@@ -225,6 +225,8 @@ def _create(seed, folders, name=None):
         named = deployment.workflow_folders(folders, ids)
         deployment.save_workflows(DEPLOYMENT_CONFIG, named, ids)
     except BaseException:
+        # Out of it first: Windows refuses to remove the folder a process runs in.
+        os.chdir(typed_in)
         shutil.rmtree(record)
         raise
     finally:

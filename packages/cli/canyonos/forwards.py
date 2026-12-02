@@ -241,7 +241,7 @@ def _last_error(name):
 def run_forward(record_path):
     """Be the forward recorded at `record_path`: keep kubectl's port-forward up, and
     the record touched, until the record is removed."""
-    from canyonos.kubernetes_target import PortForward
+    from canyonos.targets.kubernetes import PortForward
 
     record = _read(record_path)
     if not record:

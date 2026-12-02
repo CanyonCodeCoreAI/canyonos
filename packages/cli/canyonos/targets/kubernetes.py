@@ -1,9 +1,11 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""The CLI's way into the Kubernetes cluster `kubectl` points at: every command reaches
-the cluster's CanyonOS API through a port-forward, signed in with the user's kubectl
-login, workflow calls included, and `serve` forwards the dashboard to this machine.
+"""The Kubernetes target: the CLI's way into the cluster `kubectl` points at. Every
+command reaches the cluster's CanyonOS API through a port-forward, signed in with the
+user's kubectl login, workflow calls included, and `serve` and `deploy` forward the
+dashboard to this machine. See `canyonos.targets` for what each interface name answers;
+the kubectl helpers here also serve `canyonos cluster` and `canyonos provision`.
 """
 
 import contextlib
@@ -15,10 +17,10 @@ from urllib.parse import urlsplit, urlunsplit
 
 import yaml
 
-from canyonos import ui
+from canyonos import env, records, ui
 from canyonos.constants import deployment_config_path, read_config
 from canyonos.deployment import deployment_name
-from canyonos.forwards import DASHBOARD, close_forward, open_forward
+from canyonos.forwards import DASHBOARD, close_forward, forward_port, open_forward
 from canyonos.api import delete_workflow_group
 
 # Where the chart installs the cluster's CanyonOS API (the dashboard's, with the web app
@@ -34,6 +36,11 @@ DASHBOARD_PORT = 8080
 # dashboard take here.
 LOCAL_API_PORT = 8080
 LOCAL_DASHBOARD_PORT = 8081
+# The `kubernetes:` block `deploy --target kubernetes` gives a workflow group without
+# one: the local cluster `canyonos cluster up` makes, and its registry. Its own namespace,
+# apart from those the platform's local stack deploys orgs' workflows to on the same k3d
+# cluster (`<org>-<6 hex>`).
+LOCAL_KUBERNETES = {"namespace": "canyonos-local-dev", "registry": "localhost:5001"}
 # The cluster-admin ServiceAccount the CLI signs in as on a cluster it made.
 ADMIN_ACCOUNT = "canyonos-admin"
 # The fix when the cluster has no CanyonOS API there, or an older chart's.
@@ -184,12 +191,13 @@ def _token_file_token(path):
         ) from None
 
 
-def kubernetes_state():
+def state():
     """This folder's workflow group as `canyonos.api` takes it on Kubernetes: the local
     URL of a forward to the cluster's CanyonOS API (the chart's
     `canyonos-dashboard-api`), its workflow_group_id, and the user's kubectl login, a
     token, a token file (a pod's ServiceAccount) or a token from its login plugin, in
-    the headers every request sends."""
+    the headers every request sends, and what `canyonos.api` says of this API and how
+    long it waits for it to stop a deploy."""
     user = json.loads(
         kubectl(["config", "view", "--raw", "--minify", "-o", "json"]).stdout
     )["users"][0]["user"]
@@ -230,39 +238,112 @@ def kubernetes_state():
             "workflow_group_id"
         ),
         "api_headers": {"Authorization": f"Bearer {token}"},
+        "api_name": "the cluster's API",
+        "older_api_fix": UPGRADE_CHART,
+        "other_release": (
+            "The cluster's CanyonOS API runs",
+            f"Upgrade the CanyonOS operator chart to {env.VERSION}.",
+        ),
+        # Longer than the API's wait of up to 15 minutes for the operator to stop it.
+        "clean_timeout": 905,
     }
 
 
-def run_kubernetes_stop():
+def add_default_settings(config):
+    if not config.get("kubernetes"):
+        config["kubernetes"] = dict(LOCAL_KUBERNETES)
+
+
+def ensure_ready():
+    pass
+
+
+def bring_up(key, banner):
+    pass
+
+
+def dashboard_running():
+    """True: the cluster's dashboard runs there, whether or not it is forwarded here."""
+    return True
+
+
+def start_dashboard_in_background():
+    pass
+
+
+def stop(refs, from_folder):
+    """`from_folder`, which spares Docker's stop the failure of a workflow group that
+    isn't deployed, changes nothing here: the cluster's API's answer stands."""
+    return _delete_each(refs)
+
+
+def clean(refs):
+    return _delete_each(refs)
+
+
+def _delete_each(refs):
     """Run `canyonos stop` or `canyonos clean` on Kubernetes: delete this folder's
-    workflow group through the cluster's CanyonOS API, then close the forwards into the
-    cluster, also when that fails. Returns True once it is deleted."""
+    workflow group, or each one `refs` names, from its record. A failure raises, or
+    with several names is reported and the next goes on. True once each is deleted."""
+    names = [records.resolve(ref) for ref in refs]
+    ui.json_result["workflow_groups"] = names or [deployment_name()]
+    here, ok = os.getcwd(), True
+    for name in names or [None]:
+        if name:
+            records.enter(name)
+        try:
+            _delete()
+        except RuntimeError as error:
+            if len(names) < 2:
+                raise
+            ui.fail(error)
+            ok = False
+        finally:
+            os.chdir(here)
+    return ok
+
+
+def _delete():
+    """Delete this folder's workflow group through the cluster's CanyonOS API, then
+    close the forwards into the cluster, also when that fails."""
     name = deployment_name()
-    ui.json_result["workflow_groups"] = [name]
     try:
         with ui.status(f"Stopping {name} (agents drain first)..."):
-            delete_workflow_group(kubernetes_state())
+            delete_workflow_group(state())
         ui.ok(f"Stopped {name}")
     finally:
         # Also when the cluster can't be reached: the forwards would retry until then.
         close_forward(API_FORWARD)
         close_forward(DASHBOARD)
-    return True
 
 
-def run_kubernetes_serve(port=None):
+def serve(port=None):
     """Run `canyonos serve` on Kubernetes: keep the cluster's dashboard on
     127.0.0.1 here through a port-forward in the background, on `port`, else the
     project's `dashboard_port`, else 8081 or the next free one, until `canyonos stop`.
     Only who may port-forward into its namespace can open it, and each workflow group's
     workflows there open with that workflow group's API key. Returns the exit code."""
     ui.hint(KUBERNETES_DASHBOARD_KEY)
-    port = _open_dashboard(port)
+    port = _forward_dashboard(port)
     ui.ok(f"Dashboard: http://127.0.0.1:{port} (until canyonos stop)")
     return 0
 
 
-def _open_dashboard(port=None):
+def open_dashboard():
+    return f"http://127.0.0.1:{_forward_dashboard()}", None
+
+
+def start_dashboard():
+    return open_dashboard()[0]
+
+
+def dashboard_url():
+    """The cluster's dashboard, once `canyonos serve` or `dashboard` forwarded it here."""
+    port = forward_port(DASHBOARD)
+    return f"http://127.0.0.1:{port}" if port else None
+
+
+def _forward_dashboard(port=None):
     """Forward the cluster's dashboard as `canyonos serve` does; returns the local port."""
     found = kubectl(["get", DASHBOARD_SERVICE, "-n", DASHBOARD_NAMESPACE], check=False)
     if found.returncode:
@@ -364,3 +445,22 @@ class PortForward:
         for process in self._started:
             with contextlib.suppress(subprocess.TimeoutExpired):
                 process.wait(timeout=5)
+
+
+def upload_warnings(config_text):
+    return []
+
+
+def doctor_before_deploy():
+    ui.say("No workflow group running -- run `canyonos deploy <workflow folder>...`")
+    return True
+
+
+def doctor_after_deploy():
+    return []
+
+
+def place():
+    """The kubectl context and the namespace the workflow group runs in."""
+    block = read_config(deployment_config_path()).get("kubernetes") or {}
+    return {"context": current_context(), "namespace": block.get("namespace")}

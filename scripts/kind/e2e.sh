@@ -45,7 +45,8 @@
 #     one, and read and change with it; /v1/workflows with no key leaves the workflow
 #     out; its /v1/readyz reports the database ok and Docker disabled;
 #   - a rotated Redis password restarts every pod that uses it, and requests still work;
-#   - `canyonos stop` closes both forwards, and `canyonos clean` removes the project and
+#   - `canyonos stop <name>`, from another folder, stops it on the cluster and closes both
+#     forwards, and `canyonos clean` removes the project and
 #     leaves the namespace;
 #   - with `deploy_mode: toy`, one agent StatefulSet runs the project and answers; it
 #     has an image_pull_secret, which the build takes and still pushes with (it reads
@@ -621,8 +622,11 @@ EOF
   said="$(workflow_up http://127.0.0.1:8080 "${workflow_id}" "")" \
     || fail "the CanyonOS API does not take a call with no key once deployed without one: ${said}"
 
-  log "canyonos stop, then clean"
-  canyonos stop || fail "stop"
+  log "canyonos stop <name> from another folder, then clean"
+  # By its name, from outside its folder: the named workflow group's own target, the
+  # cluster, stops it, not this machine's Docker.
+  group="$(canyonos status --json | python -c 'import sys, json; print(json.load(sys.stdin)["workflow_group"])')"
+  canyonos_in "${DEPLOYER}" / stop "${group}" || fail "stop ${group} from another folder"
   as_deployer kubectl -n "${NS}" get canyonproject -o name | grep -q . && fail "the project is still there"
   curl -s -m 5 -o /dev/null http://127.0.0.1:8080/ && fail "stop left the CanyonOS API forwarded"
   curl -s -m 5 -o /dev/null http://127.0.0.1:8081/ && fail "stop left the dashboard forwarded"

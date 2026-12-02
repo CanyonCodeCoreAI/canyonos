@@ -32,9 +32,8 @@ from pathlib import Path
 import yaml
 
 from canyonos import env, ui
-from canyonos.deployment import LOCAL_KUBERNETES
 from canyonos.forwards import close_forwards_to
-from canyonos.kubernetes_target import ADMIN_ACCOUNT, kubectl
+from canyonos.targets.kubernetes import ADMIN_ACCOUNT, LOCAL_KUBERNETES, kubectl
 
 CLUSTER_ENV = "CANYONOS_KIND_CLUSTER"
 # What makes the cluster: kind by default, k3d with `cluster up --k3d`.

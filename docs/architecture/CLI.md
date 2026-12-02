@@ -39,7 +39,7 @@ On Kubernetes, the CLI makes the same calls to the cluster's CanyonOS API throug
 
 ## Talking to the CanyonOS API
 
-The CLI calls the CanyonOS API through `canyonos/api.py`: on Docker the dashboard's API on `http://127.0.0.1:<api port>` (`3000` by default), with this machine's deploy key, `~/.canyonos/dashboard/deploy_key`, which the CLI makes once and which the API takes on every `/v1/workflow-groups` route ([The deploy key](../guides/AUTHORIZATION.md#the-deploy-key)); on Kubernetes the cluster's, through a port-forward, with the kubectl login as a bearer token: the kubeconfig's `token`, the one in its `tokenFile` (a pod's ServiceAccount), or its login plugin's, never a client certificate (`kubernetes_state` in `canyonos/kubernetes_target.py`). `deploy`, `sync`, `stop` and `clean` start the API first when it is down or runs another deploy key or image (`ensure_api` in `canyonos/serve.py`); the other commands start it only when it is down. The routes live in `packages/api/src/modules/workflow-groups/`, and every route and its shapes are on the API's `/docs` page. `G` is `/v1/workflow-groups/<workflow_group_id>`:
+The CLI calls the CanyonOS API through `canyonos/api.py`: on Docker the dashboard's API on `http://127.0.0.1:<api port>` (`8080` by default), with this machine's deploy key, `~/.canyonos/dashboard/deploy_key`, which the CLI makes once and which the API takes on every `/v1/workflow-groups` route ([The deploy key](../guides/AUTHORIZATION.md#the-deploy-key)); on Kubernetes the cluster's, through a port-forward, with the kubectl login as a bearer token: the kubeconfig's `token`, the one in its `tokenFile` (a pod's ServiceAccount), or its login plugin's, never a client certificate (`state` in `canyonos/targets/kubernetes.py`). `deploy`, `sync`, `stop` and `clean` start the API first when it is down or runs another deploy key or image (`ensure_api` in `canyonos/serve.py`); the other commands start it only when it is down. The routes live in `packages/api/src/modules/workflow-groups/`, and every route and its shapes are on the API's `/docs` page. `G` is `/v1/workflow-groups/<workflow_group_id>`:
 
 | Request | What it does |
 | --- | --- |
@@ -83,7 +83,8 @@ Paths are under `packages/cli/`. `pyproject.toml` installs the `canyonos` comman
 | `canyonos/logs.py`, `status.py`, `doctor.py` | Reading logs, status and checks |
 | `canyonos/config.py`, `resources.py`, `validate.py`, `convert.py` | Config edits, the resource picker, validation, `convert` |
 | `canyonos/serve.py`, `dashboard_stack.py`, `dashboard_registration.py`, `dashboard.compose.yml` | The local dashboard stack, the CanyonOS API in it, and workflow group registration |
-| `canyonos/target.py`, `kubernetes_target.py`, `kubernetes_local.py`, `forwards.py` | The Kubernetes target, the kind cluster, port-forwards |
+| `canyonos/targets/` | Where this folder's workflow group runs, picked once from its `target`: `docker.py` on this machine, `kubernetes.py` through `kubectl`, with the kubectl helpers `cluster` and `provision` also use. No other module compares the target |
+| `canyonos/kubernetes_local.py`, `forwards.py` | The kind cluster, port-forwards |
 | `canyonos/provision.py`, `aws_provision.py`, `dev_machine.py` | An EC2 machine to deploy from |
 | `canyonos/quickstart.py`, `new_app.py`, `new_app_template/` | `quickstart` and `new-app` |
 | `canyonos/usage/`, `contact.py`, `feedback.py`, `upgrade.py` | Usage reporting, feedback, the upgrade notice |

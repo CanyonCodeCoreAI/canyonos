@@ -116,8 +116,8 @@ _DEPLOYMENT_KEYS = frozenset(
     }
 )
 # Who runs the workflow group: Docker on the deploying machine (the default) or the
-# Kubernetes cluster. Keep in sync with the CLI's canyonos/target.py: the CLI and the
-# core image ship separately.
+# Kubernetes cluster. Keep in sync with the CLI's canyonos/targets/__init__.py: the CLI
+# and the core image ship separately.
 TARGETS = ("docker", "kubernetes")
 # How each workflow's code agents run: replicas of their own each, or all in one replica.
 DEPLOY_MODES = ("distributed", "toy")

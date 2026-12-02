@@ -147,7 +147,9 @@ def _kubernetes_group(
     kubectl = bin_dir / "kubectl"
     kubectl.write_text(f"#!{sys.executable}\n{FAKE_KUBECTL}")
     docker = bin_dir / "docker"
-    docker.write_text("#!/bin/sh\nexit 1\n")
+    docker.write_text(
+        '#!/bin/sh\necho "$*" >> "$FAKE_KUBECTL_DIR/docker.log"\nexit 1\n'
+    )
     for tool in (kubectl, docker):
         tool.chmod(0o755)
     records = case.root / "kubectl"
@@ -287,6 +289,53 @@ def test_dashboard_forwards_the_clusters_and_status_reports_it(
     status = cli_case.run_cli(["status", "--json"], env=environment, timeout=60)
     assert json.loads(status.stdout)["dashboard_url"] == url.split("/login")[0], (
         status.stdout
+    )
+
+
+def test_a_deploy_without_serve_shows_the_clusters_dashboard_forward(
+    cli_case: CliCase, close_forwards
+):
+    """`deploy --serve false` starts no dashboard. On Kubernetes its summary shows the
+    cluster's dashboard once `canyonos dashboard` forwarded it here, not a dashboard on
+    this machine's Docker, which the stand-in `docker` has none of."""
+    # What a deploy that waits reads: an `up` status with its steps and its endpoint.
+    up = {
+        **APPLIED,
+        "message": None,
+        "steps": ["Build complete", "1 agent(s) ready"],
+        "slowest_step": None,
+        "idle_seconds": 1,
+        "error": None,
+        "error_code": None,
+        "root_cause": None,
+        "agents": None,
+        "machine_errors": None,
+        "errors": [],
+        "endpoint": {
+            "routes": [],
+            "webhooks": [],
+            "status_url": "http://10.0.0.7:8080/status",
+        },
+    }
+    environment, records = _kubernetes_group(
+        cli_case, {"GET": [200, up], "PUT": [200, UPLOADED]}
+    )
+    opened = cli_case.run_cli(["dashboard"], env=environment, timeout=60)
+    assert opened.returncode == 0, _said(opened)
+    [url] = [w for w in opened.stdout.split() if w.startswith("http://127.0.0.1:")]
+    _workflow(cli_case.cwd / "alpha")
+
+    result = cli_case.run_cli(
+        ["deploy", "alpha", "--yes", "--serve", "false"], env=environment, timeout=90
+    )
+
+    said = _said(result)
+    assert result.returncode == 0, said
+    assert f"Dashboard {url.split('/login')[0]}" in said, said
+    docker_log = records / "docker.log"
+    docker_calls = docker_log.read_text().splitlines() if docker_log.exists() else []
+    assert not [call for call in docker_calls if "compose" in call.split()], (
+        docker_calls
     )
 
 
@@ -709,6 +758,114 @@ def test_stop_in_a_workflow_folder_reaches_its_workflow_group_s_cluster(
     assert [request["method"] for request in _lines(records / "requests.jsonl")] == [
         "DELETE"
     ], _said(result)
+
+
+OTHER_WORKFLOW_GROUP_ID = "6d2e3f4a-5b6c-4d7e-8f9a-0b1c2d3e4f5a"
+
+
+def _record(case: CliCase, name: str, config: str) -> None:
+    """Write the record of workflow group `name`, its `workflow_group.yaml` reading
+    `config`, and leave the case's folder without one, so only names reach it."""
+    record = case.home / ".canyonos" / "workflows" / name
+    record.mkdir(parents=True)
+    (record / "workflow_group.yaml").write_text(config)
+    (case.cwd / "workflow_group.yaml").unlink(missing_ok=True)
+
+
+def _cluster_record(case: CliCase, name: str, workflow_group_id: str) -> None:
+    _record(
+        case,
+        name,
+        f"workflow_group_id: {workflow_group_id}\n"
+        "target: kubernetes\n"
+        f"kubernetes:\n  namespace: {NAMESPACE}\n  registry: localhost:5001\n",
+    )
+
+
+def _deleted(records: Path) -> list[str]:
+    return [
+        request["path"]
+        for request in _lines(records / "requests.jsonl")
+        if request["method"] == "DELETE"
+    ]
+
+
+def test_stop_by_name_lists_every_cluster_workflow_group_it_stopped(
+    cli_case: CliCase,
+):
+    environment, records = _kubernetes_group(
+        cli_case, {"DELETE": [200, {"workflow_group_id": WORKFLOW_GROUP_ID}]}
+    )
+    _cluster_record(cli_case, f"alpha-{WORKFLOW_GROUP_ID[:8]}", WORKFLOW_GROUP_ID)
+    _cluster_record(
+        cli_case, f"beta-{OTHER_WORKFLOW_GROUP_ID[:8]}", OTHER_WORKFLOW_GROUP_ID
+    )
+
+    result = cli_case.run_cli(
+        ["stop", "alpha", "beta", "--json"], env=environment, timeout=60
+    )
+
+    assert result.returncode == 0, _said(result)
+    assert json.loads(result.stdout)["workflow_groups"] == [
+        f"alpha-{WORKFLOW_GROUP_ID[:8]}",
+        f"beta-{OTHER_WORKFLOW_GROUP_ID[:8]}",
+    ], result.stdout
+    assert len(_deleted(records)) == 2, _deleted(records)
+
+
+def test_stop_by_name_stops_the_others_when_one_names_no_known_target(
+    cli_case: CliCase,
+):
+    """A record whose `target:` CanyonOS doesn't know is stopped on this machine, as
+    any named workflow group was before targets: here it isn't deployed, which is
+    reported, and the cluster workflow group named after it is still stopped."""
+    environment, records = _kubernetes_group(
+        cli_case, {"DELETE": [200, {"workflow_group_id": WORKFLOW_GROUP_ID}]}
+    )
+    _record(
+        cli_case,
+        f"odd-{OTHER_WORKFLOW_GROUP_ID[:8]}",
+        f"workflow_group_id: {OTHER_WORKFLOW_GROUP_ID}\ntarget: elsewhere\n",
+    )
+    _cluster_record(cli_case, f"alpha-{WORKFLOW_GROUP_ID[:8]}", WORKFLOW_GROUP_ID)
+
+    result = cli_case.run_cli(
+        ["stop", "odd", "alpha", "--json"], env=environment, timeout=60
+    )
+
+    assert result.returncode == 1, _said(result)
+    report = json.loads(result.stdout)
+    assert report["errors"] == [
+        f"odd-{OTHER_WORKFLOW_GROUP_ID[:8]} is not deployed, so there is nothing to "
+        "stop."
+    ], report
+    assert _deleted(records) == [f"/v1/workflow-groups/{WORKFLOW_GROUP_ID}"]
+
+
+def test_stop_by_name_goes_on_when_a_cluster_stop_fails(cli_case: CliCase):
+    failing = f"/v1/workflow-groups/{OTHER_WORKFLOW_GROUP_ID}"
+    environment, records = _kubernetes_group(
+        cli_case,
+        {
+            "DELETE": [200, {"workflow_group_id": WORKFLOW_GROUP_ID}],
+            f"DELETE {failing}": [
+                [500, {"error": "internal", "message": "the operator is down"}]
+            ],
+        },
+    )
+    _cluster_record(
+        cli_case, f"beta-{OTHER_WORKFLOW_GROUP_ID[:8]}", OTHER_WORKFLOW_GROUP_ID
+    )
+    _cluster_record(cli_case, f"alpha-{WORKFLOW_GROUP_ID[:8]}", WORKFLOW_GROUP_ID)
+
+    result = cli_case.run_cli(
+        ["stop", "beta", "alpha", "--json"], env=environment, timeout=60
+    )
+
+    assert result.returncode == 1, _said(result)
+    report = json.loads(result.stdout)
+    assert "the operator is down" in " ".join(report["errors"]), report
+    assert _deleted(records) == [failing, f"/v1/workflow-groups/{WORKFLOW_GROUP_ID}"]
 
 
 def test_each_workflow_s_agents_get_the_group_s_env_under_their_own(tmp_path: Path):

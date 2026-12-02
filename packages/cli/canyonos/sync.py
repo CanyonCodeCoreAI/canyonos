@@ -19,9 +19,8 @@ import tempfile
 import time
 from pathlib import Path
 
-import yaml
 
-from canyonos import deployment, env, records, ui
+from canyonos import deployment, records, ui
 from canyonos.api import (
     ApiError,
     NoDeployError,
@@ -32,6 +31,7 @@ from canyonos.api import (
     workflow_group_status,
 )
 from canyonos.auth import group_api_key
+from canyonos.targets import target
 from canyonos.constants import (
     DEPLOYMENT_CONFIG,
     container_path,
@@ -49,8 +49,6 @@ ENV_EXAMPLE_NAME = ".env.example"
 # too (`_uploaded`), so no API key leaves this machine but in the `.env` the upload adds
 # on purpose; only the `.env.example` at the top of the workflow folder stays in.
 UPLOAD_EXCLUDES = (".git", ".venv", "node_modules", "__pycache__")
-# The providers that put agents on machines other than this one.
-_REMOTE_PROVIDERS = ("ec2-pool", "ec2-assign")
 
 
 def workflow_archive(name, folder):
@@ -101,27 +99,6 @@ def _add_tree(archive, base, prefix, skip=(), keep=()):
             path = os.path.join(directory, entry)
             relative = os.path.join(prefix, os.path.relpath(path, base))
             archive.add(path, container_path(relative), recursive=False)
-
-
-def collector_image_warnings(config_text):
-    """Machines other than this one run their metrics collector from the official
-    release image; warn when this deploy's Global Controller runs another core image,
-    such as a dev build, and `config_text`, the workflow group's config, puts agents
-    on such machines."""
-    if env.core_image == env.PROD_CORE_IMAGE:
-        return []
-    try:
-        config = yaml.safe_load(config_text)
-    except yaml.YAMLError:
-        config = None
-    provider = config.get("provider") if isinstance(config, dict) else None
-    if str(provider or "").casefold() not in _REMOTE_PROVIDERS:
-        return []
-    return [
-        f"Agent machines run the machine metrics collector from {env.PROD_CORE_IMAGE}, "
-        f"not {env.core_image}: changes to it here don't reach them, and if "
-        f"{env.VERSION} isn't published they report no machine metrics."
-    ]
 
 
 def _wait_for_apply(state, generation):
@@ -180,8 +157,7 @@ def run_sync(workflows, keep_other_workflows=False, api_key_hash=None):
                 api_key_hash,
             )
             warnings += answer["warnings"]
-            if deployment.configured_target() != "kubernetes":
-                warnings += collector_image_warnings(config)
+            warnings += target().upload_warnings(config)
             for name, tar in tars.items():
                 answer = put_workflow(state, ids[name], tar)
                 warnings += answer["warnings"]

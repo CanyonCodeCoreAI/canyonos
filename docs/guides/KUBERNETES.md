@@ -465,7 +465,8 @@ canyonos serve    # http://127.0.0.1:8081, until canyonos stop
   (`data-<agent>-0` for one made before workflow groups shared a namespace); delete it
   with `kubectl` once you don't need the data.
 - **`--all`:** `stop --all` and `clean --all` act on this machine's Docker only, so run
-  `stop` or `clean` in each workflow's folder.
+  `stop` or `clean` in each workflow's folder, or name the workflow group from any
+  folder: `canyonos stop <workflow group>`.
 
 ## Upgrading the operator
 

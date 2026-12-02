@@ -14,9 +14,8 @@ import os
 import signal
 import sys
 
-from canyonos import context, deployment, env, records, ui
+from canyonos import context, deployment, env, records, targets, ui
 from canyonos.chat import run_chat
-from canyonos.clean import run_clean
 from canyonos.config import run_config
 from canyonos.contact import run_contact
 from canyonos.context import run_list, run_select_context
@@ -31,7 +30,8 @@ from canyonos.convert import (
 from canyonos.dashboard import run_open_dashboard
 from canyonos.deploy import run_deploy
 from canyonos.doctor import run_doctor
-from canyonos import kubernetes_local, kubernetes_target
+from canyonos import kubernetes_local
+from canyonos.targets import target
 from canyonos.feedback import run_feedback
 from canyonos.forwards import FORWARD_ARGUMENT, run_forward
 from canyonos.api import NoDeployError
@@ -43,12 +43,9 @@ from canyonos.logs import run_logs
 from canyonos.new_app import run_new_app
 from canyonos.os_support import prepare_console
 from canyonos.quickstart import run_quickstart
-from canyonos.serve import run_serve
 from canyonos.provision import run_provision
 from canyonos.status import _report_status, run_status
-from canyonos.stop import run_stop
 from canyonos.sync import run_sync_and_reload
-from canyonos.deployment import configured_target
 from canyonos.test import DEFAULT_QUERY, REQUEST_TIMEOUT, run_test
 from canyonos.upgrade import notify_if_outdated, run_upgrade
 from canyonos.usage.delivery import (
@@ -337,7 +334,7 @@ def _run_command(settings_at_start):
     )
     deploy.add_argument(
         "--target",
-        choices=("docker", "kubernetes"),
+        choices=targets.TARGETS,
         help="Deploy to Docker on this machine, or to the Kubernetes cluster kubectl "
         "points at, and keep it as the workflow group's target (default: the one its "
         "workflow_group.yaml sets, else docker). Kubernetes without a `kubernetes:` "
@@ -386,29 +383,24 @@ def _run_command(settings_at_start):
 
         return run_maybe_json
 
-    def this_machine_or_cluster(local, cluster):
-        """Run `local(args)`, or `cluster()` on Kubernetes: the workflow group of this
-        folder only. --all and workflow group names typed mean workflow groups on this
-        machine, so they always run `local`, whatever this folder's target."""
+    def stop_or_clean(command):
+        """Run `canyonos stop` or `clean` as `command(args, from_folder)` and exit 0 once
+        it returns True, else 1."""
 
         def run(args):
             if args.all and args.deployments:
                 ui.fail("Name workflow groups or pass --all, not both")
                 return False
-            typed = args.deployments and not getattr(args, "from_folder", False)
-            if args.all or typed:
-                return local(args)
-            return cluster() if configured_target() == "kubernetes" else local(args)
+            return command(args, getattr(args, "from_folder", False))
 
         return lambda args: sys.exit(0 if run(args) else 1)
 
     clean = add(
         "clean",
-        this_machine_or_cluster(
-            lambda args: run_clean(
-                all_deployments=args.all, yes=args.yes, refs=args.deployments
-            ),
-            kubernetes_target.run_kubernetes_stop,
+        stop_or_clean(
+            lambda args, from_folder: targets.clean(
+                args.all, args.deployments, from_folder, args.yes
+            )
         ),
     )
     clean.add_argument(
@@ -431,13 +423,10 @@ def _run_command(settings_at_start):
     )
     stop = add(
         "stop",
-        this_machine_or_cluster(
-            lambda args: run_stop(
-                all_deployments=args.all,
-                refs=args.deployments,
-                from_folder=getattr(args, "from_folder", False),
-            ),
-            kubernetes_target.run_kubernetes_stop,
+        stop_or_clean(
+            lambda args, from_folder: targets.stop(
+                args.all, args.deployments, from_folder
+            )
         ),
     )
     stop.add_argument(
@@ -593,11 +582,7 @@ def _run_command(settings_at_start):
     doctor = add("doctor", lambda args: sys.exit(0 if run_doctor() else 1))
     add(
         "serve",
-        lambda args: sys.exit(
-            kubernetes_target.run_kubernetes_serve()
-            if configured_target() == "kubernetes"
-            else run_serve()
-        ),
+        lambda args: sys.exit(target().serve()),
     )
     status = add(
         "status",

@@ -53,15 +53,13 @@ def ca_paths(name=None):
     return os.path.join(folder, "ca.crt"), os.path.join(folder, "ca.key")
 
 
-def uses_internal_tls(config_path=None):
-    """True when this folder's workflow group runs on Docker with every agent on this
-    machine, the only workflow groups whose internal traffic is TLS for now."""
-    config = read_config(config_path or deployment_config_path())
+def uses_internal_tls():
+    """True when every agent of this folder's workflow group runs on this machine, the
+    only workflow groups on Docker whose internal traffic is TLS for now. Only the Docker
+    target (`canyonos.targets.docker`) asks: no other gives its workflow group a CA."""
+    config = read_config(deployment_config_path())
     provider = config.get("provider") if isinstance(config, dict) else None
-    return (
-        deployment.configured_target(config_path) == "docker"
-        and str(provider or TLS_PROVIDER).casefold() == TLS_PROVIDER
-    )
+    return str(provider or TLS_PROVIDER).casefold() == TLS_PROVIDER
 
 
 def refuse_redis_that_outlived_its_ca():

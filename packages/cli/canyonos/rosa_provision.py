@@ -48,7 +48,7 @@ from canyonos.cluster_provision import (
     Platform,
     choose_install,
 )
-from canyonos.kubernetes_target import kubectl, sign_in_as_admin_account
+from canyonos.targets.kubernetes import kubectl, sign_in_as_admin_account
 from canyonos.os_support import write_private_file
 from canyonos.provision import PROVISION_ID_TAG, ask, pick
 

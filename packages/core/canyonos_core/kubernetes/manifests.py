@@ -238,7 +238,8 @@ def render(
                 "image": images[name],
                 "stateful": bool(agent_spec.get("stateful", False)),
                 "resources": _resources(agent_spec),
-                # Its project's .env, by the name the CLI's kubernetes_target.py gives it.
+                # Its project's .env, by the name the CanyonOS API's Kubernetes target
+                # gives it (workflow-groups.kubernetes.ts).
                 "envSecretRef": spec.env_secret
                 or f"{project}-{resource_name(agent_spec['workflow'])}-env",
             }

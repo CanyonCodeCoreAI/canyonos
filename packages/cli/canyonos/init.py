@@ -455,15 +455,14 @@ def _save_state(container_id, docker_socket=None, redis_port=None, auth_disabled
 
 
 def load_state(state_path=None):
-    """Read this workflow group's Global Controller container and ports from its state
-    file in its record under `~/.canyonos/workflows`, or from the state file at `state_path`. On
-    Kubernetes, return this folder's state from `kubernetes_state` instead."""
-    if state_path is None and deployment.configured_target() == "kubernetes":
-        # Imported here: kubernetes_target imports api, which imports this module.
-        from canyonos.kubernetes_target import kubernetes_state
+    """Read a workflow group's Global Controller container and ports from the state file
+    at `state_path`. Without one, this folder's workflow group as its target reaches it:
+    on Docker its state file in its record under `~/.canyonos/workflows`."""
+    if state_path is None:
+        # Imported here: the targets read their state through this module.
+        from canyonos.targets import target
 
-        return kubernetes_state()
-    state_path = state_path or deployment.state_path()
+        return target().state()
     try:
         with open(state_path, encoding="utf-8") as f:
             state = json.load(f)
