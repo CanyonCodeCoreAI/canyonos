@@ -191,11 +191,12 @@ knowing which one wrote them.
 | `routing_table:*`                | `agents`, `addresses`, `stateful`, `up`, `replicas`               |
 | `operator:<Agent>:addresses`     | The operator's own list of addresses whose status keys may remain |
 
-The replica ID is `<Agent>-<pod ordinal>` (`HelloAgent-0`). The record formats are
-those core writes. `internal/redisstate/testdata/contract.json` records them for
-reference, and no test reads it. Both reconcilers write through
-one function, so neither drops the other's agents, and the operator rewrites everything
-at least once a minute in case Redis lost it. For the full schema, see
+The replica ID is the agent's name and the first 8 hex digits of its pod's UID
+(`HelloAgent-3f2a9c1e`), so a replaced pod gets a new ID, as on Docker. The records and each pod's env follow core's replica contract,
+`packages/core/canyonos_core/controller/replica_contract.json`, which the envtest suites
+and the kind E2E check. Both reconcilers write through one function, so neither drops
+the other's agents, and the operator rewrites everything at least once a minute in case
+Redis lost it. For the full schema, see
 [Redis schema](RECONCILER.md#redis-schema).
 
 ## Dashboard, deletion and install

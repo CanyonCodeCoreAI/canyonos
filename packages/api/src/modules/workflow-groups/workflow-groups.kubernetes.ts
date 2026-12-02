@@ -68,8 +68,9 @@ const FATAL_REASONS = ['NameMismatch', 'Unsupported', 'ProjectNotFound'];
 const PROJECT_FATAL_REASONS = ['NamespaceInUse'];
 const LABEL_PROJECT = `${k8s.API_GROUP}/project`;
 const LABEL_AGENT = `${k8s.API_GROUP}/agent`;
-// The index Kubernetes labels each pod of a StatefulSet with, its replica's number.
-const POD_INDEX_LABEL = 'apps.kubernetes.io/pod-index';
+const LABEL_NAME = 'app.kubernetes.io/name';
+// The endpoint's name as an agent, in core's records, and its pod's name label.
+const ENDPOINT = 'endpoint';
 // The fingerprints a workflow group runs, kept on its CanyonProject for after a restart.
 const DEPLOYED_ANNOTATION = `${k8s.API_GROUP}/deployed`;
 // What the operator labels the pods it runs with.
@@ -309,6 +310,11 @@ function runs_there(namespace: string, other: CanyonProject): string {
     `or stop ${name} first.`
   );
 }
+
+/** A replica's ID, as core and the operator build it from its agent and its pod's UID:
+ * `<agent>-<the first 8 hex digits of the UID>` (core's controller/utils/replica_identity.py). */
+const replica_id_of = (agent_name: string, uid: string) =>
+  `${agent_name}-${uid.replaceAll('-', '').toLowerCase().slice(0, 8)}`;
 
 /** Splits text into its lines, as Python's str.splitlines does. */
 const split_lines = (text: string) =>
@@ -1271,68 +1277,53 @@ export const kubernetes_target: WorkflowGroupTarget = {
     const deploy = running_deploy(workflow_group_id, row);
     const { namespace, project } = placed(deploy);
     let agents: CanyonAgent[];
-    let pods: string[];
-    let objects: Set<string>;
+    let replicas: { replica_id: string; pod: string }[];
     try {
       agents = await k8s.list<CanyonAgent>(canyon_path(namespace, 'canyonagents'), {
         [LABEL_PROJECT]: project,
       });
-      objects = new Set(
-        agents.filter((agent) => agent.spec?.agentName === name).map((a) => a.metadata.name)
-      );
-      // One replica, by its pod's name or its replica id (`HelloAgent-0`): its agent's name
-      // and its pod's index, as the operator names it.
-      let replica: string | null = null;
-      try {
-        replica = k8s.resource_name(name);
-      } catch {
-        replica = null;
-      }
+      // Each agent's name in the config, by the name its pods carry in their label.
       const agent_names = new Map(
         agents.map((agent) => [agent.metadata.name, agent.spec?.agentName ?? ''])
       );
-      const replica_id = (pod: Pod): string | null => {
-        const agent_name = agent_names.get(pod.metadata.labels?.[LABEL_AGENT] ?? '');
-        const index = pod.metadata.labels?.[POD_INDEX_LABEL];
-        if (!agent_name || index === undefined) return null;
-        try {
-          return k8s.resource_name(`${agent_name}-${index}`);
-        } catch {
-          return null;
-        }
-      };
-      pods = (
+      replicas = (
         await k8s.list<Pod>(core_path(namespace, 'pods'), {
           [k8s.MANAGED_BY_LABEL]: OPERATOR_MANAGED_BY,
           [LABEL_PROJECT]: project,
         })
-      )
-        .filter(
-          (pod) =>
-            pod.metadata.name === replica ||
-            (replica !== null && replica_id(pod) === replica) ||
-            objects.has(pod.metadata.labels?.[LABEL_AGENT] ?? '')
-        )
-        .map((pod) => pod.metadata.name);
+      ).flatMap((pod) => {
+        const labels = pod.metadata.labels ?? {};
+        // The endpoint has no CanyonAgent: its pod is the project's one named endpoint.
+        const agent_name =
+          labels[LABEL_NAME] === ENDPOINT && labels[LABEL_PROJECT] === project
+            ? ENDPOINT
+            : agent_names.get(labels[LABEL_AGENT] ?? '');
+        if (!agent_name || !pod.metadata.uid) return [];
+        const id = replica_id_of(agent_name, pod.metadata.uid);
+        return name === agent_name || name === id
+          ? [{ replica_id: id, pod: pod.metadata.name }]
+          : [];
+      });
     } catch (error) {
       throw serviceUnavailable(
         'workflow_groups.replicas_unreadable',
         `Could not read the replicas: ${message_of(error)}`
       );
     }
-    if (pods.length === 0 && objects.size === 0) {
-      const names = agents.map((agent) => agent.spec?.agentName).join(', ');
+    const known = [...agents.map((agent) => agent.spec?.agentName), ENDPOINT];
+    if (replicas.length === 0 && !known.includes(name)) {
+      const names = known.join(', ');
       throw notFound(
         'workflow_groups.unknown_agent',
         `No agent or replica is named ${name}; the agents are ${names}`
       );
     }
     const logs = await Promise.all(
-      pods.map(async (pod): Promise<[string, string[]]> => {
+      replicas.map(async ({ replica_id, pod }): Promise<[string, string[]]> => {
         try {
-          return [pod, split_lines(await k8s.pod_log(namespace, pod, { tail }))];
+          return [replica_id, split_lines(await k8s.pod_log(namespace, pod, { tail }))];
         } catch (error) {
-          return [pod, [`Could not read the log: ${message_of(error)}`]];
+          return [replica_id, [`Could not read the log: ${message_of(error)}`]];
         }
       })
     );

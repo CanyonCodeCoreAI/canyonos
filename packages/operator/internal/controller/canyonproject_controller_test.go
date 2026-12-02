@@ -262,6 +262,7 @@ var _ = Describe("CanyonProject controller: Redis", func() {
 		Expect(container.Image).To(Equal(testControllerImage))
 		Expect(container.Ports).To(HaveLen(2))
 		Expect(container.Ports).NotTo(ContainElement(HaveField("Name", "http")))
+		expectEnvKeepsContract("endpoint", container.Env, nil)
 		for _, obj := range []client.Object{headless, statefulSet} {
 			Expect(obj.GetOwnerReferences()).To(HaveLen(1))
 			Expect(obj.GetOwnerReferences()[0].Kind).To(Equal("CanyonProject"))
@@ -429,7 +430,8 @@ var _ = Describe("CanyonProject controller: Redis", func() {
 		reconcileProject()
 
 		address := fmt.Sprintf("acme-endpoint-0.acme-endpoint.%s.svc:%d", namespace, redisstate.ReplicaPort)
-		Expect(rdb.HGet(ctx, redisstate.ReplicaKey("endpoint", 0), "address").Val()).To(Equal(address))
+		Expect(rdb.HGet(ctx, redisstate.ReplicaKey("endpoint", string(pod.UID)), "address").Val()).To(Equal(address))
+		expectRecordKeepsContract(rdb.HGetAll(ctx, redisstate.ReplicaKey("endpoint", string(pod.UID))).Val())
 		Expect(rdb.SMembers(ctx, redisstate.AgentsKey).Val()).To(ConsistOf("endpoint", "HelloAgent"))
 		Expect(rdb.HGet(ctx, redisstate.AddressesKey, "endpoint").Val()).To(Equal(redisstate.AddressesJSON([]string{address})))
 

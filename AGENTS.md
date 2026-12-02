@@ -55,7 +55,7 @@ Run `bun run check` and the E2E suite that covers the change before calling it d
 - Naming: one word per thing, in code, comments, logs and docs.
   - _machine_: a computer, this one or a cloud VM. Never "instance" or "node".
   - _agent_: one entry under `agents:` in `workflow_config.yaml`, databases and the endpoint included. Never "service". Its config is an _agent spec_: `agent_spec` for one, `agent_specs` for the list, `agent_specs_by_name` for the lookup.
-  - _replica_: one running copy of an agent; an agent has N. Its ID is `<agent>-<8 random hex characters>`, e.g. `Alpha-1a2b3c4d`. Never "instance".
+  - _replica_: one running copy of an agent; an agent has N. Its ID is `<agent>-<8 hex characters>`, the first 8 of a UID its orchestrator gives it, e.g. `Alpha-1a2b3c4d`. Never "instance".
   - _container_: the Docker container itself (`container_name`, `container_port`, `docker` commands). Redis, the metrics collector and the Global Controller run in containers too, so not every container is a replica.
   - _orchestrator_: what starts, replaces and removes an agent's replicas; on Docker and EC2, CanyonOS's own reconciler; on Kubernetes, the operator and Kubernetes. The Global Controller decides how many replicas each agent should have and asks `gc.orchestrator` (`controller/orchestrator.py`) to run them. Never "replica manager" or "backend", and never call it "replicas", which are the running copies.
   - _workflow_: one folder deployed with `canyonos deploy`, keyed by its `workflow_id`. Never "project" or "folder".

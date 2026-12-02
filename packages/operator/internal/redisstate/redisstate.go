@@ -5,8 +5,9 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 // Package redisstate is the Redis data CanyonOS's Python side reads about replicas:
 // each ready replica's record, the replica sets, the desired counts and the routing
-// table. Its format is fixed by testdata/contract.json; the Kubernetes integration
-// suite checks it.
+// table. Its format is core's replica contract
+// (packages/core/canyonos_core/controller/replica_contract.json), which the
+// controller's envtest suites and the kind E2E check it against.
 package redisstate
 
 import (
@@ -53,14 +54,18 @@ func (r Replica) port() int {
 	return ReplicaPort
 }
 
-// ReplicaID is a replica's ID, as core names it: HelloAgent-0.
-func ReplicaID(agentName string, index int) string {
-	return fmt.Sprintf("%s-%d", agentName, index)
+// ReplicaID is a replica's ID, as core names it: its agent and the first 8 hex digits
+// of its UID, here its pod's (HelloAgent-3f2a9c1e). The pod builds the same ID from the
+// CANYONOS_REPLICA_AGENT and CANYONOS_REPLICA_UID it is given (core's
+// controller/utils/replica_identity.py), so a replaced pod gets a new one.
+func ReplicaID(agentName, uid string) string {
+	hex := strings.ToLower(strings.ReplaceAll(uid, "-", ""))
+	return agentName + "-" + hex[:min(8, len(hex))]
 }
 
-// ReplicaKey is a replica's record: agent_instance:HelloAgent-0.
-func ReplicaKey(agentName string, index int) string {
-	return "agent_instance:" + ReplicaID(agentName, index)
+// ReplicaKey is a replica's record: agent_instance:HelloAgent-3f2a9c1e.
+func ReplicaKey(agentName, uid string) string {
+	return "agent_instance:" + ReplicaID(agentName, uid)
 }
 
 // ReplicaSetKey is an agent's set of replica IDs.
@@ -91,7 +96,8 @@ func (r Replica) Record() map[string]string {
 	return map[string]string{
 		"agent_name":        r.AgentName,
 		"provider":          Provider,
-		"replica_id":        ReplicaID(r.AgentName, r.Index),
+		"replica_id":        ReplicaID(r.AgentName, r.PodUID),
+		"replica_uid":       r.PodUID,
 		"private_host":      host,
 		"public_host":       host,
 		"host_port":         strconv.Itoa(r.port()),
@@ -102,7 +108,6 @@ func (r Replica) Record() map[string]string {
 		"redis_port":        strconv.Itoa(r.RedisPort),
 		"container_name":    r.PodName,
 		"created_at":        r.CreatedAt,
-		"pod_uid":           r.PodUID,
 	}
 }
 

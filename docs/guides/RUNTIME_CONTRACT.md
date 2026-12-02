@@ -316,7 +316,7 @@ CanyonOS also sets these on each replica with `-e`, and they win over `.env`:
 | `CANYONOS_REDIS_PASSWORD`                              | The password the workflow group's Redis requires               |
 | `CANYONOS_TLS_CA_CERT`, `CANYONOS_TLS_CERT`, `CANYONOS_TLS_KEY` | On Docker, the workflow group CA's certificate and this replica's own certificate and key, base64 PEM |
 | `CANYONOS_AGENT_HOST`, `CANYONOS_AGENT_PORT`           | Where this replica serves calls                            |
-| `CANYONOS_REPLICA_ID`                                  | This replica's ID                                          |
+| `CANYONOS_REPLICA_AGENT`, `CANYONOS_REPLICA_UID`       | This replica's agent and UID; its ID is `<agent>-<first 8 hex digits of the UID>` |
 | `CANYONOS_POLL_INTERVAL`                               | `poll_interval` from `workflow_group.yaml`                     |
 | `CANYONOS_LOGS_ENABLED`                                | `logs` from `workflow_group.yaml`                              |
 | `CANYONOS_SHUTDOWN_GRACE_SECONDS`                      | How long a draining replica has to finish                  |

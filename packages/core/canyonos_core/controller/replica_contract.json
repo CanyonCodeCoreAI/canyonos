@@ -1,0 +1,142 @@
+{
+  "about": [
+    "What every orchestrator owes a replica and the Global Controller, on every target: the env a replica starts with, its ID, its record and the keys around it in the workflow group's Redis.",
+    "On Docker and EC2 the reconciler provides it (reconciler/replicas.py, replica_provisioner.py, routing.py); on Kubernetes the operator (internal/builders, internal/redisstate). Neither side reads this file: tests/e2e/replica_contract.py checks a running workflow group against it on both targets, and the operator's envtest suites check what the operator writes.",
+    "Each kind of replica lists the env both targets give it (`both`), the env its image carries (`image`, from the build both targets share), what either gives only when the workflow group's Redis needs it (`optional`), and what one target alone gives (`docker`, `kubernetes`): those are known differences, which `known_differences` explains. Any other CANYONOS_* or LLM gateway variable fails the check. A record lists the fields every record has (`both`), those only one target writes (`docker`, `kubernetes`), and those a target writes only in some states (`sometimes`); any other field fails the check."
+  ],
+  "replica_id": {
+    "format": "<agent>-<the first 8 hex digits of the replica's UID>",
+    "pattern": "^.+-[0-9a-f]{8}$",
+    "built_from": ["CANYONOS_REPLICA_AGENT", "CANYONOS_REPLICA_UID"]
+  },
+  "env": {
+    "agent": {
+      "both": [
+        "CANYONOS_AGENT_HOST",
+        "CANYONOS_AGENT_PORT",
+        "CANYONOS_REPLICA_AGENT",
+        "CANYONOS_REPLICA_UID",
+        "CANYONOS_REDIS_HOST",
+        "CANYONOS_REDIS_PORT",
+        "CANYONOS_POLL_INTERVAL",
+        "CANYONOS_LOGS_ENABLED",
+        "CANYONOS_SHUTDOWN_GRACE_SECONDS",
+        "AWS_ENDPOINT_URL_BEDROCK_RUNTIME",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+        "SSL_CERT_FILE",
+        "REQUESTS_CA_BUNDLE",
+        "AWS_CA_BUNDLE"
+      ],
+      "image": ["CANYONOS_AGENT_NAME", "CANYONOS_AGENTS"],
+      "optional": ["CANYONOS_REDIS_PASSWORD", "CANYONOS_REDIS_USERNAME", "CANYONOS_REDIS_TLS"],
+      "docker": ["CANYONOS_TLS_CA_CERT", "CANYONOS_TLS_CERT", "CANYONOS_TLS_KEY"],
+      "kubernetes": ["CANYONOS_HEALTH_PORT", "POD_NAME", "HOME"]
+    },
+    "endpoint": {
+      "both": [
+        "CANYONOS_AGENT_HOST",
+        "CANYONOS_AGENT_PORT",
+        "CANYONOS_REPLICA_AGENT",
+        "CANYONOS_REPLICA_UID",
+        "CANYONOS_REDIS_HOST",
+        "CANYONOS_REDIS_PORT",
+        "CANYONOS_POLL_INTERVAL",
+        "CANYONOS_LOGS_ENABLED",
+        "CANYONOS_SHUTDOWN_GRACE_SECONDS"
+      ],
+      "image": [],
+      "optional": ["CANYONOS_REDIS_PASSWORD", "CANYONOS_REDIS_USERNAME", "CANYONOS_REDIS_TLS"],
+      "docker": [
+        "CANYONOS_TLS_CA_CERT",
+        "CANYONOS_TLS_CERT",
+        "CANYONOS_TLS_KEY",
+        "AWS_ENDPOINT_URL_BEDROCK_RUNTIME",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+        "SSL_CERT_FILE",
+        "REQUESTS_CA_BUNDLE",
+        "AWS_CA_BUNDLE"
+      ],
+      "kubernetes": ["CANYONOS_HEALTH_PORT", "POD_NAME", "HOME"]
+    },
+    "database": {
+      "both": [],
+      "image": [],
+      "optional": [],
+      "docker": [
+        "CANYONOS_AGENT_HOST",
+        "CANYONOS_AGENT_PORT",
+        "CANYONOS_REPLICA_AGENT",
+        "CANYONOS_REPLICA_UID",
+        "CANYONOS_REDIS_HOST",
+        "CANYONOS_REDIS_PORT",
+        "CANYONOS_REDIS_PASSWORD",
+        "CANYONOS_POLL_INTERVAL",
+        "CANYONOS_LOGS_ENABLED",
+        "CANYONOS_SHUTDOWN_GRACE_SECONDS",
+        "CANYONOS_TLS_CA_CERT",
+        "CANYONOS_TLS_CERT",
+        "CANYONOS_TLS_KEY",
+        "AWS_ENDPOINT_URL_BEDROCK_RUNTIME",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+        "SSL_CERT_FILE",
+        "REQUESTS_CA_BUNDLE",
+        "AWS_CA_BUNDLE"
+      ],
+      "kubernetes": []
+    }
+  },
+  "set_by_user": ["CANYONOS_LAZY_VALUES", "CANYONOS_MAX_WORKERS"],
+  "llm_gateway_env": {
+    "AWS_ENDPOINT_URL_BEDROCK_RUNTIME": "http://127.0.0.1:8081/bedrock",
+    "HTTP_PROXY": "http://127.0.0.1:8082",
+    "HTTPS_PROXY": "http://127.0.0.1:8082",
+    "NO_PROXY": "127.0.0.1,localhost,169.254.169.254,169.254.170.2",
+    "SSL_CERT_FILE": "/tmp/canyonos-proxy/ca-bundle.pem",
+    "REQUESTS_CA_BUNDLE": "/tmp/canyonos-proxy/ca-bundle.pem",
+    "AWS_CA_BUNDLE": "/tmp/canyonos-proxy/ca-bundle.pem"
+  },
+  "record": {
+    "key": "agent_instance:<replica_id>",
+    "both": [
+      "agent_name",
+      "provider",
+      "replica_id",
+      "replica_uid",
+      "private_host",
+      "public_host",
+      "host_port",
+      "container_port",
+      "published_address",
+      "address",
+      "redis_host",
+      "redis_port",
+      "container_name",
+      "created_at"
+    ],
+    "docker": ["machine", "cpu", "memory"],
+    "kubernetes": [],
+    "sometimes": { "docker": ["user", "draining_at"], "kubernetes": [] }
+  },
+  "keys": {
+    "replica_set": "agent:<agent>:instances",
+    "desired_replicas": "agent:<agent>:desired_replicas",
+    "routing_agents": "routing_table:agents",
+    "routing_addresses": "routing_table:addresses",
+    "routing_replicas": "routing_table:replicas",
+    "routing_stateful": "routing_table:stateful",
+    "routing_up": "routing_table:up"
+  },
+  "known_differences": [
+    "Docker hands the endpoint and database containers the same CANYONOS_* and LLM gateway variables as an agent's, from the one `docker run` every replica gets. Kubernetes gives the endpoint no LLM gateway variables (it runs no agent) and a database only its own env (it runs a stock image).",
+    "Internal mutual TLS (CANYONOS_TLS_*) exists only on Docker, and only on this machine; EC2 and Kubernetes traffic stays plaintext inside the network.",
+    "Kubernetes adds CANYONOS_HEALTH_PORT for its probes, POD_NAME for the replica's address and HOME for a writable home on a read-only root.",
+    "Docker records carry where the reconciler placed the replica (machine, cpu, memory), the SSH user of a remote machine, and draining_at while it drains; on Kubernetes the scheduler places pods and a draining pod is one that is terminating.",
+    "Docker also writes agent:<replica_id>:hourly_cost, which prices each replica's compute."
+  ]
+}

@@ -41,6 +41,8 @@ const HELLOWORLD = new URL('../../../../examples/helloworld/', import.meta.url).
 const DOCKER_SOCKET = '/var/run/docker.sock';
 const APPLY_TIMEOUT_MS = 60_000;
 const DEPLOY_TIMEOUT_MS = 120_000;
+// A deploy can report its version before its Global Controller writes its first log line.
+const LOG_TIMEOUT_MS = 15_000;
 // Past the 30 s Bun gives a silent request before it cuts the connection.
 const SLOW_STOP_SECONDS = 35;
 
@@ -449,9 +451,16 @@ describe('the workflow groups API drives the Global Controller container', () =>
       const reporting = await status_when(({ version }) => version !== null, DEPLOY_TIMEOUT_MS);
       expect(reporting.phase).not.toBeNull();
 
-      const log = await v1(`/${workflow_group_id}/logs/controller?tail=all`);
-      expect(log.headers.get('content-type')).toStartWith('text/plain');
-      expect((await log.text()).length).toBeGreaterThan(0);
+      let log_text = '';
+      const log_deadline = Date.now() + LOG_TIMEOUT_MS;
+      for (;;) {
+        const log = await v1(`/${workflow_group_id}/logs/controller?tail=all`);
+        expect(log.headers.get('content-type')).toStartWith('text/plain');
+        log_text = await log.text();
+        if (log_text.length > 0 || Date.now() > log_deadline) break;
+        await Bun.sleep(500);
+      }
+      expect(log_text.length).toBeGreaterThan(0);
     },
     APPLY_TIMEOUT_MS + DEPLOY_TIMEOUT_MS + 30_000
   );

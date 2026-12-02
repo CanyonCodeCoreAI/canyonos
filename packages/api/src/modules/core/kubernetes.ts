@@ -27,6 +27,7 @@ const ERROR_TEXT_CHARACTERS = 300;
 export interface ObjectMeta {
   name: string;
   namespace?: string;
+  uid?: string;
   labels?: Record<string, string>;
   annotations?: Record<string, string>;
   creationTimestamp?: string;

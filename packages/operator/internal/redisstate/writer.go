@@ -41,7 +41,7 @@ func SyncReplicas(
 ) error {
 	wanted := make(map[string]Replica, len(replicas))
 	for _, replica := range replicas {
-		wanted[ReplicaID(agentName, replica.Index)] = replica
+		wanted[ReplicaID(agentName, replica.PodUID)] = replica
 	}
 	members, err := rdb.SMembers(ctx, ReplicaSetKey(agentName)).Result()
 	if err != nil {
@@ -60,7 +60,7 @@ func SyncReplicas(
 		}
 	}
 	for id, replica := range wanted {
-		pipe.HSet(ctx, ReplicaKey(agentName, replica.Index), replica.Record())
+		pipe.HSet(ctx, ReplicaKey(agentName, replica.PodUID), replica.Record())
 		pipe.SAdd(ctx, ReplicaSetKey(agentName), id)
 		pipe.SAdd(ctx, TrackedKey(agentName), replica.Address())
 	}

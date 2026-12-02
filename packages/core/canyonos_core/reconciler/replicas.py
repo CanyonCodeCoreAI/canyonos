@@ -28,7 +28,7 @@ from canyonos_core.controller.utils.container_names import (
     redis_container_name,
     workspace_volume_name,
 )
-from canyonos_core.controller.utils import internal_ca
+from canyonos_core.controller.utils import internal_ca, replica_identity
 from canyonos_core.controller.utils.env_file import env_file_args
 from canyonos_core.controller.utils.port_utils import is_port_conflict
 from canyonos_core.controller.utils.redis_client import (
@@ -120,7 +120,7 @@ def publishes_port(controller, machine, agent_spec):
     )
 
 
-def launch(controller, machine, agent_spec, host_port, replica_id):
+def launch(controller, machine, agent_spec, host_port, replica_id, replica_uid):
     """Start a replica's container on its machine, publishing it on `host_port` or the
     next free port when `publishes_port` says so (replacing a leftover one with the same
     name), and return the replica's record. An agent's own image must already be on the machine.
@@ -208,8 +208,11 @@ def launch(controller, machine, agent_spec, host_port, replica_id):
             f"CANYONOS_AGENT_PORT={agent_port}",
             "-e",
             f"CANYONOS_AGENT_HOST={agent_host}",
+            # The replica builds its ID from these, as `replica_id` was built.
             "-e",
-            f"CANYONOS_REPLICA_ID={replica_id}",
+            f"{replica_identity.AGENT_ENV}={agent_name}",
+            "-e",
+            f"{replica_identity.UID_ENV}={replica_uid}",
             "-e",
             f"CANYONOS_REDIS_HOST={redis_host}",
             "-e",
@@ -269,6 +272,7 @@ def launch(controller, machine, agent_spec, host_port, replica_id):
         "agent_name": agent_name,
         "provider": agent_spec["provider"],
         "replica_id": replica_id,
+        "replica_uid": replica_uid,
         "private_host": host,
         "public_host": machine["public_host"],
         "host_port": str(host_port),

@@ -229,8 +229,9 @@ Startup:
 3. In an agent replica only, starts the LLM Gateway on `127.0.0.1:8081` and waits up to
    60 seconds for its `/healthz`. A port already taken, or a gateway that exits or never
    answers, sets the status to `failed` and raises.
-4. Reads `CANYONOS_REPLICA_ID`, and with `CANYONOS_LOGS_ENABLED` (default `true`) adds
-   the log handler that copies the agent's log lines onto its future.
+4. Builds its replica ID from `CANYONOS_REPLICA_AGENT` and `CANYONOS_REPLICA_UID`, and
+   with `CANYONOS_LOGS_ENABLED` (default `true`) adds the log handler that copies the
+   agent's log lines onto its future.
 5. Sets its status to `initializing`, with a first heartbeat in the same transaction,
    and starts the health server when `CANYONOS_HEALTH_PORT` is set.
 6. Creates the thread pool calls run on (`CANYONOS_MAX_WORKERS`, default 512) and

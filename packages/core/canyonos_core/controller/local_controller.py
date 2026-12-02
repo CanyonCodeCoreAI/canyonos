@@ -33,6 +33,7 @@ try:
     from canyonos_core.controller.local_controller_frontend import start_server
     from canyonos_core.controller.utils.gpu_metrics import read_gpu_percent
     from canyonos_core.controller.utils.redis_client import RedisClient
+    from canyonos_core.controller.utils import replica_identity
     from canyonos_core.controller.utils.grpc_options import (
         call_with_retry,
         open_channel,
@@ -51,6 +52,7 @@ except ImportError:
     from local_controller_frontend import start_server
     from log_handler import LogHandler
     from redis_client import RedisClient
+    import canyonos_replica_identity as replica_identity
     from grpc_options import call_with_retry, open_channel
     from log_entry import build_failure_entry, logs_with_entry
     from worker_controller import WorkerLimit
@@ -269,9 +271,9 @@ class LocalController(object):
                 self.server.stop(0)
                 raise
 
-        # Stamps completed requests and logs with the replica that ran them; whatever
-        # launches the replica names it.
-        self.replica_id = os.environ.get("CANYONOS_REPLICA_ID")
+        # Stamps completed requests and logs with the replica that ran them, by the ID
+        # its record has: whatever launches the replica gives it its agent and UID.
+        self.replica_id = replica_identity.from_environment()
 
         # workflow_config.yaml's `logs:` flag, on by default -- set `logs: false` to opt out. Only
         # gates the rich `logs` detail below -- never the cheap `error`/`failed` fields, always written.

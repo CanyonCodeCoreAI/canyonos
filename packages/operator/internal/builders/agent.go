@@ -214,14 +214,15 @@ func pollInterval(p *canyonosv1alpha1.CanyonProject) int32 {
 	return p.Spec.PollIntervalSeconds
 }
 
-// replicaIDEnv names the replica as core does, <agent>-<slot> (HelloAgent-0), from the
-// start: its slot is the pod's StatefulSet index, which Kubernetes labels each pod with.
+// replicaIDEnv gives the replica what it builds its ID from, as on Docker: its agent
+// and a UID of its own, the pod's, which a replaced pod does not keep. Its record has
+// the same ID (redisstate.ReplicaID): <agent>-<8 hex> (HelloAgent-3f2a9c1e).
 func replicaIDEnv(agentName string) []corev1.EnvVar {
 	return []corev1.EnvVar{
-		{Name: "CANYONOS_REPLICA_INDEX", ValueFrom: &corev1.EnvVarSource{
-			FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.labels['" + appsv1.PodIndexLabel + "']"},
+		{Name: "CANYONOS_REPLICA_AGENT", Value: agentName},
+		{Name: "CANYONOS_REPLICA_UID", ValueFrom: &corev1.EnvVarSource{
+			FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.uid"},
 		}},
-		{Name: "CANYONOS_REPLICA_ID", Value: agentName + "-$(CANYONOS_REPLICA_INDEX)"},
 	}
 }
 

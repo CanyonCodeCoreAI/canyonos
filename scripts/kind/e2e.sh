@@ -306,7 +306,18 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
     || fail "status --json is not JSON"
   canyonos doctor || fail "doctor"
   canyonos logs --no-follow --tail 5 >/dev/null || fail "logs"
-  canyonos logs "${workflow}.HelloAgent-0" --no-follow --tail 5 >/dev/null || fail "logs ${workflow}.HelloAgent-0"
+  # A replica is named <agent>-<8 hex>, from its pod's UID, as on Docker; logs take it too.
+  replica="$(canyonos logs "${workflow}.HelloAgent" --no-follow --tail 1 --json \
+    | python -c 'import sys, json; print(next(iter(json.load(sys.stdin)["logs"])))')" \
+    || fail "logs ${workflow}.HelloAgent"
+  [[ "${replica}" =~ ^${workflow}\.HelloAgent-[0-9a-f]{8}$ ]] || fail "replica ID ${replica} is not <agent>-<8 hex>"
+  canyonos logs "${replica}" --no-follow --tail 5 >/dev/null || fail "logs ${replica}"
+  # The endpoint has no CanyonAgent: its logs are found by its name and its replica ID too.
+  replica="$(canyonos logs endpoint --no-follow --tail 1 --json \
+    | python -c 'import sys, json; print(next(iter(json.load(sys.stdin)["logs"])))')" \
+    || fail "logs endpoint"
+  [[ "${replica}" =~ ^endpoint-[0-9a-f]{8}$ ]] || fail "the endpoint's replica ID ${replica} is not endpoint-<8 hex>"
+  canyonos logs "${replica}" --no-follow --tail 5 >/dev/null || fail "logs ${replica}"
 
   log "The endpoint's pod is replaced: requests below reach the workflow through its new one"
   selector="app.kubernetes.io/name=endpoint,canyonos.canyoncode.ai/project=${project}"
@@ -366,6 +377,18 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
   echo "${answer}" | grep -q "Hello, by id! I'm the HelloAgent!" || fail "POST /${workflow_id} answered: ${answer}"
   canyonos status --json | grep -q "\"url\": \"[^\"]*/${workflow_id}\"" \
     || fail "status gives no /${workflow_id} URL: $(canyonos status --json | grep '"url"')"
+
+  log "Replicas keep the replica contract, as on Docker: records, env, and the IDs calls carry"
+  # As an admin: the check reads each pod's env with kubectl exec, and the Redis password.
+  redis_password="$(as_admin kubectl -n "${NS}" get secret "${project}-canyonos-redis" -o jsonpath='{.data.password}' | base64 -d)"
+  KUBECONFIG="${ADMIN}" kubectl -n "${NS}" port-forward "svc/${project}-canyonos-redis" 16379:6379 >/dev/null 2>&1 &
+  redis_forward=$!
+  for _ in $(seq 40); do (echo >/dev/tcp/127.0.0.1/16379) 2>/dev/null && break; sleep 0.5; done
+  rc=0
+  KUBECONFIG="${ADMIN}" /w/.venv/bin/python /w/tests/e2e/replica_contract.py --namespace "${NS}" \
+    --redis-port 16379 --redis-password "${redis_password}" --request-id "${id}" || rc=$?
+  kill "${redis_forward}" 2>/dev/null || true
+  [ "${rc}" = 0 ] || fail "the replicas break the replica contract (lines above)"
 
   log "Two workflow groups share a namespace: the second runs beside the first, which keeps running"
   first() {  # the first workflow group's CanyonProject and Redis pod, and its config's version

@@ -127,8 +127,8 @@ group those commands act on; see [Pick a workflow group](#pick-a-workflow-group)
   `--json` names a failure, such as `version_mismatch`: the deploy, or on Kubernetes the
   cluster's CanyonOS API, runs another release than the CLI.
 - `logs <agent>` prints that agent's logs instead of the Global Controller's, the agent
-  named `<workflow>.<agent>` on Docker. A replica ID prints one replica:
-  `my-workflow.MyAgent-1a2b3c4d` on Docker, `MyAgent-0` on Kubernetes. An agent's logs
+  named `<workflow>.<agent>` on Docker. A replica ID, such as
+  `my-workflow.MyAgent-1a2b3c4d`, prints one replica. An agent's logs
   print once on Docker and stream on Kubernetes.
 - `logs --tail N` shows the last N lines (default 200, or `all`); `--no-follow` prints
   them and exits.

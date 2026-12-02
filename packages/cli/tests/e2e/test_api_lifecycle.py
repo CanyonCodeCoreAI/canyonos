@@ -339,12 +339,13 @@ def test_a_new_api_key_keeps_the_running_api(deployed_workflow):
     the new key and refuses the old one from then on, with no restart."""
     case, folder = deployed_workflow
     old_key = secrets.token_urlsafe(32)
-    deploy_starter(case, folder, "--api-key", old_key)
+    # One argument: a key that starts with "-" would be read as an option.
+    deploy_starter(case, folder, f"--api-key={old_key}")
     before, _ = _api_container()
     assert _key_check(case, old_key) == 200
     new_key = secrets.token_urlsafe(32)
 
-    _, output = deploy_starter(case, folder, "--api-key", new_key)
+    _, output = deploy_starter(case, folder, f"--api-key={new_key}")
 
     assert "Only this workflow group changes" in output, output
     record = workflow_group_record(case, folder)

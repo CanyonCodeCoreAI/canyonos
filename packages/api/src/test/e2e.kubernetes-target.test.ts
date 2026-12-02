@@ -114,10 +114,10 @@ const agent_pod = (name: string, agent_object: string, index: number) => ({
   metadata: {
     name,
     namespace: NAMESPACE,
+    uid: `${index}a2b3c4d-0000-4000-8000-000000000000`,
     labels: {
       'canyonos.canyoncode.ai/agent': agent_object,
       'canyonos.canyoncode.ai/project': PROJECT,
-      'apps.kubernetes.io/pod-index': String(index),
     },
   },
 });
@@ -474,12 +474,12 @@ describe('the Kubernetes target', () => {
       ],
     });
 
-    // One replica by its id, the agent's name and its index, though its pod is named after
-    // the project.
-    const replica = await v1(`/${RESTORED_ID}/logs/agents/HelloAgent-1`, BOB);
+    // One replica by its id, the agent's name and its pod's UID, though its pod is named
+    // after the project.
+    const replica = await v1(`/${RESTORED_ID}/logs/agents/HelloAgent-1a2b3c4d`, BOB);
     expect(replica.status).toBe(200);
     expect(await replica.json()).toEqual({
-      logs: { [`${PROJECT}-helloagent-1`]: [`${PROJECT}-helloagent-1 serving`] },
+      logs: { 'HelloAgent-1a2b3c4d': [`${PROJECT}-helloagent-1 serving`] },
     });
 
     const log = await v1(`/${RESTORED_ID}/logs/controller?tail=2`, BOB);

@@ -149,6 +149,8 @@ var _ = Describe("CanyonAgent controller", func() {
 		Expect(*statefulSet.Spec.Replicas).To(Equal(int32(1)), "one copy of its data")
 		Expect(statefulSet.Spec.VolumeClaimTemplates).To(HaveLen(1))
 		Expect(statefulSet.Spec.UpdateStrategy.Type).To(Equal(appsv1.RollingUpdateStatefulSetStrategyType))
+		expectEnvKeepsContract("database", statefulSet.Spec.Template.Spec.Containers[0].Env, db.Spec.Env)
+		expectRecordKeepsContract(rdb.HGetAll(ctx, redisstate.ReplicaKey("StateDB", string(pod.UID))).Val())
 		service := &corev1.Service{}
 		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: dbName}, service)).To(Succeed())
 		Expect(service.Spec.Ports[0].Port).To(Equal(int32(5432)))
@@ -173,6 +175,7 @@ var _ = Describe("CanyonAgent controller", func() {
 		statefulSet := &appsv1.StatefulSet{}
 		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: testAgentName}, statefulSet)).To(Succeed())
 		Expect(*statefulSet.Spec.Replicas).To(Equal(int32(2)))
+		expectEnvKeepsContract("agent", statefulSet.Spec.Template.Spec.Containers[0].Env, nil)
 		statefulSet.Status.Replicas = 2
 		statefulSet.Status.ReadyReplicas = 2
 		statefulSet.Status.AvailableReplicas = 2
@@ -269,18 +272,22 @@ var _ = Describe("CanyonAgent controller", func() {
 		first := createPod(0, true)
 		second := createPod(1, false)
 		reconcileAgent(testAgentName)
-		Expect(rdb.SMembers(ctx, redisstate.ReplicaSetKey(agentName)).Val()).To(ConsistOf(redisstate.ReplicaID(agentName, 0)))
-		record := rdb.HGetAll(ctx, redisstate.ReplicaKey(agentName, 0)).Val()
+		Expect(rdb.SMembers(ctx, redisstate.ReplicaSetKey(agentName)).Val()).To(ConsistOf(redisstate.ReplicaID(agentName, string(first.UID))))
+		record := rdb.HGetAll(ctx, redisstate.ReplicaKey(agentName, string(first.UID))).Val()
 		Expect(record).To(HaveKeyWithValue("address", endpoint(0)))
-		Expect(record).To(HaveKeyWithValue("pod_uid", string(first.UID)))
+		Expect(record).To(HaveKeyWithValue("replica_uid", string(first.UID)))
+		Expect(record["replica_id"]).To(MatchRegexp(`^HelloAgent-[0-9a-f]{8}$`))
+		expectRecordKeepsContract(record)
 		Expect(rdb.Get(ctx, redisstate.DesiredReplicasKey(agentName)).Val()).To(Equal("2"))
 		Expect(rdb.HGet(ctx, redisstate.StatefulKey, agentName).Val()).To(Equal("true"))
 
 		By("a replica turning ready joins routing")
 		setPodReady(second, true)
 		reconcileAgent(testAgentName)
-		Expect(rdb.HGet(ctx, redisstate.AddressesKey, agentName).Val()).To(Equal(
-			redisstate.AddressesJSON([]string{endpoint(0), endpoint(1)})))
+		// Both pods share a creation second, so their order follows their random replica IDs.
+		Expect(rdb.HGet(ctx, redisstate.AddressesKey, agentName).Val()).To(Or(
+			Equal(redisstate.AddressesJSON([]string{endpoint(0), endpoint(1)})),
+			Equal(redisstate.AddressesJSON([]string{endpoint(1), endpoint(0)}))))
 
 		By("a terminating replica leaves routing before it stops")
 		first.Finalizers = []string{"test.canyoncode.ai/hold"}
@@ -289,7 +296,7 @@ var _ = Describe("CanyonAgent controller", func() {
 		reconcileAgent(testAgentName)
 		Expect(rdb.HGet(ctx, redisstate.AddressesKey, agentName).Val()).To(Equal(
 			redisstate.AddressesJSON([]string{endpoint(1)})))
-		Expect(rdb.Exists(ctx, redisstate.ReplicaKey(agentName, 0)).Val()).To(BeZero())
+		Expect(rdb.Exists(ctx, redisstate.ReplicaKey(agentName, string(first.UID))).Val()).To(BeZero())
 
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(first), first)).To(Succeed())
 		first.Finalizers = nil
@@ -442,7 +449,7 @@ var _ = Describe("CanyonAgent controller", func() {
 		By("first out of routing, its records and count gone")
 		Expect(rdb.SIsMember(ctx, redisstate.AgentsKey, "HelloAgent").Val()).To(BeFalse())
 		Expect(rdb.HExists(ctx, redisstate.AddressesKey, "HelloAgent").Val()).To(BeFalse())
-		Expect(rdb.Exists(ctx, redisstate.ReplicaKey("HelloAgent", 0), redisstate.ReplicaSetKey("HelloAgent"),
+		Expect(rdb.Exists(ctx, redisstate.ReplicaKey("HelloAgent", string(pod.UID)), redisstate.ReplicaSetKey("HelloAgent"),
 			redisstate.DesiredReplicasKey("HelloAgent")).Val()).To(BeZero())
 		Expect(rdb.SIsMember(ctx, redisstate.AgentsKey, "endpoint").Val()).To(BeTrue())
 		By("then its StatefulSet deleted, and the agent held while its pod drains")

@@ -7,7 +7,6 @@ from here."""
 
 import logging
 import time
-import uuid
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 
@@ -15,6 +14,7 @@ from canyonos_core.controller.controller_context import (
     _is_local_host,
     list_replicas,
 )
+from canyonos_core.controller.utils import replica_identity
 from canyonos_core.controller.utils.container_names import (
     CONTAINER_PORT,
     ForeignContainerError,
@@ -115,9 +115,13 @@ class ReplicaProvisioner(object):
 
         for agent_spec in wanted:
             resources = agent_spec.get("resources") or {}
+            replica_uid = replica_identity.new_uid()
             new_replica = {
                 "agent_spec": agent_spec,
-                "replica_id": f"{agent_spec['name']}-{uuid.uuid4().hex[:8]}",
+                "replica_id": replica_identity.replica_id(
+                    agent_spec["name"], replica_uid
+                ),
+                "replica_uid": replica_uid,
                 "cpu": float(resources.get("cpu") or DEFAULT_CPU),
                 "memory": int(resources.get("memory") or DEFAULT_MEMORY_MB),
             }
@@ -141,6 +145,7 @@ class ReplicaProvisioner(object):
                     "agent_name": agent_spec["name"],
                     "provider": agent_spec["provider"],
                     "replica_id": new_replica["replica_id"],
+                    "replica_uid": new_replica["replica_uid"],
                     "machine": machine["launch_id"],
                     "cpu": str(new_replica["cpu"]),
                     "memory": str(new_replica["memory"]),
@@ -240,6 +245,7 @@ class ReplicaProvisioner(object):
                 new_replica["agent_spec"],
                 host_port,
                 replica_id,
+                new_replica["replica_uid"],
             )
         except ForeignContainerError:
             # The container under this name is another workflow group's: left in the
@@ -256,6 +262,7 @@ class ReplicaProvisioner(object):
             "agent_name": replica["agent_name"],
             "provider": replica["provider"],
             "replica_id": replica_id,
+            "replica_uid": replica["replica_uid"],
             "private_host": replica["private_host"],
             "public_host": replica["public_host"],
             "host_port": str(replica["host_port"]),

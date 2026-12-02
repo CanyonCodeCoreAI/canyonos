@@ -18,13 +18,14 @@ before moves to its own names are in
 ## Layout
 
 - `api/v1alpha1/`: the CRD types (`canyonos.canyoncode.ai/v1alpha1`): CanyonProject,
-  CanyonAgent and CanyonBuild. Core renders the first two in Python;
-  `testdata/rendered.json` is a sample core render, kept for reference.
+  CanyonAgent and CanyonBuild. Core renders the first two in Python.
 - `cmd/`: the manager and its flags.
 - `internal/controller/`: the reconcilers, and the dashboard's list of projects.
 - `internal/builders/`: the Kubernetes objects each resource becomes, as pure functions.
 - `internal/redisstate/`: the Redis records and routing table the operator writes.
-  Their format is recorded in `testdata/contract.json`, for reference.
+  Their format, and the env each pod gets, follow core's replica contract
+  (`packages/core/canyonos_core/controller/replica_contract.json`), which the envtest
+  suites check them against.
 - `charts/canyonos-operator/`: the Helm chart. Its `files/` (the CRDs, which
   `templates/crds.yaml` renders so `helm upgrade` upgrades them, and the manager's RBAC
   role) are generated from the Go types and markers.

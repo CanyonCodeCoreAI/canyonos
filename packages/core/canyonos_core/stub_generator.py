@@ -81,6 +81,7 @@ _AGENT_FLAT_SOURCES = {
     "local_controller_frontend.py": ("controller", "local_controller_frontend.py"),
     "redis_client.py": ("controller", "utils", "redis_client.py"),
     "canyonos_internal_tls.py": ("controller", "utils", "internal_tls.py"),
+    "canyonos_replica_identity.py": ("controller", "utils", "replica_identity.py"),
     "grpc_options.py": ("controller", "utils", "grpc_options.py"),
     "log_entry.py": ("controller", "utils", "log_entry.py"),
     "gpu_metrics.py": ("controller", "utils", "gpu_metrics.py"),

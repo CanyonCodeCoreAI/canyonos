@@ -187,7 +187,7 @@ deploy from: the first deploy copies it into the record.
 canyonos deploy .    # build in the cluster, start, wait until ready
 canyonos status      # the workflow and each agent's replicas (--json for scripts)
 canyonos test "hi"   # send one query to the deployed workflow and show the result
-canyonos logs        # the Global Controller's logs (or: HelloAgent, HelloAgent-0)
+canyonos logs        # the Global Controller's logs (or an agent's, or one replica's by its ID)
 canyonos doctor      # check the cluster, the operator and the deployed workflow
 ```
 

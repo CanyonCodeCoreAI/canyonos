@@ -26,11 +26,13 @@ other half is in the workflow group's Redis, which the Global Controller reads d
 date in the reconciler's format:
 
 - `agent:<agent>:desired_replicas`: each agent's desired replica count.
-- `agent_instance:<replica_id>`: one hash per running replica, with at least
-  `agent_name`, `replica_id`, `private_host`, `host_port` and `address`. `address`
-  is written last: a record without it is a replica still starting.
+- `agent_instance:<replica_id>`: one hash per running replica. `address` is written
+  last: a record without it is a replica still starting.
 
-On Docker and EC2 the reconciler writes them; on Kubernetes the operator does.
+On Docker and EC2 the reconciler writes them; on Kubernetes the operator does. Which
+fields a record has, the replica's ID, and the env each replica starts with are the
+replica contract, replica_contract.json beside this file; the E2E suites check both
+targets against it (tests/e2e/replica_contract.py).
 """
 
 import logging
