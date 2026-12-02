@@ -228,7 +228,7 @@ describe('an API started on Kubernetes', () => {
   beforeEach(reset_controller);
   afterAll(reset_controller);
 
-  test('stores the workflows of each listed workflow group by their own ids; a group whose Redis cannot be read stores nothing, never itself, and the API is ready anyway', async () => {
+  test('stores the workflows of each listed workflow group by their own ids, and keeps syncing them; a group whose Redis cannot be read stores nothing, never itself, and the API is ready anyway', async () => {
     // The row the API restores from the CanyonProject as it starts, with its key.
     const listed_id = await create_test_workflow_group();
     const unread_id = crypto.randomUUID();
@@ -270,9 +270,23 @@ describe('an API started on Kubernetes', () => {
         });
         expect(prompts.error).toBeNull();
         expect(prompts.data).toEqual([]);
+
+        // The sync the source started keeps running: a workflow the group's controller
+        // publishes later is stored within one sync, with no restart.
+        const later_id = crypto.randomUUID();
+        await seed_controller_identity(listed_id, {
+          [workflow_id]: 'helloworld',
+          [later_id]: 'later',
+        });
+        const deadline = Date.now() + 20_000;
+        while (!(await read_workflow(later_id)) && Date.now() < deadline) await Bun.sleep(500);
+        expect(await read_workflow(later_id)).toMatchObject({
+          name: 'later',
+          workflow_group_id: listed_id,
+        });
       });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  }, 40_000);
+  }, 60_000);
 });

@@ -24,7 +24,8 @@ import {
   SCALING_CONFIG_KEY,
   UP_AGENTS_KEY,
 } from '@api/modules/registry/registry.contract';
-import { assert_workflow_running, with_redis } from '@api/modules/registry/registry.redis';
+import { assert_workflow_running } from '@api/modules/registry/registry.redis';
+import { with_redis } from '@api/modules/registry/registry.source';
 import { config } from '@core/env';
 
 /** The workflow group, and the name of the workflow, a seeded workflow runs as. */

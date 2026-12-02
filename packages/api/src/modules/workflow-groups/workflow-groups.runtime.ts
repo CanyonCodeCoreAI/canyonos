@@ -17,7 +17,8 @@ import {
   MACHINE_ERRORS_KEY,
   replica_key,
 } from '../registry/registry.contract';
-import { running_workflows, with_group_redis } from '../registry/registry.redis';
+import { running_workflows } from '../registry/registry.redis';
+import { with_group_redis } from '../registry/registry.source';
 import type { DeployReport } from './workflow-groups.target';
 import type { AgentStatus, Endpoint } from './workflow-groups.types';
 

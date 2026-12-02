@@ -15,7 +15,8 @@ import {
   desired_replicas_key,
   SCALING_CONFIG_KEY,
 } from '../registry/registry.contract';
-import { assert_workflow_running, with_redis } from '../registry/registry.redis';
+import { assert_workflow_running } from '../registry/registry.redis';
+import { with_redis } from '../registry/registry.source';
 import { ScalingPolicySchema } from './scaling.types';
 import type {
   ScalingAgent,

@@ -3,7 +3,8 @@
 
 import { conflict, notFound } from '@core/errors';
 
-import { assert_workflow_running, with_redis } from '../registry/registry.redis';
+import { assert_workflow_running } from '../registry/registry.redis';
+import { with_redis } from '../registry/registry.source';
 import { workflows_repo } from './workflows.repo';
 import type { WorkflowDeleted, WorkflowSummary } from './workflows.types';
 

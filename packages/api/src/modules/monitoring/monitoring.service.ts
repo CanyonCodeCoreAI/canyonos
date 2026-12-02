@@ -4,7 +4,8 @@
 import { withTimeZone } from '@core/time-range';
 import type { GridQuery, TimeRange } from '@core/time-range';
 
-import { assert_workflow_running, with_redis } from '../registry/registry.redis';
+import { assert_workflow_running } from '../registry/registry.redis';
+import { with_redis } from '../registry/registry.source';
 import { monitoring_repo } from './monitoring.repo';
 import { SIGNALS } from './monitoring.signals';
 import { MonitoringSignalSchema } from './monitoring.types';

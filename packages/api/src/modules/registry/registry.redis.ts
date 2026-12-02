@@ -57,7 +57,7 @@ export async function listed_workflow_group(
 /** Runs operation against the Redis a Docker workflow group registered at target, this API's
  * container on the group's networks first (registry.network.ts); a workflow registered with no
  * workflow group has none to join. */
-async function with_registered_target<T>(
+export async function with_registered_target<T>(
   workflow_group_id: string | null,
   target: RedisTarget,
   operation: (redis: RedisClient) => Promise<T>
@@ -72,59 +72,6 @@ async function with_registered_target<T>(
     }
     throw error;
   }
-}
-
-/** Runs operation against the Redis workflow_id registered, or the configured one if it never did.
- * On Kubernetes a workflow is reached at its workflow group's Redis, signed in, while the
- * operator lists that group. */
-export async function with_redis<T>(
-  workflow_id: string,
-  operation: (redis: RedisClient) => Promise<T>
-): Promise<T> {
-  if (config.canyonos.workflowsFile) {
-    const listed = await listed_workflow_group(workflow_id);
-    if (listed) return with_redis_target(listed.redis, operation);
-    // Deleted from the cluster, or not ready: there is no Redis of it to fall back to.
-    throw notFound(
-      'registry.workflow_not_running',
-      "This workflow isn't running in the cluster. Deploy it again with `canyonos deploy --target kubernetes`."
-    );
-  }
-  const workflow = await registry_repo.find_redis(workflow_id);
-  return with_registered_target(
-    workflow?.workflow_group_id ?? null,
-    registered_target(
-      workflow?.redis_host ?? null,
-      workflow?.redis_port ?? config.canyonos.redisPort,
-      workflow?.redis_password ?? '',
-      workflow?.redis_tls
-    ),
-    operation
-  );
-}
-
-/** Runs operation against the workflow group's Redis with the workflow_id of each workflow
- * registered with it: on Kubernetes the Redis the operator lists, on Docker the one
- * `canyonos deploy` registered; null while neither is there. */
-export async function with_group_redis<T>(
-  workflow_group_id: string,
-  operation: (redis: RedisClient, workflow_ids: string[]) => Promise<T>
-): Promise<T | null> {
-  if (config.canyonos.workflowsFile) {
-    const listed = (await listed_workflow_groups()).get(workflow_group_id);
-    if (!listed) return null;
-    const workflows = await registry_repo.workflows_of_group(workflow_group_id);
-    const workflow_ids = workflows.map(({ workflow_id }) => workflow_id);
-    return with_redis_target(listed.redis, (redis) => operation(redis, workflow_ids));
-  }
-  const registered = await registry_repo.find_group_redis(workflow_group_id);
-  if (!registered?.redis_port) return null;
-  const { redis_host, redis_port, redis_password, redis_tls, workflow_ids } = registered;
-  return with_registered_target(
-    workflow_group_id,
-    registered_target(redis_host, redis_port, redis_password, redis_tls),
-    (redis) => operation(redis, workflow_ids)
-  );
 }
 
 /** Each workflow's name, by its workflow_id, of the workflow group the controller on redis

@@ -14,11 +14,8 @@ import { seedDevData } from '@api/db/seed';
 import { apiKeyGuard } from '@api/modules/auth/auth.plugin';
 import { authRoutes } from '@api/modules/auth/auth.routes';
 import { healthRoutes } from '@api/modules/health/health.routes';
-import {
-  bootstrap_registry,
-  start_listed_workflows_sync,
-  start_registered_workflows_tick,
-} from '@api/modules/registry/registry.service';
+import { start_registered_workflows_tick } from '@api/modules/registry/registry.service';
+import { registry_source } from '@api/modules/registry/registry.source';
 import { resourcesRoutes } from '@api/modules/resources/resources.routes';
 import { start_metrics_retention } from '@api/modules/telemetry/telemetry.retention';
 import { resume_apply_loops } from '@api/modules/workflow-groups/workflow-groups.apply';
@@ -198,9 +195,10 @@ async function prepare_database(signal: AbortSignal): Promise<void> {
   set_database_state('migrating');
   await run_migrations();
   await seedDevData();
-  // Kubernetes: the operator lists the workflows; there is no one controller to register.
-  if (config.canyonos.workflowsFile) keep(await start_listed_workflows_sync());
-  else await bootstrap_registry();
+  // The registry's source brings it up to date: on Kubernetes the operator's list, synced
+  // from then on; on Docker a controller on the configured Redis, registered once.
+  const registry = await registry_source().start();
+  if (registry) keep(registry);
   // On Kubernetes first finds the deploys running in the cluster again, then resumes nothing.
   await resume_apply_loops();
   if (signal.aborted) return;

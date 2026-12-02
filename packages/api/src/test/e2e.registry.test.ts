@@ -15,7 +15,7 @@ import {
   forget_synced_workflows,
   save_controller_workflows,
   sync_listed_workflows,
-} from '@api/modules/registry/registry.service';
+} from '@api/modules/registry/registry.source';
 import { config } from '@core/env';
 
 import { group_workflow, setupE2ETests } from './e2e.setup';

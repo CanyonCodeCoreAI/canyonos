@@ -7,7 +7,7 @@ import postgres from 'postgres';
 import { db } from '@api/db/client';
 import { workflows } from '@api/db/schema';
 import { reconcile_live_prompts } from '@api/modules/prompts/prompts.service';
-import { with_redis } from '@api/modules/registry/registry.redis';
+import { with_redis } from '@api/modules/registry/registry.source';
 import { WORKFLOW_GROUPS_PATH } from '@api/modules/workflow-groups/workflow-groups.caller';
 import type { ScalingPolicy } from '@api/modules/scaling/scaling.types';
 import { config } from '@core/env';

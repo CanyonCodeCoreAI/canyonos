@@ -11,7 +11,8 @@ import { badGateway, conflict, notFound } from '@core/errors';
 import { update_json_key } from '@core/redis';
 
 import { PROMPTS_CONFIG_KEY, PROMPTS_YAML_KEY } from '../registry/registry.contract';
-import { assert_workflow_running, with_redis } from '../registry/registry.redis';
+import { assert_workflow_running } from '../registry/registry.redis';
+import { with_redis } from '../registry/registry.source';
 import {
   insert_system_prompts,
   list_system_prompts,

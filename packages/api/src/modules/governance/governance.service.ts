@@ -6,7 +6,8 @@ import type { RedisClient } from 'bun';
 import { unprocessable } from '@core/errors';
 
 import { desired_replicas_key } from '../registry/registry.contract';
-import { assert_workflow_running, with_redis } from '../registry/registry.redis';
+import { assert_workflow_running } from '../registry/registry.redis';
+import { with_redis } from '../registry/registry.source';
 import { read_agents } from '../scaling/scaling.service';
 import { publish_spend } from './governance.publisher';
 import { governance_repo } from './governance.repo';
