@@ -23,9 +23,6 @@ spec:
     - jsonPath: .status.conditions[?(@.type=="Ready")].status
       name: Ready
       type: string
-    - jsonPath: .status.endpointURL
-      name: Endpoint
-      type: string
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
@@ -62,14 +59,14 @@ spec:
                   Kubernetes API access.
                 type: string
               auth:
-                description: auth is the API key the project's global controller hands
-                  its endpoint.
+                description: auth is the API key the project's workflows are called
+                  with.
                 properties:
                   apiKeyHash:
                     description: |-
                       apiKeyHash is the sha256 of the API key, as 64 lowercase hex characters: the key
                       `canyonos deploy --api-key` saved on the deploying machine. Empty or absent, the
-                      endpoint answers anyone who reaches it.
+                      CanyonOS API takes the project's calls from anyone.
                     pattern: ^[0-9a-f]{64}$
                     type: string
                 type: object
@@ -88,45 +85,9 @@ spec:
                 description: displayName is the name the dashboard shows.
                 type: string
               endpoint:
-                description: endpoint is the agent method served over HTTP.
+                description: endpoint is the agent methods the project's workflows
+                  are called at.
                 properties:
-                  ingress:
-                    description: |-
-                      ingress exposes the endpoint outside the cluster through an Ingress of the
-                      cluster's own ingress class. On OpenShift the router serves it as a Route.
-                      Without it the endpoint is reachable inside the cluster only.
-                    properties:
-                      annotations:
-                        additionalProperties:
-                          type: string
-                        description: |-
-                          annotations for the Ingress, for the ingress controller in use (for example
-                          alb.ingress.kubernetes.io/scheme or route.openshift.io/termination).
-                        type: object
-                      className:
-                        description: className is the IngressClass to use; empty uses
-                          the cluster's default class.
-                        type: string
-                      host:
-                        description: host callers use, which the cluster's DNS and
-                          ingress controller must serve.
-                        maxLength: 253
-                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
-                        type: string
-                      tls:
-                        description: |-
-                          tls says the ingress controller serves the host over https with a default
-                          certificate of its own (OpenShift's router, as an edge Route): the Ingress gets
-                          one empty tls entry, and the endpoint is published as https.
-                        type: boolean
-                      tlsSecretName:
-                        description: |-
-                          tlsSecretName names a Secret in the namespace holding the host's certificate;
-                          with it the endpoint is served over https.
-                        type: string
-                    required:
-                    - host
-                    type: object
                   resources:
                     description: |-
                       resources of the endpoint's pod; by default it requests 250m CPU and 256Mi
@@ -189,16 +150,15 @@ spec:
                         type: object
                     type: object
                   routes:
-                    description: |-
-                      routes are the agent methods the endpoint serves, each at
-                      POST /<project>/<agent>/<method>.
+                    description: routes are the agent methods the project's workflows
+                      are called at.
                     items:
-                      description: EndpointRoute is one agent method the endpoint
-                        serves.
+                      description: EndpointRoute is one agent method a workflow is
+                        called at.
                       properties:
                         agent:
                           description: |-
-                            agent is the name of the agent whose method the route serves, as in the
+                            agent is the name of the agent whose method the route calls, as in the
                             workflow's config (for example Workflow).
                           minLength: 1
                           type: string
@@ -211,8 +171,7 @@ spec:
                           type: array
                           x-kubernetes-list-type: atomic
                         method:
-                          description: method is the agent function served at POST
-                            /<workflow>/<agent>/<method>.
+                          description: method is the agent function the route calls.
                           minLength: 1
                           type: string
                         workflow:
@@ -222,9 +181,9 @@ spec:
                           type: string
                         workflowID:
                           description: |-
-                            workflowID is the workflow's own ID: the route is also served at
-                            POST /<workflowID>, as on Docker. A workflow group from before workflow IDs
-                            gives none. A UUID in either case, as the CanyonOS API takes an upload's.
+                            workflowID is the workflow's own ID: the CanyonOS API takes its calls at
+                            POST /<workflowID>. A workflow group from before workflow IDs gives none. A UUID
+                            in either case, as the CanyonOS API takes an upload's.
                           pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$
                           type: string
                       required:
@@ -234,14 +193,6 @@ spec:
                       type: object
                     minItems: 1
                     type: array
-                  url:
-                    description: |-
-                      url is where callers reach the endpoint, when it is exposed some other way
-                      (Gateway API, a service mesh, a Route made by hand) or its Ingress is served
-                      at another address (TLS terminated by the router). Published as given; the
-                      operator creates nothing for it.
-                    pattern: ^https?://[^\s/?#]+(/[^\s?#]*)?$
-                    type: string
                 required:
                 - routes
                 type: object
@@ -1378,12 +1329,6 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
-              endpointURL:
-                description: |-
-                  endpointURL is where callers reach the endpoint: spec.endpoint.url, else its
-                  Ingress host, else its Service inside the cluster,
-                  http://<project>-canyonos-endpoint.<namespace>.svc:8080.
-                type: string
               observedGeneration:
                 description: observedGeneration is the spec generation the status
                   describes.

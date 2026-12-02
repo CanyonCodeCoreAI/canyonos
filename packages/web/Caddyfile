@@ -30,7 +30,7 @@ handle /healthz {
 @workflow_dashboard `{http.request.uri}.matches("^/api/v1/workflow-groups/[0-9a-fA-F-]+/workflows/[0-9a-fA-F-]+/(requests|metrics|monitoring|prompts|scaling|governance|history|sample-data)([/?].*)?$")`
 handle @workflow_dashboard {
 	uri strip_prefix /api
-	reverse_proxy {$CANYONOS_API_UPSTREAM:api:3000}
+	reverse_proxy {$CANYONOS_API_UPSTREAM:api:8080}
 }
 
 # The other workflow groups routes drive Docker on this machine or take a Global Controller's
@@ -42,7 +42,7 @@ handle /api/v1/workflow-groups* {
 # The dashboard and the API share one origin, so the bundle carries no host. `handle_path`
 # strips `/api` before forwarding.
 handle_path /api/* {
-	reverse_proxy {$CANYONOS_API_UPSTREAM:api:3000}
+	reverse_proxy {$CANYONOS_API_UPSTREAM:api:8080}
 }
 
 handle {

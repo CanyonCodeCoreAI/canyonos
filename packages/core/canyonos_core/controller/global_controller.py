@@ -33,11 +33,9 @@ from canyonos_core.controller import governance, scaling
 from canyonos_core.controller.orchestrator import orchestrator_for
 from canyonos_core.endpoint import (
     ADDRESS_KEY,
-    ENDPOINT_PORT,
     IDENTITY_KEY,
     WEBHOOKS_KEY,
     endpoint_record,
-    read_endpoint_record,
 )
 from canyonos_core.scaling import contract
 from canyonos_core.controller.utils import (
@@ -378,8 +376,8 @@ class GlobalController(ControllerContext):
 
     def _apply_config(self, config_files, manifest):
         """Publish the loaded config to Redis: agent specs, replica counts, policies,
-        identity, the webhooks the endpoint serves, and where callers reach the endpoint,
-        read from the validated `manifest`."""
+        identity, and the routes and webhooks the CanyonOS API serves, read from the
+        validated `manifest`."""
         write_config_specs(self.agent_specs, self.redis)
         # The YAML is authoritative, so this overwrites any runtime scale.
         self._apply_configured_replicas()
@@ -391,23 +389,7 @@ class GlobalController(ControllerContext):
             WEBHOOKS_KEY,
             json.dumps([asdict(webhook) for webhook in manifest.endpoint.webhooks]),
         )
-        # Without `api_port`, a reload keeps the port the endpoint's container already got,
-        # and a deploy starts from the one it had last deploy, which the CLI passes in.
-        published = read_endpoint_record(self.redis)
-        record = endpoint_record(
-            manifest,
-            published["api_port"]
-            if published
-            else int(os.environ.get("CANYONOS_LAST_API_PORT") or ENDPOINT_PORT),
-        )
-        self.redis.hset_multiple(
-            ADDRESS_KEY,
-            {
-                **record,
-                "routes": json.dumps(record["routes"]),
-                "webhooks": json.dumps(record["webhooks"]),
-            },
-        )
+        self.redis.replace_hash(ADDRESS_KEY, endpoint_record(manifest))
 
     def _read_config_folder(self):
         """Parse every workflow's config files into what the workflow group publishes:
@@ -579,7 +561,7 @@ class GlobalController(ControllerContext):
 
     def _write_api_key_hash(self):
         """Publish the hash of the machine's API key this deploy set, or "" when it set
-        none, to every machine's Redis, where the endpoint reads it."""
+        none, to every machine's Redis, where the CanyonOS API reads it."""
         api_key_hash = api_key_hash_from_env(os.environ)
         targets = list(self.machine_redis.values()) or [self.redis]
         for redis_client in targets:
@@ -589,7 +571,7 @@ class GlobalController(ControllerContext):
             logger.info("API key hash published to %d Redis instance(s).", len(targets))
         else:
             logger.warning(
-                "No API key is set: the endpoint answers anyone. Published to %d "
+                "No API key is set: the workflows answer anyone. Published to %d "
                 "Redis instance(s).",
                 len(targets),
             )

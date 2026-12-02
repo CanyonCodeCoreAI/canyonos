@@ -3,14 +3,12 @@
 
 """The ports CanyonOS holds on this machine, and the one rule a command picks a port by.
 
-A port the config sets (`endpoint.api_port`, `dashboard_port`, a forward's fixed
-port) is used as it is, or refused when it is taken: what reads it back would
-otherwise look for it where it isn't. Any other port starts at the one it had last
-time, or its default, and moves to the next one that is free on every interface
-(`port_utils.is_port_free`) and claimed by nothing else of CanyonOS here: another
-workflow group's Redis or endpoint (its state.json), a running port-forward (its
-record), or the dashboard. The Global Controller skips the same ports when Docker
-makes it move one (`port_utils.RESERVED_PORTS_ENV`).
+A port the config sets (`dashboard_port`, a forward's fixed port) is used as it is,
+or refused when it is taken: what reads it back would otherwise look for it where it
+isn't. Any other port starts at the one it had last time, or its default, and moves to
+the next one that is free on every interface (`port_utils.is_port_free`) and claimed by
+nothing else of CanyonOS here: another workflow group's Redis (its state.json), a
+running port-forward (its record), or the dashboard and the CanyonOS API.
 
 A command picks its ports and writes them down under `held()`, so two commands at
 the same moment never pick the same one.
@@ -59,9 +57,8 @@ def claimed(dashboard_port=None, picking_dashboard=False):
                 path = os.path.join(deployment.deployments_dir(), name, "state.json")
                 with open(path, encoding="utf-8") as f:
                     state = json.load(f)
-                for key in ("redis_port", "api_port"):
-                    if isinstance(state.get(key), int):
-                        claims[state[key]] = f"workflow group {name}"
+                if isinstance(state.get("redis_port"), int):
+                    claims[state["redis_port"]] = f"workflow group {name}"
     for name in running_forwards():
         claims[forward_port(name)] = f"the port-forward {name}"
     if picking_dashboard:

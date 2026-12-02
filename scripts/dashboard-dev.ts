@@ -30,7 +30,7 @@ const dev = Bun.spawn(['turbo', 'run', 'dev', '--filter=@canyonos/api', '--filte
     CANYONOS_REDIS_PORT: env.CANYONOS_REDIS_PORT || '6379',
     DEPLOY_WORKER: env.DEPLOY_WORKER || 'none',
     SEED_DEV_API_KEY_HASH: env.SEED_DEV_API_KEY_HASH || '',
-    VITE_API_URL: env.VITE_API_URL || env.API_URL || `http://localhost:${env.PORT || '3000'}`,
+    VITE_API_URL: env.VITE_API_URL || env.API_URL || `http://localhost:${env.PORT || '8080'}`,
   },
   stdio: ['inherit', 'inherit', 'inherit'],
 });

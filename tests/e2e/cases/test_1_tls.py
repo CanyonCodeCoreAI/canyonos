@@ -20,6 +20,7 @@ from ..fleet import routed_replicas, store
 from ..harness import (
     cli_value,
     docker,
+    grpc_answers,
     manifest,
     workflow_group_containers,
     qualified,
@@ -31,24 +32,6 @@ CA_KEY_ENV = "CANYONOS_TLS_CA_KEY"
 CERT_ENV = "CANYONOS_TLS_CERT"
 KEY_ENV = "CANYONOS_TLS_KEY"
 PING = b"*1\r\n$4\r\nPING\r\n"
-# Asks the replica for a method it doesn't have: only a caller it let in hears
-# UNIMPLEMENTED, so nothing runs whatever the answer.
-GRPC_CHECK = """
-import sys, grpc
-from canyonos_core.controller.utils import internal_tls
-from canyonos_core.controller.utils.grpc_options import open_channel
-address = sys.argv[1]
-def code(channel):
-    try:
-        channel.unary_unary("/canyonos.e2e.Nothing/Nothing")(b"", timeout=20)
-        return "OK"
-    except grpc.RpcError as error:
-        return error.code().name
-ca = internal_tls.credentials()[0]
-no_certificate = grpc.ssl_channel_credentials(root_certificates=ca)
-print(code(open_channel(address)), code(grpc.insecure_channel(address)),
-      code(grpc.secure_channel(address, no_certificate)))
-"""
 
 
 def _ca_files(recorder, deployed) -> tuple[str, str]:
@@ -123,12 +106,9 @@ def test_a_grpc_call_without_a_client_certificate_is_refused(recorder, deployed)
         for name in workflow_group_containers(recorder, deployed.group)
         if name.startswith(f"{deployed.group}-endpoint-")
     )
-    call = docker(
-        recorder,
-        ["exec", endpoint, "python", "-c", GRPC_CHECK, routed[0].address],
-        timeout=120,
+    signed, plaintext, without_certificate = grpc_answers(
+        recorder, endpoint, routed[0].address
     )
-    signed, plaintext, without_certificate = call.stdout.split()[-3:]
     assert signed == "UNIMPLEMENTED", f"{endpoint} with its certificate: {signed}"
     assert plaintext == "UNAVAILABLE", f"plaintext: {plaintext}"
     assert without_certificate == "UNAVAILABLE", (

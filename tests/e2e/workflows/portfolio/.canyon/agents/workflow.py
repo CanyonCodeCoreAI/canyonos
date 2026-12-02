@@ -1,4 +1,4 @@
-# Portfolio analysis workflow: an agent the endpoint serves at POST /portfolio/Workflow/main.
+# Portfolio analysis workflow: an agent the CanyonOS API calls at POST /<workflow_id>.
 #
 # Fan-out / aggregate pipeline:
 #   0. IntentAgent   - parse the free-text request into holdings + lookback window
@@ -11,13 +11,14 @@
 # e.g. "Analyze 40% Apple, 35% Microsoft and 25% Nvidia over the last 6 months".
 # IntentAgent (Stage 0) parses it into a holdings map (ticker -> weight) and a
 # lookback window before the fan-out begins. The whole JSON body is splatted
-# into Workflow.main() as kwargs by the endpoint.
+# into Workflow.main() as kwargs.
 #
-# After `canyonos deploy`:
-#   curl -X POST http://localhost:8080/portfolio/Workflow/main \
+# After `canyonos deploy`, which prints the workflow_id:
+#   curl -X POST http://localhost:8080/<workflow_id> \
+#        -H "Authorization: Bearer <your api key>" \
 #        -H 'Content-Type: application/json' \
 #        -d '{"query": "Analyze 40% Apple, 35% Microsoft and 25% Nvidia over the last 6 months"}'
-#   curl http://localhost:8080/status/<request_id>
+#   curl -H "Authorization: Bearer <your api key>" http://localhost:8080/status/<request_id>
 
 import json
 

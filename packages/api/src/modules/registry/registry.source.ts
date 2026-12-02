@@ -21,7 +21,7 @@ import {
 import { registry_repo } from './registry.repo';
 import type { ListedWorkflowGroup } from './registry.listed';
 import type { WorkflowGroupRegistration } from './registry.repo';
-import type { RegisteredWorkflow } from './registry.types';
+import type { RedisClientTls, RegisteredWorkflow } from './registry.types';
 
 // Where the dashboard learns which workflow groups run and how to reach each one's Redis. On
 // Docker, `canyonos deploy` registers each workflow group (registry.service.ts) before its Global
@@ -214,6 +214,9 @@ export interface RegistrySource {
   ): Promise<T | null>;
   /** Whether the background jobs may run on workflow_id: not once its group left the source. */
   runs(workflow_id: string): Promise<boolean>;
+  /** The client certificate workflow_id's workflow group takes on its internal traffic, its
+   * Redis and its runtime's gRPC; null where that traffic is plaintext. */
+  internal_tls(workflow_id: string): Promise<RedisClientTls | null>;
 }
 
 /** Docker: the workflow groups `canyonos deploy` registered with their Redis, stored here, and
@@ -253,6 +256,9 @@ const registered_source: RegistrySource = {
   async runs() {
     return true;
   },
+  async internal_tls(workflow_id: string) {
+    return (await registry_repo.find_redis(workflow_id))?.redis_tls ?? null;
+  },
 };
 
 /** Kubernetes: the workflow groups the operator lists (registry.listed.ts), each reached at its
@@ -281,6 +287,9 @@ const listed_source: RegistrySource = {
   async runs(workflow_id: string) {
     return (await listed_workflow_group(workflow_id)) !== null;
   },
+  async internal_tls() {
+    return null;
+  },
 };
 
 /** The registry's source: the operator's list when this API has one (CANYONOS_PROJECTS_FILE,
@@ -304,4 +313,10 @@ export function with_group_redis<T>(
   operation: (redis: RedisClient, workflow_ids: string[]) => Promise<T>
 ): Promise<T | null> {
   return registry_source().with_group_redis(workflow_group_id, operation);
+}
+
+/** The client certificate workflow_id's workflow group takes on its internal traffic, as the
+ * registry's source knows it; null where that traffic is plaintext. */
+export function internal_tls(workflow_id: string): Promise<RedisClientTls | null> {
+  return registry_source().internal_tls(workflow_id);
 }

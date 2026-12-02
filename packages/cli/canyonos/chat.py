@@ -30,7 +30,12 @@ from rich.text import Text
 from canyonos import deployment, records, ui
 from canyonos.auth import bearer_header, group_api_key
 from canyonos.deploy import is_workflow_id
-from canyonos.api import ApiError, deployed_endpoint, existing_deploy
+from canyonos.api import (
+    ApiError,
+    deployed_endpoint,
+    existing_deploy,
+    request_status_url,
+)
 from canyonos.os_support import is_terminal, write_private_file
 from canyonos.test import _error_body, _parse_answer, _query_route, _Run
 from canyonos.theme import GREEN, WHITE
@@ -66,11 +71,8 @@ def _from_curl(text):
     words = shlex.split(text.replace("\\\n", " "))
     url = next(word for word in words if word.startswith(("http://", "https://")))
     body = json.loads(words[words.index("-d") + 1])
-    # A workflow's route is `/<workflow_id>`, a UUID, or `/<workflow>/<agent>/<method>`,
-    # and its body a JSON object.
-    path = urlsplit(url).path.strip("/").split("/")
-    route = len(path) >= 3 or (len(path) == 1 and is_workflow_id(path[0]))
-    if not route or not isinstance(body, dict):
+    # A workflow is called at `/<workflow_id>`, a UUID, with a JSON object.
+    if not is_workflow_id(_workflow_id(url)) or not isinstance(body, dict):
         raise ValueError("not a workflow's curl command")
     return {
         "url": url,
@@ -95,24 +97,26 @@ def _deployed_workflows():
     ]
 
 
-def _workflow_group_at(url):
-    """The workflow group recorded here whose endpoint was last on `url`'s port, for a
-    workflow added with /add, or None."""
-    port = urlsplit(url).port
+def _workflow_id(url):
+    """The workflow_id a workflow's `url`, `<CanyonOS API>/<workflow_id>`, calls."""
+    return urlsplit(url).path.rsplit("/", 1)[-1]
+
+
+def _workflow_group_of(workflow):
+    """The name of the workflow group recorded here that `workflow` belongs to, the one
+    whose record lists its workflow_id for a workflow added with /add, or None."""
+    if workflow.get("workflow_group"):
+        return workflow["workflow_group"]
+    workflow_id = _workflow_id(workflow["url"])
     for name in records.names():
-        try:
-            with open(deployment.state_path(name), encoding="utf-8") as f:
-                if json.load(f).get("api_port") == port:
-                    return name
-        except (OSError, ValueError, AttributeError):
-            continue
+        if any(w["workflow_id"] == workflow_id for w in records.workflows(name)):
+            return name
     return None
 
 
-def _signer(workflow):
-    """What gives the header each call to `workflow` sends: the API key of the workflow
-    group it belongs to, none when it belongs to none recorded here."""
-    name = workflow.get("workflow_group") or _workflow_group_at(workflow["url"])
+def _signer(name):
+    """What gives the header each call to a workflow of workflow group `name` sends: its
+    API key, none when `name` is None."""
     return lambda: bearer_header(group_api_key(name) if name else None)
 
 
@@ -244,8 +248,7 @@ def _show_recent(workflow, sign):
     picked = tui.select_menu(options, "Show the result of")
     if picked is None:
         return
-    parts = urlsplit(workflow["url"])
-    url = f"{parts.scheme}://{parts.netloc}/status/{picked['id']}"
+    url = request_status_url(workflow["url"], picked["id"])
     try:
         request = urllib.request.Request(url, headers=sign())
         with urllib.request.urlopen(request, timeout=10) as response:
@@ -268,28 +271,27 @@ def _show_recent(workflow, sign):
         ui.say(f"Request {picked['id']} is {status['status'].replace('_', ' ')}.")
 
 
-def _call(workflow, values, sign):
-    """Call `workflow` with `values`, typed in its argument boxes in order, each request
-    with the header `sign` returns, answer the questions it asks, and show its result
-    or error, then its request ID and how long it took."""
+def _call(workflow, values, workflow_group):
+    """Call `workflow` of `workflow_group`, recorded here or None, with `values`, typed
+    in its argument boxes in order, each request with that workflow group's API key,
+    answer the questions it asks, and show its result or error, then its request ID and
+    how long it took."""
     arguments = workflow["arguments"].items()
     body = {
         name: _parse_answer(value, kind)
         for (name, kind), value in zip(arguments, values)
     }
-    parts = urlsplit(workflow["url"])
-    base = f"{parts.scheme}://{parts.netloc}"
     run = _Run(None)
     started = time.monotonic()
     try:
         result = _query_route(
             # No time limit: Ctrl-C stops waiting instead.
             run,
-            base,
             workflow["url"],
+            records.workflow_group_id(workflow_group) if workflow_group else None,
             body,
             math.inf,
-            sign,
+            _signer(workflow_group),
             _answer_in_boxes,
         )
     except RuntimeError as e:
@@ -374,10 +376,10 @@ def run_chat():
             elif workflow is None:
                 error = "Add a workflow first: /add <its curl command>"
             elif values[0] == "/recent":
-                _show_recent(workflow, _signer(workflow))
+                _show_recent(workflow, _signer(_workflow_group_of(workflow)))
             else:
                 sent.append(values)
-                _call(workflow, values, _signer(workflow))
+                _call(workflow, values, _workflow_group_of(workflow))
     finally:
         # Give the whole screen back to the shell, with its prompt under the boxes.
         sys.stderr.write(f"\x1b[r\x1b[{shutil.get_terminal_size().lines};1H\n")

@@ -91,22 +91,20 @@ func TestTwoProjectsShareNoNameOrPod(t *testing.T) {
 			Spec:       canyonosv1alpha1.CanyonAgentSpec{ProjectRef: p.Name, AgentName: testAgent},
 		}
 		return map[string]string{
-			"Service/endpoint":          EndpointService(p).Name,
-			"Service/endpoint-headless": EndpointHeadlessService(p).Name,
-			"StatefulSet/endpoint":      EndpointStatefulSet(p, "core").Name,
-			"Ingress/endpoint":          EndpointName(p.Name),
-			"StatefulSet/redis":         RedisStatefulSet(p, RedisImage, "v1").Name,
-			"Service/redis":             RedisService(p).Name,
-			"Secret/redis":              RedisSecret(p, "pw").Name,
-			"NetworkPolicy/redis":       RedisNetworkPolicy(p, "canyonos-system", "").Name,
-			"NetworkPolicy/pods":        PodsNetworkPolicy(p, "canyonos-system", "", false).Name,
-			"Deployment/gc":             GCDeployment(p, "core", "", "").Name,
-			"ServiceAccount/gc":         GCServiceAccount(p).Name,
-			"Role/gc":                   GCRole(p).Name,
-			"RoleBinding/gc":            GCRoleBinding(p).Name,
-			"Secret/api-key":            APIKeySecret(p).Name,
-			"StatefulSet/agent":         AgentStatefulSet(p, agent).Name,
-			"Service/agent":             AgentService(p, agent).Name,
+			"Service/endpoint":     EndpointHeadlessService(p).Name,
+			"StatefulSet/endpoint": EndpointStatefulSet(p, "core").Name,
+			"StatefulSet/redis":    RedisStatefulSet(p, RedisImage, "v1").Name,
+			"Service/redis":        RedisService(p).Name,
+			"Secret/redis":         RedisSecret(p, "pw").Name,
+			"NetworkPolicy/redis":  RedisNetworkPolicy(p, "canyonos-system", "").Name,
+			"NetworkPolicy/pods":   PodsNetworkPolicy(p, "canyonos-system", "").Name,
+			"Deployment/gc":        GCDeployment(p, "core", "").Name,
+			"ServiceAccount/gc":    GCServiceAccount(p).Name,
+			"Role/gc":              GCRole(p).Name,
+			"RoleBinding/gc":       GCRoleBinding(p).Name,
+			"Secret/api-key":       APIKeySecret(p).Name,
+			"StatefulSet/agent":    AgentStatefulSet(p, agent).Name,
+			"Service/agent":        AgentService(p, agent).Name,
 		}
 	}
 	a, b := testProject("shop"), testProject("shop-stage-alice")
@@ -133,7 +131,7 @@ func TestTwoProjectsShareNoNameOrPod(t *testing.T) {
 	podsOfB := []labels.Set{
 		EndpointStatefulSet(b, "core").Spec.Template.Labels,
 		RedisStatefulSet(b, RedisImage, "v1").Spec.Template.Labels,
-		GCDeployment(b, "core", "", "").Spec.Template.Labels,
+		GCDeployment(b, "core", "").Spec.Template.Labels,
 		AgentStatefulSet(b, agentB).Spec.Template.Labels,
 	}
 	agentA := &canyonosv1alpha1.CanyonAgent{
@@ -153,7 +151,7 @@ func TestTwoProjectsShareNoNameOrPod(t *testing.T) {
 			}
 		}
 	}
-	policy := PodsNetworkPolicy(a, "canyonos-system", "", true)
+	policy := PodsNetworkPolicy(a, "canyonos-system", "")
 	selector, err := metav1.LabelSelectorAsSelector(&policy.Spec.PodSelector)
 	if err != nil {
 		t.Fatal(err)
@@ -174,34 +172,28 @@ func TestTwoProjectsShareNoNameOrPod(t *testing.T) {
 	}
 }
 
-// The endpoint's pod is left to the namespace's other policies until one isolates it.
-func TestPodsPolicySelectsTheEndpointOnlyWhenIsolated(t *testing.T) {
+func TestPodsPolicySelectsEveryPodOfTheProject(t *testing.T) {
 	p := testProject("shop")
-	endpoint := labels.Set(EndpointStatefulSet(p, "core").Spec.Template.Labels)
-	redis := labels.Set(RedisStatefulSet(p, RedisImage, "v1").Spec.Template.Labels)
-	for _, isolated := range []bool{false, true} {
-		policy := PodsNetworkPolicy(p, "canyonos-system", "canyonos-dashboard", isolated)
-		selector, err := metav1.LabelSelectorAsSelector(&policy.Spec.PodSelector)
-		if err != nil {
-			t.Fatal(err)
+	policy := PodsNetworkPolicy(p, "canyonos-system", "canyonos-dashboard")
+	selector, err := metav1.LabelSelectorAsSelector(&policy.Spec.PodSelector)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, pod := range map[string]labels.Set{
+		"endpoint": EndpointStatefulSet(p, "core").Spec.Template.Labels,
+		"redis":    RedisStatefulSet(p, RedisImage, "v1").Spec.Template.Labels,
+	} {
+		if !selector.Matches(pod) {
+			t.Errorf("does not select the %s pod", name)
 		}
-		if selector.Matches(endpoint) != isolated {
-			t.Errorf("isolated=%t: selects the endpoint: %t", isolated, selector.Matches(endpoint))
-		}
-		if !selector.Matches(redis) {
-			t.Errorf("isolated=%t: does not select Redis", isolated)
-		}
-		if got := len(policy.Spec.Ingress[0].From); got != 3 {
-			t.Errorf("admits %d peers, want the project, the operator and the dashboard's API", got)
-		}
+	}
+	if got := len(policy.Spec.Ingress[0].From); got != 3 {
+		t.Errorf("admits %d peers, want the project, the operator and the dashboard's API", got)
 	}
 }
 
-func TestEndpointURLIsTheProjectsService(t *testing.T) {
+func TestRedisAddressIsTheProjectsService(t *testing.T) {
 	p := testProject("shop")
-	if got, want := EndpointServiceURL(p), "http://shop-canyonos-endpoint.org-a.svc:8080"; got != want {
-		t.Errorf("EndpointServiceURL = %q, want %q", got, want)
-	}
 	if got, want := RedisAddress(p), "shop-canyonos-redis.org-a.svc:6379"; got != want {
 		t.Errorf("RedisAddress = %q, want %q", got, want)
 	}

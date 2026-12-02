@@ -28,8 +28,11 @@ const apiOrigin = new URL(apiBaseUrl).origin;
 const WORKFLOW_PATH = `/workflows/${WORKFLOW.id}`;
 const STATUS_PATH = `${WORKFLOW_PATH}/status`;
 const MONITORING_API = `${WORKFLOW_API}/monitoring`;
-const ENDPOINT_URL = 'http://203.0.113.7:8080/fraud/fraud_workflow/main';
-const STATUS_URL = 'http://203.0.113.7:8080/status';
+const PUBLIC_API_URL = 'https://canyonos.example.com';
+const ENDPOINT_URL = `${PUBLIC_API_URL}/${WORKFLOW.id}`;
+const STATUS_URL = `${PUBLIC_API_URL}/status`;
+const WEBHOOK_URL = `${PUBLIC_API_URL}${WORKFLOW_API}/webhooks/github`;
+const AUTHORIZATION_HEADER = '-H "Authorization: Bearer <your api key>"';
 const RANGE = { from: '2026-10-07T00:00:00.000Z', to: '2026-10-08T00:00:00.000Z' };
 
 const REPLICAS: MonitoringReplica[] = [
@@ -71,10 +74,21 @@ const ENDPOINT: MonitoringEndpointResponse = {
       {
         url: ENDPOINT_URL,
         workflow: 'fraud',
+        workflow_id: WORKFLOW.id,
         agent: 'fraud_workflow',
         method: 'main',
         arguments: ['transaction'],
         example_body: { transaction: 'your query' },
+      },
+    ],
+    webhooks: [
+      {
+        url: WEBHOOK_URL,
+        workflow: 'fraud',
+        workflow_id: WORKFLOW.id,
+        provider: 'github',
+        agent: 'fraud_workflow',
+        method: 'on_push',
       },
     ],
   },
@@ -160,15 +174,14 @@ test('a running workflow shows its endpoint, the summary tiles and the container
   await expect(page.getByTestId('status-badge')).toHaveText('Running');
   await expect(page.getByTestId('status-badge')).toHaveAttribute('data-state', 'running');
   await expect(page.getByTestId('status-endpoint-url')).toHaveText(ENDPOINT_URL);
-  await expect(page.getByTestId('status-endpoint-curl')).toContainText(
-    `curl -X POST ${ENDPOINT_URL}`
-  );
-  await expect(page.getByTestId('status-endpoint-curl')).toContainText(
-    `-d '{"transaction":"your query"}'`
-  );
-  await expect(page.getByTestId('status-endpoint-status-curl')).toHaveText(
-    `curl ${STATUS_URL}/<request_id>`
-  );
+  const curl = page.getByTestId('status-endpoint-curl');
+  await expect(curl).toContainText(`curl -X POST '${ENDPOINT_URL}'`);
+  await expect(curl).toContainText(AUTHORIZATION_HEADER);
+  await expect(curl).toContainText(`-d '{"transaction":"your query"}'`);
+  const status_curl = page.getByTestId('status-endpoint-status-curl');
+  await expect(status_curl).toContainText(`curl ${STATUS_URL}/<request_id>`);
+  await expect(status_curl).toContainText(AUTHORIZATION_HEADER);
+  await expect(page.getByTestId('status-endpoint-webhook-url')).toHaveText(WEBHOOK_URL);
 
   await expect(page.getByTestId('status-tile-replicas-value')).toHaveText('3');
   await expect(page.getByTestId('status-tile-agents-value')).toHaveText('2');
@@ -208,6 +221,7 @@ test('a workflow with no running controller says so and still counts what report
     'Run canyonos deploy to get an endpoint.'
   );
   await expect(page.getByTestId('status-endpoint-url')).toHaveCount(0);
+  await expect(page.getByTestId('status-endpoint-webhook-url')).toHaveCount(0);
   await expect(page.getByTestId('status-tile-replicas-value')).toHaveText('3');
   await expect(page.getByTestId('status-tile-agents-value')).toHaveText('2');
   await expect(page.getByTestId('status-tile-active-value')).toHaveText('0');

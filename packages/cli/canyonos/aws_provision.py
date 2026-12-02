@@ -53,8 +53,9 @@ ROOT_VOLUME_GIB = 30
 SWAP_GIB = 2
 MACHINE_NAME = "canyonos-controller"
 ROLE_NAME = "canyonos-controller"
-# Ports you reach the machine on from your own address: SSH, then the API (8080, or
-# 8082 when 8080 is taken, since it skips the dashboard's) and the dashboard (8081).
+# Ports you reach the machine on from your own address: SSH, then the CanyonOS API,
+# which takes every workflow call (8080, or 8082 when 8080 is taken, since it skips the
+# dashboard's), and the dashboard (8081).
 CALLER_PORTS = ((22, 22), (8080, 8082))
 CALLER_IP_URL = "https://checkip.amazonaws.com"
 REPO = "CanyonCodeCoreAI/canyonos"

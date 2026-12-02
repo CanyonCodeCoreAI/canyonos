@@ -43,6 +43,7 @@ docs
 *.egg-info
 packages/operator/bin
 packages/core
+!packages/core/canyonos_core/controller/proto/local_controller.proto
 packages/cli
 Formula
 tests

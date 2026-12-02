@@ -30,9 +30,15 @@ import {
 import { ROLLUP_SECONDS } from '@api/modules/telemetry/telemetry.rollup';
 import { otelLogs, otelMetrics, otelSpans } from '@api/modules/telemetry/telemetry.schema';
 import type { MonitoringGrid, MonitoringLogsQuery } from '@api/modules/monitoring/monitoring.types';
+import { config } from '@core/env';
 
 import { group_workflow, setupE2ETests } from './e2e.setup';
-import { reset_controller, seed_endpoint, seed_running_workflow } from './redis-test.utils';
+import {
+  reset_controller,
+  seed_endpoint,
+  seed_running_workflow,
+  seed_webhooks,
+} from './redis-test.utils';
 import {
   encode_metrics_export,
   metrics_export,
@@ -1762,8 +1768,6 @@ describe('GET /v1/workflow-groups/:workflow_group_id/workflows/:workflow_id/moni
 
   // The workflow's own route, and one of another workflow of its workflow group.
   const recorded_endpoint = (workflow_id: string) => ({
-    public_host: '203.0.113.7',
-    api_port: '8080',
     routes: JSON.stringify([
       {
         workflow: 'app',
@@ -1771,7 +1775,6 @@ describe('GET /v1/workflow-groups/:workflow_group_id/workflows/:workflow_id/moni
         agent: 'Workflow',
         method: 'main',
         arguments: ['query', 'language'],
-        url: 'http://203.0.113.7:8080/app/Workflow/main',
       },
       {
         workflow: 'ops',
@@ -1779,10 +1782,8 @@ describe('GET /v1/workflow-groups/:workflow_group_id/workflows/:workflow_id/moni
         agent: 'Support',
         method: 'run',
         arguments: [],
-        url: 'http://203.0.113.7:8080/ops/Support/run',
       },
     ]),
-    webhooks: '[]',
   });
 
   test('a workflow the controller is not running is 404 registry.workflow_not_running', async () => {
@@ -1796,29 +1797,51 @@ describe('GET /v1/workflow-groups/:workflow_group_id/workflows/:workflow_id/moni
     expect((res.error?.value as { error?: string })?.error).toBe('registry.workflow_not_running');
   });
 
-  test('returns the endpoint the controller recorded, with its status url and an example body per route', async () => {
+  test("reports the workflow's routes and webhooks at this API's URL, with an example body per route", async () => {
     const { workflow_id } = await create_workflow(token, 'Endpoint Workflow');
     await seed_running_workflow(workflow_id, { prompts: {} });
     await seed_endpoint(recorded_endpoint(workflow_id));
+    await seed_webhooks([
+      {
+        workflow: 'app',
+        workflow_id,
+        provider: 'github',
+        agent: 'Workflow',
+        method: 'on_push',
+        events: [],
+        secret: 'not reported',
+      },
+    ]);
 
     const res = await group_workflow(workflow_id).monitoring.endpoint.get({
       $headers: bearer(token),
     });
 
+    const base = config.app.apiUrl;
     expect(res.error).toBeNull();
     expect(res.data).toEqual({
       workflow_id,
       endpoint: {
-        status_url: 'http://203.0.113.7:8080/status',
+        status_url: `${base}/status`,
         routes: [
           {
-            url: 'http://203.0.113.7:8080/app/Workflow/main',
+            url: `${base}/${workflow_id}`,
             workflow: 'app',
             workflow_id: workflow_id,
             agent: 'Workflow',
             method: 'main',
             arguments: ['query', 'language'],
             example_body: { query: 'your query', language: 'your query' },
+          },
+        ],
+        webhooks: [
+          {
+            url: `${base}/v1/workflow-groups/${workflow_id}/workflows/${workflow_id}/webhooks/github`,
+            workflow: 'app',
+            workflow_id,
+            provider: 'github',
+            agent: 'Workflow',
+            method: 'on_push',
           },
         ],
       },
@@ -1851,7 +1874,7 @@ describe('GET /v1/workflow-groups/:workflow_group_id/workflows/:workflow_id/moni
 
     await reset_controller();
     await seed_running_workflow(workflow_id, { prompts: {} });
-    await seed_endpoint({ public_host: '203.0.113.7', api_port: '8080' });
+    await seed_endpoint({ routes: '[]' });
 
     const partial = await group_workflow(workflow_id).monitoring.endpoint.get({
       $headers: bearer(token),

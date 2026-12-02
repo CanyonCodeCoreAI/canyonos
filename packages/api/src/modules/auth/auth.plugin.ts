@@ -33,10 +33,14 @@ const AUTH_CHECK_PATH = '/v1/auth/check';
  * workflow group's key on Kubernetes too, where the other /v1/workflow-groups routes take the
  * caller's Kubernetes login. */
 export const DASHBOARD_PATH =
-  /^\/v1\/workflow-groups\/[^/]+\/workflows\/[^/]+\/(?:requests|metrics|monitoring|prompts|scaling|governance|history|sample-data)(?:\/|$)/;
+  /^\/v1\/workflow-groups\/[^/]+\/workflows\/[^/]+\/(?:requests|questions|metrics|monitoring|prompts|scaling|governance|history|sample-data)(?:\/|$)/;
 
 /** Where a Global Controller sends its workflow group's telemetry, which takes no key. */
 export const TELEMETRY_PATH = /^\/v1\/workflow-groups\/[^/]+\/(traces|metrics|logs)$/;
+
+/** Where an outside service delivers a workflow's webhook, which takes no key: the provider's
+ * signature is checked instead. */
+export const WEBHOOK_PATH = /^\/v1\/workflow-groups\/[^/]+\/workflows\/[^/]+\/webhooks\/[^/]+$/;
 
 /** A route on one workflow group, its id as the path spells it in group 1. */
 const WORKFLOW_GROUP_PATH = /^\/v1\/workflow-groups\/([^/]+)(?:\/|$)/;
@@ -153,6 +157,20 @@ export function key_refusal(key_hash: Buffer | null, opened_by: string): AppErro
 
 export const group_key = (workflow_group_id: string | null) =>
   `the API key of ${workflow_group_id ? `workflow group ${workflow_group_id}` : 'this workflow group'}`;
+
+/** Why a workflow call through workflow group `workflow_group_id`, at `POST /<workflow_id>` or
+ * `GET /status/<request_id>`, refuses `request`, or null: the workflow group is open, or the key
+ * its own. A workflow group with no row is nobody's. */
+export async function call_refusal(
+  request: Request,
+  workflow_group_id: string
+): Promise<AppError | null> {
+  require_database();
+  const key_hash = sent_key_hash(request);
+  const row = await workflow_groups_repo.api_key_hash(workflow_group_id);
+  if (row && opens(key_hash, row.api_key_hash)) return null;
+  return key_refusal(key_hash, group_key(workflow_group_id));
+}
 
 type Guarded = Pick<Context, 'request' | 'set'>;
 

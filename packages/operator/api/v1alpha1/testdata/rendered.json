@@ -39,8 +39,7 @@
               ],
               "method": "main"
             }
-          ],
-          "url": "https://agents.example.com"
+          ]
         },
         "logs": false,
         "pollIntervalSeconds": 5,
@@ -121,15 +120,6 @@
         "controllerImage": "registry.example.com/canyonos-core@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
         "displayName": "Demo_Project",
         "endpoint": {
-          "ingress": {
-            "annotations": {
-              "route.openshift.io/termination": "edge"
-            },
-            "className": "nginx",
-            "host": "agents.example.com",
-            "tls": true,
-            "tlsSecretName": "agents-tls"
-          },
           "routes": [
             {
               "agent": "Workflow",

@@ -27,13 +27,15 @@ COPY package.json bun.lock ./
 COPY packages/tsconfig ./packages/tsconfig
 COPY packages/api ./packages/api
 COPY --from=deps /app/packages/api/node_modules ./packages/api/node_modules
+# The runtime's gRPC service, read from its one copy in core.
+COPY packages/core/canyonos_core/controller/proto/local_controller.proto ./packages/core/canyonos_core/controller/proto/local_controller.proto
 
 WORKDIR /app/packages/api
-EXPOSE 3000
+EXPOSE 8080
 
 USER bun
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --start-interval=2s --retries=3 \
-    CMD bun -e "fetch('http://127.0.0.1:'+(process.env.PORT??3000)+'/v1/readyz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+    CMD bun -e "fetch('http://127.0.0.1:'+(process.env.PORT??8080)+'/v1/readyz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
 CMD ["bun", "run", "src/server.ts"]

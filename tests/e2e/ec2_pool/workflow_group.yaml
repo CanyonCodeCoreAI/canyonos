@@ -6,9 +6,6 @@
 
 provider: ec2-pool
 
-endpoint:
-  api_port: 8090
-
 poll_interval: 5
 
 logs: true

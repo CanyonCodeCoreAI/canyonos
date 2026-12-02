@@ -20,24 +20,13 @@ const ProjectPodsComponent = "canyonos-pods"
 
 // PodsNetworkPolicy admits each of the project's pods only the project's own pods, the
 // operator and the cluster dashboard's API (when there is one), on any port: with
-// several projects in one namespace, one project's pods reach no other's.
-//
-// NetworkPolicies add up: a pod any policy selects takes what any of them admits, and
-// a pod none selects takes anything. So the endpoint's pod is selected only when
-// another policy in the namespace already selects it (endpointIsolated): then its own
-// project's replicas still reach it (they send it each call's result), and callers
-// reach it as that policy allows. Selected while no other policy is, it would take
-// nothing from an ingress controller or another namespace, which it does now.
+// several projects in one namespace, one project's pods reach no other's. The endpoint's
+// pod included: it takes calls from the CanyonOS API and results from its own
+// project's replicas, both over gRPC.
 func PodsNetworkPolicy(
-	p *canyonosv1alpha1.CanyonProject, operatorNamespace, dashboardNamespace string, endpointIsolated bool,
+	p *canyonosv1alpha1.CanyonProject, operatorNamespace, dashboardNamespace string,
 ) *networkingv1.NetworkPolicy {
 	own := map[string]string{LabelProject: p.Name}
-	selector := metav1.LabelSelector{MatchLabels: own}
-	if !endpointIsolated {
-		selector.MatchExpressions = []metav1.LabelSelectorRequirement{{
-			Key: LabelName, Operator: metav1.LabelSelectorOpNotIn, Values: []string{WorkloadComponent},
-		}}
-	}
 	peers := []networkingv1.NetworkPolicyPeer{
 		{PodSelector: &metav1.LabelSelector{MatchLabels: own}},
 		namespacePeer(operatorNamespace),
@@ -50,7 +39,7 @@ func PodsNetworkPolicy(
 			Name: PodsPolicyName(p.Name), Namespace: p.Namespace, Labels: ProjectLabels(p, ProjectPodsComponent),
 		},
 		Spec: networkingv1.NetworkPolicySpec{
-			PodSelector: selector,
+			PodSelector: metav1.LabelSelector{MatchLabels: own},
 			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress},
 			Ingress:     []networkingv1.NetworkPolicyIngressRule{{From: peers}},
 		},

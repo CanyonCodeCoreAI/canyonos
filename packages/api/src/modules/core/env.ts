@@ -111,6 +111,13 @@ const docker = {
  * in, anything else on Docker. One per process, never both. */
 export type WorkflowGroupTargetName = 'docker' | 'kubernetes';
 
+/** How the API calls each workflow group's runtime, its agentless Local Controller, over gRPC. */
+const runtime = {
+  // `CANYONOS_RUNTIME_CALL_ATTEMPTS`: how many times a call the runtime does not answer is sent
+  // before it fails, the waits between them doubling from half a second up to eight.
+  callAttempts: Math.max(1, parseInteger(env.CANYONOS_RUNTIME_CALL_ATTEMPTS, 8)),
+};
+
 const workflowGroups = {
   target: (env.CANYONOS_TARGET === 'kubernetes'
     ? 'kubernetes'
@@ -152,6 +159,7 @@ export const config = {
   metrics,
   docker,
   workflowGroups,
+  runtime,
   kubernetes,
   isDevelopment: environment === 'development',
   isProduction: environment === 'production',
@@ -159,9 +167,10 @@ export const config = {
   isStaging: environment === 'staging',
   isTest: environment === 'test',
   app: {
-    port: parseInteger(env.PORT, 3000),
+    port: parseInteger(env.PORT, 8080),
     host: env.HOST ?? '0.0.0.0',
-    apiUrl: env.API_URL ?? 'http://localhost:3000',
+    // `API_URL`: where callers reach this API, which the workflow URLs it reports start with.
+    apiUrl: env.API_URL ?? 'http://localhost:8080',
   },
   web: {
     publicUrl: env.WEB_PUBLIC_URL ?? 'http://localhost:5173',

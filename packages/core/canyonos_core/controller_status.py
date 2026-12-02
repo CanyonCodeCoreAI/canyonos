@@ -9,8 +9,6 @@ logs. Imports the controller modules, which read `CANYONOS_REDIS_PORT` on import
 
 import os
 import re
-import urllib.error
-import urllib.request
 from functools import partial
 
 import redis
@@ -25,7 +23,7 @@ from canyonos_core.controller.controller_context import (
 from canyonos_core.controller.utils.config_env import expand_env_value, read_dotenv
 from canyonos_core.controller.utils.config_specs import read_config_specs
 from canyonos_core.controller.utils.redis_client import RedisClient
-from canyonos_core.endpoint import ENDPOINT_AGENT_NAME, ENDPOINT_PORT
+from canyonos_core.endpoint import ENDPOINT_AGENT_NAME
 from canyonos_core.reconciler import replicas, state
 from canyonos_core.reconciler.parallel import run_in_parallel
 from canyonos_core.schema import DEPLOYMENT_CONFIG, SchemaError, check_deployment
@@ -64,9 +62,9 @@ def health(workspace):
             ),
             _check(
                 "Endpoint",
-                partial(_probe_endpoint, workspace),
-                "the endpoint isn't answering -- run `canyonos deploy` again, or check "
-                "`canyonos logs`",
+                partial(_endpoint_status, workspace),
+                "the endpoint isn't healthy -- run `canyonos deploy` again, or check "
+                "`canyonos logs endpoint`",
             ),
         ]
     }
@@ -103,23 +101,16 @@ def _agents_at_desired(workspace):
     return not short, "; ".join(short) or f"{len(agents)} agent(s) running"
 
 
-def _probe_endpoint(workspace):
-    """Send a request to the endpoint replica over the workflow group's network; any
-    HTTP answer counts (the 401 of an API key check, or the 404 of the probe's unknown
-    request id) except the 503 it gives while waiting for its API key hash. Return
-    whether one came and the address."""
+def _endpoint_status(workspace):
+    """Return whether the endpoint replica reports itself `healthy`, the status its
+    Local Controller keeps in Redis once it serves, and that status."""
     redis_client = _deploy_redis(_deploy_config(workspace))
     endpoints = list_replicas(redis_client, ENDPOINT_AGENT_NAME)
     if not endpoints:
         return False, "No endpoint replica is running."
-    address = f"{endpoints[0]['container_name']}:{ENDPOINT_PORT}"
-    try:
-        urllib.request.urlopen(
-            f"http://{address}/status/canyonos-health-probe", timeout=2
-        )
-    except urllib.error.HTTPError as e:
-        return e.code != 503, address
-    return True, address
+    replica = endpoints[0]
+    status = redis_client.get(f"controller:{replica['address']}:status")
+    return status == "healthy", f"{replica['replica_id']} is {status or 'unreported'}"
 
 
 def agent_logs(workspace, name, tail):

@@ -13,6 +13,7 @@ import { metricsRoutes } from '../metrics/metrics.routes';
 import { monitoringRoutes } from '../monitoring/monitoring.routes';
 import { promptsRoutes } from '../prompts/prompts.routes';
 import { requestsRoutes } from '../requests/requests.routes';
+import { runtimeRoutes } from '../runtime/runtime.routes';
 import { scalingRoutes } from '../scaling/scaling.routes';
 import { telemetryRoutes } from '../telemetry/telemetry.routes';
 import { workflowHistoryRoutes } from '../workflows/workflows.routes';
@@ -365,5 +366,8 @@ export const workflowGroupsRoutes = new Elysia({ prefix: PREFIX, name: 'workflow
   .use(scalingRoutes)
   .use(governanceRoutes)
   .use(workflowHistoryRoutes)
+  // The questions a workflow's calls ask and their answers take the key; its webhooks take
+  // none, the provider's signature checked instead.
+  .use(runtimeRoutes)
   // Deliberately unauthenticated: the Global Controller that sends telemetry holds no key.
   .use(telemetryRoutes);

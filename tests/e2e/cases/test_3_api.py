@@ -15,7 +15,7 @@ import uuid
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import pytest
 import yaml
@@ -364,8 +364,13 @@ def test_endpoint(deployed):
     assert (route["agent"], route["method"]) == (spec["agent"], spec["method"]), body
     assert route["workflow_id"] == deployed.endpoint.route, body
     assert route["arguments"][0] == deployed.endpoint.argument, body
-    port = deployed.endpoint.url.rsplit(":", 1)[-1]
-    assert route["url"].endswith(f":{port}/{deployed.endpoint.route}"), body
+    api = urlsplit(deployed.endpoint.url)
+    reported = urlsplit(route["url"])
+    assert (reported.port, reported.path) == (api.port, f"/{route['workflow_id']}"), (
+        body
+    )
+    status = urlsplit(body["endpoint"]["status_url"])
+    assert (status.port, status.path) == (api.port, "/status"), body
 
 
 def _shipped_policy(deployed):

@@ -3,9 +3,10 @@
 
 """
 Logic for `canyonos curl`: POST one JSON body to a workflow of the running workflow group,
-this folder's or the selected one, with that workflow group's API key, and print what
-the endpoint answers. It sends that one request and waits for nothing else: the answer to
-a queued request is its `request_id`, whose result `/status/<request_id>` gives.
+this folder's or the selected one, through the CanyonOS API with that workflow group's
+API key, and print what the API answers. It sends that one request and waits for nothing
+else: the answer to a queued request is its `request_id`, whose result
+`/status/<request_id>` gives.
 """
 
 import json
@@ -35,8 +36,8 @@ def _named(routes, wanted):
     """The routes `wanted` names: its URL, `<workflow>/<agent>/<method>`,
     `<agent>/<method>` or `<method>`."""
     if wanted.startswith(("http://", "https://")):
-        path = urlsplit(wanted).path
-        return [r for r in routes if urlsplit(r["url"]).path == path]
+        place = urlsplit(wanted)[2:4]
+        return [r for r in routes if urlsplit(r["url"])[2:4] == place]
     parts = wanted.strip("/").split("/")
     return [r for r in routes if _route_path(r).split("/")[-len(parts) :] == parts]
 
@@ -78,7 +79,7 @@ def _pick_route(routes, wanted):
 
 def _send(url, body, key):
     """POST `body` to `url` with `key`, if any, and return the status code and the
-    body the endpoint answered with."""
+    body the API answered with."""
     request = urllib.request.Request(
         url,
         data=json.dumps(body).encode(),
@@ -95,7 +96,7 @@ def _send(url, body, key):
 
 
 def _show(text):
-    """Print the endpoint's answer on stdout, indented when it is JSON."""
+    """Print the API's answer on stdout, indented when it is JSON."""
     try:
         text = json.dumps(json.loads(text), indent=2)
     except ValueError:
@@ -107,7 +108,7 @@ def run_curl(body_text, route=None, show_command=False):
     """Run `canyonos curl`: POST the JSON `body_text` to a route of the running
     workflow group, by default its only one, and print the answer; with `show_command`,
     print the equivalent `curl` instead, the key left out. Returns the exit code: 0
-    when the endpoint answers 2xx."""
+    when the API answers 2xx."""
     try:
         body = json.loads(body_text)
     except ValueError as e:
@@ -139,5 +140,5 @@ def run_curl(body_text, route=None, show_command=False):
     _show(answer)
     if 200 <= status < 300:
         return 0
-    ui.fail(f"The endpoint answered HTTP {status}.")
+    ui.fail(f"The CanyonOS API answered HTTP {status}.")
     return 1

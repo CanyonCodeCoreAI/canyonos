@@ -3,7 +3,7 @@
 
 import type { Route } from '@playwright/test';
 
-export const apiBaseUrl = process.env.VITE_API_URL ?? 'http://localhost:3000';
+export const apiBaseUrl = process.env.VITE_API_URL ?? 'http://localhost:8080';
 
 /** A second API, on a database of its own whose workflow groups have no API key. */
 export const openApiBaseUrl = 'http://localhost:3010';

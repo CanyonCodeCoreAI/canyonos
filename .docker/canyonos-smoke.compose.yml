@@ -5,7 +5,7 @@
 #
 # The API is published on loopback here so the host script can reach it. A real `canyonos serve`
 # stack keeps the API inside the Compose network and publishes only the web service. The web
-# service deliberately sets no CANYONOS_API_UPSTREAM, so the smoke proves the `api:3000` default.
+# service deliberately sets no CANYONOS_API_UPSTREAM, so the smoke proves the `api:8080` default.
 name: canyonos-smoke
 
 services:
@@ -46,7 +46,7 @@ services:
       DOCKER_SOCKET: ''
       LOG_LEVEL: info
     ports:
-      - '127.0.0.1:${SMOKE_API_PORT:-53000}:3000'
+      - '127.0.0.1:${SMOKE_API_PORT:-53000}:8080'
 
   web:
     image: ${CANYONOS_WEB_IMAGE:-canyonos-web:smoke}

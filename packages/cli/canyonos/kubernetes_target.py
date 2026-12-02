@@ -3,37 +3,36 @@
 
 """The CLI's way into the Kubernetes cluster `kubectl` points at: every command reaches
 the cluster's CanyonOS API through a port-forward, signed in with the user's kubectl
-login, and `serve` and `test` forward the dashboard and the endpoint to this machine.
+login, workflow calls included, and `serve` forwards the dashboard to this machine.
 """
 
 import contextlib
 import json
 import os
-import socket
 import subprocess
 import threading
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 import yaml
 
 from canyonos import ui
-from canyonos.constants import DEFAULT_API_PORT, deployment_config_path, read_config
-from canyonos.deployment import deployment_name, folder_name
+from canyonos.constants import deployment_config_path, read_config
+from canyonos.deployment import deployment_name
 from canyonos.forwards import DASHBOARD, close_forward, open_forward
 from canyonos.api import delete_workflow_group
-from canyonos.kubernetes_names import ENDPOINT_PORT, endpoint_service, resource_name
 
 # Where the chart installs the cluster's CanyonOS API (the dashboard's, with the web app
 # beside it): its dashboard.namespace default.
 DASHBOARD_NAMESPACE = "canyonos-dashboard"
 API_FORWARD = "api"
-API_SERVICE = "svc/canyonos-dashboard-api"
-API_PORT = 3000
+API_SERVICE_NAME = "canyonos-dashboard-api"
+API_SERVICE = f"svc/{API_SERVICE_NAME}"
+API_PORT = 8080
 DASHBOARD_SERVICE = "svc/canyonos-dashboard-web"
 DASHBOARD_PORT = 8080
-# Where this machine's forwards look for a free port first: not the API's 3000, which
-# the Docker dashboard's API takes here, and the dashboard's 8081, as Docker does.
-LOCAL_API_PORT = 8000
+# Where this machine's forwards look for a free port first: the ports Docker's API and
+# dashboard take here.
+LOCAL_API_PORT = 8080
 LOCAL_DASHBOARD_PORT = 8081
 # The cluster-admin ServiceAccount the CLI signs in as on a cluster it made.
 ADMIN_ACCOUNT = "canyonos-admin"
@@ -214,6 +213,7 @@ def kubernetes_state():
             API_PORT,
             LOCAL_API_PORT,
             context=current_context(),
+            shared=True,
         )
     except RuntimeError as error:
         # An older chart has no CanyonOS API there, unless its dashboard was installed.
@@ -246,9 +246,6 @@ def run_kubernetes_stop():
     finally:
         # Also when the cluster can't be reached: the forwards would retry until then.
         close_forward(API_FORWARD)
-        namespace = read_config(deployment_config_path())["kubernetes"]["namespace"]
-        close_forward(_endpoint_forward(namespace))
-        close_forward(f"endpoint-{namespace}")  # as an older CLI named it
         close_forward(DASHBOARD)
     return True
 
@@ -290,42 +287,26 @@ def _open_dashboard(port=None):
     )
 
 
-def _free_port():
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
-
-
-def endpoint_service_ref():
-    """This folder's workflow group's endpoint Service, as kubectl names it: every
-    workflow group in a namespace has its own (the operator's builders.EndpointName,
-    which kubernetes_names.py mirrors), named after its CanyonProject, which the API
-    names by the workflow group's name, without the record's workflow_group_id."""
-    return "svc/" + endpoint_service(resource_name(folder_name()))
-
-
-def _endpoint_forward(namespace):
-    """The name of the forward of this folder's workflow group's endpoint: one per
-    workflow group, as each has its own endpoint, also several in one namespace."""
-    return f"endpoint-{namespace}-{resource_name(deployment_name())}"
+def local_api_url(url, api_url):
+    """`url`, one the cluster's CanyonOS API reports, as reached from here: on `api_url`,
+    this machine's forward to the API, when it names the API's in-cluster Service,
+    which only the cluster resolves; as it is otherwise, such as at an Ingress."""
+    parts = urlsplit(url)
+    labels = (parts.hostname or "").split(".")
+    if labels[0] != API_SERVICE_NAME or not (len(labels) == 1 or "svc" in labels[1:]):
+        return url
+    local = urlsplit(api_url)
+    return urlunsplit((local.scheme, local.netloc, parts.path, parts.query, ""))
 
 
 class PortForward:
-    """A port-forward to a Service (the workflow group's endpoint unless told otherwise) on
-    one local port, started again when kubectl ends it (it does when its connection
-    to the pod drops, as on a busy laptop, or the pod is replaced), so a long request
-    can be polled to the end; until close(). `context` pins the kubectl context."""
+    """A port-forward to a Service on one local port, started again when kubectl ends it
+    (it does when its connection to the pod drops, as on a busy laptop, or the pod is
+    replaced), so a long request can be polled to the end; until close(). `context`
+    pins the kubectl context."""
 
-    def __init__(
-        self,
-        namespace,
-        port=None,
-        service=None,
-        remote_port=ENDPOINT_PORT,
-        context=None,
-    ):
-        service = service or endpoint_service_ref()
-        self.namespace, self.port = namespace, port or _free_port()
+    def __init__(self, namespace, port, service, remote_port, context=None):
+        self.namespace, self.port = namespace, port
         self.service, self.remote_port, self.context = service, remote_port, context
         self._closed = threading.Event()
         # Every kubectl started and not seen to end, under the lock: close() ends them
@@ -383,56 +364,3 @@ class PortForward:
         for process in self._started:
             with contextlib.suppress(subprocess.TimeoutExpired):
                 process.wait(timeout=5)
-
-
-def _local_endpoint(endpoint, port):
-    """The workflow group's `endpoint`, as its status gives it, as reached through a forward
-    on 127.0.0.1:`port`: its `public_host`, `api_port` and route URLs are local."""
-    return {
-        "public_host": "127.0.0.1",
-        "api_port": port,
-        "routes": [
-            {**route, "url": f"http://127.0.0.1:{port}" + urlsplit(route["url"]).path}
-            for route in endpoint["routes"]
-        ],
-        "webhooks": endpoint["webhooks"],
-    }
-
-
-def keep_endpoint_forwarded(endpoint):
-    """Keep the workflow group's `endpoint` on this machine in the background until
-    `canyonos stop`, on its `endpoint.api_port` or 8080 or the next free port, as Docker
-    publishes it; return it as reached here, or as given when it can't be forwarded."""
-    config = read_config(deployment_config_path())
-    namespace = config["kubernetes"]["namespace"]
-    api_port = (config.get("endpoint") or {}).get("api_port")
-    try:
-        port = open_forward(
-            # One per workflow group, like the endpoint.
-            _endpoint_forward(namespace),
-            namespace,
-            endpoint_service_ref(),
-            ENDPOINT_PORT,
-            api_port or DEFAULT_API_PORT,
-            context=current_context(),
-            fixed=bool(api_port),
-            # Not the dashboard's port: a request would reach the dashboard there.
-            dashboard_port=config.get("dashboard_port"),
-        )
-    except RuntimeError as error:
-        ui.warn(f"The endpoint is not forwarded to this machine: {error}")
-        return endpoint
-    return _local_endpoint(endpoint, port)
-
-
-@contextlib.contextmanager
-def forwarded_endpoint(endpoint):
-    """The workflow group's `endpoint`, as its status gives it, reached here through a
-    port-forward while in use."""
-    forward = PortForward(
-        read_config(deployment_config_path())["kubernetes"]["namespace"]
-    )
-    try:
-        yield _local_endpoint(endpoint, forward.port)
-    finally:
-        forward.close()

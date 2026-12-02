@@ -80,7 +80,7 @@ const project = () => ({
     auth: { apiKeyHash: API_KEY_HASH },
     endpoint: {
       routes: [
-        // From before workflow ids: served at /<workflow>/<agent>/<method> only.
+        // With no workflow id, which the API calls a route by: not reported.
         { workflow: 'helloworld', agent: 'HelloAgent', method: 'hello', arguments: ['name'] },
         {
           workflow: 'portfolio-6f1e2d3c',
@@ -93,7 +93,6 @@ const project = () => ({
     },
   },
   status: {
-    endpointURL: 'http://hello-canyonos-endpoint.team-a.svc:8080',
     conditions: [
       { type: 'Ready', status: 'True' },
       { type: 'ControllerReady', status: 'True', message: 'running' },
@@ -419,27 +418,20 @@ describe('the Kubernetes target', () => {
       phase: 'up',
       machine_errors: null,
       last_apply: null,
+      // At the API's own URL: the cluster's endpoint serves no HTTP.
       endpoint: {
-        public_host: 'hello-canyonos-endpoint.team-a.svc',
-        api_port: 8080,
         routes: [
-          {
-            workflow: 'helloworld',
-            workflow_id: null,
-            agent: 'HelloAgent',
-            method: 'hello',
-            arguments: ['name'],
-            url: 'http://hello-canyonos-endpoint.team-a.svc:8080/helloworld/HelloAgent/hello',
-          },
           {
             workflow: 'portfolio-6f1e2d3c',
             workflow_id: WORKFLOW_ID,
             agent: 'Workflow',
             method: 'main',
             arguments: ['query'],
-            url: `http://hello-canyonos-endpoint.team-a.svc:8080/${WORKFLOW_ID}`,
+            url: `${kubernetes_api!.url}/${WORKFLOW_ID}`,
           },
         ],
+        webhooks: [],
+        status_url: `${kubernetes_api!.url}/status`,
       },
       // No uploaded workflow names it, so it has no id.
       agents: [

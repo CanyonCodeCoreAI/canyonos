@@ -12,7 +12,7 @@ import type {
 } from '@canyonos/api/metrics';
 import type { ListRequestsQuery, RequestList, RequestTrace } from '@canyonos/api/requests';
 
-const _client = edenTreaty<CanyonosApi>('http://localhost:3000');
+const _client = edenTreaty<CanyonosApi>('http://localhost:8080');
 
 // Forces actual type resolution so tree-shaking can't hide a broken bridge.
 // If `CanyonosApi` doesn't resolve, web typecheck fails here loudly and locally.

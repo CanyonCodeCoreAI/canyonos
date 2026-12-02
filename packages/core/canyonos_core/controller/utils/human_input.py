@@ -3,8 +3,8 @@
 
 """Lets agent code ask the person who sent the request for input, without changing
 the code. During a request, plain `input()`, LangGraph's `interrupt()`, and OpenAI
-Agents SDK tool approvals each wait for the reply the person sends to the endpoint's
-`POST /answer/<request_id>`. Outside a request they behave as before."""
+Agents SDK tool approvals each wait for the reply the person sends to the CanyonOS
+API's answers route of the request. Outside a request they behave as before."""
 
 import asyncio
 import builtins
@@ -64,7 +64,7 @@ def _ask(question, input_schema, timeout):
 def ask_human(question, input_schema):
     """Send `question`, and `input_schema`, which maps each key the answer takes to its
     Python type name, to the person who made this request and wait for their reply.
-    Returns the JSON body they send to `POST /answer/<request_id>`, unchecked; raises
+    Returns the JSON body they send to the request's answers route, unchecked; raises
     TimeoutError when none comes within an hour, and RuntimeError outside a request."""
     if not canyonos_context.get_request_id():
         raise RuntimeError(

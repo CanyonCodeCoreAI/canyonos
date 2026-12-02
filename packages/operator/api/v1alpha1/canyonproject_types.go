@@ -54,10 +54,10 @@ type RedisSpec struct {
 	PasswordSecretRef string `json:"passwordSecretRef,omitempty"`
 }
 
-// EndpointSpec is the agent methods the project serves over HTTP.
+// EndpointSpec is the agent methods the project's workflows are called at, through
+// the CanyonOS API, and its endpoint's pod: the runtime that routes those calls.
 type EndpointSpec struct {
-	// routes are the agent methods the endpoint serves, each at
-	// POST /<project>/<agent>/<method>.
+	// routes are the agent methods the project's workflows are called at.
 	// +kubebuilder:validation:MinItems=1
 	// +required
 	Routes []EndpointRoute `json:"routes"`
@@ -66,43 +66,29 @@ type EndpointSpec struct {
 	// and may use up to 1Gi of memory.
 	// +optional
 	Resources *corev1.ResourceRequirements `json:"resources,omitempty"`
-
-	// ingress exposes the endpoint outside the cluster through an Ingress of the
-	// cluster's own ingress class. On OpenShift the router serves it as a Route.
-	// Without it the endpoint is reachable inside the cluster only.
-	// +optional
-	Ingress *EndpointIngress `json:"ingress,omitempty"`
-
-	// url is where callers reach the endpoint, when it is exposed some other way
-	// (Gateway API, a service mesh, a Route made by hand) or its Ingress is served
-	// at another address (TLS terminated by the router). Published as given; the
-	// operator creates nothing for it.
-	// +kubebuilder:validation:Pattern=`^https?://[^\s/?#]+(/[^\s?#]*)?$`
-	// +optional
-	URL string `json:"url,omitempty"`
 }
 
-// EndpointRoute is one agent method the endpoint serves.
+// EndpointRoute is one agent method a workflow is called at.
 type EndpointRoute struct {
 	// workflow is the workflow the agent belongs to.
 	// +kubebuilder:validation:MinLength=1
 	// +required
 	Workflow string `json:"workflow"`
 
-	// workflowID is the workflow's own ID: the route is also served at
-	// POST /<workflowID>, as on Docker. A workflow group from before workflow IDs
-	// gives none. A UUID in either case, as the CanyonOS API takes an upload's.
+	// workflowID is the workflow's own ID: the CanyonOS API takes its calls at
+	// POST /<workflowID>. A workflow group from before workflow IDs gives none. A UUID
+	// in either case, as the CanyonOS API takes an upload's.
 	// +kubebuilder:validation:Pattern=`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`
 	// +optional
 	WorkflowID string `json:"workflowID,omitempty"`
 
-	// agent is the name of the agent whose method the route serves, as in the
+	// agent is the name of the agent whose method the route calls, as in the
 	// workflow's config (for example Workflow).
 	// +kubebuilder:validation:MinLength=1
 	// +required
 	Agent string `json:"agent"`
 
-	// method is the agent function served at POST /<workflow>/<agent>/<method>.
+	// method is the agent function the route calls.
 	// +kubebuilder:validation:MinLength=1
 	// +required
 	Method string `json:"method"`
@@ -112,36 +98,6 @@ type EndpointRoute struct {
 	// +listType=atomic
 	// +optional
 	Arguments []string `json:"arguments,omitempty"`
-}
-
-// EndpointIngress is the Ingress the operator creates for the endpoint, served at
-// http(s)://<host>/<method>.
-type EndpointIngress struct {
-	// host callers use, which the cluster's DNS and ingress controller must serve.
-	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
-	// +kubebuilder:validation:MaxLength=253
-	// +required
-	Host string `json:"host"`
-
-	// className is the IngressClass to use; empty uses the cluster's default class.
-	// +optional
-	ClassName *string `json:"className,omitempty"`
-
-	// tlsSecretName names a Secret in the namespace holding the host's certificate;
-	// with it the endpoint is served over https.
-	// +optional
-	TLSSecretName string `json:"tlsSecretName,omitempty"`
-
-	// tls says the ingress controller serves the host over https with a default
-	// certificate of its own (OpenShift's router, as an edge Route): the Ingress gets
-	// one empty tls entry, and the endpoint is published as https.
-	// +optional
-	TLS bool `json:"tls,omitempty"`
-
-	// annotations for the Ingress, for the ingress controller in use (for example
-	// alb.ingress.kubernetes.io/scheme or route.openshift.io/termination).
-	// +optional
-	Annotations map[string]string `json:"annotations,omitempty"`
 }
 
 // Placement says where the project's own pods (Redis, global controller,
@@ -155,12 +111,12 @@ type Placement struct {
 	Affinity *corev1.Affinity `json:"affinity,omitempty"`
 }
 
-// AuthSpec is who may call the project's workflow: the one API key its endpoint
-// accepts, as `Authorization: Bearer <key>`.
+// AuthSpec is who may call the project's workflows: the one API key the CanyonOS API
+// accepts for them, as `Authorization: Bearer <key>`.
 type AuthSpec struct {
 	// apiKeyHash is the sha256 of the API key, as 64 lowercase hex characters: the key
 	// `canyonos deploy --api-key` saved on the deploying machine. Empty or absent, the
-	// endpoint answers anyone who reaches it.
+	// CanyonOS API takes the project's calls from anyone.
 	// +kubebuilder:validation:Pattern=`^[0-9a-f]{64}$`
 	// +optional
 	APIKeyHash string `json:"apiKeyHash,omitempty"`
@@ -191,7 +147,7 @@ type CanyonProjectSpec struct {
 	// +optional
 	EnvSecretRef string `json:"envSecretRef,omitempty"`
 
-	// endpoint is the agent method served over HTTP.
+	// endpoint is the agent methods the project's workflows are called at.
 	// +required
 	Endpoint EndpointSpec `json:"endpoint"`
 
@@ -233,7 +189,7 @@ type CanyonProjectSpec struct {
 	// +optional
 	Logs *bool `json:"logs,omitempty"`
 
-	// auth is the API key the project's global controller hands its endpoint.
+	// auth is the API key the project's workflows are called with.
 	// +optional
 	Auth *AuthSpec `json:"auth,omitempty"`
 }
@@ -250,12 +206,6 @@ type CanyonProjectStatus struct {
 	// +optional
 	RedisAddress string `json:"redisAddress,omitempty"`
 
-	// endpointURL is where callers reach the endpoint: spec.endpoint.url, else its
-	// Ingress host, else its Service inside the cluster,
-	// http://<project>-canyonos-endpoint.<namespace>.svc:8080.
-	// +optional
-	EndpointURL string `json:"endpointURL,omitempty"`
-
 	// observedGeneration is the spec generation the status describes.
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
@@ -266,7 +216,6 @@ type CanyonProjectStatus struct {
 // +kubebuilder:resource:shortName=cproj
 // +kubebuilder:printcolumn:name="Project ID",type=string,JSONPath=`.spec.projectID`
 // +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
-// +kubebuilder:printcolumn:name="Endpoint",type=string,JSONPath=`.status.endpointURL`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
 // CanyonProject is one CanyonOS project: its Redis, global controller and endpoint.

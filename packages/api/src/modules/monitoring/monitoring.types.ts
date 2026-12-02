@@ -182,17 +182,26 @@ export const MonitoringReplicasResponseSchema = MonitoringScopeSchema.pick({
 export const MonitoringRouteSchema = z.object({
   url: z.string(),
   workflow: z.string(),
-  /** The workflow's id, which `url` ends with; absent from a controller that gives none. */
-  workflow_id: z.string().nullish(),
+  workflow_id: z.string(),
   agent: z.string(),
   method: z.string(),
   arguments: z.array(z.string()),
   example_body: z.record(z.string(), z.string()),
 });
 
+export const MonitoringWebhookSchema = z.object({
+  url: z.string(),
+  workflow: z.string(),
+  workflow_id: z.string(),
+  provider: z.string(),
+  agent: z.string(),
+  method: z.string(),
+});
+
 export const MonitoringEndpointSchema = z.object({
   status_url: z.string(),
   routes: z.array(MonitoringRouteSchema),
+  webhooks: z.array(MonitoringWebhookSchema),
 });
 
 export const MonitoringEndpointResponseSchema = MonitoringScopeSchema.pick({

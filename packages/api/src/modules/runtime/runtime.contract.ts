@@ -1,0 +1,67 @@
+// SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { z } from 'zod';
+
+// The Redis keys of a workflow call, in one place: what the API writes when it submits one and
+// reads to report it, as the workflow group's Local Controllers write and read them too
+// (controller/future.py, controller/local_controller.py, local_controller_frontend.py), and the
+// routing table the reconciler writes (reconciler/routing.py ROUTING_ADDRESSES_KEY).
+
+/** Each agent's routed replica addresses, as a JSON list by agent name. */
+export const ROUTING_ADDRESSES_KEY = 'routing_table:addresses';
+/** The runtime's field in ROUTING_ADDRESSES_KEY: the endpoint agent's (ENDPOINT_AGENT_NAME). */
+export const RUNTIME_AGENT = 'endpoint';
+/** The requests whose root call finished, for the Global Controller to clean up. */
+export const COMPLETED_REQUESTS_KEY = 'request:completed';
+
+/** One call's hash: its id, request, caller, agent, method, arguments, times and outcome. */
+export const future_key = (future_id: string): string => `future:${future_id}`;
+/** The `_context` the request was submitted with, as JSON. */
+export const request_context_key = (request_id: string): string => `request:${request_id}:context`;
+/** Every call of the request. */
+export const request_futures_key = (request_id: string): string => `request:${request_id}:futures`;
+/** The id of the request's root call. */
+export const request_root_key = (request_id: string): string => `request:${request_id}:future`;
+/** The root call's outcome, kept a day after the request's calls are cleaned up. */
+export const request_result_key = (request_id: string): string => `request:${request_id}:result`;
+/** The questions the request waits on, newest first, each a JSON WaitingQuestion. */
+export const request_waiting_key = (request_id: string): string => `request:${request_id}:waiting`;
+/** Every request's waiting list, for SCAN; the request id is the key's second part. */
+export const ANY_REQUEST_WAITING = request_waiting_key('*');
+/** A webhook delivery already queued, by the webhook's path and the event's id. */
+export const webhook_seen_key = (webhook_path: string, event_id: string): string =>
+  `webhook:seen:${webhook_path}:${event_id}`;
+
+/** The request id of a key ANY_REQUEST_WAITING matched. */
+export const waiting_request_id = (key: string): string => key.split(':')[1] ?? '';
+
+/** The fields of a future's hash the status reads. */
+export const FutureOutcomeSchema = z.object({
+  failed: z.string().optional(),
+  error: z.string().optional(),
+  result: z.string().optional(),
+});
+
+/** A question an agent asked a person, as its Local Controller lists it: the asking call's id,
+ * what it asks and the answer it takes, when it was asked and until when it is waited for, in
+ * epoch milliseconds, and the agent that asked when known. */
+export const WaitingQuestionSchema = z.object({
+  future_id: z.string().min(1),
+  /** What `ask_human` asks, as its agent put it: `question` is its text, or what a review gate
+   * shows the reviewer (`{kind: "review", agent, method, arguments, reviewers}`). */
+  question: z.object({ question: z.unknown(), input_schema: z.unknown() }).passthrough(),
+  asked_at: z.number().nullish(),
+  expires_at: z.number().nullish(),
+  agent: z.string().nullish(),
+});
+
+/** The runtime's answer to Execute when governance refuses the call. */
+export const ExecuteRefusalSchema = z.object({
+  refused: z.object({ error_name: z.string(), error: z.string() }),
+});
+
+export const RuntimeAddressesSchema = z.array(z.string().min(1)).min(1);
+
+export type FutureOutcome = z.infer<typeof FutureOutcomeSchema>;
+export type WaitingQuestion = z.infer<typeof WaitingQuestionSchema>;

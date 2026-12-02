@@ -12,7 +12,7 @@ DESTINATION_KEYS = frozenset(
 )
 # The local dashboard's API by its container name, on the network each workflow shares
 # with it, so its host port never matters here.
-LOCAL_DASHBOARD_ENDPOINT = "http://canyonos-dashboard-api:3000"
+LOCAL_DASHBOARD_ENDPOINT = "http://canyonos-dashboard-api:8080"
 # Docker Desktop's name for the machine Docker runs on, which a config written for Docker
 # may name; it means nothing inside a cluster.
 DOCKER_HOST = "host.docker.internal"

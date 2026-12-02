@@ -20,8 +20,8 @@ agents:
         returns:
           type: dict
 
-# `POST /<this folder's name>/Workflow/main` runs `Workflow.main`, on port 8080 or the
-# next free one.
+# `POST /<workflow_id>` on the CanyonOS API runs `Workflow.main`; `canyonos deploy`
+# prints its URL.
 endpoint:
   routes:
     - agent: Workflow

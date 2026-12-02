@@ -115,9 +115,9 @@ def open_forward(
     on `port` or, unless `fixed` (a port the config sets), the next one free and not
     claimed by the rest of CanyonOS here (`ports.claimed`, with the config's
     `dashboard_port`), and return the port. A forward of the same service and port
-    already running is kept; a `shared` one (the dashboard every workflow group here uses)
-    is kept on its port whatever port is asked, as Docker keeps a running
-    dashboard."""
+    already running is kept; a `shared` one (the dashboard or the cluster's CanyonOS API,
+    which every workflow group here uses) is kept on its port whatever port is asked, as
+    Docker keeps a running dashboard."""
     wanted = {
         "namespace": namespace,
         "service": service,
@@ -136,8 +136,8 @@ def open_forward(
             os.remove(path)
     # The record is the forward's claim, so it is written under the ports lock.
     with ports.held():
-        # A shared forward is the dashboard, so the dashboard's port isn't held
-        # against it. Free on every interface, not only 127.0.0.1: on macOS a port
+        # A shared forward stands in for the dashboard or its API, so the ports Docker's
+        # would take but doesn't hold aren't held against it. Free on every interface, not only 127.0.0.1: on macOS a port
         # Docker publishes on 0.0.0.0 still binds on 127.0.0.1, and the forward would
         # shadow it there.
         claims = ports.claimed(dashboard_port, picking_dashboard=shared)

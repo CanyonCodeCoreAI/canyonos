@@ -110,27 +110,12 @@ def _project_spec(
         workflow_id = route.pop("workflow_id")
         if workflow_id:
             route["workflowID"] = workflow_id
-    endpoint = {"routes": routes}
-    exposure = spec.endpoint
-    if exposure.host:
-        ingress = {"host": exposure.host}
-        if exposure.ingress_class:
-            ingress["className"] = exposure.ingress_class
-        if exposure.tls_secret:
-            ingress["tlsSecretName"] = exposure.tls_secret
-        if exposure.tls:
-            ingress["tls"] = True
-        if exposure.annotations:
-            ingress["annotations"] = dict(exposure.annotations)
-        endpoint["ingress"] = ingress
-    if exposure.url:
-        endpoint["url"] = exposure.url
 
     project = {
         "projectID": project_id,
         "displayName": name,
         "configRef": config_map,
-        "endpoint": endpoint,
+        "endpoint": {"routes": routes},
         "redis": redis_spec,
         "controllerImage": controller_image,
         "pollIntervalSeconds": max(1, int(config.get("poll_interval", 5) or 5)),

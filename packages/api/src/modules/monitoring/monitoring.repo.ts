@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { sql } from 'drizzle-orm';
-import type { RedisClient } from 'bun';
 import type { SQL } from 'drizzle-orm';
 
 import { db } from '@api/db/client';
@@ -28,7 +27,6 @@ import {
   workflowRequestSpans,
   workflowSpans,
 } from '../metrics/metrics.sql';
-import { ENDPOINT_KEY, EndpointAddressSchema } from '../registry/registry.contract';
 import {
   RESOURCE_WORKFLOW_ATTRIBUTE,
   WORKFLOW_GROUP_ID_ATTRIBUTE,
@@ -44,7 +42,6 @@ import {
   REQUESTS_STARTED_METRIC,
   SATURATION_METRIC,
 } from './monitoring.signals';
-import type { EndpointAddress } from '../registry/registry.contract';
 import type {
   MonitoringErrorSummaryResponse,
   MonitoringGrid,
@@ -481,12 +478,6 @@ export const monitoring_repo = {
   async replicas(workflow_id: string): Promise<MonitoringReplica[]> {
     const rows = await db.execute(replicas_sql(workflow_id));
     return rows as unknown as MonitoringReplica[];
-  },
-
-  /** The recorded address, or null when none is recorded or the record is incomplete. */
-  async endpoint(redis: RedisClient): Promise<EndpointAddress | null> {
-    const result = EndpointAddressSchema.safeParse(await redis.hgetall(ENDPOINT_KEY));
-    return result.success ? result.data : null;
   },
 
   async error_summary(workflow_id: string, range: TimeRange): Promise<ErrorSummaryRow> {

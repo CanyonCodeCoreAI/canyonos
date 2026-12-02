@@ -106,7 +106,7 @@ var _ = Describe("Dashboard registry", func() {
 			return listChanged(event.TypedUpdateEvent[client.Object]{ObjectOld: old, ObjectNew: updated})
 		}
 
-		Expect(changed(func(p *canyonosv1alpha1.CanyonProject) { p.Status.EndpointURL = "http://elsewhere" })).
+		Expect(changed(func(p *canyonosv1alpha1.CanyonProject) { p.Status.ObservedGeneration = 7 })).
 			To(BeFalse())
 		Expect(changed(func(p *canyonosv1alpha1.CanyonProject) { p.Spec.DisplayName = "renamed" })).To(BeTrue())
 		Expect(changed(func(p *canyonosv1alpha1.CanyonProject) { p.Spec.Redis.Mode = redisExternal })).To(BeTrue())

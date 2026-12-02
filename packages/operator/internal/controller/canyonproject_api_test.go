@@ -109,17 +109,6 @@ var _ = Describe("CanyonProject API", func() {
 		Expect(k8sClient.Create(ctx, project)).NotTo(Succeed())
 	})
 
-	It("takes an endpoint host and URL only in their own shape", func() {
-		project := validProject(name)
-		project.Spec.Endpoint.Ingress = &canyonosv1alpha1.EndpointIngress{Host: "Acme.Example.com"}
-		Expect(k8sClient.Create(ctx, project)).NotTo(Succeed())
-		project.Spec.Endpoint.Ingress.Host = testIngressHost
-		project.Spec.Endpoint.URL = "acme.example.com/run"
-		Expect(k8sClient.Create(ctx, project)).NotTo(Succeed())
-		project.Spec.Endpoint.URL = "https://acme.example.com/api"
-		Expect(k8sClient.Create(ctx, project)).To(Succeed())
-	})
-
 	It("keeps the poll interval between 1 s and an hour", func() {
 		project := validProject(name)
 		project.Spec.PollIntervalSeconds = 7200

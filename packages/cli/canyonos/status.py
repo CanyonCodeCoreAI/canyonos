@@ -13,6 +13,7 @@ from canyonos.api import (
     ApiError,
     NoDeployError,
     docker_api_url,
+    reachable_endpoint,
     require_state,
     workflow_group_status,
 )
@@ -100,6 +101,8 @@ def _read_status():
         ui.warn(
             "Could not read the running workflow group's endpoint. Run `canyonos logs` to see why."
         )
+    else:
+        report["endpoint"] = reachable_endpoint(state, report["endpoint"])
     for agent in report["agents"] or []:
         if agent["launch_error"]:
             ui.warn(
@@ -115,5 +118,12 @@ def _read_status():
         report["dashboard_url"] = dashboard_url(port) if port else None
     ui.blank()
     keyed = not state.get("auth_disabled", False)
-    ui.panel(summary_body(report["dashboard_url"], report["endpoint"], keyed))
+    ui.panel(
+        summary_body(
+            report["dashboard_url"],
+            report["endpoint"],
+            keyed,
+            state["workflow_group_id"],
+        )
+    )
     return report, None

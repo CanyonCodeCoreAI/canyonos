@@ -9,7 +9,7 @@ import { hashApiKey, TEST_API_KEY } from './src/__tests__/helpers/auth';
 import { openApiBaseUrl } from './src/__tests__/helpers/workflows';
 
 const webBaseUrl = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5173';
-const apiBaseUrl = process.env.VITE_API_URL || 'http://localhost:3000';
+const apiBaseUrl = process.env.VITE_API_URL || 'http://localhost:8080';
 
 /** The first API's database (`DATABASE_URL`, else the API's local default) with `_open` after its name. */
 function openDatabaseUrl(): string {
@@ -52,7 +52,7 @@ export default defineConfig({
     // the Redis at CANYONOS_REDIS_HOST:CANYONOS_REDIS_PORT (`bun run docker:up` starts one).
     {
       command: process.env.CI
-        ? 'cd ../.. && bun packages/web/scripts/self-hosted-controller.ts && PORT=3000 API_URL=http://localhost:3000 bun --filter @canyonos/api start'
+        ? 'cd ../.. && bun packages/web/scripts/self-hosted-controller.ts && PORT=8080 API_URL=http://localhost:8080 bun --filter @canyonos/api start'
         : 'cd ../.. && bun run docker:up && bun packages/web/scripts/self-hosted-controller.ts && bun --filter @canyonos/api dev:server',
       url: `${apiBaseUrl}/v1/readyz`,
       timeout: 120_000,
@@ -92,7 +92,7 @@ export default defineConfig({
     },
     {
       command: process.env.CI
-        ? 'cd ../.. && VITE_API_URL=http://localhost:3000 bun --filter web dev'
+        ? 'cd ../.. && VITE_API_URL=http://localhost:8080 bun --filter web dev'
         : 'cd ../.. && bun --filter web dev',
       url: webBaseUrl,
       timeout: 120_000,

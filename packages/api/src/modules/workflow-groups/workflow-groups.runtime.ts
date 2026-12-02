@@ -11,14 +11,13 @@ import {
   agent_replicas_key,
   agent_spec_key,
   desired_replicas_key,
-  ENDPOINT_KEY,
-  EndpointAddressSchema,
   LAUNCH_ERRORS_KEY,
   MACHINE_ERRORS_KEY,
   replica_key,
 } from '../registry/registry.contract';
 import { running_workflows } from '../registry/registry.redis';
 import { with_group_redis } from '../registry/registry.source';
+import { read_endpoint, reported_endpoint } from '../runtime/runtime.endpoint';
 import type { DeployReport } from './workflow-groups.target';
 import type { AgentStatus, Endpoint } from './workflow-groups.types';
 
@@ -42,16 +41,14 @@ const unread = (errors: string[]): RuntimeStatus => ({
   errors,
 });
 
-/** The endpoint's address, null while none is published. */
-async function read_endpoint(
-  redis: RedisClient
+/** What the workflow group serves through this API, null while it publishes nothing. */
+async function read_reported_endpoint(
+  redis: RedisClient,
+  workflow_group_id: string
 ): Promise<{ endpoint: Endpoint | null; error?: string }> {
-  const record = await redis.hgetall(ENDPOINT_KEY);
-  if (Object.keys(record).length === 0) return { endpoint: null };
-  const result = EndpointAddressSchema.safeParse(record);
-  return result.success
-    ? { endpoint: result.data }
-    : { endpoint: null, error: ENDPOINT_UNREADABLE };
+  const read = await read_endpoint(redis);
+  if (read.published) return { endpoint: reported_endpoint(workflow_group_id, read.record) };
+  return read.unreadable ? { endpoint: null, error: ENDPOINT_UNREADABLE } : { endpoint: null };
 }
 
 /** A replica counts as running once its launch finished: only the last write adds `address`. */
@@ -101,11 +98,12 @@ async function read_agents(
  * then its Redis still holds an earlier deploy's state, or nothing yet. */
 async function read_runtime(
   redis: RedisClient,
+  workflow_group_id: string,
   workflow_ids: readonly string[]
 ): Promise<RuntimeStatus> {
   const running = await running_workflows(redis);
   if (!workflow_ids.some((workflow_id) => workflow_id in running)) return unread([NOT_PUBLISHED]);
-  const { endpoint, error } = await read_endpoint(redis);
+  const { endpoint, error } = await read_reported_endpoint(redis, workflow_group_id);
   return {
     endpoint,
     agents: await read_agents(redis, running),
@@ -118,7 +116,10 @@ async function read_runtime(
  * that could not be read is left null and named under `errors`. */
 export async function read_runtime_status(workflow_group_id: string): Promise<RuntimeStatus> {
   try {
-    return (await with_group_redis(workflow_group_id, read_runtime)) ?? unread([NOT_REGISTERED]);
+    const status = await with_group_redis(workflow_group_id, (redis, workflow_ids) =>
+      read_runtime(redis, workflow_group_id, workflow_ids)
+    );
+    return status ?? unread([NOT_REGISTERED]);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return unread([`Could not read the deploy's state in Redis: ${message}`]);

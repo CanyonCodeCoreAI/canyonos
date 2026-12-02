@@ -9,30 +9,29 @@
 # edit one namespace, deploys examples/helloworld's deployment with `target: kubernetes`
 # and a plain `canyonos deploy helloworld` and checks that:
 #   - `canyonos deploy --api-key` hands the CanyonBuild and the CanyonProject the key's
-#     sha256 and neither holds the key itself; `deploy --no-api-key` opens the endpoint,
-#     and CANYONOS_API_KEY sets the key for one deploy;
+#     sha256 and neither holds the key itself; `deploy --no-api-key` opens the workflow
+#     group's calls, and CANYONOS_API_KEY sets the key for one deploy;
 #   - `deploy` refuses an empty kubernetes: block, saying what to add, and a config that is not valid YAML
 #     is refused rather than taken for a Docker deployment;
 #   - `deploy` refuses two agents whose images get one name on Kubernetes (`HelloAgent` and
 #     `_HelloAgent`), naming both;
-#   - the endpoint needs the API key: none is 401 auth.missing_key, another one 401
-#     auth.invalid_key, a 503 auth.not_ready while the Global Controller has not
-#     published its hash counts as not up, `canyonos test` sends the key and never
-#     shows it, and a deploy with a new key refuses the old one;
+#   - a workflow call through the CanyonOS API needs the workflow group's API key: none
+#     is 401 auth.missing_key, another one 401 auth.invalid_key, `canyonos test` sends
+#     the key and never shows it, and a deploy with a new key refuses the old one;
 #   - one workflow group runs per namespace: another one, from another folder or from
 #     one of the same name, is refused before anything of it is written, stopping it
 #     leaves the first alone, a CanyonProject applied by hand reports NamespaceInUse,
 #     and the first one's objects stay as they were and it keeps answering;
-#   - the endpoint stays on 127.0.0.1:8080, also once its pod is replaced, and
-#     `canyonos serve` keeps the dashboard on 8081 and returns, and another project's
-#     serve keeps it there;
+#   - the deploy forwards the CanyonOS API to 127.0.0.1:8080, calls reach the workflow
+#     again once the endpoint's pod is replaced, and `canyonos serve` keeps the
+#     dashboard on 8081 and returns, and another project's serve keeps it there;
 #   - `doctor` and `status` fail when the cluster cannot be reached, `status --json`
 #     still prints its report, and `stop` still closes the forwards;
 #   - every agent image is named as any registry takes it, OpenShift's included (one
 #     separator at a time: <group>-<workflow>.<agent>);
-#   - requests through the endpoint complete, also at /<workflow_id>, the URL
-#     `status --json` gives, as on Docker; an unknown request 404s at once, with no
-#     lookup in a dashboard database the namespace cannot reach;
+#   - requests through the CanyonOS API complete at /<workflow_id>, the URL
+#     `status --json` gives, as on Docker, with no endpoint Service, Ingress or
+#     port-forward of the workflow group's own; an unknown request 404s at once;
 #   - in a workflow group of two workflows, a code change in one rolls only its agents
 #     out, while the other keeps its pods and answers every request, and the
 #     CanyonProject and Redis stay; the rollout runs after the deploy hands it over, so
@@ -143,19 +142,18 @@ EOF
   }
   api_key="kind-e2e-key-7f3a9c"
   sha256() { printf %s "$1" | sha256sum | cut -d' ' -f1; }
-  endpoint_up() {  # url, API key or "" for none: wait for the unknown request's 404; a 503 is not up yet
+  workflow_up() {  # API URL, workflow_id, API key or "" for none: wait until the API knows the
+    # workflow and takes the key, which a call missing its argument proves with a 400
+    # without sending anything to the workflow
     local code="" header=()
-    [ -n "$2" ] && header=(-H "Authorization: Bearer $2")
+    [ -n "$3" ] && header=(-H "Authorization: Bearer $3")
     for _ in $(seq 60); do
-      code="$(curl -s -m 5 -o /tmp/probe.json -w '%{http_code}' "${header[@]}" "$1/status/e2e")"
-      [ "${code}" = 404 ] && return 0
+      code="$(curl -s -m 5 -o /tmp/probe.json -w '%{http_code}' -X POST "${header[@]}" \
+        -H 'Content-Type: application/json' -d '{}' "$1/$2")"
+      [ "${code}" = 400 ] && return 0
       sleep 2
     done
-    if [ "${code}" = 503 ] && grep -q auth.not_ready /tmp/probe.json; then
-      echo "still 503 auth.not_ready: $(cat /tmp/probe.json)"
-    else
-      echo "last answer ${code}: $(cat /tmp/probe.json 2>/dev/null)"
-    fi
+    echo "last answer ${code}: $(cat /tmp/probe.json 2>/dev/null)"
     return 1
   }
   kubernetes_block() {  # deployment folder, namespace: deploy it to that namespace
@@ -243,26 +241,61 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
     /w/.venv/bin/python -c 'import sys, yaml; print(*yaml.safe_load(open(sys.argv[1]))["workflows"])' \
       "$(record_of "$1")"
   }
+  workflow_id_in() {  # folder deployed from: its one workflow's workflow_id
+    /w/.venv/bin/python -c 'import sys, yaml; print(*(w["workflow_id"] for w in yaml.safe_load(open(sys.argv[1]))["workflows"].values()))' \
+      "$(record_of "$1")"
+  }
   workflow="$(workflow_in /hw)"
   [ -n "${workflow}" ] || fail "the deploy wrote no workflow to ${record}"
-  # The dashboard's routes take the workflow's own id, never the workflow group's.
-  workflow_id="$(/w/.venv/bin/python -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["workflows"][sys.argv[2]]["workflow_id"])' \
-    "${record}" "${workflow}")"
+  # The workflow's calls and the dashboard's routes take its own id, never the workflow group's.
+  workflow_id="$(workflow_id_in /hw)"
   [ -n "${workflow_id}" ] || fail "the deploy wrote no workflow_id for ${workflow} to ${record}"
-  # The deploy keeps the endpoint on 127.0.0.1:8080, as on Docker: an unknown request 404s.
-  said="$(endpoint_up http://127.0.0.1:8080 "${api_key}")" \
-    || fail "the endpoint is not forwarded to 127.0.0.1:8080: ${said}"
+  # The deploy forwards the CanyonOS API to 127.0.0.1:8080, where the workflow is called.
+  said="$(workflow_up http://127.0.0.1:8080 "${workflow_id}" "${api_key}")" \
+    || fail "the CanyonOS API on 127.0.0.1:8080 does not take the workflow's calls: ${said}"
 
-  log "The endpoint refuses a request with no key or another one"
-  code="$(curl -s -m 5 -o /tmp/refused.json -w '%{http_code}' http://127.0.0.1:8080/status/e2e)"
-  [ "${code}" = 401 ] && grep -q auth.missing_key /tmp/refused.json \
-    || fail "no key answered ${code}: $(cat /tmp/refused.json)"
-  code="$(curl -s -m 5 -o /tmp/refused.json -w '%{http_code}' -H "Authorization: Bearer not-${api_key}" \
-    http://127.0.0.1:8080/status/e2e)"
-  [ "${code}" = 401 ] && grep -q auth.invalid_key /tmp/refused.json \
-    || fail "another key answered ${code}: $(cat /tmp/refused.json)"
+  log "The workflow group has no endpoint Service or Ingress of its own: its calls go through the CanyonOS API"
+  project="$(as_deployer kubectl -n "${NS}" get canyonprojects -o jsonpath='{.items[0].metadata.name}')"
+  left="$(as_admin kubectl -n "${NS}" get "service/${project}-canyonos-endpoint" \
+    "ingress.networking.k8s.io/${project}-canyonos-endpoint" --ignore-not-found -o name)"
+  [ -z "${left}" ] || fail "the workflow group still has its endpoint's HTTP objects: ${left}"
+  as_deployer kubectl -n "${NS}" get "service/${project}-endpoint" >/dev/null \
+    || fail "the endpoint has no headless Service, which the CanyonOS API calls it at"
 
-  log "The endpoint answers an unknown request at once: no dashboard database to look it up in"
+  # A port-forward ends with its pod: the forward opens again until it is stopped. As the
+  # deployer, who may port-forward to the CanyonOS API.
+  (
+    trap 'kill "${child:-}" 2>/dev/null; exit 0' TERM
+    while true; do
+      KUBECONFIG="${DEPLOYER}" kubectl -n canyonos-dashboard port-forward svc/canyonos-dashboard-api 18081:8080 >/dev/null 2>&1 &
+      child=$!
+      wait "${child}" || true
+      sleep 1
+    done
+  ) &
+  api_forward=$!
+  api="http://127.0.0.1:18081"
+  api_call() {  # method, path, API key or "", JSON body or nothing: the status; the body in /tmp/api.json
+    local code="" header=() body=()
+    [ -n "$3" ] && header=(-H "Authorization: Bearer $3")
+    [ -n "${4:-}" ] && body=(-H 'Content-Type: application/json' -d "$4")
+    for _ in $(seq 30); do  # 000 while the forward opens again
+      code="$(curl -s -m 10 -o /tmp/api.json -w '%{http_code}' -X "$1" "${header[@]}" "${body[@]}" "${api}$2")"
+      [ "${code}" != 000 ] && break
+      sleep 2
+    done
+    echo "${code}"
+  }
+
+  log "A workflow call with no key or another one is refused"
+  code="$(api_call POST "/${workflow_id}" "" '{"query": "no key"}')"
+  [ "${code}" = 401 ] && grep -q auth.missing_key /tmp/api.json \
+    || fail "no key answered ${code}: $(cat /tmp/api.json)"
+  code="$(api_call POST "/${workflow_id}" "not-${api_key}" '{"query": "another key"}')"
+  [ "${code}" = 401 ] && grep -q auth.invalid_key /tmp/api.json \
+    || fail "another key answered ${code}: $(cat /tmp/api.json)"
+
+  log "The CanyonOS API answers an unknown request at once"
   took="$(curl -s -m 10 -o /dev/null -w '%{http_code} %{time_total}' -H "Authorization: Bearer ${api_key}" \
     http://127.0.0.1:8080/status/never-sent)"
   [ "${took%% *}" = 404 ] && awk -v s="${took##* }" 'BEGIN { exit !(s < 1) }' \
@@ -275,42 +308,34 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
   canyonos logs --no-follow --tail 5 >/dev/null || fail "logs"
   canyonos logs "${workflow}.HelloAgent-0" --no-follow --tail 5 >/dev/null || fail "logs ${workflow}.HelloAgent-0"
 
-  log "The endpoint stays on 127.0.0.1:8080 when its pod is replaced"
-  project="$(as_deployer kubectl -n "${NS}" get canyonprojects -o jsonpath='{.items[0].metadata.name}')"
-  selector="$(as_deployer kubectl -n "${NS}" get svc "${project}-canyonos-endpoint" \
-    -o go-template='{{range $k, $v := .spec.selector}}{{$k}}={{$v}},{{end}}')"
-  as_deployer kubectl -n "${NS}" delete pods -l "${selector%,}" --wait=true >/dev/null \
+  log "The endpoint's pod is replaced: requests below reach the workflow through its new one"
+  selector="app.kubernetes.io/name=endpoint,canyonos.canyoncode.ai/project=${project}"
+  as_deployer kubectl -n "${NS}" delete pods -l "${selector}" --wait=true >/dev/null \
     || fail "could not delete the endpoint's pod"
-  said="$(endpoint_up http://127.0.0.1:8080 "${api_key}")" \
-    || fail "the endpoint forward did not come back after its pod was replaced: ${said}"
-  as_deployer kubectl -n "${NS}" wait pods -l "${selector%,}" --for=condition=Ready --timeout=5m >/dev/null \
+  as_deployer kubectl -n "${NS}" wait pods -l "${selector}" --for=condition=Ready --timeout=5m >/dev/null \
     || fail "the endpoint's new pod is not ready"
 
-  requests() {  # with the API key
-    # kubectl itself in the background, not a function's subshell, so the kill below stops
-    # it and the next call's forward can take the port.
-    KUBECONFIG="${DEPLOYER}" kubectl -n "${NS}" port-forward "svc/${project}-canyonos-endpoint" 18080:8080 >/dev/null 2>&1 &
-    local forward=$! ok=0 id sent answer
-    endpoint_up http://127.0.0.1:18080 "${api_key}" || { kill "${forward}"; return 1; }
+  requests() {  # with the API key, through the CanyonOS API's forward
+    local ok=0 id sent answer
+    workflow_up "${api}" "${workflow_id}" "${api_key}" || return 1
     for n in 1 2 3 4 5; do
-      sent="$(curl -s -m 10 -w ' %{http_code}' -X POST http://127.0.0.1:18080/${workflow}/Workflow/main \
+      sent="$(curl -s -m 10 -w ' %{http_code}' -X POST "${api}/${workflow_id}" \
         -H "Authorization: Bearer ${api_key}" -H 'Content-Type: application/json' \
         -d "{\"query\": \"e2e ${n}\"}" || true)"
       id="$(echo "${sent% *}" | python -c 'import sys, json; print(json.load(sys.stdin)["request_id"])' 2>/dev/null || true)"
       [ -n "${id}" ] || echo "request ${n} answered ${sent}"
       for _ in $(seq 60); do
-        answer="$(curl -s -m 5 -H "Authorization: Bearer ${api_key}" "http://127.0.0.1:18080/status/${id}" || true)"
+        answer="$(curl -s -m 5 -H "Authorization: Bearer ${api_key}" "${api}/status/${id}" || true)"
         case "${answer}" in *'"done"'*) ok=$((ok + 1)); break ;; esac
         sleep 0.5
       done
       case "${answer}" in *'"done"'*) ;; *) echo "request ${n} last status: ${answer}" ;; esac
     done
-    kill "${forward}" 2>/dev/null || true
     echo "requests done: ${ok}/5"
     [ "${ok}" = 5 ]
   }
   query_status() {  # API key: the status a POST of one query answers with
-    curl -s -m 10 -o /tmp/query.json -w '%{http_code}' -X POST http://127.0.0.1:8080/${workflow}/Workflow/main \
+    curl -s -m 10 -o /tmp/query.json -w '%{http_code}' -X POST "http://127.0.0.1:8080/${workflow_id}" \
       -H "Authorization: Bearer $1" -H 'Content-Type: application/json' -d '{"query": "e2e"}'
   }
   log "Agent images are named as every registry takes them, OpenShift's included"
@@ -324,10 +349,10 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
       || fail "an agent image OpenShift's registry would refuse: ${image}"
   done
 
-  log "Requests through the endpoint"
+  log "Requests through the CanyonOS API"
   requests || fail "requests"
 
-  log "The endpoint serves the workflow at /<workflow_id> too, the URL status gives, as on Docker"
+  log "The deploy's forward of the CanyonOS API takes the workflow at /<workflow_id>, the URL status gives, as on Docker"
   code="$(curl -s -m 10 -o /tmp/by-id.json -w '%{http_code}' -X POST "http://127.0.0.1:8080/${workflow_id}" \
     -H "Authorization: Bearer ${api_key}" -H 'Content-Type: application/json' -d '{"query": "by id"}')"
   [ "${code}" = 202 ] || fail "POST /${workflow_id} answered ${code}: $(cat /tmp/by-id.json)"
@@ -356,13 +381,10 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
   second="$(as_deployer kubectl -n "${NS}" get canyonprojects \
     -o jsonpath="{range .items[?(@.metadata.name!='${project}')]}{.metadata.name}{end}")"
   [ -n "${second}" ] || fail "no second CanyonProject in ${NS}"
-  for object in "statefulset/${second}-canyonos-redis" "service/${second}-canyonos-endpoint" \
+  for object in "statefulset/${second}-canyonos-redis" "service/${second}-endpoint" \
       "deployment/${second}-canyonos-gc" "networkpolicy/${second}-canyonos-pods"; do
     as_deployer kubectl -n "${NS}" get "${object}" >/dev/null 2>&1 || fail "the second workflow group has no ${object}"
   done
-  as_deployer kubectl -n "${NS}" get "canyonproject/${second}" -o jsonpath='{.status.endpointURL}' \
-    | grep -q "^http://${second}-canyonos-endpoint\.${NS}\.svc:8080$" \
-    || fail "the second workflow group's endpointURL is not its own Service"
   requests || fail "requests to the first workflow group beside the second"
   # A folder of the first one's name: its objects would have the first one's names.
   mkdir -p /other && cp -r /w/examples/helloworld /other/hw
@@ -430,30 +452,6 @@ EOF
     sleep 2
   done
   [ -n "${restored}" ] || fail "the restarted CanyonOS API lost the running workflow group: ${said}"
-  # A port-forward ends with its pod: the forward opens again until it is stopped.
-  (
-    trap 'kill "${child:-}" 2>/dev/null; exit 0' TERM
-    while true; do
-      KUBECONFIG="${ADMIN}" kubectl -n canyonos-dashboard port-forward svc/canyonos-dashboard-api 18081:3000 >/dev/null 2>&1 &
-      child=$!
-      wait "${child}" || true
-      sleep 1
-    done
-  ) &
-  dashboard_forward=$!
-  api="http://127.0.0.1:18081"
-  api_call() {  # method, path, API key or "", JSON body or nothing: the status; the body in /tmp/api.json
-    local code="" header=() body=()
-    [ -n "$3" ] && header=(-H "Authorization: Bearer $3")
-    [ -n "${4:-}" ] && body=(-H 'Content-Type: application/json' -d "$4")
-    for _ in $(seq 30); do  # 000 while the forward opens again
-      code="$(curl -s -m 10 -o /tmp/api.json -w '%{http_code}' -X "$1" "${header[@]}" "${body[@]}" "${api}$2")"
-      [ "${code}" != 000 ] && break
-      sleep 2
-    done
-    echo "${code}"
-  }
-
   log "The dashboard's API verifies the workflow group's key"
   code="$(api_call GET /v1/auth/status "")"
   [ "${code}" = 200 ] && python -c 'import json, sys; sys.exit(json.load(open("/tmp/api.json")) != {"api_key_required": True})' \
@@ -494,7 +492,9 @@ EOF
   code="$(api_call DELETE "/v1/workflow-groups/${project_id}/workflows/${workflow_id}/scaling" "${dashboard_key}")"
   [ "${code}" = 200 ] || fail "deleting the scaling policy answered ${code}: $(cat /tmp/api.json)"
 
-  until_found "/v1/workflow-groups/${project_id}/workflows/${workflow_id}/monitoring/endpoint" "${project}-canyonos-endpoint.${NS}.svc" \
+  # The routes are the workflow group's, from its Redis; their URLs start with the API's own.
+  reported_url="http://canyonos-dashboard-api.canyonos-dashboard.svc:8080/${workflow_id}"
+  until_found "/v1/workflow-groups/${project_id}/workflows/${workflow_id}/monitoring/endpoint" "${reported_url}" \
     "the dashboard could not read the project's Redis"
   until_found "/v1/workflow-groups/${project_id}/workflows/${workflow_id}/monitoring/replicas" '"replica":' "no telemetry reached the dashboard"
   echo "listed, Redis read, telemetry in"
@@ -520,7 +520,7 @@ EOF
   done
   [ -n "${rolled}" ] || fail "pods still sign in with the old password: $(pods_on)"
   requests || fail "requests after the rotation"
-  until_found "/v1/workflow-groups/${project_id}/workflows/${workflow_id}/monitoring/endpoint" "${project}-canyonos-endpoint.${NS}.svc" \
+  until_found "/v1/workflow-groups/${project_id}/workflows/${workflow_id}/monitoring/endpoint" "${reported_url}" \
     "the dashboard lost the project's Redis after the rotation"
 
   log "A deploy with a new key refuses the old one"
@@ -539,7 +539,7 @@ EOF
     || fail "the old key still answers: $(cat /tmp/query.json)"
   code="$(query_status "${api_key}")"
   [ "${code}" = 202 ] || fail "the new key answered ${code}: $(cat /tmp/query.json)"
-  kill "${dashboard_forward}" 2>/dev/null || true
+  kill "${api_forward}" 2>/dev/null || true
 
   log "canyonos serve keeps the dashboard on 127.0.0.1:8081 and returns"
   # As an admin: the deployer may port-forward only to the CanyonOS API there, and serve
@@ -581,27 +581,27 @@ EOF
     done
   }
   if canyonos_in /tmp/nowhere /hw stop; then fail "stop passed with no cluster to reach"; fi
-  curl -s -m 5 -o /dev/null http://127.0.0.1:8080/ && fail "a failed stop left the endpoint forwarded: $(forwards)"
+  curl -s -m 5 -o /dev/null http://127.0.0.1:8080/ && fail "a failed stop left the CanyonOS API forwarded: $(forwards)"
   curl -s -m 5 -o /dev/null http://127.0.0.1:8081/ && fail "a failed stop left the dashboard forwarded: $(forwards)"
 
   log "deploy and serve again, so the stop below has both forwards to close"
   canyonos deploy helloworld || fail "deploy again"
   canyonos_in "${ADMIN}" /hw serve || fail "serve again"
-  said="$(endpoint_up http://127.0.0.1:8080 "${api_key}")" \
-    || fail "the redeploy did not forward the endpoint to 127.0.0.1:8080: ${said}"
+  said="$(workflow_up http://127.0.0.1:8080 "${workflow_id}" "${api_key}")" \
+    || fail "the redeploy did not forward the CanyonOS API to 127.0.0.1:8080: ${said}"
   curl -sf -m 5 -o /dev/null http://127.0.0.1:8081/ || fail "serve did not open the dashboard again"
 
-  log "deploy --no-api-key opens the endpoint"
+  log "deploy --no-api-key opens the workflow group's calls"
   canyonos deploy helloworld --no-api-key || fail "deploy --no-api-key"
   hash="$(as_deployer kubectl -n "${NS}" get canyonproject -o jsonpath='{.items[0].spec.auth.apiKeyHash}')"
   [ -z "${hash}" ] || fail "spec.auth.apiKeyHash is ${hash}, not unset"
-  said="$(endpoint_up http://127.0.0.1:8080 "")" \
-    || fail "the endpoint does not answer a request with no key once deployed without one: ${said}"
+  said="$(workflow_up http://127.0.0.1:8080 "${workflow_id}" "")" \
+    || fail "the CanyonOS API does not take a call with no key once deployed without one: ${said}"
 
   log "canyonos stop, then clean"
   canyonos stop || fail "stop"
   as_deployer kubectl -n "${NS}" get canyonproject -o name | grep -q . && fail "the project is still there"
-  curl -s -m 5 -o /dev/null http://127.0.0.1:8080/ && fail "stop left the endpoint forwarded"
+  curl -s -m 5 -o /dev/null http://127.0.0.1:8080/ && fail "stop left the CanyonOS API forwarded"
   curl -s -m 5 -o /dev/null http://127.0.0.1:8081/ && fail "stop left the dashboard forwarded"
   ls "${HOME}"/.canyonos/forwards/*.json >/dev/null 2>&1 \
     && fail "stop left forwards running: $(ls "${HOME}/.canyonos/forwards")"
@@ -623,18 +623,18 @@ EOF
       /w/.venv/bin/canyonos deploy "$@" --serve false --yes </dev/null)
   }
   multi ../alpha ../beta || fail "the deploy of two workflows"
-  recorded() {  # workflow folder: its workflow group's record and the workflow's name there
+  recorded() {  # workflow folder: its workflow group's record, and the workflow's name and workflow_id there
     /w/.venv/bin/python -c '
 import glob, os, sys, yaml
 for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group.yaml")):
     workflows = (yaml.safe_load(open(path)) or {}).get("workflows") or {}
     for name, entry in workflows.items():
         if os.path.abspath(entry["path"]) == sys.argv[1]:
-            print(os.path.basename(os.path.dirname(path)), name)' "$1"
+            print(os.path.basename(os.path.dirname(path)), name, entry["workflow_id"])' "$1"
   }
-  read -r group alpha <<< "$(recorded /alpha)"
-  read -r _ beta <<< "$(recorded /beta)"
-  [ -n "${group}" ] && [ -n "${alpha}" ] && [ -n "${beta}" ] \
+  read -r group alpha _ <<< "$(recorded /alpha)"
+  read -r _ beta beta_id <<< "$(recorded /beta)"
+  [ -n "${group}" ] && [ -n "${alpha}" ] && [ -n "${beta}" ] && [ -n "${beta_id}" ] \
     || fail "the deploy recorded no workflows: $(cat ~/.canyonos/workflows/*/workflow_group.yaml)"
   pods_of() {  # workflow: its pods, as name=uid
     as_deployer kubectl -n "${NS}" get pods \
@@ -644,13 +644,14 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
     as_deployer kubectl -n "${NS}" get canyonproject/multi pod/multi-canyonos-redis-0 \
       -o jsonpath='{range .items[*]}{.metadata.uid} {end}'
   }
-  KUBECONFIG="${DEPLOYER}" kubectl -n "${NS}" port-forward svc/multi-canyonos-endpoint 18090:8080 >/dev/null 2>&1 &
+  KUBECONFIG="${DEPLOYER}" kubectl -n canyonos-dashboard port-forward svc/canyonos-dashboard-api 18090:8080 >/dev/null 2>&1 &
   multi_forward=$!
-  endpoint_up http://127.0.0.1:18090 "${api_key}" >/dev/null || fail "the workflow group's endpoint is not up"
+  said="$(workflow_up http://127.0.0.1:18090 "${beta_id}" "${api_key}")" \
+    || fail "the CanyonOS API does not take ${beta}'s calls: ${said}"
   (
     ok=0 failed=0
     while [ ! -f /tmp/stop-poll ]; do
-      code="$(curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:18090/${beta}/Workflow/main" \
+      code="$(curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:18090/${beta_id}" \
         -H "Authorization: Bearer ${api_key}" -H 'Content-Type: application/json' -d '{"query": "beta"}' || true)"
       if [ "${code}" = 202 ]; then ok=$((ok + 1)); else failed=$((failed + 1)); fi
       sleep 1
@@ -720,7 +721,8 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
   (cd /toy && KUBECONFIG="${DEPLOYER}" CANYONOS_API_KEY="${api_key}" /w/.venv/bin/canyonos deploy helloworld) \
     || fail "toy deploy"
   workflow="$(workflow_in /toy)"
-  [ -n "${workflow}" ] || fail "the toy deploy wrote no workflow to its record"
+  toy_id="$(workflow_id_in /toy)"
+  [ -n "${workflow}" ] && [ -n "${toy_id}" ] || fail "the toy deploy wrote no workflow to its record"
   toy="$(as_deployer kubectl -n "${NS}" get canyonprojects -o jsonpath='{.items[0].metadata.name}')"
   [ "$(as_deployer kubectl -n "${NS}" get canyonagents -o name)" = "canyonagent.canyonos.canyoncode.ai/${toy}-${workflow}-toy" ] \
     && [ "$(as_deployer kubectl -n "${NS}" get statefulsets -l canyonos.canyoncode.ai/agent -o name)" = "statefulset.apps/${toy}-${workflow}-toy" ] \
@@ -735,8 +737,9 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
   done
   as_deployer kubectl -n "${NS}" get serviceaccount canyonos-build >/dev/null 2>&1 \
     && fail "the builds' ServiceAccount stayed after the last build"
-  said="$(endpoint_up http://127.0.0.1:8080 "${api_key}")" || fail "the toy endpoint is not up with its key: ${said}"
-  id="$(curl -s -m 10 -X POST http://127.0.0.1:8080/${workflow}/Workflow/main -H "Authorization: Bearer ${api_key}" \
+  said="$(workflow_up http://127.0.0.1:8080 "${toy_id}" "${api_key}")" \
+    || fail "the CanyonOS API does not take the toy's calls with its key: ${said}"
+  id="$(curl -s -m 10 -X POST "http://127.0.0.1:8080/${toy_id}" -H "Authorization: Bearer ${api_key}" \
     -H 'Content-Type: application/json' -d '{"query": "toy"}' | python -c 'import sys, json; print(json.load(sys.stdin)["request_id"])')" || fail "toy query"
   for _ in $(seq 60); do
     answer="$(curl -s -m 5 -H "Authorization: Bearer ${api_key}" "http://127.0.0.1:8080/status/${id}")"

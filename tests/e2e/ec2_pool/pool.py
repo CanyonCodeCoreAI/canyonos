@@ -12,7 +12,6 @@ import os
 import subprocess
 import sys
 import time
-import urllib.parse
 import urllib.request
 
 import boto3
@@ -20,7 +19,8 @@ import redis
 
 from canyonos_core.llm_gateway.pricing import machine_hourly_cost
 
-ENDPOINT = "http://127.0.0.1:8090"
+# The CanyonOS API on this machine, which takes every workflow call.
+API = "http://127.0.0.1:8080"
 # The fixture's pool and what AWS lists for each type.
 POOL = {"t3.micro": 2, "t3.small": 1}
 CAPACITY = {"t3.micro": ("2", "1024"), "t3.small": ("2", "2048")}
@@ -204,14 +204,15 @@ def shrink(machine_type, timeout):
 
 
 def _route():
-    """The path the endpoint serves the app at, as the Global Controller publishes it."""
+    """The path the API calls the app at, `/<workflow_id>`, from the routes the Global
+    Controller publishes."""
     routes = json.loads(controller_redis.hget("endpoint:address", "routes"))
-    return urllib.parse.urlsplit(routes[0]["url"]).path
+    return f"/{routes[0]['workflow_id']}"
 
 
 def call(seconds):
     request = urllib.request.Request(
-        ENDPOINT + _route(),
+        API + _route(),
         data=json.dumps({"seconds": seconds}).encode(),
         headers={**BEARER, "Content-Type": "application/json"},
         method="POST",
@@ -225,9 +226,7 @@ def status(request_id, timeout, expected):
     ended = {}
 
     def done():
-        request = urllib.request.Request(
-            f"{ENDPOINT}/status/{request_id}", headers=BEARER
-        )
+        request = urllib.request.Request(f"{API}/status/{request_id}", headers=BEARER)
         with urllib.request.urlopen(request) as response:
             ended.update(json.loads(response.read()))
         return ended["status"] in ("done", "error")

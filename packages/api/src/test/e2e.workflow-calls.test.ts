@@ -1,0 +1,403 @@
+// SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { createHmac } from 'node:crypto';
+
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
+
+import {
+  COMPLETED_REQUESTS_KEY,
+  request_context_key,
+  request_futures_key,
+  request_root_key,
+} from '@api/modules/runtime/runtime.contract';
+import { config } from '@core/env';
+
+import { setupE2ETests } from './e2e.setup';
+import {
+  reset_controller,
+  seed_endpoint,
+  seed_running_workflow,
+  seed_webhooks,
+  with_test_redis,
+} from './redis-test.utils';
+import {
+  read_future,
+  seed_questions,
+  seed_runtime_address,
+  start_fake_runtime,
+  write_future,
+} from './runtime-test.utils';
+import { bearer, create_test_workflow, TEST_API_KEY } from './workflow-test.utils';
+import type { FakeRuntime } from './runtime-test.utils';
+
+setupE2ETests();
+
+let runtime: FakeRuntime;
+
+beforeAll(async () => {
+  runtime = await start_fake_runtime();
+});
+
+afterAll(async () => {
+  await runtime.stop();
+});
+
+/** A workflow running in its own workflow group, keyed with TEST_API_KEY unless `api_key` says
+ * otherwise, serving `Alpha.main(query)` at its root, with the fake runtime as its group's. */
+async function running_workflow(api_key: string | null = TEST_API_KEY) {
+  const { workflow_id, workflow_group_id } = await create_test_workflow({
+    name: 'Calls',
+    api_key,
+  });
+  await seed_running_workflow(workflow_id, { prompts: {} });
+  await seed_endpoint({
+    routes: JSON.stringify([
+      { workflow: 'app', workflow_id, agent: 'Alpha', method: 'main', arguments: ['query'] },
+    ]),
+  });
+  await seed_runtime_address(runtime.address);
+  return { workflow_id, workflow_group_id };
+}
+
+const call = (path: string, init: RequestInit = {}) => fetch(`${config.app.apiUrl}${path}`, init);
+
+/** POSTs `body` as JSON; a string is sent as it is. */
+const post_json = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+  call(path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...headers },
+    body: typeof body === 'string' ? body : JSON.stringify(body),
+  });
+
+const keyed = bearer(TEST_API_KEY);
+
+async function submit(workflow_id: string, body: unknown = { query: 'hi' }): Promise<string> {
+  const response = await post_json(`/${workflow_id}`, body, keyed);
+  expect(response.status).toBe(202);
+  return ((await response.json()) as { request_id: string }).request_id;
+}
+
+const status_of = async (request_id: string, headers: Record<string, string> = keyed) => {
+  const response = await call(`/status/${request_id}`, { headers });
+  return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+};
+
+beforeEach(async () => {
+  await reset_controller();
+  runtime.verdict = 'queued';
+  runtime.executed.length = 0;
+  runtime.execute_texts.length = 0;
+  runtime.written.length = 0;
+});
+
+describe('POST /<workflow_id>', () => {
+  test('a workflow this API does not know is 404', async () => {
+    const response = await post_json(`/${crypto.randomUUID()}`, { query: 'hi' }, keyed);
+
+    expect(response.status).toBe(404);
+    expect(await response.json()).toMatchObject({ error_name: 'workflows.not_found' });
+  });
+
+  test("a body without one of the method's arguments is 400, naming it and those it takes", async () => {
+    const { workflow_id } = await running_workflow();
+
+    const response = await post_json(`/${workflow_id}`, { topic: 'hi' }, keyed);
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: `Missing argument(s) query; POST /${workflow_id} takes query`,
+      error_name: 'requests.missing_arguments',
+    });
+    expect(runtime.executed).toEqual([]);
+  });
+
+  test("queues the call with the runtime as core's Future does, and its status follows the call", async () => {
+    const { workflow_id } = await running_workflow();
+
+    const request_id = await submit(
+      workflow_id,
+      '{"query": "hi", "count": 12345678901234567890, "_context": {"user": "ada"}}'
+    );
+
+    expect(request_id).toMatch(/^[0-9a-f]{32}$/);
+    expect(runtime.executed).toEqual([
+      {
+        future_id: expect.stringMatching(/^[0-9a-f]{16}$/),
+        request_id,
+        parent: '',
+        service: 'app.Alpha',
+        function: 'main',
+        args: { query: 'hi', count: expect.any(Number) },
+        future_args: [],
+        future_refs: [],
+        created_at: expect.stringMatching(/^\d+$/),
+      },
+    ]);
+    expect(runtime.execute_texts[0]).toContain(
+      '"args":{"query":"hi","count":12345678901234567890}'
+    );
+    const future_id = String(runtime.executed[0]!.future_id);
+    expect(await read_future(future_id)).toEqual({
+      id: future_id,
+      request_id,
+      parent: '',
+      service: 'app.Alpha',
+      method: 'main',
+      args: '{"query":"hi","count":12345678901234567890}',
+      created_at: String(runtime.executed[0]!.created_at),
+    });
+    const stored = await with_test_redis(async (redis) => ({
+      root: await redis.get(request_root_key(request_id)),
+      futures: await redis.smembers(request_futures_key(request_id)),
+      context: await redis.get(request_context_key(request_id)),
+    }));
+    expect(stored).toEqual({ root: future_id, futures: [future_id], context: '{"user":"ada"}' });
+
+    expect(await status_of(request_id)).toEqual({
+      status: 200,
+      body: { request_id, status: 'pending' },
+    });
+
+    await write_future(future_id, { result: '{"answer": 42, "id": 820982911946154508}' });
+
+    const done = await call(`/status/${request_id}`, { headers: keyed });
+    expect(done.status).toBe(200);
+    expect(await done.text()).toBe(
+      `{"request_id":"${request_id}","status":"done","result":{"answer":42,"id":820982911946154508}}`
+    );
+  });
+
+  test("takes the key of the workflow's group on the call and its status; an open group takes none", async () => {
+    const { workflow_id } = await running_workflow();
+    const request_id = await submit(workflow_id);
+
+    const missing = await post_json(`/${workflow_id}`, { query: 'hi' });
+    expect(missing.status).toBe(401);
+    expect(missing.headers.get('www-authenticate')).toBe('Bearer');
+    expect(await missing.json()).toMatchObject({ error_name: 'auth.missing_key' });
+    const invalid = await post_json(`/${workflow_id}`, { query: 'hi' }, bearer('not-the-key'));
+    expect(invalid.status).toBe(401);
+    expect(await invalid.json()).toMatchObject({ error_name: 'auth.invalid_key' });
+    expect((await status_of(request_id, {})).body).toMatchObject({
+      error_name: 'auth.missing_key',
+    });
+    expect((await status_of(request_id, bearer('not-the-key'))).status).toBe(401);
+    expect(runtime.executed).toHaveLength(1);
+
+    const open = await running_workflow(null);
+    const response = await post_json(`/${open.workflow_id}`, { query: 'hi' });
+    expect(response.status).toBe(202);
+    const { request_id: open_request } = (await response.json()) as { request_id: string };
+    expect((await status_of(open_request, {})).status).toBe(200);
+  });
+
+  test("governance's refusal is 403 with its error name, and the status reports the error", async () => {
+    const { workflow_id } = await running_workflow();
+    runtime.verdict = { error_name: 'governance.budget_exceeded', error: 'Over budget' };
+
+    const response = await post_json(`/${workflow_id}`, { query: 'hi' }, keyed);
+
+    expect(response.status).toBe(403);
+    const body = (await response.json()) as Record<string, unknown>;
+    expect(body).toEqual({
+      request_id: expect.stringMatching(/^[0-9a-f]{32}$/),
+      error: 'Over budget',
+      error_name: 'governance.budget_exceeded',
+    });
+    expect(await status_of(String(body.request_id))).toEqual({
+      status: 200,
+      body: { request_id: body.request_id, status: 'error', error: 'Over budget' },
+    });
+  });
+
+  test('a runtime that does not answer is 503; the call is marked unsent and its request complete', async () => {
+    const { workflow_id } = await running_workflow();
+    await seed_runtime_address('127.0.0.1:1');
+
+    const response = await post_json(`/${workflow_id}`, { query: 'hi' }, keyed);
+
+    expect(response.status).toBe(503);
+    const body = (await response.json()) as { request_id: string; error: string };
+    expect(body).toMatchObject({ error_name: 'runtime.unreachable' });
+    const future_id = await with_test_redis((redis) =>
+      redis.get(request_root_key(body.request_id))
+    );
+    expect(await read_future(future_id!)).toMatchObject({
+      failed: '1',
+      error_name: 'SendFailed',
+      error: body.error,
+      finished_at: expect.stringMatching(/^\d+$/),
+    });
+    expect(
+      await with_test_redis((redis) => redis.sismember(COMPLETED_REQUESTS_KEY, body.request_id))
+    ).toBe(true);
+    expect((await status_of(body.request_id)).body).toEqual({
+      request_id: body.request_id,
+      status: 'error',
+      error: body.error,
+    });
+  });
+});
+
+describe('POST .../requests/<request_id>/answers', () => {
+  test('answers the oldest live question through the runtime; a question taken or expired is 409', async () => {
+    const { workflow_id, workflow_group_id } = await running_workflow();
+    const request_id = await submit(workflow_id);
+    const now = Date.now();
+    const asked = (future_id: string, asked_at: number, expires_at?: number) => ({
+      future_id,
+      question: { question: `Approve ${future_id}?`, input_schema: { approve: 'bool' } },
+      asked_at,
+      ...(expires_at === undefined ? {} : { expires_at }),
+      agent: 'app.Alpha',
+    });
+    // What a review gate asks (core's human_input.review): an object, not a text.
+    const review = {
+      question: {
+        kind: 'review',
+        agent: 'app.Alpha',
+        method: 'main',
+        arguments: { query: '"hi"' },
+        reviewers: 'finance',
+      },
+      input_schema: { approve: 'bool', message: 'str | None' },
+    };
+    await seed_questions(request_id, [
+      asked('a0a0a0a0a0a0a0a0', now - 3000, now - 1000),
+      asked('b1b1b1b1b1b1b1b1', now - 2000),
+      { ...asked('c2c2c2c2c2c2c2c2', now - 1000, now + 60_000), question: review },
+    ]);
+    const answers = (question?: string) =>
+      `/v1/workflow-groups/${workflow_group_id}/workflows/${workflow_id}/requests/${request_id}/answers` +
+      (question ? `?question=${question}` : '');
+
+    const answered = await post_json(answers(), { approve: true }, keyed);
+
+    expect(answered.status).toBe(202);
+    expect(await answered.json()).toEqual({ request_id });
+    expect(runtime.written).toEqual([
+      {
+        future_id: 'b1b1b1b1b1b1b1b1',
+        result: '{"approve":true}',
+        finished_at: expect.stringMatching(/^\d+$/),
+      },
+    ]);
+    const again = await post_json(answers('b1b1b1b1b1b1b1b1'), { approve: true }, keyed);
+    expect(again.status).toBe(409);
+    expect(await again.json()).toMatchObject({ error: 'requests.not_waiting' });
+    const expired = await post_json(answers('a0a0a0a0a0a0a0a0'), { approve: true }, keyed);
+    expect(expired.status).toBe(409);
+    expect(runtime.written).toHaveLength(1);
+
+    const waiting = {
+      id: 'c2c2c2c2c2c2c2c2',
+      ...review,
+      asked_at: now - 1000,
+      expires_at: now + 60_000,
+      agent: 'app.Alpha',
+    };
+    expect((await status_of(request_id)).body).toEqual({
+      request_id,
+      status: 'input_required',
+      question: review,
+      questions: [waiting],
+    });
+    const listed = await call(
+      `/v1/workflow-groups/${workflow_group_id}/workflows/${workflow_id}/questions`,
+      { headers: keyed }
+    );
+    expect(await listed.json()).toEqual({ questions: [{ request_id, ...waiting }] });
+  });
+});
+
+describe('POST .../webhooks/<provider>', () => {
+  const GITHUB_SECRET = 'github-secret';
+  const SLACK_SECRET = 'slack-secret';
+
+  async function webhook_workflow() {
+    const workflow = await running_workflow();
+    const webhook = (provider: string, secret: string) => ({
+      workflow: 'app',
+      workflow_id: workflow.workflow_id,
+      provider,
+      agent: 'Alpha',
+      method: 'on_event',
+      events: [],
+      secret,
+    });
+    await seed_webhooks([webhook('github', GITHUB_SECRET), webhook('slack', SLACK_SECRET)]);
+    const path = (provider: string) =>
+      `/v1/workflow-groups/${workflow.workflow_group_id}/workflows/${workflow.workflow_id}/webhooks/${provider}`;
+    return { ...workflow, path };
+  }
+
+  const hex_hmac = (secret: string, payload: string) =>
+    createHmac('sha256', secret).update(payload).digest('hex');
+
+  test('a signed GitHub delivery queues its event once, with no key; a bad signature is 401', async () => {
+    const { path } = await webhook_workflow();
+    const delivery = crypto.randomUUID();
+    const body = JSON.stringify({ action: 'opened', number: 7 });
+    const deliver = (signature: string) =>
+      call(path('github'), {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-github-event': 'pull_request',
+          'x-github-delivery': delivery,
+          'x-hub-signature-256': signature,
+        },
+        body,
+      });
+
+    const forged = await deliver(`sha256=${hex_hmac('not-the-secret', body)}`);
+    expect(forged.status).toBe(401);
+    expect(await forged.json()).toMatchObject({ error: 'webhooks.invalid_signature' });
+    expect(runtime.executed).toEqual([]);
+
+    const queued = await deliver(`sha256=${hex_hmac(GITHUB_SECRET, body)}`);
+    expect(queued.status).toBe(202);
+    const { request_id } = (await queued.json()) as { request_id: string };
+    expect(runtime.executed).toEqual([
+      expect.objectContaining({
+        request_id,
+        service: 'app.Alpha',
+        function: 'on_event',
+        args: {
+          event: {
+            provider: 'github',
+            type: 'pull_request.opened',
+            id: delivery,
+            data: { action: 'opened', number: 7 },
+          },
+        },
+      }),
+    ]);
+
+    const repeated = await deliver(`sha256=${hex_hmac(GITHUB_SECRET, body)}`);
+    expect(repeated.status).toBe(200);
+    expect(await repeated.json()).toEqual({ status: 'already received' });
+    expect(runtime.executed).toHaveLength(1);
+  });
+
+  test("answers Slack's url_verification challenge", async () => {
+    const { path } = await webhook_workflow();
+    const body = JSON.stringify({ type: 'url_verification', challenge: 'the-challenge' });
+    const timestamp = String(Math.floor(Date.now() / 1000));
+
+    const response = await call(path('slack'), {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-slack-request-timestamp': timestamp,
+        'x-slack-signature': `v0=${hex_hmac(SLACK_SECRET, `v0:${timestamp}:${body}`)}`,
+      },
+      body,
+    });
+
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe('the-challenge');
+    expect(runtime.executed).toEqual([]);
+  });
+});

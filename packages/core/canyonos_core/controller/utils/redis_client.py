@@ -217,6 +217,14 @@ class RedisClient(object):
         """Set multiple fields in a hash at once."""
         self.client.hset(name, mapping=mapping)
 
+    def replace_hash(self, name, mapping):
+        """Make hash `name` hold exactly `mapping`, in one transaction, so no field of
+        an earlier value survives."""
+        pipe = self.client.pipeline(transaction=True)
+        pipe.delete(name)
+        pipe.hset(name, mapping=mapping)
+        pipe.execute()
+
     def set_with_hash(self, key, value, name, mapping):
         """Set a string key and hash fields together in one transaction."""
         pipe = self.client.pipeline(transaction=True)

@@ -59,7 +59,7 @@ spec:
                     description: |-
                       apiKeyHash is the sha256 of the API key, as 64 lowercase hex characters: the key
                       `canyonos deploy --api-key` saved on the deploying machine. Empty or absent, the
-                      endpoint answers anyone who reaches it.
+                      CanyonOS API takes the project's calls from anyone.
                     pattern: ^[0-9a-f]{64}$
                     type: string
                 type: object

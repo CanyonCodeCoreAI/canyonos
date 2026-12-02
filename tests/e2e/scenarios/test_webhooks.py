@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""A deployed endpoint's webhooks, one per provider, called without the API key and
+"""A deployed workflow's webhooks on the CanyonOS API, one per provider, called without
+the API key and
 signed as each provider signs: a signed sample of each is queued and its method gets
 the parsed event, a forged one is refused; on GitHub a wanted event is queued once and an
 unwanted one dropped, Stripe and Square refuse a stale event, an oversized body is refused, and Slack's and Discord's setup
@@ -368,8 +369,9 @@ def _queued_result(recorder, webhook_deploy, call) -> dict:
 
 def test_deploy_lists_the_webhook_urls(webhook_deploy):
     assert set(webhook_deploy.urls) == set(SECRETS), webhook_deploy
+    endpoint = webhook_deploy.endpoint
     for provider, url in webhook_deploy.urls.items():
-        assert url.endswith(f"/webhooks/{provider}"), url
+        assert url == f"{endpoint.workflow_url}/webhooks/{provider}", url
         assert f"{provider} webhook" in webhook_deploy.deploy_output
         assert url in webhook_deploy.deploy_output, webhook_deploy.deploy_output
 
@@ -421,7 +423,10 @@ def test_github_refuses_a_bad_signature_and_an_unreadable_event(
         recorder, url, labeled, {"X-GitHub-Event": "pull_request"}, sign=_github()
     )
     assert undelivered.code == 400, undelivered.output
-    assert "x-github-delivery" in undelivered.json()["error"], undelivered.output
+    assert undelivered.json()["error"] == "webhooks.unreadable_event", (
+        undelivered.output
+    )
+    assert "x-github-delivery" in undelivered.json()["message"], undelivered.output
 
 
 def test_stripe_queues_a_fresh_event_and_refuses_a_stale_one(recorder, webhook_deploy):

@@ -10,7 +10,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
-	"slices"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -20,7 +19,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -83,8 +81,8 @@ type CanyonProjectReconciler struct {
 // +kubebuilder:rbac:groups=canyonos.canyoncode.ai,resources=canyonagents,verbs=delete
 // +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;update;patch
 // +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create;update;patch
-// The endpoint's Ingress is removed when a project stops asking for one.
-// +kubebuilder:rbac:groups=networking.k8s.io,resources=ingresses,verbs=get;list;watch;create;update;patch;delete
+// The endpoint's Ingress a project had before the CanyonOS API took its calls is removed.
+// +kubebuilder:rbac:groups=networking.k8s.io,resources=ingresses,verbs=get;list;watch;delete
 // Secrets and ConfigMaps: read by name only -- no list or watch. Update: the project's
 // API key Secret follows spec.auth.
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;create;update
@@ -242,8 +240,7 @@ func (r *CanyonProjectReconciler) reconcileGC(
 		return partState{}, err
 	}
 
-	want := builders.GCDeployment(project, r.controllerImage(project), builders.EndpointURL(project),
-		r.DashboardNamespace)
+	want := builders.GCDeployment(project, r.controllerImage(project), r.DashboardNamespace)
 	builders.StampRedisLogin(&want.Spec.Template, login)
 	builders.StampAPIKey(&want.Spec.Template, builders.SecretVersion(key))
 	if r.PlatformUsers {
@@ -287,21 +284,21 @@ func (r *CanyonProjectReconciler) reconcileEndpoint(
 		return partState{reason: "WaitingForRedis", message: "starts once Redis is ready"}, nil
 	}
 
-	for _, wantService := range []*corev1.Service{
-		builders.EndpointHeadlessService(project), builders.EndpointService(project),
-	} {
-		service := &corev1.Service{ObjectMeta: objectMeta(wantService.ObjectMeta)}
-		if err := r.ensure(ctx, project, service, func() {
-			service.Labels = wantService.Labels
-			service.Spec.PublishNotReadyAddresses = wantService.Spec.PublishNotReadyAddresses
-			service.Spec.Selector = wantService.Spec.Selector
-			service.Spec.Ports = wantService.Spec.Ports
-			if service.CreationTimestamp.IsZero() {
-				service.Spec.ClusterIP = wantService.Spec.ClusterIP // cannot change once created
-			}
-		}); err != nil {
-			return partState{}, err
+	wantService := builders.EndpointHeadlessService(project)
+	service := &corev1.Service{ObjectMeta: objectMeta(wantService.ObjectMeta)}
+	if err := r.ensure(ctx, project, service, func() {
+		service.Labels = wantService.Labels
+		service.Spec.PublishNotReadyAddresses = wantService.Spec.PublishNotReadyAddresses
+		service.Spec.Selector = wantService.Spec.Selector
+		service.Spec.Ports = wantService.Spec.Ports
+		if service.CreationTimestamp.IsZero() {
+			service.Spec.ClusterIP = wantService.Spec.ClusterIP // cannot change once created
 		}
+	}); err != nil {
+		return partState{}, err
+	}
+	if err := r.removeEndpointHTTP(ctx, project); err != nil {
+		return partState{}, err
 	}
 
 	target := agentPods{
@@ -346,11 +343,6 @@ func (r *CanyonProjectReconciler) reconcileEndpoint(
 		return partState{}, fmt.Errorf("writing the endpoint's replica to the project's Redis: %w", err)
 	}
 
-	if err := r.reconcileEndpointIngress(ctx, project); err != nil {
-		return partState{}, err
-	}
-
-	project.Status.EndpointURL = builders.EndpointURL(project)
 	if statefulSet.Status.ReadyReplicas < 1 {
 		return r.starting(ctx, project, builders.EndpointSelector(project), "the endpoint is starting")
 	}
@@ -378,23 +370,17 @@ func (r *CanyonProjectReconciler) controllerImage(project *canyonosv1alpha1.Cany
 	return r.ControllerImage
 }
 
-// reconcileEndpointIngress creates the endpoint's Ingress when the project asks for
-// one, and removes the one it created when the project no longer does.
-func (r *CanyonProjectReconciler) reconcileEndpointIngress(
+// removeEndpointHTTP deletes the HTTP Service and Ingress the project's endpoint had
+// before the CanyonOS API took its calls. Only those it made: someone else's object of
+// that name is not ours.
+func (r *CanyonProjectReconciler) removeEndpointHTTP(
 	ctx context.Context, project *canyonosv1alpha1.CanyonProject,
 ) error {
-	if project.Spec.Endpoint.Ingress == nil {
-		// Only the one it made: someone else's Ingress of that name is not ours.
-		return deleteControlled(ctx, r.Client, project, &networkingv1.Ingress{}, builders.EndpointName(project.Name))
+	name := builders.EndpointName(project.Name)
+	if err := deleteControlled(ctx, r.Client, project, &corev1.Service{}, name); err != nil {
+		return err
 	}
-
-	want := builders.EndpointIngress(project)
-	ingress := &networkingv1.Ingress{ObjectMeta: objectMeta(want.ObjectMeta)}
-	return r.ensure(ctx, project, ingress, func() {
-		ingress.Labels = want.Labels
-		ingress.Annotations = want.Annotations
-		ingress.Spec = want.Spec
-	})
+	return deleteControlled(ctx, r.Client, project, &networkingv1.Ingress{}, name)
 }
 
 // endpointOfPod wakes the project whose endpoint or Redis a pod is, so the endpoint
@@ -485,64 +471,12 @@ func (r *CanyonProjectReconciler) ensurePolicy(
 }
 
 // reconcilePodsPolicy admits the project's pods to each other, and nobody else's
-// (builders.PodsNetworkPolicy), its endpoint's pod included once another policy
-// isolates it.
+// (builders.PodsNetworkPolicy).
 func (r *CanyonProjectReconciler) reconcilePodsPolicy(
 	ctx context.Context, project *canyonosv1alpha1.CanyonProject,
 ) error {
-	isolated, err := r.endpointIsolated(ctx, project)
-	if err != nil {
-		return err
-	}
 	return r.ensurePolicy(ctx, project,
-		builders.PodsNetworkPolicy(project, r.OperatorNamespace, r.DashboardNamespace, isolated))
-}
-
-// endpointIsolated says whether a NetworkPolicy other than the project's own for its
-// pods selects the project's endpoint pod for ingress.
-func (r *CanyonProjectReconciler) endpointIsolated(
-	ctx context.Context, project *canyonosv1alpha1.CanyonProject,
-) (bool, error) {
-	policies := &networkingv1.NetworkPolicyList{}
-	if err := r.List(ctx, policies, client.InNamespace(project.Namespace)); err != nil {
-		return false, err
-	}
-	pod := labels.Set(builders.ProjectLabels(project, builders.WorkloadComponent))
-	own := builders.PodsPolicyName(project.Name)
-	for _, policy := range policies.Items {
-		if policy.Name == own || !forIngress(&policy) {
-			continue
-		}
-		selector, err := metav1.LabelSelectorAsSelector(&policy.Spec.PodSelector)
-		if err != nil {
-			continue // the API server rejects such a policy; it selects nothing
-		}
-		if selector.Matches(pod) {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-// forIngress is a NetworkPolicy that limits what pods receive: one listing Ingress in
-// its policyTypes, or listing none (Kubernetes then reads Ingress).
-func forIngress(policy *networkingv1.NetworkPolicy) bool {
-	return len(policy.Spec.PolicyTypes) == 0 ||
-		slices.Contains(policy.Spec.PolicyTypes, networkingv1.PolicyTypeIngress)
-}
-
-// projectsOfPolicy wakes every project in a NetworkPolicy's namespace: whether it
-// isolates their endpoint decides their own policy.
-func (r *CanyonProjectReconciler) projectsOfPolicy(ctx context.Context, obj client.Object) []reconcile.Request {
-	projects := &canyonosv1alpha1.CanyonProjectList{}
-	if err := r.List(ctx, projects, client.InNamespace(obj.GetNamespace())); err != nil {
-		return nil
-	}
-	requests := make([]reconcile.Request, 0, len(projects.Items))
-	for _, project := range projects.Items {
-		requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&project)})
-	}
-	return requests
+		builders.PodsNetworkPolicy(project, r.OperatorNamespace, r.DashboardNamespace))
 }
 
 // ensureRedisSecret returns the project's Redis Secret, creating it with a new
@@ -608,10 +542,7 @@ func (r *CanyonProjectReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		For(&canyonosv1alpha1.CanyonProject{}).
 		Owns(&appsv1.StatefulSet{}).
 		Owns(&corev1.Service{}).
-		// Every NetworkPolicy, not only its own: one isolating its endpoint's pod changes
-		// its own (reconcilePodsPolicy).
-		Watches(&networkingv1.NetworkPolicy{}, handler.EnqueueRequestsFromMapFunc(r.projectsOfPolicy)).
-		Owns(&networkingv1.Ingress{}).
+		Owns(&networkingv1.NetworkPolicy{}).
 		Owns(&appsv1.Deployment{}).
 		Owns(&corev1.ServiceAccount{}).
 		Owns(&rbacv1.Role{}).

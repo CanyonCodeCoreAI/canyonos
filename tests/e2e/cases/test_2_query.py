@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Queries through the deployed endpoint: a queued query answers 202, and the test
+"""Queries through the CanyonOS API: a queued query answers 202, and the test
 query gives a result the workflow's own check accepts, through the REST API and
 through `canyonos test`, which sends its default query when given none in a
 workflow group folder; twenty queries sent at once all finish; a finished request stays readable after cleanup; a bad body and an unknown
@@ -9,8 +9,7 @@ request are refused; a plain hex string is not taken for a Future on workflows t
 take any text; and a failing agent is named in the error.
 
 Every route needs the session's API key as a bearer, the scheme in any case: a
-missing, wrong or misplaced key is refused before the body is read, and nothing
-passes until the Global Controller has published the key's hash."""
+missing, wrong or misplaced key is refused before the body is read."""
 
 import base64
 import json
@@ -36,8 +35,6 @@ from ..harness import (
 RESULT_CHARACTERS = 4000
 CLEANUP_TIMEOUT = 240
 HEX_QUERY = "deadbeefdeadbeef"
-API_KEY_HASH_KEY = "auth:api_key_hash"
-IDENTITY_KEY = "controller:identity"
 
 
 def _problems(check, result, **context):
@@ -148,7 +145,7 @@ def test_unknown_request_is_not_found(recorder, deployed):
     url = f"{deployed.endpoint.url}/status/{uuid.uuid4().hex}"
     call = http(recorder, "GET", url, headers=deployed.endpoint.headers, check=False)
     assert call.code == 404, call.output
-    assert call.json() == {"error": "Request not found"}, call.output
+    assert call.json()["error"] == "Request not found", call.output
 
 
 @pytest.mark.trait("text-query")
@@ -189,29 +186,38 @@ def _post_query(recorder, deployed, headers):
 
 
 def _assert_refused(call, code: str, status: int = 401) -> None:
+    """`call` was refused with `status` and the error `code`: in `error_name`, the
+    workflow call routes' shape, or in `error`, the shape of the API's /v1 routes."""
     assert call.code == status, call.output
     body = call.json()
-    assert set(body) == {"error", "error_name"}, call.output
-    assert body["error_name"] == code, call.output
-    assert body["error"], call.output
+    if "error_name" in body:
+        assert set(body) == {"error", "error_name"}, call.output
+        assert body["error_name"] == code and body["error"], call.output
+    else:
+        assert body["error"] == code and body["message"], call.output
 
 
 def _every_route(recorder, deployed, request_id, headers) -> list:
-    """The query, status and answer routes, each called with `headers`."""
-    base = deployed.endpoint.url
+    """The query, status, answer and questions routes, each called with `headers`."""
+    endpoint = deployed.endpoint
     return [
         _post_query(recorder, deployed, headers),
         http(
-            recorder, "GET", f"{base}/status/{request_id}", headers=headers, check=False
+            recorder,
+            "GET",
+            f"{endpoint.url}/status/{request_id}",
+            headers=headers,
+            check=False,
         ),
         http(
             recorder,
             "POST",
-            f"{base}/answer/{request_id}",
+            endpoint.answers_url(request_id),
             json={"input": "x"},
             headers=headers,
             check=False,
         ),
+        http(recorder, "GET", endpoint.questions_url, headers=headers, check=False),
     ]
 
 
@@ -255,24 +261,6 @@ def test_only_a_bearer_header_carries_the_key(recorder, deployed):
     for header in (recorder.api_key, f"Basic {basic}"):
         call = _post_query(recorder, deployed, {"Authorization": header})
         _assert_refused(call, "auth.missing_key")
-
-
-def test_the_endpoint_waits_for_the_published_key_hash(recorder, deployed):
-    store = workflow_group_redis(recorder, deployed.dir)
-    published = store.get(API_KEY_HASH_KEY)
-    workflows = json.loads(store.hget(IDENTITY_KEY, "workflows"))
-    assert published == hash_api_key(recorder.api_key), published
-    assert deployed.workflow_id in workflows, workflows
-    try:
-        store.delete(API_KEY_HASH_KEY)
-        for headers in (deployed.endpoint.headers, {}):
-            _assert_refused(
-                _post_query(recorder, deployed, headers), "auth.not_ready", 503
-            )
-    finally:
-        store.set(API_KEY_HASH_KEY, published)
-    call = _post_query(recorder, deployed, deployed.endpoint.headers)
-    assert call.code == 202, call.output
 
 
 @pytest.mark.trait("quick")

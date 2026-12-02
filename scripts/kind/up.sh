@@ -250,7 +250,7 @@ if [ "${operator}" != "none" ]; then
 
 Deploy a project to it, in the dev shell (bun run canyonos:dev), from the project's folder:
   1. canyonos target kubernetes   # once: the namespace is the folder's name, the registry localhost:${REGISTRY_PORT}
-  2. canyonos deploy              # the endpoint on http://127.0.0.1:8080, the dashboard on 8081
+  2. canyonos deploy              # the CanyonOS API on http://127.0.0.1:8080, the dashboard on 8081
 After changing CanyonOS, bun run canyonos:dev updates this cluster too.
 Done with it: canyonos clean, and scripts/kind/down.sh for the cluster.
 EOF

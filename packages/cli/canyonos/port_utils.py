@@ -4,15 +4,13 @@
 """Standard port-selection and conflict-detection helpers.
 
 One rule for the whole codebase:
-  - Internal service ports (the Global Controller, and the dashboard, the
-    endpoint and Redis when the config sets no `dashboard_port`, `api_port` or
-    `redis.port`) hop to the next port that is free and that the rest of
-    CanyonOS on this machine doesn't claim: the CLI picks them that way
-    (cli/canyonos/ports.py) and hands the claimed ones to the Global Controller
-    (`reserved_ports()`). All but Redis also hop when Docker refuses the port,
-    so only a port Docker holds is chosen.
-  - A user-declared port -- `api_port`, `dashboard_port` and `redis.port` from
-    workflow_config.yaml -- fails fast, because it is read back statically
+  - Internal service ports (the Global Controller, and the dashboard and Redis
+    when the config sets no `dashboard_port` or `redis.port`) hop to the next
+    port that is free and that the rest of CanyonOS on this machine doesn't
+    claim: the CLI picks them that way (cli/canyonos/ports.py). All but Redis
+    also hop when Docker refuses the port, so only a port Docker holds is chosen.
+  - A user-declared port -- `dashboard_port` and `redis.port` from
+    workflow_group.yaml -- fails fast, because it is read back statically
     and must not be silently moved.
 
 A port conflict surfaces in one of two ways, depending on where the caller runs:
@@ -22,7 +20,7 @@ A port conflict surfaces in one of two ways, depending on where the caller runs:
     agent replicas): a bind in the container's own network namespace cannot see
     a host-published conflict, so the only reliable signal is Docker's stderr --
     use `is_port_conflict()` on the `docker run` output, then hop (agent
-    replicas and the endpoint) or exit (Redis).
+    replicas) or exit (Redis).
 
 NOTE: this module is intentionally dependency-free (stdlib only) and is
 duplicated as a twin in the other build artifact:
@@ -55,17 +53,6 @@ PORT_CONFLICT_MARKERS = (
 _CLASHED_PORT = re.compile(r"(?:\d{1,3}(?:\.\d{1,3}){3}|\[[0-9a-fA-F:]*\]):(\d+)")
 
 DEFAULT_MAX_PORT_ATTEMPTS = 500
-
-# The ports the CLI hands the Global Controller as taken by the rest of CanyonOS
-# here (the dashboard, port-forwards, other workflow groups, its own), comma-separated, so
-# a port it moves on a conflict skips them too.
-RESERVED_PORTS_ENV = "CANYONOS_RESERVED_PORTS"
-
-
-def reserved_ports(environ=os.environ) -> frozenset[int]:
-    """The ports `RESERVED_PORTS_ENV` lists in `environ`."""
-    listed = environ.get(RESERVED_PORTS_ENV, "").split(",")
-    return frozenset(int(port) for port in listed if port.strip().isdigit())
 
 
 def next_port(port: int, skip: frozenset[int] = frozenset()) -> int:

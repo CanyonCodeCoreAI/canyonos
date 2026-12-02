@@ -22,12 +22,10 @@ _NOT_DNS = re.compile(r"[^a-z0-9-]+")
 _DNS_LABEL = re.compile(r"^[a-z]([-a-z0-9]*[a-z0-9])?$")
 
 # The names a project's own objects had, which their names now end with.
-ENDPOINT_SUFFIX = "canyonos-endpoint"  # the Service callers use, and its Ingress
 WORKLOAD_SUFFIX = "endpoint"  # the endpoint's StatefulSet and headless Service
 REDIS_SUFFIX = "canyonos-redis"
 GC_SUFFIX = "canyonos-gc"
 API_KEY_SUFFIX = "canyonos-api-key"
-ENDPOINT_PORT = 8080
 
 
 def resource_name(agent_name):
@@ -66,8 +64,3 @@ def object_name(project, suffix):
 def agent_object_name(project, agent_name):
     """The name of an agent's CanyonAgent, StatefulSet and headless Service."""
     return object_name(project, resource_name(agent_name))
-
-
-def endpoint_service(project):
-    """The project's endpoint Service, the one callers use."""
-    return object_name(project, ENDPOINT_SUFFIX)

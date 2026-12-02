@@ -3,7 +3,7 @@
 
 # Workflow config — pull request review pipeline
 
-# The agents CanyonOS runs, and below them the one the endpoint serves.
+# The agents CanyonOS runs, and below them the route the CanyonOS API calls.
 agents:
   - name: TestRunnerAgent
     resources:
@@ -50,7 +50,7 @@ agents:
         returns:
           type: dict
 
-  # The agent the endpoint serves over HTTP; it calls the agents above.
+  # The agent the CanyonOS API calls over HTTP; it calls the agents above.
   - name: Workflow
     resources:
       cpu: 1

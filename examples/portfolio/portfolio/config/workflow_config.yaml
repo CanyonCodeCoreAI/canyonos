@@ -7,7 +7,7 @@
 # portfolio-level risk, then generates an LLM briefing. Resource classes below
 # reflect each stage's real cost so the scheduler has placement decisions to make.
 
-# The agents CanyonOS runs, and below them the one the endpoint serves.
+# The agents CanyonOS runs, and below them the route the CanyonOS API calls.
 agents:
   # Stage 0: parse the free-text request into structured holdings + lookback
   # window (calls OpenAI via the openai SDK, routed through the CanyonOS LLM gateway). Cheap CPU, one
@@ -106,7 +106,7 @@ agents:
         returns:
           type: str
 
-  # The agent the endpoint serves over HTTP; it calls the stages above.
+  # The agent the CanyonOS API calls over HTTP; it calls the stages above.
   - name: Workflow
     resources:
       cpu: 1

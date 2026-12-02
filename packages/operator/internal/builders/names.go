@@ -79,7 +79,9 @@ const (
 	podsSuffix     = "canyonos-pods"
 )
 
-// EndpointName is the project's endpoint Service, the one callers use, and its Ingress.
+// EndpointName is what the project's endpoint HTTP Service and its Ingress were
+// called before the CanyonOS API took the project's calls; the operator deletes those
+// it left.
 func EndpointName(p string) string { return ObjectName(p, endpointSuffix) }
 
 // EndpointWorkload is the project's endpoint StatefulSet and its headless Service.

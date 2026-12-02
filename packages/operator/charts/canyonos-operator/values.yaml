@@ -126,6 +126,24 @@ dashboard:
     web:
       requests: {cpu: 10m, memory: 32Mi}
       limits: {memory: 128Mi}
+  api:
+    # An Ingress for the CanyonOS API, so callers outside the cluster reach each
+    # workflow at https://<host>/<workflow_id>. Through the cluster's own ingress
+    # controller (on OpenShift its router serves it as a Route). Off: the API is
+    # reachable inside the cluster, and by port-forward, only.
+    ingress:
+      enabled: false
+      # The host callers use, which the cluster's DNS and ingress controller serve.
+      host: ""
+      # The IngressClass; empty: the cluster's default.
+      className: ""
+      # Served over https with the ingress controller's own certificate (OpenShift's
+      # router, as an edge Route).
+      tls: false
+      # A Secret in dashboard.namespace with the host's certificate: served over https.
+      tlsSecretName: ""
+      # For the ingress controller in use, e.g. route.openshift.io/termination.
+      annotations: {}
   # Where its three pods run, and with which registry logins and priority; empty:
   # imagePullSecrets and priorityClassName above.
   nodeSelector: {}

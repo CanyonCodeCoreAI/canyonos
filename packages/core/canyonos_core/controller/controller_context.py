@@ -25,11 +25,7 @@ import subprocess
 from canyonos_core.controller.utils.config_env import load_dotenv, resolve_env_file
 from canyonos_core.controller.utils.config_specs import read_config_specs
 from canyonos_core.controller.utils.redis_client import RedisClient, hide_password
-from canyonos_core.endpoint import (
-    ENDPOINT_CPUS,
-    ENDPOINT_AGENT_NAME,
-    endpoint_routes,
-)
+from canyonos_core.endpoint import ENDPOINT_AGENT_NAME, ENDPOINT_CPUS
 from canyonos_core.reconciler import providers
 from canyonos_core.schema import CONFIG_PATH, load_deployment_config
 
@@ -165,7 +161,6 @@ class ControllerContext(object):
                 "supply yourself needs `workflow_group_id: <uuid>`."
             )
         agent_specs = config["agents"]
-        endpoint = config["endpoint"]
         provider = providers.canonical_name(config.get("provider", providers.DEFAULT))
         for agent_spec in agent_specs:
             agent_spec["provider"] = provider
@@ -175,8 +170,6 @@ class ControllerContext(object):
                 "type": "endpoint",
                 "replicas": 1,
                 "resources": {"cpu": ENDPOINT_CPUS},
-                "api_port": endpoint.get("api_port"),
-                "routes": endpoint_routes(config),
                 "provider": providers.DEFAULT,
             }
         )

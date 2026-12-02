@@ -14,7 +14,6 @@ import re
 from dataclasses import dataclass, field
 
 from canyonos_core.kubernetes.names import (
-    ENDPOINT_SUFFIX,
     GC_SUFFIX,
     REDIS_SUFFIX,
     WORKLOAD_SUFFIX,
@@ -56,21 +55,19 @@ DATABASE_KEYS = frozenset({"run_as_user", "fs_group", "storage", "storage_class"
 REDIS_KEYS = frozenset(
     {"storage", "storage_class", "host", "port", "tls", "password_secret"}
 )
-ENDPOINT_KEYS = frozenset(
-    {"host", "ingress_class", "tls_secret", "tls", "annotations", "url"}
+NO_ENDPOINT_EXPOSURE = (
+    "is no longer used: each workflow is called through the CanyonOS API at "
+    "`/<workflow_id>`; expose the API with the operator chart's "
+    "`dashboard.api.ingress` -- remove it"
 )
 
 # What the workflow group's own objects are named after, as an agent's objects are
 # after its name: `<project>-<name>` (kubernetes/names.py). No agent may be named so.
-RESERVED_NAMES = frozenset({WORKLOAD_SUFFIX, ENDPOINT_SUFFIX, REDIS_SUFFIX, GC_SUFFIX})
+RESERVED_NAMES = frozenset({WORKLOAD_SUFFIX, REDIS_SUFFIX, GC_SUFFIX})
 
 _DNS_LABEL = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
-_DNS_NAME = re.compile(
-    r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
-)
 _QUANTITY = re.compile(r"^[0-9]+(\.[0-9]+)?(Ki|Mi|Gi|Ti)?$")
 _PLATFORM = re.compile(r"^linux/(amd64|arm64)$")
-_URL = re.compile(r"^https?://[^\s/?#]+(/[^\s?#]*)?$")
 
 
 @dataclass(frozen=True)
@@ -84,22 +81,6 @@ class KubernetesRedis:
     port: int = 6379
     tls: bool = False
     password_secret: str | None = None
-
-
-@dataclass(frozen=True)
-class KubernetesEndpoint:
-    """How callers outside the cluster reach the endpoint: an Ingress at `host`, or a
-    `url` the customer exposes it at. Neither: inside the cluster only. `tls`: the
-    ingress controller serves the host over https with a default certificate of its
-    own (OpenShift's router, as an edge Route), where `tls_secret` would name one;
-    `annotations` configure that controller."""
-
-    host: str | None = None
-    ingress_class: str | None = None
-    tls_secret: str | None = None
-    tls: bool = False
-    annotations: dict = field(default_factory=dict)
-    url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -126,7 +107,6 @@ class KubernetesSpec:
     env_secret: str | None = None
     node_selector: dict = field(default_factory=dict)
     redis: KubernetesRedis = field(default_factory=KubernetesRedis)
-    endpoint: KubernetesEndpoint = field(default_factory=KubernetesEndpoint)
     databases: dict = field(default_factory=dict)
 
 
@@ -180,33 +160,6 @@ def _redis(collector, block):
         port=_port(collector, node, "port", prefix, 6379),
         tls=_boolean(collector, node, "tls", prefix, False),
         password_secret=_string(collector, node, "password_secret", prefix),
-    )
-
-
-def _endpoint(collector, block):
-    node = _mapping(collector, block, "endpoint", SECTION, ENDPOINT_KEYS)
-    if node is None:
-        return KubernetesEndpoint()
-    prefix = f"{SECTION}.endpoint"
-    host = _matching(collector, node, "host", prefix, _DNS_NAME, "a lowercase DNS name")
-    if "host" not in node:
-        for key in ("ingress_class", "tls_secret", "tls", "annotations"):
-            if key in node:
-                collector.add(
-                    node,
-                    key,
-                    f"{prefix}.{key}",
-                    "needs `host`, the name the Ingress serves",
-                )
-    return KubernetesEndpoint(
-        host=host,
-        ingress_class=_string(collector, node, "ingress_class", prefix),
-        tls_secret=_string(collector, node, "tls_secret", prefix),
-        tls=_boolean(collector, node, "tls", prefix, False),
-        annotations=_string_mapping(collector, node, "annotations", prefix),
-        url=_matching(
-            collector, node, "url", prefix, _URL, "an http:// or https:// URL"
-        ),
     )
 
 
@@ -339,6 +292,8 @@ def parse_kubernetes(collector, node):
     if block is None:
         return None
     _agent_names(collector, node)
+    if "endpoint" in block:
+        collector.add(block, "endpoint", f"{SECTION}.endpoint", NO_ENDPOINT_EXPOSURE)
     return KubernetesSpec(
         namespace=_matching(
             collector, block, "namespace", SECTION, _DNS_LABEL,
@@ -354,6 +309,5 @@ def parse_kubernetes(collector, node):
         env_secret=_string(collector, block, "env_secret", SECTION),
         node_selector=_string_mapping(collector, block, "node_selector", SECTION),
         redis=_redis(collector, block),
-        endpoint=_endpoint(collector, block),
         databases=_databases(collector, block, node),
     )  # fmt: skip

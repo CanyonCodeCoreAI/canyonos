@@ -61,10 +61,11 @@ DEPLOY_KEY_FILE = "deploy_key"
 DEPLOY_KEY_HASH_ENV = "CANYONOS_DEPLOY_KEY_HASH"
 # The services the dashboard publishes on the host, each with the port it listens on
 # in its container, the host port it starts from, and its name in a warning: the web
-# app (none, as the CLI prints its address itself) and the API, which the CLI reaches.
+# app (none, as the CLI prints its address itself) and the CanyonOS API, which the CLI
+# and every workflow call reach.
 SERVICE_PORTS = {
     "web": (8080, DEFAULT_DASHBOARD_PORT, None),
-    "api": (3000, DEFAULT_DASHBOARD_API_PORT, "the dashboard's API"),
+    "api": (8080, DEFAULT_DASHBOARD_API_PORT, "the CanyonOS API"),
 }
 # The services a workflow group's containers reach by container name on its network.
 NETWORK_SERVICES = ("api", "db")
@@ -521,6 +522,9 @@ def _prepare(stack: DashboardStack) -> tuple[dict[str, str], str]:
                 f"CANYONOS_{service.upper()}_PORT": str(port)
                 for service, port in stack.host_ports.items()
             },
+            # Where callers reach the API, which it reports workflow URLs under: this
+            # machine's public IP on EC2, else loopback, as the dashboard's address.
+            "CANYONOS_PUBLIC_HOST": public_ip() or "127.0.0.1",
             DEPLOY_KEY_HASH_ENV: hash_api_key(deploy_key()),
             # The API runs each workflow group's Global Controller through the same
             # engine the CLI created that container on.

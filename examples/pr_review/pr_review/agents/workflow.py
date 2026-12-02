@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-# Pull request review workflow: the agent the endpoint serves at POST /pr_review/Workflow/review.
+# Pull request review workflow: the agent the CanyonOS API calls at POST /<workflow_id>.
 #
 #   1. TestRunnerAgent - checks the diff and returns a pass/fail summary
 #   2. ReviewAgent     - one Bedrock call that reviews the diff against that summary
@@ -10,8 +10,9 @@
 # config/governance.yaml makes MergeAgent require TestRunnerAgent and moves
 # ReviewAgent to another model once its spend passes a threshold.
 #
-# After `canyonos deploy pr_review --api-key <your api key>` in examples/pr_review:
-#   curl -X POST http://localhost:8080/pr_review/Workflow/review \
+# After `canyonos deploy pr_review --api-key <your api key>` in examples/pr_review
+# (`canyonos deploy` prints the workflow_id):
+#   curl -X POST http://localhost:8080/<workflow_id> \
 #        -H "Authorization: Bearer <your api key>" \
 #        -H 'Content-Type: application/json' \
 #        -d '{"pr": {"title": "Add retry", "diff": "+def retry(): ..."}}'

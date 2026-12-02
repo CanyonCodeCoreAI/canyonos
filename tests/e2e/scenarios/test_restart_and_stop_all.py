@@ -9,7 +9,7 @@ for a crash, so stopping every container but the dashboard and the collectors, a
 restarting the dashboard, stands in for a Docker restart: `canyonos serve` then lists
 both workflows with their traces. With `gone`'s folder deleted, `canyonos stop --all`
 removes both workflow groups and stops the dashboard, and `kept`'s next deploy gets
-Redis 6379 and endpoint 8080 with no port warning. The cases are steps on one fleet:
+Redis 6379 and the CanyonOS API 8080 with no port warning. The cases are steps on one fleet:
 once one fails, the rest are skipped."""
 
 import re

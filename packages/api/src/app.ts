@@ -17,6 +17,8 @@ import { healthRoutes } from '@api/modules/health/health.routes';
 import { start_registered_workflows_tick } from '@api/modules/registry/registry.service';
 import { registry_source } from '@api/modules/registry/registry.source';
 import { resourcesRoutes } from '@api/modules/resources/resources.routes';
+import { start_requests_retention } from '@api/modules/runtime/runtime.retention';
+import { workflowCallRoutes } from '@api/modules/runtime/runtime.routes';
 import { start_metrics_retention } from '@api/modules/telemetry/telemetry.retention';
 import { resume_apply_loops } from '@api/modules/workflow-groups/workflow-groups.apply';
 import {
@@ -175,7 +177,9 @@ export const app = new Elysia({ name: 'canyonos.api' })
   .use(authRoutes)
   .use(resourcesRoutes)
   .use(workflowsRoutes)
-  .use(workflowGroupsRoutes);
+  .use(workflowGroupsRoutes)
+  // At the root, unversioned, as the workflow group's own endpoint served them.
+  .use(workflowCallRoutes);
 
 export type CanyonosApi = typeof app;
 
@@ -204,6 +208,7 @@ async function prepare_database(signal: AbortSignal): Promise<void> {
   if (signal.aborted) return;
   keep(start_registered_workflows_tick(config.registry.tickIntervalMs));
   keep(start_metrics_retention());
+  keep(start_requests_retention());
   set_database_state('ready');
   database_logger.info('Database ready', { env: config.environment });
 }

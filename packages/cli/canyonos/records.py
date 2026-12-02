@@ -76,6 +76,11 @@ def workflow_paths(name):
     }
 
 
+def workflow_group_id(name):
+    """The `workflow_group_id` of record `name`, or None when it has none."""
+    return _config(name).get("workflow_group_id")
+
+
 def workflows(name):
     """Each workflow record `name` lists: its name, workflow_id and absolute folder."""
     entries = _config(name).get("workflows") or {}

@@ -16,10 +16,9 @@ from ruamel.yaml.error import MarkedYAMLError
 
 from canyonos.port_utils import is_port_free
 
-DEFAULT_API_PORT = 8080
 DEFAULT_REDIS_PORT = 6379
 DEFAULT_DASHBOARD_PORT = 8081
-DEFAULT_DASHBOARD_API_PORT = 3000
+DEFAULT_DASHBOARD_API_PORT = 8080
 
 _EC2_TOKEN_URL = "http://169.254.169.254/latest/api/token"
 _EC2_PUBLIC_IP_URL = "http://169.254.169.254/latest/meta-data/public-ipv4"
@@ -151,43 +150,6 @@ def _ec2_metadata(url, timeout):
     except (OSError, urllib.error.URLError):
         pass
     return _metadata_cache[url]
-
-
-def endpoint_api_port(config_path):
-    """Return the endpoint's `api_port` from the config, or None when the config sets
-    none, or sets something other than a port number, which the deploy's schema check
-    then reports. Raises when the config is not valid YAML."""
-    endpoint = (load_yaml(config_path, yaml.safe_load) or {}).get("endpoint")
-    if not isinstance(endpoint, dict):
-        return None
-    port = endpoint.get("api_port")
-    return port if isinstance(port, int) and not isinstance(port, bool) else None
-
-
-# What an endpoint answers before the Global Controller has published the API key
-# hash (`auth.not_ready`): up, but refusing every request.
-NOT_READY_STATUS = 503
-
-
-def endpoint_answers_at(url, timeout):
-    """True when the endpoint at `url` is up and taking requests: any HTTP answer to
-    the probe, which sends no key, counts (a 401 is the endpoint checking its API key,
-    and the 404 of its unknown request id comes with no key set), except the 503 it
-    answers while it waits for the API key hash."""
-    try:
-        urllib.request.urlopen(
-            f"{url.rstrip('/')}/status/canyonos-test-probe", timeout=timeout
-        )
-    except urllib.error.HTTPError as error:
-        return error.code != NOT_READY_STATUS
-    except OSError:
-        return False
-    return True
-
-
-def endpoint_answers(api_port):
-    """`endpoint_answers_at` for the endpoint on this machine."""
-    return endpoint_answers_at(f"http://127.0.0.1:{api_port}", timeout=2)
 
 
 def local_redis_port(config_path):

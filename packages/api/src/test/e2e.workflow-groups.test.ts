@@ -782,14 +782,8 @@ describe('canyonos deploy registers the workflow group with the dashboard, and t
       agent: 'Alpha',
       method: 'main',
       arguments: ['query'],
-      url: `http://203.0.113.7:8080/${workflow_id}`,
     };
-    await seed_endpoint({
-      public_host: '203.0.113.7',
-      api_port: '8080',
-      routes: JSON.stringify([route]),
-      webhooks: '[]',
-    });
+    await seed_endpoint({ routes: JSON.stringify([route]) });
     await seed_scaling_agents([{ name: 'app.Alpha', desired: 2 }, { name: 'app.Beta' }]);
     await seed_replica('app.Alpha', 'app.Alpha-1a2b3c4d', '10.0.0.1:9000');
     // Still starting: its launch has not written its address.
@@ -798,7 +792,11 @@ describe('canyonos deploy registers the workflow group with the dashboard, and t
 
     const running = await group_status_when(group_id, ({ endpoint }) => endpoint !== null);
     expect(running).toMatchObject({
-      endpoint: { public_host: '203.0.113.7', api_port: 8080, routes: [route] },
+      endpoint: {
+        routes: [{ ...route, url: `${config.app.apiUrl}/${workflow_id}` }],
+        webhooks: [],
+        status_url: `${config.app.apiUrl}/status`,
+      },
       agents: [
         {
           agent_id: Bun.randomUUIDv5('app.Alpha', workflow_id),

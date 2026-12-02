@@ -36,8 +36,8 @@ ECHO = "echo-[0-9a-f]{8}"
 SCHEMA_ERROR = rf"CANYON-SCHEMA {ECHO}/config/workflow_config\.yaml:1"
 STOPPED = "Fix the workflow errors"
 OPEN_WARNING = (
-    "This workflow group has no API key: its endpoint and its dashboard routes answer "
-    "anyone who reaches them. Set one with --api-key <key>."
+    "This workflow group has no API key: anyone who reaches the CanyonOS API can call "
+    "its workflows and its dashboard routes. Set one with --api-key <key>."
 )
 
 

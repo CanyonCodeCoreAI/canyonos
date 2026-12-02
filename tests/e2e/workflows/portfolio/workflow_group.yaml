@@ -7,9 +7,6 @@
 # Where every replica runs: `local` (this machine), `ec2-pool` (machines from `ec2-pool:`) or `ec2-assign`.
 provider: local
 
-endpoint:
-  api_port: 8080
-
 poll_interval: 4
 
 redis:
@@ -21,5 +18,5 @@ otel:
   destinations:
     - name: local
       protocol: http
-      endpoint: http://canyonos-dashboard-api:3000
+      endpoint: http://canyonos-dashboard-api:8080
       headers: {}

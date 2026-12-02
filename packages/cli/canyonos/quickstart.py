@@ -455,17 +455,17 @@ def _show_dashboard(caption="Watch it run in the dashboard:"):
 
 
 def _await_result(endpoint, request_id, key, timeout=REQUEST_TIMEOUT):
-    """Poll the endpoint with the API key `key`, if any, until the request is done or
+    """Poll the request's status with the API key `key`, if any, until the request is done or
     errors, showing a spinner in the terminal meanwhile. Returns what it answered with,
     or `{"status": "timeout"}`."""
-    url = f"http://{endpoint['public_host']}:{endpoint['api_port']}/status/{request_id}"
+    url = f"{endpoint['status_url']}/{request_id}"
     request = urllib.request.Request(url, headers=bearer_header(key))
     deadline = time.time() + timeout
     with ui.status("Waiting for the workflow..."):
         while time.time() < deadline:
             try:
-                # The URL is always http:// to the workflow group's own endpoint, never a
-                # caller's scheme, which the rule cannot see.
+                # The URL is the status URL the CanyonOS API reports, never a caller's
+                # scheme, which the rule cannot see.
                 # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
                 with urllib.request.urlopen(request, timeout=POLL_TIMEOUT) as answer:
                     data = json.loads(answer.read())
@@ -496,7 +496,7 @@ def _curl_for(endpoint, folder, keyed):
     body = json.dumps({name: query or f"your {name}" for name in route["arguments"]})
     authorization = f"{BEARER_PLACEHOLDER} " if keyed else ""
     command = (
-        f"curl -X POST {route['url']} "
+        f"curl -X POST {shlex.quote(route['url'])} "
         f"{authorization}"
         f"-H 'Content-Type: application/json' "
         f"-d '{body}'"

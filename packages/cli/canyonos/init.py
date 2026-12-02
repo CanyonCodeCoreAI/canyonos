@@ -23,14 +23,11 @@ from pyfiglet import figlet_format
 
 from canyonos import deployment, env, internal_ca, ports, ui
 from canyonos.constants import (
-    DEFAULT_API_PORT,
     DEFAULT_REDIS_PORT,
     dashboard_port,
     deployment_config_path,
-    endpoint_api_port,
     existing_config_path,
     local_redis_port,
-    port_in_use,
     private_ip,
     public_ip,
     read_config,
@@ -45,7 +42,6 @@ from canyonos.docker_cmd import (
     mounted_docker_socket,
     run_docker,
 )
-from canyonos.port_utils import RESERVED_PORTS_ENV
 
 
 # Production is `env.PROD_CORE_IMAGE`; a developer can point this at the image
@@ -307,17 +303,10 @@ def _redis_password():
     return secrets.token_hex(32)
 
 
-def _create_container(
-    image=GC_IMAGE,
-    redis_port=DEFAULT_REDIS_PORT,
-    api_port=None,
-    reserved=frozenset(),
-    auth_env=(),
-):
+def _create_container(image=GC_IMAGE, redis_port=DEFAULT_REDIS_PORT, auth_env=()):
     """Create this workflow group's Global Controller container, which the CanyonOS API
-    starts once the workflow group's files are uploaded, and tell it Redis's port, the
-    `reserved` ports and, for an endpoint whose port isn't set, the port it had last
-    deploy. `auth_env` are the `docker create` options that hand it the API key hash.
+    starts once the workflow group's files are uploaded, and tell it Redis's port.
+    `auth_env` are the `docker create` options that hand it the API key hash.
     Returns its ID and the socket it was handed, when that is a real one on this
     machine."""
     active_socket = active_docker_socket()
@@ -372,9 +361,6 @@ def _create_container(
         f"{REDIS_HOST_ENV}={deployment.redis_container_name()}",
         "-e",
         f"{REDIS_PORT_ENV}={redis_port}",
-        *(["-e", f"CANYONOS_LAST_API_PORT={api_port}"] if api_port else []),
-        "-e",
-        f"{RESERVED_PORTS_ENV}={','.join(map(str, sorted(reserved)))}",
         # So the GC's own docker-outside-of-docker calls resolve the
         # socket unambiguously too, instead of falling back to whatever
         # a bare `docker` invocation inside the container would default to.
@@ -427,13 +413,7 @@ def _create_container(
     return container_id, active_socket
 
 
-def _save_state(
-    container_id,
-    docker_socket=None,
-    redis_port=None,
-    api_port=None,
-    auth_disabled=False,
-):
+def _save_state(container_id, docker_socket=None, redis_port=None, auth_disabled=False):
     """Atomically write GC state so interruption cannot truncate the old record;
     `auth_disabled` records a deploy with no API key, for `canyonos list`."""
     state_dir = deployment.state_dir()
@@ -454,7 +434,6 @@ def _save_state(
                     "container_id": container_id,
                     "docker_socket": docker_socket,
                     "redis_port": redis_port,
-                    "api_port": api_port,
                     "workflow_group_id": read_config(deployment_config_path()).get(
                         "workflow_group_id"
                     ),
@@ -531,22 +510,6 @@ def _saved_state():
         return load_state()
     except (OSError, RuntimeError):
         return {}
-
-
-def remember_api_port(api_port):
-    """Record the port the endpoint got, so the next deploy starts from it. Without a
-    readable state file nothing is recorded, and the next deploy starts from 8080."""
-    try:
-        state = load_state()
-    except (OSError, RuntimeError):
-        return
-    _save_state(
-        state["container_id"],
-        state.get("docker_socket"),
-        state.get("redis_port"),
-        api_port,
-        state.get("auth_disabled", False),
-    )
 
 
 def _inspect_container(state):
@@ -652,43 +615,18 @@ def run_init(banner=True, image=GC_IMAGE, auth_env=(), auth_disabled=False):
     config_path = existing_config_path()
     with ports.held():
         claims = ports.claimed(dashboard_port(config_path))
-        # Without `api_port`, the reconciler picks the endpoint's port when Docker
-        # binds it, starting from the one picked here.
-        api_port = endpoint_api_port(config_path)
-        if api_port is not None and (port_in_use(api_port) or api_port in claims):
-            raise RuntimeError(
-                f"Port {api_port} is already in use, and the endpoint needs it. Free "
-                f"it, or change `endpoint.api_port` in {config_path} or delete it so "
-                "CanyonOS picks a free port."
-            )
         # A taken `redis.port` is left to the Global Controller, which reuses this
         # workflow group's own Redis when a crashed deploy left it running there.
         redis_port = local_redis_port(config_path)
         if redis_port is None:
             preferred_redis = saved.get("redis_port") or DEFAULT_REDIS_PORT
             redis_port = ports.pick(preferred_redis, "Redis", claims)
-        claims[redis_port] = "Redis"
-        last_api_port = None
-        if api_port is None:
-            preferred_api = saved.get("api_port") or DEFAULT_API_PORT
-            last_api_port = ports.pick(preferred_api, "the endpoint", claims)
-            claims[last_api_port] = "the endpoint"
         with ui.status("Creating Global Controller container..."):
             container_id, docker_socket = _create_container(
-                image=image,
-                redis_port=redis_port,
-                api_port=last_api_port,
-                reserved=frozenset(claims),
-                auth_env=auth_env,
+                image=image, redis_port=redis_port, auth_env=auth_env
             )
         try:
-            _save_state(
-                container_id,
-                docker_socket,
-                redis_port,
-                last_api_port,
-                auth_disabled,
-            )
+            _save_state(container_id, docker_socket, redis_port, auth_disabled)
         except OSError as e:
             cleanup_failure = cleanup_docker(
                 ["docker", "rm", "-f", container_id],

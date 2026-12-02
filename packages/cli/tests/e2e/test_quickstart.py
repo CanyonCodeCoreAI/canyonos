@@ -16,9 +16,10 @@ agent.
 The same deploy carries the endpoint's API key checks that need a real runtime: a
 query without the key or with another is refused, a new key refuses the old one,
 `--no-api-key` opens the deploy until a key is set again, a later deploy reuses the
-key the workflow group's record keeps, and a paused Redis is a quick 503 rather than a
-hang. What a deploy does with the CanyonOS API, and what each command does when it is
-gone, is `test_api_lifecycle.py`'s. Each case has its own HOME, so its records under
+key the workflow group's record keeps, and a paused Redis is a quick 502
+`registry.controller_unreachable`, the CanyonOS API's answer for a workflow whose Redis
+it cannot reach, rather than a hang. What a deploy does with the CanyonOS API, and
+what each command does when it is gone, is `test_api_lifecycle.py`'s. Each case has its own HOME, so its records under
 `~/.canyonos/workflows` touch nobody's.
 
 Unlike the rest of this suite it owns the shared Docker names, ports and daemon,
@@ -56,8 +57,8 @@ NOT_READY_WITHIN = 10
 API_KEY = "quickstart-e2e-key-7f3a"
 NEXT_API_KEY = "quickstart-e2e-key-9c1d"
 OPEN_WARNING = (
-    "This workflow group has no API key: its endpoint and its dashboard routes answer "
-    "anyone who reaches them. Set one with --api-key <key>."
+    "This workflow group has no API key: anyone who reaches the CanyonOS API can call "
+    "its workflows and its dashboard routes. Set one with --api-key <key>."
 )
 
 
@@ -187,7 +188,7 @@ def test_no_api_key_opens_the_deploy_until_a_key_is_set_again(deployed_workflow)
 
 
 @needs_a_runtime
-def test_a_paused_redis_is_a_quick_503_not_a_hang(deployed_workflow):
+def test_a_paused_redis_is_a_quick_502_not_a_hang(deployed_workflow):
     case, folder = deployed_workflow
     endpoint, _ = deploy_starter(case, folder, "--api-key", API_KEY)
     redis = docker(
@@ -207,7 +208,7 @@ def test_a_paused_redis_is_a_quick_503_not_a_hang(deployed_workflow):
     finally:
         docker("unpause", redis)
 
-    _assert_refused(refused, 503, "auth.not_ready")
+    _assert_refused(refused, 502, "registry.controller_unreachable")
     assert took < NOT_READY_WITHIN, took
     assert _post(endpoint, "CanyonOS", API_KEY)[0] == 202
 

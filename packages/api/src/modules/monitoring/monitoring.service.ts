@@ -6,10 +6,11 @@ import type { GridQuery, TimeRange } from '@core/time-range';
 
 import { assert_workflow_running } from '../registry/registry.redis';
 import { with_redis } from '../registry/registry.source';
+import { read_endpoint, reported_endpoint } from '../runtime/runtime.endpoint';
 import { monitoring_repo } from './monitoring.repo';
 import { SIGNALS } from './monitoring.signals';
 import { MonitoringSignalSchema } from './monitoring.types';
-import type { EndpointAddress } from '../registry/registry.contract';
+import type { EndpointRecord } from '../runtime/runtime.endpoint';
 import type {
   MonitoringEndpoint,
   MonitoringEndpointResponse,
@@ -159,11 +160,16 @@ export async function get_replicas(workflow_id: string): Promise<MonitoringRepli
 
 const EXAMPLE_ARGUMENT_VALUE = 'your query';
 
-/** The endpoint as the workflow sees it: the routes of its workflow only. */
-function describe_endpoint(address: EndpointAddress, workflow_id: string): MonitoringEndpoint {
+/** The endpoint as the workflow sees it: the routes and webhooks of its workflow only. */
+function describe_endpoint(
+  workflow_group_id: string,
+  record: EndpointRecord,
+  workflow_id: string
+): MonitoringEndpoint {
+  const { routes, webhooks, status_url } = reported_endpoint(workflow_group_id, record);
   return {
-    status_url: `http://${address.public_host}:${address.api_port}/status`,
-    routes: address.routes
+    status_url,
+    routes: routes
       .filter((route) => route.workflow_id === workflow_id)
       .map((route) => ({
         ...route,
@@ -171,14 +177,23 @@ function describe_endpoint(address: EndpointAddress, workflow_id: string): Monit
           route.arguments.map((name) => [name, EXAMPLE_ARGUMENT_VALUE])
         ),
       })),
+    webhooks: webhooks.filter((webhook) => webhook.workflow_id === workflow_id),
   };
 }
 
-// The controller records its endpoint's address only while it runs one.
-export async function get_endpoint(workflow_id: string): Promise<MonitoringEndpointResponse> {
+// The controller records its endpoint only while it runs one.
+export async function get_endpoint(
+  workflow_group_id: string,
+  workflow_id: string
+): Promise<MonitoringEndpointResponse> {
   return with_redis(workflow_id, async (redis) => {
     await assert_workflow_running(redis, workflow_id);
-    const address = await monitoring_repo.endpoint(redis);
-    return { workflow_id, endpoint: address ? describe_endpoint(address, workflow_id) : null };
+    const read = await read_endpoint(redis);
+    return {
+      workflow_id,
+      endpoint: read.published
+        ? describe_endpoint(workflow_group_id.toLowerCase(), read.record, workflow_id)
+        : null,
+    };
   });
 }

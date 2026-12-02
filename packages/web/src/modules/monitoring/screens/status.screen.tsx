@@ -279,6 +279,8 @@ function DeleteError({ message }: { readonly message: string | undefined }) {
   );
 }
 
+const AUTHORIZATION_HEADER = 'Authorization: Bearer <your api key>';
+
 const ENDPOINT_MESSAGES: Record<Deployment, string> = {
   checking: 'Looking up the endpoint…',
   running: 'No endpoint reported yet.',
@@ -304,7 +306,7 @@ function EndpointCard({
     );
   }
 
-  const { routes, status_url } = endpoint;
+  const { routes, webhooks, status_url } = endpoint;
   return (
     <section className={CARD} data-testid="status-endpoint">
       <h2 className="text-foreground text-sm font-semibold">Endpoint</h2>
@@ -321,7 +323,8 @@ function EndpointCard({
             className="bg-muted/50 mt-1.5 overflow-x-auto rounded-lg p-3 font-mono text-xs"
             data-testid="status-endpoint-curl"
           >
-            {`curl -X POST ${url} \\
+            {`curl -X POST '${url}' \\
+  -H "${AUTHORIZATION_HEADER}" \\
   -H "Content-Type: application/json" \\
   -d '${JSON.stringify(example_body)}'`}
           </pre>
@@ -332,8 +335,20 @@ function EndpointCard({
         className="bg-muted/50 mt-1.5 overflow-x-auto rounded-lg p-3 font-mono text-xs"
         data-testid="status-endpoint-status-curl"
       >
-        {`curl ${status_url}/<request_id>`}
+        {`curl ${status_url}/<request_id> \\
+  -H "${AUTHORIZATION_HEADER}"`}
       </pre>
+      {webhooks.map(({ url, provider }) => (
+        <div key={url}>
+          <p className="text-muted-foreground mt-4 text-xs">{provider} webhook</p>
+          <p
+            className="text-foreground mt-1.5 font-mono text-sm select-all"
+            data-testid="status-endpoint-webhook-url"
+          >
+            {url}
+          </p>
+        </div>
+      ))}
     </section>
   );
 }

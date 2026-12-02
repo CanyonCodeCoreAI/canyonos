@@ -25,6 +25,7 @@ import sys
 import threading
 import time
 import uuid
+from urllib.parse import urlsplit
 
 from rich.panel import Panel
 from rich.text import Text
@@ -38,17 +39,21 @@ from canyonos.auth import (
     resolve_api_key,
 )
 from canyonos.constants import (
-    DEFAULT_API_PORT,
     dashboard_port,
     deployment_config_path,
-    endpoint_api_port,
     load_yaml,
     read_config,
     round_trip_yaml,
     workflow_config_path,
     write_config,
 )
-from canyonos.api import ApiError, controller_log, deploy_status
+from canyonos.api import (
+    ApiError,
+    answers_url,
+    controller_log,
+    deploy_status,
+    reachable_endpoint,
+)
 from canyonos.dashboard_stack import (
     _dashboard_lock,
     dashboard_url,
@@ -56,14 +61,9 @@ from canyonos.dashboard_stack import (
     running_web_port,
     stop_dashboard,
 )
-from canyonos.kubernetes_target import _open_dashboard, keep_endpoint_forwarded
+from canyonos.kubernetes_target import _open_dashboard
 from canyonos.theme import GREEN, WHITE
-from canyonos.init import (
-    _ensure_docker_running,
-    load_state,
-    remember_api_port,
-    run_init,
-)
+from canyonos.init import _ensure_docker_running, load_state, run_init
 from canyonos.new_app import deployment_template
 from canyonos.os_support import is_terminal
 from canyonos.resources import configure_resources
@@ -249,16 +249,17 @@ def _curl_example(url, body, keyed):
     """
     compact_body = shlex.quote(json.dumps(body))
     return (
-        f"curl -X POST {url}{curl_auth(keyed)} "
+        f"curl -X POST {shlex.quote(url)}{curl_auth(keyed)} "
         f'-H "Content-Type: application/json" -d {compact_body}'
     )
 
 
-def summary_body(dashboard_url, endpoint, keyed):
+def summary_body(dashboard_url, endpoint, keyed, workflow_group_id):
     """Build the deploy panel's text: the dashboard URL, a warning when the dashboard
-    is down, and how to call, poll and
-    answer the endpoint described by its published record, when there is one, each
-    `curl` sending the API key when the deploy is `keyed`."""
+    is down, and how to call workflow group `workflow_group_id`'s workflows through the
+    CanyonOS API, poll a request and answer its questions, from the `endpoint` the API
+    reports, when there is one, each `curl` sending the API key when the deploy is
+    `keyed`."""
     body = Text()
     body.append("Dashboard  ", "dim")
     if dashboard_url:
@@ -270,8 +271,6 @@ def summary_body(dashboard_url, endpoint, keyed):
         )
 
     if endpoint:
-        host, api_port = endpoint["public_host"], endpoint["api_port"]
-        base = f"http://{host}:{api_port}"
         body.append("\n\nmessage           ", "dim")
         for index, route in enumerate(endpoint["routes"]):
             if index:
@@ -282,31 +281,37 @@ def summary_body(dashboard_url, endpoint, keyed):
             body.append(f"\n{webhook['provider'] + ' webhook':<18}", "dim")
             body.append(webhook["url"], WHITE)
         body.append("\nrespond to agent  ", "dim")
-        body.append(
-            _curl_example(
-                f"{base}/answer/<request_id>", {"input": "your answer"}, keyed
-            ),
-            WHITE,
+        answer_urls = dict.fromkeys(
+            answers_url(route["url"], workflow_group_id, "<request_id>")
+            for route in endpoint["routes"]
         )
+        for index, url in enumerate(answer_urls):
+            if index:
+                body.append("\n                  ")
+            body.append(_curl_example(url, {"input": "your answer"}, keyed), WHITE)
         body.append("\ncheck result      ", "dim")
-        body.append(f"curl{curl_auth(keyed)} {base}/status/<request_id>", WHITE)
+        body.append(
+            f"curl{curl_auth(keyed)} {endpoint['status_url']}/<request_id>", WHITE
+        )
         if not keyed:
             body.append("\napi key           ", "dim")
-            body.append("None: anyone who reaches the endpoint can call it", "yellow")
-        if host not in ("127.0.0.1", "localhost"):
+            body.append("None: anyone who reaches the API can call them", "yellow")
+        api = urlsplit(endpoint["status_url"])
+        if api.port and api.hostname not in ("127.0.0.1", "localhost"):
             body.append(
-                f"\n                  needs inbound TCP {api_port} open on {host}",
+                f"\n                  needs inbound TCP {api.port} open on "
+                f"{api.hostname}",
                 "dim",
             )
     return body
 
 
-def _print_deploy_summary(dashboard_url, endpoint, keyed):
+def _print_deploy_summary(dashboard_url, endpoint, keyed, workflow_group_id):
     """The one screen printed once everything is up: the dashboard and the endpoint."""
     ui.blank()
     ui.panel(
         Panel(
-            summary_body(dashboard_url, endpoint, keyed),
+            summary_body(dashboard_url, endpoint, keyed, workflow_group_id),
             title=f"[bold {GREEN}]Deploy is live[/]",
             title_align="left",
             border_style=GREEN,
@@ -347,22 +352,12 @@ def _deploy_summary(state, endpoint, serve, key):
         ui.warn(
             "Could not read the running workflow group's endpoint. Run `canyonos logs` to see why."
         )
-    elif deployment.configured_target() == "kubernetes":
-        endpoint = keep_endpoint_forwarded(endpoint)
-    if (
-        endpoint
-        and deployment.configured_target() != "kubernetes"
-        and endpoint_api_port(deployment_config_path()) is None
-    ):
-        preferred = state.get("api_port") or DEFAULT_API_PORT
-        if endpoint["api_port"] != preferred:
-            ui.warn(
-                f"Port {preferred} is taken, so the endpoint is on "
-                f"{endpoint['api_port']}."
-            )
-        remember_api_port(endpoint["api_port"])
+    else:
+        endpoint = reachable_endpoint(state, endpoint)
     summary = (dashboard, endpoint)
-    _print_deploy_summary(dashboard, endpoint, key is not None)
+    _print_deploy_summary(
+        dashboard, endpoint, key is not None, state["workflow_group_id"]
+    )
     ui.hint(
         "Run `canyonos logs` to view logs, or `canyonos stop` to stop the workflow."
     )

@@ -121,10 +121,36 @@ _DEPLOYMENT_KEYS = frozenset(
 TARGETS = ("docker", "kubernetes")
 # How each workflow's code agents run: replicas of their own each, or all in one replica.
 DEPLOY_MODES = ("distributed", "toy")
-_DEPLOYMENT_ENDPOINT_KEYS = frozenset({"api_port"})
+_NO_API_PORT = (
+    "is no longer used: each workflow is called through the CanyonOS API at "
+    "`/<workflow_id>` -- remove it"
+)
 _MOVED_TO_DEPLOYMENT = "is a workflow group setting, shared by every workflow: set it in workflow_group.yaml"
 _ROUTE_KEYS = frozenset({"agent", "method"})
 _WEBHOOK_KEYS = frozenset({"method", "secret", "events", "url"})
+# The services whose webhooks the CanyonOS API checks and takes, each by its signature.
+WEBHOOK_PROVIDERS = frozenset(
+    {
+        "attio",
+        "calendly",
+        "clerk",
+        "discord",
+        "elevenlabs",
+        "firecrawl",
+        "github",
+        "gitlab",
+        "linear",
+        "openai",
+        "resend",
+        "shopify",
+        "slack",
+        "square",
+        "standard",
+        "stripe",
+        "tailscale",
+        "vercel",
+    }
+)
 # The `.env` variable a webhook's secret comes from when it sets no `secret`.
 _WEBHOOK_SECRET_VAR = "{}_WEBHOOK_SECRET"
 _REDIS_KEYS = frozenset({"host", "port", "db"})
@@ -202,9 +228,9 @@ class RouteSpec:
 
 @dataclass(frozen=True)
 class WebhookSpec:
-    """The agent method an outside service's webhook calls, at
-    `POST /<workflow_id>/webhooks/<provider>`. The workflow and its workflow_id are set
-    when the workflow joins a workflow group."""
+    """The agent method an outside service's webhook calls, through the CanyonOS API's
+    webhook route of its workflow and provider. The workflow and its workflow_id are
+    set when the workflow joins a workflow group."""
 
     provider: str
     agent: str
@@ -218,11 +244,10 @@ class WebhookSpec:
 
 @dataclass(frozen=True)
 class EndpointSpec:
-    """The managed HTTP endpoint configuration: the agent methods it serves."""
+    """The agent methods the CanyonOS API serves for the workflow group."""
 
     routes: tuple
     webhooks: tuple = ()
-    api_port: int | None = None
 
 
 @dataclass(frozen=True)
@@ -646,7 +671,7 @@ def _routes(collector, node, agent_specs):
     if block is None:
         return ()
     if "api_port" in block:
-        collector.add(block, "api_port", "endpoint.api_port", _MOVED_TO_DEPLOYMENT)
+        collector.add(block, "api_port", "endpoint.api_port", _NO_API_PORT)
     raw = block.get("routes")
     if not isinstance(raw, list) or len(raw) != 1:
         collector.add(
@@ -716,9 +741,6 @@ def _webhooks(collector, node, agent_specs, routes):
     """Parse the workflow's optional `endpoint.webhooks`, which maps each provider to the
     `<agent>.<method>` its webhook calls, or to a mapping of that `method` and optional
     `secret`, `events` and `url`; without a method, the webhook calls the route's."""
-    # Imported here: the endpoint package imports this one.
-    from canyonos_core.endpoint.webhooks.providers import PROVIDERS
-
     block = node.get("endpoint")
     if not isinstance(block, dict) or block.get("webhooks") is None:
         return ()
@@ -734,13 +756,13 @@ def _webhooks(collector, node, agent_specs, routes):
     webhooks = []
     for provider, entry in raw.items():
         prefix = f"endpoint.webhooks.{provider}"
-        if provider not in PROVIDERS:
+        if provider not in WEBHOOK_PROVIDERS:
             collector.add(
                 raw,
                 provider,
                 prefix,
                 f"{provider!r} is not a webhook provider; expected one of "
-                f"{sorted(PROVIDERS)}",
+                f"{sorted(WEBHOOK_PROVIDERS)}",
             )
         # The short form's problems are reported at its provider's line.
         if isinstance(entry, dict):
@@ -1036,9 +1058,9 @@ def load_deployment(workspace):
         _check_keys(collector, document, "", _DEPLOYMENT_KEYS | _RETIRED_KEYS.keys())
         _agents_as_named(document)
         provider = _provider(collector, document, "")
-        endpoint = _mapping(
-            collector, document, "endpoint", "", _DEPLOYMENT_ENDPOINT_KEYS
-        )
+        endpoint = _mapping(collector, document, "endpoint", "", {"api_port"})
+        if endpoint and "api_port" in endpoint:
+            collector.add(endpoint, "api_port", "endpoint.api_port", _NO_API_PORT)
         workflows = document.get("workflows") or {}
         routes = [
             replace(
@@ -1067,13 +1089,7 @@ def load_deployment(workspace):
             redis=_redis(collector, document),
             logs=_boolean(collector, document, "logs", "", True),
             otel=_otel(collector, document),
-            endpoint=EndpointSpec(
-                routes=tuple(routes),
-                webhooks=tuple(webhooks),
-                api_port=_port(collector, endpoint, "api_port", "endpoint", None)
-                if endpoint
-                else None,
-            ),
+            endpoint=EndpointSpec(routes=tuple(routes), webhooks=tuple(webhooks)),
             dashboard_port=_port(collector, document, "dashboard_port", "", 8081),
             kubernetes=parse_kubernetes(collector, document),
             path=path,

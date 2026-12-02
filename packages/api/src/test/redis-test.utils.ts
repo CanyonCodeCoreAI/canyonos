@@ -13,6 +13,7 @@ import {
   CONTROLLER_IDENTITY_KEY,
   desired_replicas_key,
   ENDPOINT_KEY,
+  ENDPOINT_WEBHOOKS_KEY,
   GOVERNANCE_CONFIG_KEY,
   GOVERNANCE_SPEND_KEY,
   LAUNCH_ERRORS_KEY,
@@ -69,7 +70,9 @@ export interface LivePromptsConfig {
 }
 
 /** Runs operation against the same Redis the API reads the running controller from. */
-async function with_test_redis<T>(operation: (redis: RedisClient) => Promise<T>): Promise<T> {
+export async function with_test_redis<T>(
+  operation: (redis: RedisClient) => Promise<T>
+): Promise<T> {
   const { redisHost, redisPort } = config.canyonos;
   const redis = new RedisClient(`redis://${redisHost}:${redisPort}`, {
     autoReconnect: false,
@@ -143,6 +146,7 @@ export async function reset_controller(): Promise<void> {
     const replica_keys = (await redis.send('KEYS', [replica_key('*')])) as string[];
     for (const key of [...agent_keys, ...replica_keys]) await redis.del(key);
     await redis.del(ENDPOINT_KEY);
+    await redis.del(ENDPOINT_WEBHOOKS_KEY);
     await redis.del(LAUNCH_ERRORS_KEY);
     await redis.del(MACHINE_ERRORS_KEY);
     await redis.del(ACTIVE_AGENTS_KEY);
@@ -184,6 +188,11 @@ export async function seed_endpoint(record: Record<string, string>): Promise<voi
       await redis.hset(ENDPOINT_KEY, field, value);
     }
   });
+}
+
+/** Writes the webhooks, secrets included, the way the GlobalController does. */
+export async function seed_webhooks(webhooks: readonly Record<string, unknown>[]): Promise<void> {
+  await with_test_redis((redis) => redis.set(ENDPOINT_WEBHOOKS_KEY, JSON.stringify(webhooks)));
 }
 
 /** Records a replica of agent the way the reconciler does: `address` is written last, so a

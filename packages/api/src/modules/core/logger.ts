@@ -26,6 +26,7 @@ export const LOG_DOMAINS = {
   TELEMETRY: '[Telemetry]',
   DOCKER: '[Docker]',
   WORKFLOW_GROUPS: '[WorkflowGroups]',
+  RUNTIME: '[Runtime]',
   ERROR: '[Error]',
 } as const;
 

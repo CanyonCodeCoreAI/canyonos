@@ -63,29 +63,33 @@ export const UploadedSchema = GenerationSchema.extend({ warnings: z.array(z.stri
 
 export const SlowestStepSchema = z.object({ name: z.string(), seconds: z.number() });
 
+// What `GET /v1/workflow-groups/<id>` reports a running workflow group serves through this API.
 export const EndpointRouteSchema = z.object({
   workflow: z.string(),
-  workflow_id: z.string().nullable(),
+  workflow_id: z.string(),
   agent: z.string(),
   method: z.string(),
   arguments: z.array(z.string()),
+  // `POST` the method's arguments here: `<API_URL>/<workflow_id>`, with `?agent=&method=` when
+  // the workflow serves several routes.
   url: z.string(),
 });
 
 export const EndpointWebhookSchema = z.object({
   workflow: z.string(),
-  workflow_id: z.string().nullable(),
+  workflow_id: z.string(),
   provider: z.string(),
   agent: z.string(),
   method: z.string(),
+  // The address the provider is given.
   url: z.string(),
 });
 
 export const EndpointSchema = z.object({
-  public_host: z.string(),
-  api_port: z.number().int(),
   routes: z.array(EndpointRouteSchema),
   webhooks: z.array(EndpointWebhookSchema),
+  // `GET <status_url>/<request_id>` reports a call's status.
+  status_url: z.string(),
 });
 
 export const AgentStatusSchema = z.object({

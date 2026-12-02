@@ -47,7 +47,8 @@ BEARER = '-H "Authorization: Bearer <your api key>"'
 def _whole_curl(url: str, body: str) -> str:
     """The one-line curl the CLI prints for `url`, as piped output has to keep it."""
     return (
-        f"curl -X POST {url} {BEARER} -H \"Content-Type: application/json\" -d '{body}'"
+        f"curl -X POST {shlex.quote(url)} {BEARER} "
+        f"-H \"Content-Type: application/json\" -d '{body}'"
     )
 
 
@@ -58,10 +59,11 @@ def _query_curl(endpoint) -> str:
 
 
 def _endpoint_lines(endpoint) -> list[str]:
-    """The lines a deploy panel shows to call, answer and poll this endpoint."""
+    """The lines a deploy panel shows to call the workflow through the CanyonOS API,
+    answer its questions and poll a request."""
     return [
         _query_curl(endpoint),
-        _whole_curl(f"{endpoint.url}/answer/<request_id>", '{"input": "your answer"}'),
+        _whole_curl(endpoint.answers_url("<request_id>"), '{"input": "your answer"}'),
         f"curl {BEARER} {endpoint.url}/status/<request_id>",
     ]
 

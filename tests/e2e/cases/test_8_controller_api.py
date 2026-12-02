@@ -40,6 +40,8 @@ ROUTES = {
     # The dashboard's routes of one workflow.
     (f"{WORKFLOW}/requests", "get"),
     (f"{WORKFLOW}/requests/{{request_id}}", "get"),
+    (f"{WORKFLOW}/requests/{{request_id}}/answers", "post"),
+    (f"{WORKFLOW}/questions", "get"),
     (f"{WORKFLOW}/metrics/kpis", "get"),
     (f"{WORKFLOW}/metrics/distribution", "get"),
     (f"{WORKFLOW}/metrics/timeseries", "get"),
@@ -67,6 +69,8 @@ ROUTES = {
     (f"{WORKFLOW}/governance/agents/{{agent_id}}/stopped", "put"),
     (f"{WORKFLOW}/history", "delete"),
     (f"{WORKFLOW}/sample-data", "post"),
+    # Where an outside service delivers a workflow's webhook, signed, with no key.
+    (f"{WORKFLOW}/webhooks/{{provider}}", "post"),
     # Where the Global Controller sends the workflow group's telemetry, with no key.
     (f"{PREFIX}/{{workflow_group_id}}/traces", "post"),
     (f"{PREFIX}/{{workflow_group_id}}/metrics", "post"),

@@ -3,9 +3,9 @@
 
 """
 Logic for `canyonos test`: send one prompt to each workflow the workflow group running
-from this folder serves, with that workflow group's API key when it has one, and
-report what each answered. It deploys nothing: run `canyonos deploy <workflow folder>...`
-first.
+from this folder serves, through the CanyonOS API with that workflow group's API key
+when it has one, and report what each answered. It deploys nothing: run
+`canyonos deploy <workflow folder>...` first.
 """
 
 import json
@@ -17,14 +17,16 @@ import urllib.request
 from rich.panel import Panel
 from rich.text import Text
 
-from canyonos import deployment, kubernetes_target, ui
+from canyonos import ui
 from canyonos.auth import auth_header
 from canyonos.constants import existing_config_path
 from canyonos.deploy import _curl_example
 from canyonos.api import (
     NoDeployError,
+    answers_url,
     deployed_endpoint,
     existing_deploy,
+    request_status_url,
     test_queries,
 )
 from canyonos.os_support import is_terminal
@@ -37,7 +39,7 @@ POLL_INTERVAL = 2
 
 
 def _error_body(e):
-    """The workflow endpoint's JSON error object; `{"error": <raw body>}` when it isn't
+    """The CanyonOS API's JSON error object; `{"error": <raw body>}` when it isn't
     one with an `error` field."""
     body = e.read().decode(errors="replace").strip()
     try:
@@ -50,7 +52,7 @@ def _error_body(e):
 
 
 def _send_query(url, body, headers):
-    """POST a query or an answer to the endpoint and return the request ID it sends back."""
+    """POST a query or an answer and return the request ID the API sends back."""
     data = json.dumps(body).encode()
     req = urllib.request.Request(
         url,
@@ -69,17 +71,18 @@ def _send_query(url, body, headers):
         ) from None
 
 
-def _await_result(base, request_id, timeout, sign):
-    """Poll the endpoint at `base`, each call with the header `sign` returns, until the
-    request is done, errors or waits for an answer, or return `{"status": "timeout"}`."""
-    url = f"{base}/status/{request_id}"
+def _await_result(route_url, request_id, timeout, sign):
+    """Poll the status of request `request_id`, sent to the route at `route_url`, each
+    call with the header `sign` returns, until it is done, errors or waits for an
+    answer, or return `{"status": "timeout"}`."""
+    url = request_status_url(route_url, request_id)
     deadline = time.time() + timeout
     with ui.status("Running query..."):
         while time.time() < deadline:
             request = urllib.request.Request(url, headers=sign())
             try:
-                # The URL is always http:// to the workflow group's own endpoint, never a
-                # caller's scheme, which the rule cannot see.
+                # The URL is the status URL the CanyonOS API reports, never a caller's
+                # scheme, which the rule cannot see.
                 # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
                 with urllib.request.urlopen(request, timeout=10) as resp:
                     data = json.loads(resp.read())
@@ -141,19 +144,20 @@ def _parse_answer(text, kind):
         return text
 
 
-def _query(run, endpoint, timeout, queries, sign):
-    """Send every route of the deployed endpoint a test query: the one given on the
-    command line, else its workflow's in `queries`, else DEFAULT_QUERY, each call with
-    the header `sign` returns. Stores each result on the run; raises if one errors or
-    times out."""
+def _query(run, endpoint, workflow_group_id, timeout, queries, sign):
+    """Send every route of workflow group `workflow_group_id`'s deployed endpoint a test
+    query: the one given on the command line, else its workflow's in `queries`, else
+    DEFAULT_QUERY, each call with the header `sign` returns. Stores each result on the
+    run; raises if one errors or times out."""
     run.begin("query", "Query the workflows")
-    base = f"http://{endpoint['public_host']}:{endpoint['api_port']}"
     for route in endpoint["routes"]:
         query = run.query or queries.get(route.get("workflow")) or DEFAULT_QUERY
         run.endpoints.append(route["url"])
         run.queries.append(query)
         body = {name: query for name in route["arguments"]}
-        run.results.append(_query_route(run, base, route["url"], body, timeout, sign))
+        run.results.append(
+            _query_route(run, route["url"], workflow_group_id, body, timeout, sign)
+        )
     run.done(f"{len(run.results)} workflow(s) answered in {run.elapsed()}s")
 
 
@@ -170,11 +174,11 @@ def _type_answer(question, schema):
     return body
 
 
-def _query_route(run, base, url, body, timeout, sign, answer=_type_answer):
-    """POST `body` to the route at `url` of the endpoint at `base`, each call with the
-    header `sign` returns, answer each question the workflow asks with
+def _query_route(run, url, workflow_group_id, body, timeout, sign, answer=_type_answer):
+    """POST `body` to the route at `url` of workflow group `workflow_group_id`, each
+    call with the header `sign` returns, answer each question the workflow asks with
     `answer(question, schema)`, and return its result; raises if it errors or times
-    out."""
+    out, or asks a question when `workflow_group_id`, where answers go, is None."""
     ui.say(f"POST {url}  {json.dumps(body)}")
 
     try:
@@ -191,9 +195,14 @@ def _query_route(run, base, url, body, timeout, sign, answer=_type_answer):
         raise RuntimeError(f"Could not reach the workflow at {url}: {e}") from None
 
     run.request_id = request_id
-    data = _await_result(base, request_id, timeout, sign)
-    answer_url = f"{base}/answer/{request_id}"
+    data = _await_result(url, request_id, timeout, sign)
     while data.get("status") == "input_required":
+        if workflow_group_id is None:
+            raise RuntimeError(
+                f"The workflow at {url} asks a question, but its workflow group is not "
+                "recorded here, so there is nowhere known to send the answer."
+            )
+        answer_url = answers_url(url, workflow_group_id, request_id)
         asked = data["question"]
         schema = asked["input_schema"]
         # Quiet means --json, which can't show the question; with no terminal, no one can type.
@@ -217,7 +226,7 @@ def _query_route(run, base, url, body, timeout, sign, answer=_type_answer):
             raise RuntimeError(
                 f"Could not send the answer to {answer_url}: {e}"
             ) from None
-        data = _await_result(base, request_id, timeout, sign)
+        data = _await_result(url, request_id, timeout, sign)
     status = data.get("status")
     if status == "error":
         raise RuntimeError(data.get("error") or "the workflow returned an error.")
@@ -227,8 +236,8 @@ def _query_route(run, base, url, body, timeout, sign, answer=_type_answer):
 
 
 def _run_test(run, timeout=REQUEST_TIMEOUT):
-    """Query each workflow of the workflow group this command acts on, with its API key
-    when it has one; on Kubernetes, through a port-forward to its endpoint."""
+    """Query each workflow of the workflow group this command acts on through the
+    CanyonOS API, with its API key when it has one."""
     existing_config_path()
     existing = existing_deploy()
     if existing is None:
@@ -236,12 +245,14 @@ def _run_test(run, timeout=REQUEST_TIMEOUT):
             "No workflow group of this folder is running. Run it from one of the "
             "workflow group's folders, or pick it with `canyonos select-context`."
         )
-    endpoint = deployed_endpoint(existing)
-    if deployment.configured_target() == "kubernetes":
-        with kubernetes_target.forwarded_endpoint(endpoint) as forwarded:
-            _query(run, forwarded, timeout, test_queries(existing), auth_header)
-        return
-    _query(run, endpoint, timeout, test_queries(existing), auth_header)
+    _query(
+        run,
+        deployed_endpoint(existing),
+        existing["workflow_group_id"],
+        timeout,
+        test_queries(existing),
+        auth_header,
+    )
 
 
 # ------------------------------------------------------------------ #

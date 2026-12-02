@@ -77,7 +77,7 @@ func GCSelector(p *canyonosv1alpha1.CanyonProject) map[string]string {
 // GCDeployment runs `run-gc` from the canyonos-core image. Recreate: two global
 // controllers at once would scale, clean up and export telemetry twice.
 // dashboardNamespace is the cluster dashboard's, empty for none.
-func GCDeployment(p *canyonosv1alpha1.CanyonProject, image, endpointURL, dashboardNamespace string) *appsv1.Deployment {
+func GCDeployment(p *canyonosv1alpha1.CanyonProject, image, dashboardNamespace string) *appsv1.Deployment {
 	labels := ProjectLabels(p, GCComponent)
 	probe := func(path string, period, failures int32) *corev1.Probe {
 		return &corev1.Probe{
@@ -101,7 +101,7 @@ func GCDeployment(p *canyonosv1alpha1.CanyonProject, image, endpointURL, dashboa
 			Name:    "global-controller",
 			Image:   image,
 			Command: []string{pythonCommand, "-m", "canyonos_core.cli", "run-gc", "-c", gcConfigPath + "/workflow_group.yaml"},
-			Env:     gcEnv(p, endpointURL, dashboardNamespace),
+			Env:     gcEnv(p, dashboardNamespace),
 			EnvFrom: appEnv(p.Spec.EnvSecretRef),
 			Ports:   []corev1.ContainerPort{{Name: portHealth, ContainerPort: HealthPort}},
 			VolumeMounts: []corev1.VolumeMount{
@@ -147,7 +147,7 @@ func GCDeployment(p *canyonosv1alpha1.CanyonProject, image, endpointURL, dashboa
 // gcEnv is the global controller's side of the contract with the operator: where it
 // runs, its project, its Redis, its writable data folder, its API key's hash, and the
 // cluster dashboard to send telemetry to when there is one.
-func gcEnv(p *canyonosv1alpha1.CanyonProject, endpointURL, dashboardNamespace string) []corev1.EnvVar {
+func gcEnv(p *canyonosv1alpha1.CanyonProject, dashboardNamespace string) []corev1.EnvVar {
 	name := p.Spec.DisplayName
 	if name == "" {
 		name = p.Name
@@ -158,7 +158,6 @@ func gcEnv(p *canyonosv1alpha1.CanyonProject, endpointURL, dashboardNamespace st
 			FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.namespace"},
 		}},
 		{Name: envHealthPort, Value: strconv.Itoa(HealthPort)},
-		{Name: "CANYONOS_ENDPOINT_URL", Value: endpointURL},
 		// The name the dashboard shows for the project.
 		{Name: "CANYONOS_PROJECT_NAME", Value: name},
 		{Name: EnvProject, Value: p.Name},

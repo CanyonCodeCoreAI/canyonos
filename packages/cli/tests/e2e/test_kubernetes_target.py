@@ -26,8 +26,6 @@ from pathlib import Path
 import pytest
 import yaml
 
-from canyonos.kubernetes_names import endpoint_service, resource_name
-
 from .harness import CliCase, workflow_config_dir
 
 WORKFLOW_GROUP_ID = "5c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f"
@@ -201,9 +199,9 @@ def _assert_forwarded_to_the_dashboard_api(records: Path) -> None:
         "svc/canyonos-dashboard-api",
     ], args
     local, remote = args[6].split(":")
-    assert remote == "3000", args
-    # 8000 first; the next free one when something here holds it.
-    assert int(local) >= 8000, args
+    assert remote == "8080", args
+    # 8080 first; the next free one when something here holds it.
+    assert int(local) >= 8080, args
 
 
 def test_status_reaches_the_cluster_api_through_the_dashboard_api_forward(
@@ -608,7 +606,9 @@ def test_a_deploy_that_is_up_waits_for_its_endpoint(cli_case: CliCase, close_for
     """The CanyonOS API reads a deploy's endpoint from its Redis only once the deploy is
     up, and that first read can fail. A deploy whose first `up` status has no endpoint
     and names why polls on until one has it, and prints that endpoint, not a warning
-    that it could not be read."""
+    that it could not be read: its URLs, which name the API's in-cluster Service, on
+    this machine's one forward to the API, as no workflow group has a Service of its
+    own to forward."""
     status_path = f"/v1/workflow-groups/{WORKFLOW_GROUP_ID}"
     unread = {
         **APPLIED,
@@ -627,9 +627,8 @@ def test_a_deploy_that_is_up_waits_for_its_endpoint(cli_case: CliCase, close_for
             "could not be reached"
         ],
     }
+    in_cluster = "http://canyonos-dashboard-api.canyonos-dashboard.svc:8080"
     endpoint = {
-        "public_host": "10.0.0.7",
-        "api_port": 8080,
         "routes": [
             {
                 "workflow": "alpha",
@@ -637,10 +636,11 @@ def test_a_deploy_that_is_up_waits_for_its_endpoint(cli_case: CliCase, close_for
                 "agent": "Echo",
                 "method": "POST",
                 "arguments": ["query"],
-                "url": "http://10.0.0.7:8080/alpha",
+                "url": f"{in_cluster}/alpha",
             }
         ],
         "webhooks": [],
+        "status_url": f"{in_cluster}/status",
     }
     environment, records = _kubernetes_group(
         cli_case,
@@ -663,7 +663,6 @@ def test_a_deploy_that_is_up_waits_for_its_endpoint(cli_case: CliCase, close_for
     said = _said(result)
     assert result.returncode == 0, said
     assert "Could not read the running workflow group's endpoint" not in said, said
-    assert "/alpha -H" in said, said
     requests = _lines(records / "requests.jsonl")
     reads = [
         request
@@ -671,17 +670,18 @@ def test_a_deploy_that_is_up_waits_for_its_endpoint(cli_case: CliCase, close_for
         if request["method"] == "GET" and request["path"].split("?")[0] == status_path
     ]
     assert len(reads) >= 3, reads
-    # The workflow group's own endpoint Service: several share a namespace.
-    forwards = cli_case.home / ".canyonos" / "forwards"
-    endpoint_forwards = [
-        json.loads(record.read_text()) for record in forwards.glob("endpoint-*.json")
-    ]
-    assert [forward["namespace"] for forward in endpoint_forwards] == [NAMESPACE]
-    # The API names the CanyonProject by the name the upload gives the workflow group.
-    (name,) = {r["body"]["name"] for r in requests if "name" in r.get("body", {})}
-    assert endpoint_forwards[0]["service"] == "svc/" + endpoint_service(
-        resource_name(name)
-    ), endpoint_forwards
+    forwarded = [args[-2:] for args in _port_forwards(records)]
+    assert forwarded and all(
+        service == "svc/canyonos-dashboard-api" and ports.endswith(":8080")
+        for service, ports in forwarded
+    ), forwarded
+    api = json.loads(
+        (cli_case.home / ".canyonos" / "forwards" / "api.json").read_text()
+    )
+    local = f"http://127.0.0.1:{api['port']}"
+    assert f"{local}/alpha -H" in said, said
+    assert f"{local}/status/<request_id>" in said, said
+    assert in_cluster not in said, said
 
 
 def test_stop_in_a_workflow_folder_reaches_its_workflow_group_s_cluster(

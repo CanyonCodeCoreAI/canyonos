@@ -41,7 +41,7 @@ class SlowestStep(TypedDict, closed=True):
 
 class EndpointRoute(TypedDict, closed=True):
     workflow: str
-    workflow_id: str | None
+    workflow_id: str
     agent: str
     method: str
     arguments: list[str]
@@ -50,7 +50,7 @@ class EndpointRoute(TypedDict, closed=True):
 
 class EndpointWebhook(TypedDict, closed=True):
     workflow: str
-    workflow_id: str | None
+    workflow_id: str
     provider: str
     agent: str
     method: str
@@ -58,10 +58,9 @@ class EndpointWebhook(TypedDict, closed=True):
 
 
 class Endpoint(TypedDict, closed=True):
-    public_host: str
-    api_port: int
     routes: list[EndpointRoute]
     webhooks: list[EndpointWebhook]
+    status_url: str
 
 
 class AgentStatus(TypedDict, closed=True):

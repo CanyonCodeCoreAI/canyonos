@@ -38,8 +38,8 @@ DASHBOARD_GROUP = "canyonos-dashboard"
 API_KEY_HASH_KEY = "auth:api_key_hash"
 BEARER = '-H "Authorization: Bearer <your api key>"'
 OPEN_WARNING = (
-    "This workflow group has no API key: its endpoint and its dashboard routes answer "
-    "anyone who reaches them. Set one with --api-key <key>."
+    "This workflow group has no API key: anyone who reaches the CanyonOS API can call "
+    "its workflows and its dashboard routes. Set one with --api-key <key>."
 )
 PSYCOPG = "psycopg[binary]==3.3.6"
 DATABASE_AGENT = """

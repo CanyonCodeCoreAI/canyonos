@@ -7,7 +7,7 @@ import { parse_json } from '@core/json';
 
 // The Redis keys a workflow group's Global Controller, reconciler and LLM gateway write, and
 // the dashboard reads or writes, in one place. The Python side owns them:
-// packages/core/canyonos_core/endpoint/__init__.py (IDENTITY_KEY, ADDRESS_KEY),
+// packages/core/canyonos_core/endpoint/__init__.py (IDENTITY_KEY, ADDRESS_KEY, WEBHOOKS_KEY),
 // reconciler/state.py (LAUNCH_ERRORS_KEY, MACHINE_ERRORS_KEY, desired_key),
 // controller/utils/config_specs.py (agents:active, agent:<name>:spec),
 // controller/controller_context.py (list_replicas: agent:<name>:instances, agent_instance:<id>),
@@ -20,6 +20,8 @@ export const CONTROLLER_IDENTITY_KEY = 'controller:identity';
  * it (canyonos_core/auth.py API_KEY_HASH_KEY) for the endpoint to check requests against. */
 export const API_KEY_HASH_KEY = 'auth:api_key_hash';
 export const ENDPOINT_KEY = 'endpoint:address';
+/** Every webhook, its secret included, as a JSON list (endpoint/__init__.py WEBHOOKS_KEY). */
+export const ENDPOINT_WEBHOOKS_KEY = 'endpoint:webhooks';
 export const ACTIVE_AGENTS_KEY = 'agents:active';
 export const LAUNCH_ERRORS_KEY = 'reconciler:launch_errors';
 export const MACHINE_ERRORS_KEY = 'reconciler:machine_errors';
@@ -62,33 +64,39 @@ export const ControllerIdentitySchema = z.object({
   workflows: json_field(IdentityWorkflowsSchema, 'workflows'),
 });
 
-/** One route of the endpoint:address hash; a controller from before workflow ids gives none. */
+/** One route of the endpoint:address hash: the agent method `POST /<workflow_id>` calls. A
+ * route of a workflow group that gave its workflow none cannot be called through the API. */
 export const EndpointRouteRecordSchema = z.object({
   workflow: z.string().min(1),
   workflow_id: z.string().nullable().default(null),
   agent: z.string().min(1),
   method: z.string().min(1),
   arguments: z.array(z.string()),
-  url: z.string().url(),
 });
 
-/** One webhook of the endpoint:address hash: the agent method an outside service's webhook calls. */
+/** The endpoint:address hash as the Global Controller writes it while the workflow group runs:
+ * the routes its workflows serve. */
+export const EndpointAddressSchema = z.object({
+  routes: json_field(z.array(EndpointRouteRecordSchema).min(1), 'routes'),
+});
+
+/** One webhook of the endpoint:webhooks list: the agent method an outside service's webhook
+ * calls, the event types it takes (all when empty), the secret its signatures are checked with,
+ * and the address the provider was given when the config sets one, which some providers sign. */
 export const EndpointWebhookRecordSchema = z.object({
   workflow: z.string().min(1),
-  workflow_id: z.string().nullable(),
+  workflow_id: z.string().nullable().default(null),
   provider: z.string().min(1),
   agent: z.string().min(1),
   method: z.string().min(1),
-  url: z.string().url(),
+  events: z.array(z.string()).nullish(),
+  secret: z.string(),
+  url: z.string().nullish(),
 });
 
-/** The endpoint:address hash as the Global Controller writes it while the endpoint runs. */
-export const EndpointAddressSchema = z.object({
-  public_host: z.string().min(1),
-  api_port: z.string().regex(/^\d+$/).transform(Number),
-  routes: json_field(z.array(EndpointRouteRecordSchema).min(1), 'routes'),
-  webhooks: json_field(z.array(EndpointWebhookRecordSchema), 'webhooks'),
-});
+export const EndpointWebhooksSchema = z.array(EndpointWebhookRecordSchema);
 
 export type ControllerIdentity = z.infer<typeof ControllerIdentitySchema>;
 export type EndpointAddress = z.infer<typeof EndpointAddressSchema>;
+export type EndpointRouteRecord = z.infer<typeof EndpointRouteRecordSchema>;
+export type EndpointWebhookRecord = z.infer<typeof EndpointWebhookRecordSchema>;

@@ -492,9 +492,9 @@ def traces(api: Api, workspace: Path, workflow_id: str) -> list[dict]:
 
 
 def api_url(recorder: Recorder) -> str:
-    """Where the running dashboard API answers on this machine, from the host port its
-    container publishes: 3000 is only the default, so it is read again on each call."""
-    return f"http://127.0.0.1:{_published_port(recorder, DASHBOARD_API, '3000/tcp')}"
+    """Where the running CanyonOS API answers on this machine, from the host port its
+    container publishes: 8080 is only the default, so it is read again on each call."""
+    return f"http://127.0.0.1:{_published_port(recorder, DASHBOARD_API, '8080/tcp')}"
 
 
 def dashboard_key(recorder: Recorder) -> str | None:
@@ -717,13 +717,14 @@ def hash_api_key(api_key: str) -> str:
 
 @dataclass(frozen=True)
 class Endpoint:
-    """The deployed endpoint: its base URL, its first route
-    (`<workflow>/<agent>/<method>`), the agent that route calls (`<workflow>.<agent>`),
-    the name of that method's first argument (the one a query goes in), the API key
-    it is called with (None for a deploy without one) and the names of all its
-    arguments."""
+    """A deployed workflow's first route, called through the CanyonOS API: the API's
+    base URL, the workflow group the workflow is in, the route's path
+    (`<workflow_id>`), the agent that route calls (`<workflow>.<agent>`), the name of
+    that method's first argument (the one a query goes in), the API key it is called
+    with (None for a deploy without one) and the names of all its arguments."""
 
     url: str
+    workflow_group_id: str
     route: str
     agent: str
     argument: str
@@ -732,8 +733,25 @@ class Endpoint:
 
     @property
     def headers(self) -> dict[str, str]:
-        """The header every request to the endpoint sends its key in, if any."""
+        """The header every request for the workflow sends its key in, if any."""
         return bearer(self.api_key) if self.api_key is not None else {}
+
+    @property
+    def workflow_url(self) -> str:
+        """Where the workflow's own routes are, under its workflow group."""
+        return (
+            f"{self.url}/v1/workflow-groups/{self.workflow_group_id}"
+            f"/workflows/{self.route}"
+        )
+
+    def answers_url(self, request_id: str) -> str:
+        """Where an answer to a question of request `request_id` is posted."""
+        return f"{self.workflow_url}/requests/{request_id}/answers"
+
+    @property
+    def questions_url(self) -> str:
+        """Where the questions the workflow's requests wait on are listed."""
+        return f"{self.workflow_url}/questions"
 
 
 def cli_python(
@@ -902,6 +920,38 @@ def workflow_group_redis(recorder: Recorder, workspace: Path) -> redis.Redis:
     )
 
 
+# Asks a replica for a method it doesn't have: only a caller it let in hears
+# UNIMPLEMENTED, so nothing runs whatever the answer.
+GRPC_TLS_CHECK = """
+import sys, grpc
+from canyonos_core.controller.utils import internal_tls
+from canyonos_core.controller.utils.grpc_options import open_channel
+address = sys.argv[1]
+def code(channel):
+    try:
+        channel.unary_unary("/canyonos.e2e.Nothing/Nothing")(b"", timeout=20)
+        return "OK"
+    except grpc.RpcError as error:
+        return error.code().name
+ca = internal_tls.credentials()[0]
+no_certificate = grpc.ssl_channel_credentials(root_certificates=ca)
+print(code(open_channel(address)), code(grpc.insecure_channel(address)),
+      code(grpc.secure_channel(address, no_certificate)))
+"""
+
+
+def grpc_answers(recorder: Recorder, container: str, address: str) -> list[str]:
+    """What the gRPC server at `address` answers, called from inside `container`: with
+    that container's own certificate, in plaintext, and over TLS without a client
+    certificate, each as its status code's name."""
+    call = docker(
+        recorder,
+        ["exec", container, "python", "-c", GRPC_TLS_CHECK, address],
+        timeout=120,
+    )
+    return call.stdout.split()[-3:]
+
+
 def workflow_group_id(workspace: Path) -> str:
     """The `workflow_group_id` `canyonos deploy` saved in the record of the workflow
     group of `workspace`, which the CanyonOS API keys the workflow group by."""
@@ -915,11 +965,12 @@ def deployed_endpoint(
     keyed: bool = True,
     status_key: str | None = None,
 ) -> Endpoint:
-    """The endpoint the running workflow group in the folder `workspace` published, as
-    the CanyonOS API's status of it gives it, asked with `status_key`, by default the
-    key the CLI sends; called with the session's API key unless `keyed` is False. Fail
-    when the deploy has no endpoint yet."""
-    path = f"/v1/workflow-groups/{workflow_group_id(workspace)}"
+    """The first route of the running workflow group in the folder `workspace`, as the
+    CanyonOS API's status of it gives it, asked with `status_key`, by default the key
+    the CLI sends, and called through the API on this machine with the session's API
+    key unless `keyed` is False. Fail when the deploy has no routes yet."""
+    group_id = workflow_group_id(workspace)
+    path = f"/v1/workflow-groups/{group_id}"
     headers = (
         bearer(status_key)
         if status_key is not None
@@ -930,7 +981,8 @@ def deployed_endpoint(
     assert endpoint is not None, f"the running deploy has no endpoint yet: {status}"
     route = endpoint["routes"][0]
     return Endpoint(
-        url=f"http://127.0.0.1:{endpoint['api_port']}",
+        url=api_url(recorder),
+        workflow_group_id=group_id,
         route=route["workflow_id"],
         agent=f"{route['workflow']}.{route['agent']}",
         argument=route["arguments"][0],
@@ -940,8 +992,8 @@ def deployed_endpoint(
 
 
 def submit(recorder: Recorder, endpoint: Endpoint, query) -> str:
-    """POST `query` to the endpoint as its first argument and return its request
-    id; fail unless the endpoint answers 202, its answer for a queued request."""
+    """POST `query` to the workflow as its first argument and return its request
+    id; fail unless the API answers 202, its answer for a queued request."""
     url = f"{endpoint.url}/{endpoint.route}"
     call = http(
         recorder,
@@ -963,9 +1015,9 @@ def answer(
     question: str | None = None,
     check: bool = True,
 ) -> Call:
-    """POST `body` to `/answer/<request_id>`, answering the request's oldest
-    waiting question, or the one whose id is `question`."""
-    url = f"{endpoint.url}/answer/{request_id}"
+    """POST `body` to the request's answers, answering its oldest waiting question,
+    or the one whose id is `question`."""
+    url = endpoint.answers_url(request_id)
     if question is not None:
         url = f"{url}?question={question}"
     return http(recorder, "POST", url, json=body, headers=endpoint.headers, check=check)
@@ -973,7 +1025,7 @@ def answer(
 
 def finished(recorder: Recorder, endpoint: Endpoint, request_id: str, *, timeout):
     """Poll `/status/<request_id>` until it is done or failed and return the status
-    body. An unanswered request or a 5xx is retried, since the endpoint may be
+    body. An unanswered request or a 5xx is retried, since the API may be
     busy; a 4xx fails the call at once. Raise AssertionError with the last answer
     when `timeout` seconds pass first."""
     url = f"{endpoint.url}/status/{request_id}"
@@ -1011,7 +1063,7 @@ def result_of(recorder: Recorder, endpoint: Endpoint, query, *, timeout):
 
 
 def greets(recorder: Recorder, workspace: Path, name: str) -> None:
-    """Send `name` to the endpoint deployed from `workspace` and fail unless
+    """Send `name` to the workflow deployed from `workspace` and fail unless
     helloworld's HelloAgent greets it."""
     endpoint = deployed_endpoint(recorder, workspace)
     _, result = result_of(recorder, endpoint, name, timeout=60)

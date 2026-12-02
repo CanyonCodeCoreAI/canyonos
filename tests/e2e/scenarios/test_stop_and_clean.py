@@ -36,6 +36,7 @@ from ..harness import (
     cli_value,
     dashboard_containers,
     docker,
+    group_settings,
     http,
     poll,
     record,
@@ -54,7 +55,6 @@ DEPLOY_TIMEOUT = 1800
 DOWN = "\x1b[B"
 GC_ROLE_LABEL = "canyonos.role=global-controller"
 PROJECT_LABEL = "com.docker.compose.project"
-SECOND_API_PORT = 8082
 SECOND_REDIS_PORT = 6380
 SKILL = Path(".claude/skills/converting-to-canyonos/SKILL.md")
 CONTEXT = Path.home() / ".canyonos" / "context.json"
@@ -71,17 +71,13 @@ class Fleet:
     outside: Path
 
 
-def _pin_ports(directory: Path) -> None:
-    """Give the copy fixed ports, so the two deploys can't race for the same ones.
-    helloworld's workflow_group.yaml sets neither, so both blocks are added."""
+def _pin_redis_port(directory: Path) -> None:
+    """Give the copy's Redis a fixed port, so the two deploys can't race for the same
+    one. helloworld's workflow_group.yaml sets none, so the block is added."""
     path = directory / "workflow_group.yaml"
     text = path.read_text()
-    assert not re.search(r"^(endpoint|redis):", text, flags=re.M), text
-    path.write_text(
-        text.rstrip("\n")
-        + f"\n\nendpoint:\n  api_port: {SECOND_API_PORT}\n"
-        + f"\nredis:\n  port: {SECOND_REDIS_PORT}\n"
-    )
+    assert not re.search(r"^redis:", text, flags=re.M), text
+    path.write_text(text.rstrip("\n") + f"\n\nredis:\n  port: {SECOND_REDIS_PORT}\n")
 
 
 def _running_workflow_groups(recorder) -> set[str]:
@@ -148,8 +144,8 @@ def _tear_down(recorder, fleet_dirs: dict[str, Path], parent: Path) -> None:
 
 @pytest.fixture(scope="module")
 def fleet(request, recorder, images, tmp_path_factory) -> Fleet:
-    """Both copies staged under different parents, the second on fixed ports, then
-    deployed at the same time: the first with `--json`, which reports it up with its
+    """Both copies staged under different parents, the second's Redis on a fixed
+    port, then deployed at the same time: the first with `--json`, which reports it up with its
     endpoint, and the second in a terminal with `--yes --detach`, so it returns
     without the resource picker and is up once `status --json` says so."""
     parent = tmp_path_factory.mktemp("stop-and-clean")
@@ -158,7 +154,7 @@ def fleet(request, recorder, images, tmp_path_factory) -> Fleet:
     for copy in COPIES:
         (parent / copy).mkdir()
         dirs[copy] = stage(recorder, load_workflow("helloworld"), parent / copy, {})
-    _pin_ports(dirs["second"])
+    _pin_redis_port(dirs["second"])
     with ThreadPoolExecutor(max_workers=1) as pool:
         first = pool.submit(
             canyonos,
@@ -232,10 +228,19 @@ def test_the_shared_folder_name_is_refused_as_ambiguous(recorder, fleet):
     assert set(fleet.names.values()) <= _running_workflow_groups(recorder)
 
 
-def _tested_ports(recorder, cwd: Path) -> set[int]:
-    """The endpoint ports `canyonos test` in `cwd` got its answers from."""
+def _tested_workflows(recorder, cwd: Path) -> set[str]:
+    """The workflow ids `canyonos test` in `cwd` got its answers from, the path of
+    each route it called."""
     call = canyonos(recorder, ["test", "Ada", "--json"], cwd=cwd, timeout=300)
-    return {urlsplit(result["url"]).port for result in call.json()["results"]}
+    return {
+        urlsplit(result["url"]).path.strip("/") for result in call.json()["results"]
+    }
+
+
+def _workflow_id(directory: Path) -> str:
+    """The workflow_id of the copy deployed from `directory`."""
+    [workflow] = group_settings(directory)["workflows"].values()
+    return workflow["workflow_id"]
 
 
 def test_the_selected_deployment_is_the_one_commands_act_on_outside_its_folder(
@@ -260,10 +265,12 @@ def test_the_selected_deployment_is_the_one_commands_act_on_outside_its_folder(
         marked = [line for line in selected.stdout.splitlines() if "(selected)" in line]
         assert len(marked) == 1 and second in marked[0], selected.output
         assert f"Acting on {second}" in status.output, status.output
-        endpoint = json.loads(status.stdout)["endpoint"]
-        assert endpoint["api_port"] == SECOND_API_PORT, status.stdout
-        assert _tested_ports(recorder, fleet.outside) == {SECOND_API_PORT}
-        assert SECOND_API_PORT not in _tested_ports(recorder, fleet.dirs["first"])
+        [route] = json.loads(status.stdout)["endpoint"]["routes"]
+        assert route["workflow_id"] == _workflow_id(fleet.dirs["second"]), status.stdout
+        assert _tested_workflows(recorder, fleet.outside) == {route["workflow_id"]}
+        assert _tested_workflows(recorder, fleet.dirs["first"]) == {
+            _workflow_id(fleet.dirs["first"])
+        }
     finally:
         canyonos(recorder, ["select-context", "--clear"], cwd=fleet.outside)
 

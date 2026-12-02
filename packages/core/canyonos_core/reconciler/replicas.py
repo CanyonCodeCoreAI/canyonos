@@ -4,7 +4,6 @@
 """Start, check and remove the Docker container one replica runs in. Every machine runs
 containers the same way: this one directly, any other over SSH."""
 
-import json
 import logging
 import os
 import socket
@@ -31,22 +30,12 @@ from canyonos_core.controller.utils.container_names import (
 )
 from canyonos_core.controller.utils import internal_ca
 from canyonos_core.controller.utils.env_file import env_file_args
-from canyonos_core.controller.utils.port_utils import (
-    clashed_port,
-    is_port_conflict,
-    next_port,
-    reserved_ports,
-)
+from canyonos_core.controller.utils.port_utils import is_port_conflict
 from canyonos_core.controller.utils.redis_client import (
     password_env_args,
     redis_server_command,
 )
 from canyonos_core.controller.utils.redis_utils import _wait_for_redis
-from canyonos_core.endpoint import (
-    ENDPOINT_PORT,
-    publish_endpoint_port,
-    read_endpoint_record,
-)
 from canyonos_core.reconciler import providers
 from canyonos_core.reconciler.providers.shared_utils.docker_host import (
     container_log_tail,
@@ -178,13 +167,6 @@ def launch(controller, machine, agent_spec, host_port, replica_id):
     # Started with its machine; this restarts one that died since.
     start_redis(controller, host, user)
 
-    # Where the endpoint was last published; one whose config sets no `api_port` moves
-    # past it when Docker finds it taken, so only a port Docker holds is ever chosen.
-    api_port = (
-        read_endpoint_record(controller.redis)["api_port"]
-        if agent_type == "endpoint"
-        else None
-    )
     callback_host = _callback_host(controller, agent_spec)
     publish = publishes_port(controller, machine, agent_spec)
     # Bound to the private IP other machines call, not to every interface the machine
@@ -258,9 +240,7 @@ def launch(controller, machine, agent_spec, host_port, replica_id):
             internal_ca.certificate_env_file_args(
                 [network_name, container]
             ) as certificate_args,
-            _image_args(
-                controller, agent_spec, image, host, user, api_port
-            ) as image_args,
+            _image_args(controller, agent_spec, image, host, user) as image_args,
         ):
             cmd.extend([*certificate_args, *image_args])
             result = controller._run_cmd(cmd, host, user)
@@ -271,18 +251,6 @@ def launch(controller, machine, agent_spec, host_port, replica_id):
             # A failed port bind leaves a `Created` container under this name; remove it
             # so the retry doesn't hit a name conflict instead of the port conflict.
             controller._run_cmd(["docker", "rm", "-f", "-v", container], host, user)
-            clashed = clashed_port(result.stderr)
-            if api_port and clashed == api_port and not agent_spec["api_port"]:
-                # Past the ports the CLI keeps for the rest of CanyonOS here, such
-                # as the dashboard's, which may not be published yet.
-                api_port = next_port(api_port, reserved_ports())
-                continue
-            if clashed not in (None, host_port):
-                raise RuntimeError(
-                    f"Port {clashed} is already in use on {host}. Free it, or change "
-                    "the endpoint's `api_port` in workflow_config.yaml or delete it "
-                    "so CanyonOS picks a free port."
-                )
             host_port += 1
             continue
         if "contains whitespaces" in result.stderr:
@@ -296,9 +264,6 @@ def launch(controller, machine, agent_spec, host_port, replica_id):
             f"Failed to launch {container}: no free port found after "
             f"{MAX_PORT_ATTEMPTS} attempts"
         )
-
-    if api_port:
-        publish_endpoint_port(controller.redis, api_port)
 
     replica = {
         "agent_name": agent_name,
@@ -507,14 +472,13 @@ def _callback_host(controller, agent_spec):
 
 
 @contextmanager
-def _image_args(controller, agent_spec, image, host, user, api_port):
+def _image_args(controller, agent_spec, image, host, user):
     """Yield the `docker run` args that end the command and pick what runs.
 
-    The endpoint runs the controller image as `python -m canyonos_core.endpoint`,
-    publishing its HTTP port on `api_port` and serving the workflow group's routes. Any other
-    agent runs its own image with its workflow's `.env`; explicit -e flags before
-    it still win, so a stray CANYONOS_* line in someone's .env cannot break agent
-    wiring.
+    The endpoint runs the controller image as `python -m canyonos_core.endpoint`, its
+    agentless Local Controller. Any other agent runs its own image with its workflow's
+    `.env`; explicit -e flags before it still win, so a stray CANYONOS_* line in
+    someone's .env cannot break agent wiring.
     """
     if agent_spec.get("type") == "endpoint":
         if not CONTROLLER_IMAGE:
@@ -523,10 +487,6 @@ def _image_args(controller, agent_spec, image, host, user, api_port):
                 "run. Redeploy with `canyonos deploy`."
             )
         yield [
-            "-p",
-            f"{api_port}:{ENDPOINT_PORT}",
-            "-e",
-            f"CANYONOS_ENDPOINT_ROUTES={json.dumps(agent_spec['routes'])}",
             "--entrypoint",
             "python",
             CONTROLLER_IMAGE,

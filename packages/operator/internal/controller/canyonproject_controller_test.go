@@ -36,7 +36,6 @@ import (
 const (
 	testControllerImage   = "ghcr.io/canyoncodecoreai/canyonos-core:1.2.3"
 	testExternalRedisHost = "redis.example.internal"
-	testIngressHost       = "acme.apps.example.com"
 	testAPIKeyHashA       = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
 	testAPIKeyHashB       = "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752"
 )
@@ -233,8 +232,23 @@ var _ = Describe("CanyonProject controller: Redis", func() {
 		Expect(condition.Reason).To(Equal("WaitingForRedis"))
 	})
 
-	It("then runs the endpoint behind a headless and a ClusterIP Service, and publishes its URL", func() {
+	It("then runs the endpoint behind its headless Service, and deletes the HTTP Service and Ingress it had", func() {
 		createProject(nil)
+		project := &canyonosv1alpha1.CanyonProject{}
+		get(project, testProjectName)
+		leftovers := []client.Object{
+			&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: builders.EndpointName(testProjectName), Namespace: namespace},
+				Spec: corev1.ServiceSpec{Ports: []corev1.ServicePort{{Port: 8080}}}},
+			&networkingv1.Ingress{ObjectMeta: metav1.ObjectMeta{Name: builders.EndpointName(testProjectName), Namespace: namespace},
+				Spec: networkingv1.IngressSpec{DefaultBackend: &networkingv1.IngressBackend{
+					Service: &networkingv1.IngressServiceBackend{
+						Name: builders.EndpointName(testProjectName), Port: networkingv1.ServiceBackendPort{Number: 8080}},
+				}}},
+		}
+		for _, obj := range leftovers {
+			Expect(controllerutil.SetControllerReference(project, obj, k8sClient.Scheme())).To(Succeed())
+			Expect(k8sClient.Create(ctx, obj)).To(Succeed())
+		}
 		reconcileProject()
 		markRedisReady()
 		reconcileProject()
@@ -242,23 +256,22 @@ var _ = Describe("CanyonProject controller: Redis", func() {
 		headless := &corev1.Service{}
 		get(headless, builders.EndpointWorkload(testProjectName))
 		Expect(headless.Spec.ClusterIP).To(Equal(corev1.ClusterIPNone))
-		callers := &corev1.Service{}
-		get(callers, builders.EndpointName(testProjectName))
-		Expect(callers.Spec.ClusterIP).NotTo(Equal(corev1.ClusterIPNone))
 		statefulSet := &appsv1.StatefulSet{}
 		get(statefulSet, builders.EndpointWorkload(testProjectName))
-		Expect(statefulSet.Spec.Template.Spec.Containers[0].Image).To(Equal(testControllerImage))
-		// No dashboard database to look a request up in: set, and empty.
-		Expect(statefulSet.Spec.Template.Spec.Containers[0].Env).To(ContainElement(
-			corev1.EnvVar{Name: "CANYONOS_DASHBOARD_DATABASE_URL"}))
-		for _, obj := range []client.Object{headless, callers, statefulSet} {
+		container := statefulSet.Spec.Template.Spec.Containers[0]
+		Expect(container.Image).To(Equal(testControllerImage))
+		Expect(container.Ports).To(HaveLen(2))
+		Expect(container.Ports).NotTo(ContainElement(HaveField("Name", "http")))
+		for _, obj := range []client.Object{headless, statefulSet} {
 			Expect(obj.GetOwnerReferences()).To(HaveLen(1))
 			Expect(obj.GetOwnerReferences()[0].Kind).To(Equal("CanyonProject"))
 		}
+		for _, obj := range leftovers {
+			err := k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), obj)
+			Expect(apierrors.IsNotFound(err)).To(BeTrue(), "%T %s", obj, obj.GetName())
+		}
 
-		project := &canyonosv1alpha1.CanyonProject{}
 		get(project, testProjectName)
-		Expect(project.Status.EndpointURL).To(Equal("http://acme-canyonos-endpoint." + namespace + ".svc:8080"))
 		Expect(meta.FindStatusCondition(project.Status.Conditions, ConditionEndpointReady).Reason).To(Equal("Starting"))
 	})
 
@@ -429,69 +442,6 @@ var _ = Describe("CanyonProject controller: Redis", func() {
 		Expect(reconciler().endpointOfPod(ctx, agentPod)).To(BeEmpty())
 	})
 
-	It("exposes the endpoint through an Ingress when asked, and publishes its host", func() {
-		createProject(func(p *canyonosv1alpha1.CanyonProject) {
-			p.Spec.Endpoint.Ingress = &canyonosv1alpha1.EndpointIngress{
-				Host: testIngressHost, TLSSecretName: "acme-tls",
-			}
-		})
-		reconcileProject()
-		markRedisReady()
-		reconcileProject()
-
-		ingress := &networkingv1.Ingress{}
-		get(ingress, builders.EndpointName(testProjectName))
-		Expect(ingress.Spec.Rules[0].Host).To(Equal(testIngressHost))
-		Expect(ingress.GetOwnerReferences()[0].Kind).To(Equal("CanyonProject"))
-		project := &canyonosv1alpha1.CanyonProject{}
-		get(project, testProjectName)
-		Expect(project.Status.EndpointURL).To(Equal("https://" + testIngressHost))
-		deployment := &appsv1.Deployment{}
-		get(deployment, builders.GCName(testProjectName))
-		Expect(deployment.Spec.Template.Spec.Containers[0].Env).To(ContainElement(
-			corev1.EnvVar{Name: "CANYONOS_ENDPOINT_URL", Value: "https://" + testIngressHost}))
-
-		By("removing the Ingress it made once the project no longer asks for one")
-		project.Spec.Endpoint.Ingress = nil
-		Expect(k8sClient.Update(ctx, project)).To(Succeed())
-		reconcileProject()
-		err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: builders.EndpointName(testProjectName)}, &networkingv1.Ingress{})
-		Expect(apierrors.IsNotFound(err)).To(BeTrue())
-		get(project, testProjectName)
-		Expect(project.Status.EndpointURL).To(Equal("http://acme-canyonos-endpoint." + namespace + ".svc:8080"))
-	})
-
-	It("asks the ingress controller for https with its own certificate when tls is set", func() {
-		createProject(func(p *canyonosv1alpha1.CanyonProject) {
-			p.Spec.Endpoint.Ingress = &canyonosv1alpha1.EndpointIngress{Host: testIngressHost, TLS: true}
-		})
-		reconcileProject()
-		markRedisReady()
-		reconcileProject()
-
-		ingress := &networkingv1.Ingress{}
-		get(ingress, builders.EndpointName(testProjectName))
-		Expect(ingress.Spec.TLS).To(Equal([]networkingv1.IngressTLS{{}}))
-		project := &canyonosv1alpha1.CanyonProject{}
-		get(project, testProjectName)
-		Expect(project.Status.EndpointURL).To(Equal("https://" + testIngressHost))
-	})
-
-	It("publishes a URL the customer exposes the endpoint at, and creates nothing for it", func() {
-		createProject(func(p *canyonosv1alpha1.CanyonProject) {
-			p.Spec.Endpoint.URL = "https://gateway.example.com/acme"
-		})
-		reconcileProject()
-		markRedisReady()
-		reconcileProject()
-
-		project := &canyonosv1alpha1.CanyonProject{}
-		get(project, testProjectName)
-		Expect(project.Status.EndpointURL).To(Equal("https://gateway.example.com/acme"))
-		err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: builders.EndpointName(testProjectName)}, &networkingv1.Ingress{})
-		Expect(apierrors.IsNotFound(err)).To(BeTrue())
-	})
-
 	It("leaves alone a customer's Ingress that happens to share the name", func() {
 		Expect(k8sClient.Create(ctx, &networkingv1.Ingress{
 			ObjectMeta: metav1.ObjectMeta{Name: builders.EndpointName(testProjectName), Namespace: namespace},
@@ -638,7 +588,6 @@ var _ = Describe("CanyonProject controller: Redis", func() {
 		markReady(builders.RedisName(second))
 		reconcileBoth()
 
-		urls := map[string]bool{}
 		for _, name := range []string{testProjectName, second} {
 			owned := map[string]client.Object{
 				builders.RedisName(name):        &appsv1.StatefulSet{},
@@ -647,9 +596,7 @@ var _ = Describe("CanyonProject controller: Redis", func() {
 				builders.APIKeyName(name):       &corev1.Secret{},
 				builders.PodsPolicyName(name):   &networkingv1.NetworkPolicy{},
 			}
-			for _, service := range []string{
-				builders.RedisName(name), builders.EndpointName(name), builders.EndpointWorkload(name),
-			} {
+			for _, service := range []string{builders.RedisName(name), builders.EndpointWorkload(name)} {
 				get(&corev1.Service{}, service)
 			}
 			for objectName, obj := range owned {
@@ -668,43 +615,18 @@ var _ = Describe("CanyonProject controller: Redis", func() {
 			get(project, name)
 			Expect(project.Finalizers).To(ContainElement(Finalizer))
 			Expect(meta.IsStatusConditionTrue(project.Status.Conditions, ConditionRedisReady)).To(BeTrue(), name)
-			Expect(project.Status.EndpointURL).To(Equal(
-				fmt.Sprintf("http://%s-canyonos-endpoint.%s.svc:8080", name, namespace)))
-			urls[project.Status.EndpointURL] = true
 		}
-		Expect(urls).To(HaveLen(2))
 	})
 
-	It("admits the project's own pods to each other, and its endpoint's once another policy isolates it", func() {
+	It("admits the project's own pods to each other, its endpoint's included", func() {
 		createProject(nil)
 		reconcileProject()
 		policy := &networkingv1.NetworkPolicy{}
 		get(policy, builders.PodsPolicyName(testProjectName))
 		Expect(policy.Spec.PodSelector.MatchLabels).To(Equal(map[string]string{builders.LabelProject: testProjectName}))
-		Expect(policy.Spec.PodSelector.MatchExpressions).To(HaveLen(1), "the endpoint is left to the namespace")
+		Expect(policy.Spec.PodSelector.MatchExpressions).To(BeEmpty())
 		Expect(policy.Spec.Ingress[0].From[0].PodSelector.MatchLabels).To(Equal(
 			map[string]string{builders.LabelProject: testProjectName}))
-
-		By("a namespace-wide policy isolates every pod, the endpoint's too")
-		platform := &networkingv1.NetworkPolicy{
-			ObjectMeta: metav1.ObjectMeta{Name: "platform", Namespace: namespace},
-			Spec: networkingv1.NetworkPolicySpec{
-				PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress},
-			},
-		}
-		Expect(k8sClient.Create(ctx, platform)).To(Succeed())
-		Expect(reconciler().projectsOfPolicy(ctx, platform)).To(ConsistOf(
-			reconcile.Request{NamespacedName: client.ObjectKey{Namespace: namespace, Name: testProjectName}}))
-		reconcileProject()
-		get(policy, builders.PodsPolicyName(testProjectName))
-		Expect(policy.Spec.PodSelector.MatchExpressions).To(BeEmpty())
-
-		By("an egress-only policy isolates nothing it receives")
-		platform.Spec.PolicyTypes = []networkingv1.PolicyType{networkingv1.PolicyTypeEgress}
-		Expect(k8sClient.Update(ctx, platform)).To(Succeed())
-		reconcileProject()
-		get(policy, builders.PodsPolicyName(testProjectName))
-		Expect(policy.Spec.PodSelector.MatchExpressions).To(HaveLen(1))
 	})
 
 	It("moves a project made when a namespace ran one project to names of its own", func() {
@@ -812,9 +734,6 @@ var _ = Describe("CanyonProject controller: Redis", func() {
 		Expect(disk.OwnerReferences).To(ContainElement(HaveField("Name", testProjectName)))
 		markReady(builders.RedisName(testProjectName))
 		reconcileProject()
-		get(project, testProjectName)
-		Expect(project.Status.EndpointURL).To(Equal(
-			fmt.Sprintf("http://acme-canyonos-endpoint.%s.svc:8080", namespace)))
 		get(&appsv1.StatefulSet{}, builders.EndpointWorkload(testProjectName))
 		get(&appsv1.Deployment{}, builders.GCName(testProjectName))
 

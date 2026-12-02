@@ -3,10 +3,9 @@
 
 """A workflow group's API key, which lets a caller query its workflows. The Global Controller
 reads the key's SHA-256 hash from its environment and publishes it to Redis; the
-endpoint compares the hash of each request's bearer with it. No hash means no check."""
+CanyonOS API compares the hash of each request's bearer with it. No hash means no
+check."""
 
-import hashlib
-import hmac
 import re
 
 # packages/cli/canyonos/auth.py repeats this on purpose: the CLI cannot import
@@ -15,11 +14,6 @@ API_KEY_HASH_ENV = "CANYONOS_API_KEY_HASH"
 API_KEY_HASH_KEY = "auth:api_key_hash"
 
 _HASH = re.compile(r"[0-9a-f]{64}")
-
-
-def hash_api_key(key: str) -> str:
-    """The SHA-256 of `key`, as the lowercase hex the verifiers hold."""
-    return hashlib.sha256(key.encode("utf-8")).hexdigest()
 
 
 def api_key_hash_from_env(environ) -> str:
@@ -33,17 +27,3 @@ def api_key_hash_from_env(environ) -> str:
             "as `canyonos deploy` sets it"
         )
     return value
-
-
-def bearer_key(header: str) -> str | None:
-    """The key of an `Authorization: Bearer <key>` header, the scheme in any case;
-    None for any other header."""
-    scheme, _, key = header.strip().partition(" ")
-    if scheme.lower() != "bearer" or not key.strip():
-        return None
-    return key.strip()
-
-
-def key_matches(key: str, expected_hash: str) -> bool:
-    """True when `key` hashes to `expected_hash`, compared in constant time."""
-    return hmac.compare_digest(hash_api_key(key), expected_hash)

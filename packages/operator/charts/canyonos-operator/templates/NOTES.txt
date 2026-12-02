@@ -1,11 +1,16 @@
 The CanyonOS operator is installed in {{ .Release.Namespace }}{{ if .Values.watchNamespaces }}, running projects in: {{ join ", " .Values.watchNamespaces }}{{ else }}, running projects in any namespace{{ end }}.
 The CanyonOS API, which `canyonos deploy` runs every project through, is in {{ .Values.dashboard.namespace }}.
+{{- with dig "api" "ingress" dict .Values.dashboard }}
+{{- if eq (include "canyonos.setting" (list "dashboard.api.ingress.enabled" .enabled)) "true" }}
+Callers outside the cluster reach each workflow at http{{ if or .tlsSecretName (eq (include "canyonos.setting" (list "dashboard.api.ingress.tls" .tls)) "true") }}s{{ end }}://{{ .host }}/<workflow_id>.
+{{- end }}
+{{- end }}
 
 Deploy a project with the CanyonOS CLI:  canyonos deploy --target kubernetes
 Check it:                                kubectl get canyonprojects,canyonagents -A
 {{- if .Values.dashboard.enabled }}
-Open the dashboard:                      kubectl -n {{ .Values.dashboard.namespace }} port-forward svc/canyonos-dashboard-web 8080:8080
-                                         then http://localhost:8080, signed in with the dashboard's API key
+Open the dashboard:                      kubectl -n {{ .Values.dashboard.namespace }} port-forward svc/canyonos-dashboard-web 8081:8080
+                                         then http://localhost:8081, signed in with the dashboard's API key
 {{- end }}
 {{- /* lookup finds nothing when the chart is rendered without a cluster (helm template). */}}
 {{- if and (not .Values.dashboard.storageClassName) (lookup "v1" "Namespace" "" "kube-system") }}

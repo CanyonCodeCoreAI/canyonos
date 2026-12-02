@@ -199,7 +199,7 @@ def _resolved(value):
 class LocalController(object):
     """Manages the gRPC frontend and processes incoming requests from the queue."""
 
-    def __init__(self, port=50051, publish_ready=True):
+    def __init__(self, port=50051):
         self.port = port
         self.agent_host = os.environ.get("CANYONOS_AGENT_HOST", "localhost")
         self.agent_name = os.environ.get("CANYONOS_AGENT_NAME")
@@ -394,16 +394,13 @@ class LocalController(object):
                 has_swap,
             )
 
-        if publish_ready:
-            self.mark_ready()
+        self.mark_ready()
 
         logger.info(
-            "Local controller initialized at %s (max_workers=%d); %s.",
+            "Local controller initialized at %s (max_workers=%d); reported healthy "
+            "to Redis.",
             self._my_address,
             max_workers,
-            "reported healthy to Redis"
-            if publish_ready
-            else "readiness left to the launcher",
         )
 
     def mark_ready(self):
@@ -1824,18 +1821,26 @@ class LocalController(object):
         stop_health_server(self._health_server)
 
 
-if __name__ == "__main__":
-    import argparse
-
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--port", type=int, default=50051)
-    args = parser.parse_args()
-
-    controller = LocalController(port=args.port)
+def main(port=50051):
+    """Run this replica's Local Controller until it is interrupted, or until the drain
+    SIGTERM starts is over; a controller that stops on an error is marked failed."""
+    controller = LocalController(port=port)
     grace_seconds = shutdown_grace_seconds()
     # SIGTERM, the standard request to stop, starts the reconciler's drain.
     signal.signal(
         signal.SIGTERM,
         lambda signum, frame: controller.drain_until(time.time() + grace_seconds),
     )
-    controller.run()
+    try:
+        controller.run()
+    except BaseException:
+        controller.mark_failed()
+        raise
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=50051)
+    main(parser.parse_args().port)

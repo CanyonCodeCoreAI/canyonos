@@ -502,9 +502,8 @@ def deploy_status(state):
 
 
 def deployed_endpoint(state):
-    """Return the endpoint record the running deploy published (`public_host`,
-    `api_port`, and `routes`, each with its `agent`, `method`, `arguments` and `url`);
-    raise ApiError when the deploy has none yet."""
+    """Return the running deploy's endpoint as the CanyonOS API reports it, reachable
+    from here (`reachable_endpoint`); raise ApiError when the deploy has none yet."""
     status = workflow_group_status(state) or {}
     endpoint = status.get("endpoint")
     if endpoint is None:
@@ -514,7 +513,60 @@ def deployed_endpoint(state):
             f"The running deploy has no endpoint yet.{reasons} Run `canyonos status` "
             "to see when it is up."
         )
-    return endpoint
+    return reachable_endpoint(state, endpoint)
+
+
+def reachable_endpoint(state, endpoint):
+    """`endpoint`, a workflow group's `routes` (each with its `workflow`,
+    `workflow_id`, `agent`, `method`, `arguments` and the `url` it is called at),
+    `webhooks` and the `status_url` a request's status is read under, as the CanyonOS
+    API reports them, with every URL reachable from here: on Kubernetes the ones that
+    name the cluster's in-cluster API Service point at this machine's forward to it."""
+    if not _on_kubernetes(state):
+        return endpoint
+    # Imported here: kubernetes_target imports this module.
+    from canyonos.kubernetes_target import local_api_url
+
+    def reachable(url):
+        return local_api_url(url, state["api_url"])
+
+    return {
+        **endpoint,
+        "routes": [
+            {**route, "url": reachable(route["url"])} for route in endpoint["routes"]
+        ],
+        "webhooks": [
+            {**webhook, "url": reachable(webhook["url"])}
+            for webhook in endpoint["webhooks"]
+        ],
+        "status_url": reachable(endpoint["status_url"]),
+    }
+
+
+def api_base(url):
+    """The base URL of the CanyonOS API in `url`, a route's URL or the `status_url` it
+    reports: `url` without its last path segment and its query."""
+    parts = urllib.parse.urlsplit(url)
+    return urllib.parse.urlunsplit(
+        (parts.scheme, parts.netloc, parts.path.rsplit("/", 1)[0], "", "")
+    )
+
+
+def request_status_url(route_url, request_id):
+    """Where the status of request `request_id`, sent to the route at `route_url`, is
+    read."""
+    return f"{api_base(route_url)}/status/{request_id}"
+
+
+def answers_url(route_url, workflow_group_id, request_id):
+    """Where an answer to a question of request `request_id`, sent to the route at
+    `route_url` of workflow group `workflow_group_id`, is posted; `?question=<id>`
+    names the question, else the oldest one waiting is answered."""
+    workflow_id = urllib.parse.urlsplit(route_url).path.rsplit("/", 1)[1]
+    return (
+        f"{api_base(route_url)}{PREFIX}/{_quoted(workflow_group_id)}/workflows/"
+        f"{workflow_id}/requests/{request_id}/answers"
+    )
 
 
 def test_queries(state):

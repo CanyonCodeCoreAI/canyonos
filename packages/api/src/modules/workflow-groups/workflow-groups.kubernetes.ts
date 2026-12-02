@@ -14,6 +14,7 @@ import type { AppError } from '@core/errors';
 import type { KubernetesObject } from '@core/kubernetes';
 
 import { registry_repo } from '../registry/registry.repo';
+import { reported_endpoint } from '../runtime/runtime.endpoint';
 import { core_answer } from './workflow-groups.core';
 import { unknown_workflow_group } from './workflow-groups.errors';
 import { with_group_lock } from './workflow-groups.lock';
@@ -126,7 +127,7 @@ type CanyonProject = KubernetesObject<
     auth?: { apiKeyHash?: string };
     endpoint?: { routes?: Route[] };
   },
-  { conditions?: Condition[]; endpointURL?: string }
+  { conditions?: Condition[] }
 >;
 type CanyonAgent = KubernetesObject<
   { agentName: string; replicas: number },
@@ -832,35 +833,27 @@ export function workflow_ids(config: string | null): Record<string, string> {
   }
 }
 
-function endpoint_of(project: CanyonProject | null, row: WorkflowGroupRow | null): Endpoint | null {
-  const url = project?.status?.endpointURL;
-  if (!url) return null;
-  const parsed = new URL(url);
+/** The routes the CanyonProject serves through this API; its webhooks are in the workflow
+ * group's Redis, which this path does not read. A CanyonProject from before workflow ids gives
+ * its routes none: the config's are reported. */
+function endpoint_of(
+  workflow_group_id: string,
+  project: CanyonProject | null,
+  row: WorkflowGroupRow | null
+): Endpoint | null {
+  const routes = project?.spec?.endpoint?.routes ?? [];
+  if (routes.length === 0) return null;
   const ids = workflow_ids(row?.config ?? null);
-  const base = url.replace(/\/+$/, '');
-  return {
-    public_host: parsed.hostname.replace(/^\[|\]$/g, ''),
-    api_port: parsed.port ? Number(parsed.port) : parsed.protocol === 'https:' ? 443 : 80,
-    routes: (project.spec?.endpoint?.routes ?? []).map((route) => {
-      // The path the cluster's endpoint serves, as core's `route_path` makes it from the
-      // route itself: `/<workflow_id>` for a route that carries one. A CanyonProject from before
-      // workflow ids carries none: its workflow id from the config is reported, but its endpoint
-      // serves only `/<workflow>/<agent>/<method>` until it is deployed again.
-      const path = route.workflowID
-        ? `/${route.workflowID}`
-        : `/${route.workflow}/${route.agent}/${route.method}`;
-      return {
-        workflow: route.workflow,
-        workflow_id: route.workflowID ?? ids[route.workflow] ?? null,
-        agent: route.agent,
-        method: route.method,
-        arguments: route.arguments ?? [],
-        url: base + path,
-      };
-    }),
-    // They are in the workflow group's Redis, which this path does not read.
+  return reported_endpoint(workflow_group_id, {
+    routes: routes.map((route) => ({
+      workflow: route.workflow,
+      workflow_id: route.workflowID ?? ids[route.workflow] ?? null,
+      agent: route.agent,
+      method: route.method,
+      arguments: route.arguments ?? [],
+    })),
     webhooks: [],
-  };
+  });
 }
 
 function agents_of(agents: CanyonAgent[], row: WorkflowGroupRow | null): AgentStatus[] {
@@ -1213,7 +1206,7 @@ export const kubernetes_target: WorkflowGroupTarget = {
     if (!is_running(deploy) || !deploy.namespace) return report;
     try {
       const { project, agents } = await project_objects(deploy);
-      report.endpoint = endpoint_of(project, row);
+      report.endpoint = endpoint_of(workflow_group_id, project, row);
       report.agents = agents_of(agents, row);
     } catch (error) {
       report.errors.push(`Could not read the deploy in the cluster: ${message_of(error)}`);

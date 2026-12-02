@@ -42,9 +42,12 @@ services:
     # route doesn't reach ports bound to loopback only, so a 127.0.0.1 bind
     # here silently black-holed every OTLP span export.
     ports:
-      - "${CANYONOS_API_PORT:-3000}:3000"
+      - "${CANYONOS_API_PORT:-8080}:8080"
     environment:
       DATABASE_URL: postgresql://canyonos:canyonos@db:5432/canyonos
+      # The base of the workflow, status and webhook URLs the API reports: where callers
+      # reach it on this machine.
+      API_URL: http://${CANYONOS_PUBLIC_HOST:-127.0.0.1}:${CANYONOS_API_PORT:-8080}
       REDIS_PASSWORD_ENCRYPTION_KEY: ${CANYONOS_REDIS_PASSWORD_ENCRYPTION_KEY}
       # The SHA-256 of this machine's deploy key, which the CLI makes once and sends
       # on every `/v1/workflow-groups` call; only it creates a workflow group. Each

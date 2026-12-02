@@ -149,10 +149,10 @@ export const monitoringRoutes = new Elysia({ name: 'monitoring.routes' })
   )
   .get(
     '/:workflow_group_id/workflows/:workflow_id/monitoring/endpoint',
-    ({ params }) => get_endpoint(params.workflow_id),
+    ({ params }) => get_endpoint(params.workflow_group_id, params.workflow_id),
     {
       params: GroupWorkflowParams,
       response: { 200: MonitoringEndpointResponseSchema },
-      detail: { ...doc, summary: 'Where the running endpoint answers' },
+      detail: { ...doc, summary: "Where this API calls the workflow's routes and webhooks" },
     }
   );

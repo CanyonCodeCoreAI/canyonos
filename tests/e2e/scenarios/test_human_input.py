@@ -1,9 +1,12 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""A deployed endpoint pauses for a person's answer, holds each call to an agent
-behind a review gate until a reviewer approves or rejects it, and recovers a failed
-result from the dashboard after its Redis result expires."""
+"""A workflow called through the CanyonOS API pauses for a person's answer, holds each
+call to an agent behind a review gate until a reviewer approves or rejects it, and
+recovers a failed result from the dashboard after its Redis result expires. The workflow
+group's internal traffic is mutual TLS, as every local deploy's is: its runtime refuses a
+caller without a certificate its CA signed, so each call and answer the API hands it
+proves the API presents one."""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,11 +23,15 @@ from ..harness import (
     canyonos,
     canyonos_in_terminal,
     deployed_endpoint,
+    deployment_group,
     docker,
+    workflow_group_containers,
     Endpoint,
     finished,
+    grpc_answers,
     http,
     poll,
+    redis_client_files,
     workflow_dir,
     workflow_group_redis,
     stage,
@@ -79,6 +86,7 @@ class HumanInputDeploy:
     directory: Path
     endpoint: Endpoint
     store: redis.Redis
+    group: str
 
 
 @pytest.fixture(scope="module")
@@ -101,6 +109,7 @@ def human_input_deploy(recorder, images, tmp_path_factory):
             directory=directory,
             endpoint=deployed_endpoint(recorder, directory),
             store=workflow_group_redis(recorder, directory),
+            group=deployment_group(recorder, directory),
         )
     finally:
         stop = stop_workflow_group(recorder, directory)
@@ -128,11 +137,12 @@ def _waiting_status(recorder, deployment, request_id, count=1):
 
 
 def _listed_questions(recorder, deployment, request_id):
-    """The questions `GET /questions` lists for `request_id`, as it lists them."""
+    """The questions the workflow's `GET .../questions` lists for `request_id`, as it
+    lists them."""
     call = http(
         recorder,
         "GET",
-        f"{deployment.endpoint.url}/questions",
+        deployment.endpoint.questions_url,
         headers=deployment.endpoint.headers,
     )
     return [
@@ -201,7 +211,28 @@ def _dashboard_failure(recorder, request_id):
     return tuple(rows[0]) if rows else None
 
 
+def _runtime_answers(recorder, deployment):
+    """What the workflow group's runtime, its endpoint container's gRPC server at the
+    address the API calls, answers a caller with a certificate its CA signed, one in
+    plaintext and one over TLS without a certificate."""
+    [address] = json.loads(deployment.store.hget("routing_table:addresses", "endpoint"))
+    [container] = [
+        name
+        for name in workflow_group_containers(recorder, deployment.group)
+        if name.startswith(f"{deployment.group}-endpoint-")
+    ]
+    return grpc_answers(recorder, container, address)
+
+
 def test_workflow_pauses_for_an_answer_and_resumes(recorder, human_input_deploy):
+    assert redis_client_files(recorder, human_input_deploy.directory), (
+        "the workflow group has no internal CA"
+    )
+    assert _runtime_answers(recorder, human_input_deploy) == [
+        "UNIMPLEMENTED",
+        "UNAVAILABLE",
+        "UNAVAILABLE",
+    ]
     request_id = submit(recorder, human_input_deploy.endpoint, "pause")
     waiting = _waiting_status(recorder, human_input_deploy, request_id)
     [listed] = waiting.pop("questions")
@@ -237,9 +268,10 @@ def test_workflow_pauses_for_an_answer_and_resumes(recorder, human_input_deploy)
         check=False,
     )
     assert repeated.code == 409, repeated.output
-    assert repeated.json() == {
-        "error": f"Request {request_id} is not waiting for input"
-    }, repeated.output
+    assert repeated.json()["error"] == "requests.not_waiting", repeated.output
+    assert (
+        repeated.json()["message"] == f"Request {request_id} is not waiting for input"
+    ), repeated.output
 
 
 def test_a_reviewer_approves_a_gated_call_and_it_runs(recorder, human_input_deploy):
@@ -384,10 +416,10 @@ def test_two_waiting_reviews_are_answered_by_their_ids(recorder, human_input_dep
         check=False,
     )
     assert repeated.code == 409, repeated.output
-    assert repeated.json() == {
-        "error": f"Question {newest['id']} of request {request_id} is not waiting "
-        "for an answer"
-    }, repeated.output
+    assert repeated.json()["error"] == "requests.not_waiting", repeated.output
+    assert repeated.json()["message"] == (
+        f"Question {newest['id']} of request {request_id} is not waiting for an answer"
+    ), repeated.output
 
     [left] = _waiting_status(recorder, human_input_deploy, request_id)["questions"]
     assert left == questions[0], left

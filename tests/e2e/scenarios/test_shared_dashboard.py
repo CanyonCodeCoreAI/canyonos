@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """Two workflow groups side by side on one machine with the shared dashboard: helloworld and
-portfolio deploy at the same time, each on its own ports and with its own API key,
-and the dashboard lists each one's workflow to its key alone. helloworld's endpoint and Redis containers publish the ports
-it pins, and the dashboard reads each one's Redis. Each Redis takes only its own
-workflow group's password, and no container's command shows one. helloworld's
+portfolio deploy at the same time, each with its own Redis port and API key, and the
+dashboard lists each one's workflow to its key alone. helloworld's Redis container
+publishes the port it pins, neither runtime publishes a port for HTTP, since every
+workflow is called through the CanyonOS API, and the dashboard reads each one's Redis.
+Each Redis takes only its own workflow group's password, and no container's command shows one. helloworld's
 workflow_group.yaml has no `otel:` block, so its traces reach the dashboard by the
 default destination; portfolio keeps its own. `canyonos test` in another workflow group
 folder named helloworld, with nothing deployed from it, refuses rather than test the
@@ -14,21 +15,20 @@ groups' status answer 503 and `status` and `sync` name the database and the fix;
 it runs again the same API serves both. A deploy of helloworld with a new
 `--api-key` moves helloworld alone to it, while portfolio keeps its key and the API
 keeps running.
-Then one workflow is stopped and the other keeps running; the stopped
-one, redeployed without `endpoint.api_port` or `redis.port`, moves past the other's
-ports, keeps its machine metrics in its own Redis, and is told the running dashboard
-ignores its `dashboard_port`. `canyonos serve` re-registers on a new api container, a
-redeploy keeps the dashboard, the workflow's id and the workflow group's CA, example
+Then one workflow is stopped and the other keeps running; a deploy of a copy of
+helloworld with `endpoint.api_port` is refused, naming it, runs nothing, and `canyonos
+clean` removes what it left; the stopped one, redeployed without `redis.port`, moves
+past the other's Redis port, keeps its machine metrics in
+its own Redis, and is told the running dashboard ignores its `dashboard_port`.
+`canyonos serve` re-registers on a new api container, a redeploy keeps the dashboard, the workflow's id and the workflow group's CA, example
 runs go in with the workflow group's own API key, and the
 last stop stops the dashboard while keeping its containers. Last, `canyonos serve`
-refuses a taken `dashboard_port`, a deploy pinned to an `api_port` another program
-holds or the dashboard's API is on stops before anything starts, a dashboard
-starting with a deploy takes its `dashboard_port`, even the API's default, with the
-API moving past it, while an unreadable workflow group record and a stale
-port-forward record claim nothing, and its Global Controller publishes no port, and
-with 8080 held and no dashboard up, the endpoint and the dashboard starting with it end
-up on different ports, the dashboard's picked from its default again. The cases are
-steps on one fleet: once one fails, the rest are skipped."""
+refuses a taken `dashboard_port`, a dashboard starting with a deploy takes its
+`dashboard_port`, even the API's default, with the API moving past it, while an
+unreadable workflow group record and a stale port-forward record claim nothing, and its
+Global Controller publishes no port, and with 8080 held and no dashboard up, the API
+and the dashboard starting with it end up on different ports, the workflow's URLs on
+the API's. The cases are steps on one fleet: once one fails, the rest are skipped."""
 
 import json
 import os
@@ -91,11 +91,12 @@ DASHBOARD_CONTAINERS = [
 DASHBOARD_API = f"{DASHBOARD_GROUP}-api"
 DASHBOARD_DB = f"{DASHBOARD_GROUP}-db"
 DEPLOY_TIMEOUT = 1800
-HELLOWORLD_API_PORT = 8082
 HELLOWORLD_REDIS_PORT = 6380
+# What a deploy with `endpoint.api_port` sets it to, before it is refused.
+REFUSED_API_PORT = 8082
 DASHBOARD_PORT = 8090
 # The API's default port, set as the dashboard's in one case, so the API moves past it.
-DASHBOARD_API_PORT = 3000
+DASHBOARD_API_PORT = 8080
 SYNC_TIMEOUT = 300
 # How long the API may take to answer again once its database runs again.
 DATABASE_BACK_TIMEOUT = 60
@@ -199,14 +200,12 @@ def _without_otel(text: str) -> str:
 
 
 def _pinned(text: str) -> str:
-    """`text` with helloworld's api_port and Redis port fixed. Its workflow_group.yaml
-    sets neither, so both blocks are added; `endpoint:` stays once a later case
-    removes the api_port, for the next to put one back under it."""
+    """`text` with helloworld's Redis port fixed. Its workflow_group.yaml sets none, so
+    the block is added."""
     assert not re.search(r"^(endpoint|redis):", text, flags=re.M), text
     return (
         text.rstrip("\n")
-        + f"\n\nendpoint:\n  api_port: {HELLOWORLD_API_PORT}\n"
-        + f"\nredis:\n  host: localhost\n  port: {HELLOWORLD_REDIS_PORT}\n"
+        + f"\n\nredis:\n  host: localhost\n  port: {HELLOWORLD_REDIS_PORT}\n"
     )
 
 
@@ -300,8 +299,8 @@ def _said(call) -> str:
 
 
 def _refused_with(call, code: str, status: int = 401) -> bool:
-    """Whether `call` was refused with `status` and the error `code`, in the dashboard
-    API's `error` or the endpoint's `error_name`."""
+    """Whether `call` was refused with `status` and the error `code`, in the /v1
+    routes' `error` or the workflow call routes' `error_name`."""
     if call.code != status:
         return False
     body = call.json()
@@ -363,8 +362,8 @@ def _tear_down(recorder, dirs: dict[str, Path], groups: dict[str, str]) -> None:
 
 @pytest.fixture(scope="module")
 def fleet(request, recorder, images, tmp_path_factory) -> Fleet:
-    """Both workflows staged, helloworld on fixed ports so it can't race portfolio's
-    api_port 8080 and Redis 6379 and with its `otel:` block removed, then deployed
+    """Both workflows staged, helloworld's Redis on a fixed port so it can't race
+    portfolio's Redis 6379 and with its `otel:` block removed, then deployed
     at the same time, helloworld with the session's API key and portfolio with its
     own, which its record keeps. `canyonos serve` runs first, as for the `deployed`
     fixture, and a deploy leaves a running dashboard as it is. Every folder a case
@@ -381,7 +380,6 @@ def fleet(request, recorder, images, tmp_path_factory) -> Fleet:
         dirs[name] = stage(recorder, workflow, parent, workflow_secrets)
     _edit_settings(dirs["helloworld"], lambda text: _without_otel(_pinned(text)))
     pinned = _settings(dirs["helloworld"])
-    assert pinned["endpoint"]["api_port"] == HELLOWORLD_API_PORT, pinned
     assert pinned["redis"]["port"] == HELLOWORLD_REDIS_PORT, pinned
     keys = {
         "helloworld": recorder.api_key,
@@ -493,16 +491,26 @@ def test_each_workflow_group_has_its_own_docker_group_and_one_dashboard(
     assert dashboard_containers(recorder) == DASHBOARD_CONTAINERS
 
 
-def test_pinned_ports_are_the_published_host_ports(recorder, fleet):
-    containers = workflow_group_containers(recorder, fleet.groups["helloworld"])
-    for suffix, port in (
-        (r"-endpoint-[0-9a-f]{8}", HELLOWORLD_API_PORT),
-        ("-redis-localhost", HELLOWORLD_REDIS_PORT),
-    ):
-        named = [name for name in containers if re.search(f"{suffix}$", name)]
-        assert len(named) == 1, (suffix, containers)
-        published = docker(recorder, ["port", named[0]]).output.splitlines()
-        assert {int(line.rsplit(":", 1)[1]) for line in published} == {port}, published
+def _published(recorder, fleet: Fleet, name: str, suffix: str) -> list[str]:
+    """What the one container of `name`'s Docker group whose name ends in `suffix`
+    publishes on the host, as `docker port` lists it."""
+    containers = workflow_group_containers(recorder, fleet.groups[name])
+    named = [
+        container for container in containers if re.search(f"{suffix}$", container)
+    ]
+    assert len(named) == 1, (suffix, containers)
+    return docker(recorder, ["port", named[0]]).output.splitlines()
+
+
+def test_the_pinned_redis_port_is_published_and_no_runtime_publishes_http(
+    recorder, fleet
+):
+    published = _published(recorder, fleet, "helloworld", "-redis-localhost")
+    ports = {int(line.rsplit(":", 1)[1]) for line in published}
+    assert ports == {HELLOWORLD_REDIS_PORT}, published
+    for name in WORKFLOWS:
+        runtime = _published(recorder, fleet, name, r"-endpoint-[0-9a-f]{8}")
+        assert not [line for line in runtime if line.startswith("8080/")], runtime
 
 
 def test_dashboard_reads_each_workflow_groups_own_redis(recorder, fleet):
@@ -669,19 +677,22 @@ def test_a_new_api_key_moves_one_workflow_group_and_leaves_the_other(recorder, f
     url = f"{endpoint.url}/{endpoint.route}"
     old = http(recorder, "POST", url, json=query, headers=bearer(old_key), check=False)
     assert _refused_with(old, "auth.invalid_key"), old.output
-    # A request id nothing made: past the key check it is only not found, so the
-    # other workflow's agents are never called.
+    # A call without the method's arguments: past the key check it is only refused as
+    # incomplete, so the other workflow's agents are never called.
     kept_endpoint = deployed_endpoint(recorder, kept)
-    other = f"{kept_endpoint.url}/status/{uuid.uuid4()}"
+    other = f"{kept_endpoint.url}/{kept_endpoint.route}"
     still = http(
         recorder,
-        "GET",
+        "POST",
         other,
+        json={},
         headers=bearer(fleet.keys["portfolio"]),
         check=False,
     )
-    assert still.code == 404, still.output
-    refused = http(recorder, "GET", other, headers=bearer(new_key), check=False)
+    assert _refused_with(still, "requests.missing_arguments", 400), still.output
+    refused = http(
+        recorder, "POST", other, json={}, headers=bearer(new_key), check=False
+    )
     assert _refused_with(refused, "auth.invalid_key"), refused.output
 
     workflows = f"{fleet.api.base_url}/v1/workflows"
@@ -728,6 +739,39 @@ def test_stopping_one_leaves_the_other_and_the_dashboard(recorder, fleet):
     assert stopped.code == 502, stopped.output
 
 
+def test_a_deploy_with_an_api_port_is_refused(recorder, fleet):
+    """On a copy of helloworld of its own, so what the refused deploy leaves never
+    touches the fleet's: the refusal names `endpoint.api_port`, nothing of the copy
+    runs, and `canyonos clean` removes what it left, record included."""
+    directory = stage(
+        recorder, load_workflow("helloworld"), fleet.parent / "refused", {}
+    )
+    settings = directory / "workflow_group.yaml"
+    settings.write_text(
+        f"{settings.read_text()}\nendpoint:\n  api_port: {REFUSED_API_PORT}\n"
+    )
+    try:
+        call = canyonos(
+            recorder,
+            ["deploy", str(workflow_dir(directory))],
+            cwd=directory,
+            timeout=DEPLOY_TIMEOUT,
+            check=False,
+        )
+        group = deployment_group(recorder, directory)
+        running = workflow_group_containers(recorder, group)
+    finally:
+        cleaned = stop_workflow_group(recorder, directory, clean=True)
+    assert call.code != 0, call.output
+    assert "endpoint.api_port" in _said(call), call.output
+    assert not running, running
+    assert cleaned is not None and cleaned.code == 0, cleaned
+    left = workflow_group_containers(recorder, group, every=True)
+    assert not left, left
+    assert record(directory, missing_ok=True) is None
+    _all_running(recorder, fleet, "portfolio")
+
+
 def test_redeploy_without_fixed_ports_moves_past_the_other_workflow_group(
     recorder, fleet
 ):
@@ -736,20 +780,12 @@ def test_redeploy_without_fixed_ports_moves_past_the_other_workflow_group(
     _edit_settings(
         directory,
         lambda text: (
-            re.sub(
-                rf"^\s*api_port:.*\n|^  port: {HELLOWORLD_REDIS_PORT}\n",
-                "",
-                text,
-                flags=re.M,
-            )
+            re.sub(rf"^  port: {HELLOWORLD_REDIS_PORT}\n", "", text, flags=re.M)
             + f"dashboard_port: {DASHBOARD_PORT}\n"
         ),
     )
     try:
         _deploy(recorder, directory, "helloworld")
-        api_port = _port_of(deployed_endpoint(recorder, directory).url)
-        taken_api = _port_of(deployed_endpoint(recorder, portfolio).url)
-        assert api_port != taken_api, api_port
         own_redis = redis_port(recorder, directory)
         assert own_redis != redis_port(recorder, portfolio), own_redis
         assert dashboard_port(recorder) != DASHBOARD_PORT
@@ -850,57 +886,6 @@ def test_serve_refuses_a_taken_dashboard_port(recorder, fleet):
     assert not dashboard_containers(recorder), dashboard_containers(recorder)
 
 
-def _deploy_pinned(recorder, directory: Path, api_port: int):
-    """`canyonos deploy` with `endpoint.api_port` set to `api_port` for this deploy
-    only; return the call, whatever it exits with."""
-    _edit_settings(
-        directory,
-        lambda text: re.sub(
-            r"^endpoint:$", f"endpoint:\n  api_port: {api_port}", text, flags=re.M
-        ),
-    )
-    try:
-        return canyonos(
-            recorder,
-            ["deploy", str(workflow_dir(directory))],
-            cwd=directory,
-            timeout=DEPLOY_TIMEOUT,
-            check=False,
-        )
-    finally:
-        _edit_settings(
-            directory, lambda text: re.sub(r"^\s*api_port:.*\n", "", text, flags=re.M)
-        )
-
-
-def test_a_deploy_pinned_to_a_taken_api_port_stops_before_anything_starts(
-    recorder, fleet
-):
-    """Taken by another program, or the port of the dashboard's API, which the deploy
-    brings up first: either way the deploy refuses it before it starts anything of its
-    own, and stops the dashboard it started."""
-    directory = fleet.dirs["helloworld"]
-    api_port = cli_value(
-        recorder,
-        directory,
-        "service_ports()['api']",
-        "from canyonos.dashboard_stack import service_ports",
-    )
-    with _held(8080):
-        held = _deploy_pinned(recorder, directory, 8080)
-    claimed = _deploy_pinned(recorder, directory, api_port)
-    for call, port in ((held, 8080), (claimed, api_port)):
-        assert call.code == 1, call.output
-        refused = (
-            f"Port {port} is already in use, and the endpoint needs it. Free it, or "
-            "change `endpoint.api_port` in"
-        )
-        assert refused in _said(call), call.output
-    left = workflow_group_containers(recorder, fleet.groups["helloworld"], every=True)
-    assert not left, left
-    assert not dashboard_containers(recorder), dashboard_containers(recorder)
-
-
 def test_a_starting_dashboard_takes_its_dashboard_port(recorder, fleet):
     """Set to the API's own default, `dashboard_port` is the web app's as it is, and the
     API moves past it and says so. Neither a workflow group record that cannot be read
@@ -923,7 +908,7 @@ def test_a_starting_dashboard_takes_its_dashboard_port(recorder, fleet):
         moved = _port_of(api_url(recorder))
         assert moved != DASHBOARD_API_PORT, moved
         warned = (
-            f"Port {DASHBOARD_API_PORT} is the dashboard's, so the dashboard's API is "
+            f"Port {DASHBOARD_API_PORT} is the dashboard's, so the CanyonOS API is "
             f"on {moved}."
         )
         assert warned in _said(call), call.output
@@ -935,7 +920,7 @@ def test_a_starting_dashboard_takes_its_dashboard_port(recorder, fleet):
     assert stop is None or stop.code == 0, stop.output
 
 
-def test_endpoint_and_a_starting_dashboard_get_their_own_ports(recorder, fleet):
+def test_the_api_and_a_starting_dashboard_get_their_own_ports(recorder, fleet):
     directory = fleet.dirs["helloworld"]
     _edit_settings(
         directory, lambda text: re.sub(r"^dashboard_port:.*\n", "", text, flags=re.M)
@@ -946,13 +931,16 @@ def test_endpoint_and_a_starting_dashboard_get_their_own_ports(recorder, fleet):
     try:
         with _held(8080):
             _deploy(recorder, directory, "helloworld")
-        api_port = _port_of(deployed_endpoint(recorder, directory).url)
+        api_port = _port_of(api_url(recorder))
         web_port = dashboard_port(recorder)
         assert 8080 not in (api_port, web_port), (api_port, web_port)
         assert api_port != web_port, api_port
-        # Picked again from its default, not from the port it was set to last time.
-        assert web_port != DASHBOARD_API_PORT, web_port
         assert dashboard_containers(recorder) == DASHBOARD_CONTAINERS
+        api = Api(recorder, api_url(recorder), recorder.api_key)
+        workflow = f"{workflow_group_id(directory)}/workflows/{fleet.ids['helloworld']}"
+        endpoint = api.get(f"/v1/workflow-groups/{workflow}/monitoring/endpoint").json()
+        [route] = endpoint["endpoint"]["routes"]
+        assert _port_of(route["url"]) == api_port, endpoint
         greets(recorder, directory, "own-port")
     finally:
         stop = stop_workflow_group(recorder, directory)

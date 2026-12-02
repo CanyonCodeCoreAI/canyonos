@@ -18,7 +18,6 @@ dependencies = [
     "requests>=2.34.2",
     "psutil>=7.2.2",
     "packaging>=26.3",
-    "gunicorn>=26.2.0",
     "psycopg[binary]>=3.3.6",
     "cryptography>=50.0.2",
 ]

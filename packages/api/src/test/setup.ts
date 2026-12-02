@@ -39,7 +39,7 @@ async function resetPostgresTestDatabase(): Promise<void> {
 /**
  * What the suite runs against unless the shell or `.env.test` says otherwise, set before `env.ts`
  * reads them: the `canyonos_test` database beside the one `bun run docker:up` starts, a Redis on
- * loopback, and the hash of the deploy key the tests send. A value the run sets, empty included, is
+ * loopback, the hash of the deploy key the tests send, and a short retry of a workflow call. A value the run sets, empty included, is
  * kept.
  */
 function setTestDefaults(): void {
@@ -51,6 +51,8 @@ function setTestDefaults(): void {
   env.CANYONOS_REDIS_HOST ??= '127.0.0.1';
   env.CANYONOS_REDIS_PORT ??= '6379';
   env.CANYONOS_DEPLOY_KEY_HASH ??= hashApiKey(TEST_DEPLOY_KEY);
+  // A runtime that does not answer fails a call after one more attempt, not eight.
+  env.CANYONOS_RUNTIME_CALL_ATTEMPTS ??= '2';
 }
 
 setTestDefaults();

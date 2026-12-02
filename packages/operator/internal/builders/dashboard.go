@@ -15,7 +15,7 @@ import (
 // The cluster's dashboard, as the operator's Helm chart installs it.
 const (
 	DashboardAPIName = "canyonos-dashboard-api"
-	DashboardAPIPort = 3000
+	DashboardAPIPort = 8080
 )
 
 // DashboardOTLPEndpoint is where a project's global controller sends its telemetry,
