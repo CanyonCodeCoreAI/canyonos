@@ -76,7 +76,7 @@ def existing_config_path():
     if not os.path.isfile(config_path):
         raise RuntimeError(
             "No workflow group here. Deploy one with `canyonos deploy <workflow "
-            "folder>...`, or pick one with `canyonos select-context <workflow group>`."
+            "folder>...`, or pick one with `canyonos context --set-group <workflow group>`."
         )
     return config_path
 

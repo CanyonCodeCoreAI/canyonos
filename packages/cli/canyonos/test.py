@@ -243,7 +243,7 @@ def _run_test(run, timeout=REQUEST_TIMEOUT):
     if existing is None:
         raise NoDeployError(
             "No workflow group of this folder is running. Run it from one of the "
-            "workflow group's folders, or pick it with `canyonos select-context`."
+            "workflow group's folders, or pick it with `canyonos context --set-group`."
         )
     _query(
         run,

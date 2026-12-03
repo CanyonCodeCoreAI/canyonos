@@ -122,7 +122,7 @@ def run_curl(body_text, route=None, show_command=False):
             "No workflow group is selected. Run it from one of a workflow group's "
             "workflow folders, or see "
             "the workflow groups with `canyonos list` and pick one with "
-            "`canyonos select-context <workflow group>`."
+            "`canyonos context --set-group <workflow group>`."
         )
         return 1
     state = existing_deploy()

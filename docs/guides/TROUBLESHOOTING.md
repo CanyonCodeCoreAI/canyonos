@@ -28,7 +28,7 @@ Run these from one of your workflow group's workflow folders:
 **Cause:** CanyonOS commands find the workflow group from the folder you run them from:
 one of its workflow folders, a folder inside one, or a folder that holds one. From any
 other folder, or after you renamed, moved or deleted a workflow folder, they can't find
-the deploy unless one is picked with `canyonos select-context`.
+the deploy unless one is picked with `canyonos context --set-group`.
 
 **Solution:** go to a workflow folder of the workflow group and run the command again:
 
@@ -37,8 +37,8 @@ cd <workflow folder>
 canyonos status    # ✓ Workflow group is running.
 ```
 
-- **Anywhere else?** `canyonos list` shows the workflow groups; `canyonos select-context
-  <workflow group>` picks the one commands act on.
+- **Anywhere else?** `canyonos list` shows the workflow groups; `canyonos context --set-group
+<workflow group>` picks the one commands act on.
 - **Renamed, moved or deleted the folder?** Run `canyonos stop <workflow group>` from
   any folder, or `canyonos stop --all`. **Warning:** `--all` stops every workflow group
   on the machine.

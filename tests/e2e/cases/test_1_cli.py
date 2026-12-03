@@ -104,11 +104,15 @@ def test_canyonos_curl_posts_to_the_selected_workflow_group(
     url = f"{deployed.endpoint.url}/{deployed.endpoint.route}"
     route = ["--route", url]
     try:
-        canyonos(recorder, ["select-context", deployed.workflow_group_id], cwd=tmp_path)
+        canyonos(
+            recorder,
+            ["context", "--set-group", deployed.workflow_group_id],
+            cwd=tmp_path,
+        )
         printed = canyonos(recorder, ["curl", body, *route, "--print"], cwd=tmp_path)
         call = canyonos(recorder, ["curl", body, *route], cwd=tmp_path)
     finally:
-        canyonos(recorder, ["select-context", "--clear"], cwd=tmp_path)
+        canyonos(recorder, ["context", "--clear"], cwd=tmp_path)
 
     expected = (
         f'curl -X POST {url} {BEARER} -H "Content-Type: application/json" '

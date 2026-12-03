@@ -14,7 +14,7 @@ import os
 import signal
 import sys
 
-from canyonos import context, deployment, env, records, targets, ui
+from canyonos import context, deployment, env, environments, records, targets, ui
 from canyonos.chat import run_chat
 from canyonos.config import run_config
 from canyonos.contact import run_contact
@@ -141,7 +141,7 @@ def _uses_the_selected_deployment(args):
 
 def _enter_workflow_group(args):
     """Act on the workflow group a command that names none acts on: the one the folder
-    it runs from belongs to, else the one `canyonos select-context` picked. `stop` and
+    it runs from belongs to, else the one `canyonos context --set-group` picked. `stop` and
     `clean` name it; the others run from its record (see records.py), with the paths
     they were given made absolute first."""
     if not _uses_the_selected_deployment(args):
@@ -271,6 +271,12 @@ def _run_command(settings_at_start):
 
     def deploy_to_target(args):
         """Deploy to the target; with --json, add what `status --json` then prints."""
+        if args.upload:
+            ui.fail(
+                "--upload only works with an environment. Pass --env <name>, or select "
+                "one with `canyonos context --set-env <name>`."
+            )
+            return False
         folders = records.enter_for_deploy(
             args.folders, args.workflow_group, yes=args.yes
         )
@@ -281,7 +287,7 @@ def _run_command(settings_at_start):
             deployment.set_target(args.target)
         deployed = run_deploy(
             folders,
-            serve=args.serve,
+            serve=args.serve is not False,
             verbose=args.verbose,
             yes=args.yes or args.json,
             detach=args.detach,
@@ -314,7 +320,6 @@ def _run_command(settings_at_start):
     deploy.add_argument(
         "--serve",
         type=_parse_bool,
-        default=True,
         metavar="true|false",
         help="Automatically launch the local dashboard (canyonos serve) once the workflow is up (default: true)",
     )
@@ -339,6 +344,12 @@ def _run_command(settings_at_start):
         "points at, and keep it as the workflow group's target (default: the one its "
         "workflow_group.yaml sets, else docker). Kubernetes without a `kubernetes:` "
         "block gets the local cluster's (canyonos cluster up)",
+    )
+    deploy.add_argument(
+        "--upload",
+        action="store_true",
+        help="With an environment: upload the workflows from this folder instead of "
+        "deploying them from the desktop app's copy",
     )
     deploy.add_argument(
         "--detach",
@@ -584,23 +595,6 @@ def _run_command(settings_at_start):
         "serve",
         lambda args: sys.exit(target().serve()),
     )
-    status = add(
-        "status",
-        lambda args: sys.exit(0 if run_status(args.json) else NoDeployError.exit_code),
-    )
-    status.add_argument(
-        "--json",
-        action="store_true",
-        help="Print a single JSON object with each agent's replica counts and nothing else",
-    )
-    for command in (deploy, clean, stop, sync, logs, doctor, provision):
-        command.add_argument(
-            "--json",
-            action="store_true",
-            help="Print a single JSON object, whether it succeeded, its errors and "
-            "its result, and nothing else",
-        )
-        command.set_defaults(func=printing_json(command.get_default("func")))
     add("upgrade", lambda args: sys.exit(run_upgrade()))
     listing = add(
         "list",
@@ -618,24 +612,118 @@ def _run_command(settings_at_start):
         help="Don't ask the CanyonOS API whether each deploy runs (on Kubernetes, a "
         "port-forward each): a deployed one is listed as `unchecked`",
     )
-    select_context = add(
-        "select-context",
-        lambda args: sys.exit(
-            0 if run_select_context(args.deployment, clear=args.clear) else 1
-        ),
+    status = add(
+        "status",
+        lambda args: sys.exit(0 if run_status(args.json) else NoDeployError.exit_code),
     )
-    select_context.add_argument(
-        "deployment",
-        nargs="?",
-        metavar="DEPLOYMENT",
-        help="The name, folder name or ID (or its start) of the workflow group to act on "
-        "from folders that are no workflow group's, as `canyonos list` shows it",
-    )
-    select_context.add_argument(
-        "--clear",
+    status.add_argument(
+        "--json",
         action="store_true",
-        help="Forget the selected workflow group",
+        help="Print a single JSON object with each agent's replica counts and nothing else",
     )
+    for command in (deploy, stop, status, listing):
+        command.add_argument(
+            "--env",
+            dest="environment",
+            metavar="NAME",
+            help="The environment to act on, as `canyonos context` lists it, instead "
+            "of the selected one (default: CANYONOS_ENVIRONMENT, else the selected "
+            "environment, else local, this machine)",
+        )
+    for command in (deploy, clean, stop, sync, logs, doctor, provision):
+        command.add_argument(
+            "--json",
+            action="store_true",
+            help="Print a single JSON object, whether it succeeded, its errors and "
+            "its result, and nothing else",
+        )
+        command.set_defaults(func=printing_json(command.get_default("func")))
+
+    def run_context(args):
+        """List the environments, or pick one (--set-env), delete one (--delete), pick the
+        workflow group (--set-group) or forget it (--clear)."""
+        if args.delete is not None:
+            if args.set_env is not None or args.set_group is not None or args.clear:
+                ui.fail(
+                    "--delete can't be combined with --set-env, --set-group or --clear."
+                )
+                return False
+            return environments.run_delete_environment(args.delete, yes=args.yes)
+        if args.set_env is None and args.set_group is None and not args.clear:
+            return environments.run_contexts(args.json)
+        if args.set_env is not None and not environments.run_select_environment(
+            args.set_env
+        ):
+            return False
+        if args.set_group is not None or args.clear:
+            return run_select_context(args.set_group, clear=args.clear)
+        return True
+
+    def run_select_context_alias(args):
+        """`select-context`, the old name: --env picks the environment, then the
+        workflow group when one is named or --clear is given."""
+        args.set_env, args.set_group, args.delete = (
+            args.environment,
+            args.deployment,
+            None,
+        )
+        if args.set_env is None:
+            return run_select_context(args.set_group, clear=args.clear)
+        return run_context(args)
+
+    context_command = add(
+        "context", lambda args: sys.exit(0 if run_context(args) else 1)
+    )
+    # The old names keep working, off the help screen: `contexts` lists, and
+    # `select-context [<workflow group>] [--clear] [--env NAME]` picks.
+    contexts_alias = subparsers.add_parser(
+        "contexts", description=DESCRIPTIONS["context"]
+    )
+    contexts_alias.set_defaults(func=context_command.get_default("func"))
+    for command in (context_command, contexts_alias):
+        command.add_argument(
+            "--set-env",
+            metavar="NAME",
+            help="Pick the environment deploy, list, status and stop act on. "
+            "`local` is Development, this machine",
+        )
+        command.add_argument(
+            "--delete",
+            metavar="NAME",
+            help="Delete the environment from the CanyonOS desktop app. It must have "
+            "no deployments running",
+        )
+        command.add_argument(
+            "--yes",
+            action="store_true",
+            help="Delete without asking",
+        )
+        command.add_argument(
+            "--set-group",
+            metavar="WORKFLOW_GROUP",
+            help="Pick the workflow group to act on from folders that are no workflow "
+            "group's: its name, folder name or ID (or its start), as `canyonos list` "
+            "shows it",
+        )
+        command.add_argument(
+            "--clear",
+            action="store_true",
+            help="Forget the selected workflow group, keeping the selected environment",
+        )
+        command.add_argument(
+            "--json",
+            action="store_true",
+            help="Print a single JSON object with each environment and the selected one",
+        )
+    select_context = subparsers.add_parser(
+        "select-context", description=DESCRIPTIONS["context"]
+    )
+    select_context.set_defaults(
+        func=lambda args: sys.exit(0 if run_select_context_alias(args) else 1)
+    )
+    select_context.add_argument("deployment", nargs="?", metavar="WORKFLOW_GROUP")
+    select_context.add_argument("--clear", action="store_true")
+    select_context.add_argument("--env", dest="environment", metavar="NAME")
     add("dashboard", lambda args: sys.exit(0 if run_open_dashboard() else 1))
     add("chat", lambda args: sys.exit(run_chat()))
     curl = add(
@@ -722,9 +810,14 @@ def _run_command(settings_at_start):
         notify_if_outdated()
 
     try:
-        _enter_workflow_group(args)
+        environment = environments.environment_for(args)
+        if environment is None:
+            _enter_workflow_group(args)
         with recording_usage(args.command):
-            args.func(args)
+            if environment is None:
+                args.func(args)
+            else:
+                sys.exit(environments.run_on_environment(environment, args))
     except RuntimeError as e:
         ui.fail(e)
         sys.exit(getattr(e, "exit_code", 1))

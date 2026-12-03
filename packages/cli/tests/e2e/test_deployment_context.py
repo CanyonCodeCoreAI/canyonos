@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""`canyonos list`, `canyonos select-context`, `canyonos clean` and the commands that act
+"""`canyonos list`, `canyonos context --set-group`, `canyonos clean` and the commands that act
 on the workflow group of the folder they run from or on the selected one, through the
 installed command, each case in its own HOME. The workflow groups are records
 `canyonos deploy` would write under `~/.canyonos/workflows/`, whose Global Controller
@@ -30,7 +30,7 @@ API_DOWN = "Could not reach the CanyonOS API"
 FIRST_ID = "8a3f6c1e-2b4d-4e5f-9a7b-1c2d3e4f5a6b"
 SECOND_ID = "0f9e8d7c-6b5a-4c3d-8e2f-1a0b9c8d7e6f"
 THIRD_ID = "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f"
-PICK_AGAIN = "`canyonos select-context <workflow group>`"
+PICK_AGAIN = "`canyonos context --set-group <workflow group>`"
 DASHBOARD_PORT = 8095
 # Characters a URL fragment has to escape, so the link proves the key is encoded.
 API_KEY = "e2e key/with+chars&=#%"
@@ -186,14 +186,16 @@ def test_list_json_without_status_does_not_ask_the_api(cli_case: CliCase):
     assert groups[second]["running"] is None, result.stdout
 
 
-def test_select_context_takes_the_forms_stop_takes_and_list_marks_it(
+def test_context_group_takes_the_forms_stop_takes_and_list_marks_it(
     cli_case: CliCase,
 ):
     first = _record(cli_case, "app-abcz", FIRST_ID)
     second = _record(cli_case, "app-xyza", SECOND_ID)
 
     for ref, picked in ((FIRST_ID[:6], first), (SECOND_ID, second), (first, first)):
-        selected = cli_case.run_cli(["select-context", ref], cwd=_outside(cli_case))
+        selected = cli_case.run_cli(
+            ["context", "--set-group", ref], cwd=_outside(cli_case)
+        )
         assert selected.returncode == 0, _said(selected)
         listed = cli_case.run_cli(["list"]).stdout
         marked = [line for line in listed.splitlines() if "(selected)" in line]
@@ -202,10 +204,10 @@ def test_select_context_takes_the_forms_stop_takes_and_list_marks_it(
     assert context == {"deployment": first}
 
 
-def test_select_context_refuses_a_deployment_it_cannot_tell(cli_case: CliCase):
+def test_context_group_refuses_a_deployment_it_cannot_tell(cli_case: CliCase):
     _record(cli_case, "app-abcz", FIRST_ID)
 
-    missing = cli_case.run_cli(["select-context", "nope"])
+    missing = cli_case.run_cli(["context", "--set-group", "nope"])
     unnamed = cli_case.run_cli(["select-context"])
 
     assert missing.returncode == 1, _said(missing)
@@ -220,7 +222,7 @@ def test_a_command_outside_a_deployment_folder_runs_from_the_selected_one(
     cli_case: CliCase,
 ):
     name = _record(cli_case, "app-abcz", FIRST_ID)
-    assert cli_case.run_cli(["select-context", name]).returncode == 0
+    assert cli_case.run_cli(["context", "--set-group", name]).returncode == 0
 
     result = cli_case.run_cli(["status"], cwd=_outside(cli_case))
 
@@ -245,7 +247,7 @@ def test_curl_outside_a_workflow_group_folder_calls_the_selected_one(
     cli_case: CliCase,
 ):
     name = _record(cli_case, "app-abcz", FIRST_ID)
-    assert cli_case.run_cli(["select-context", name]).returncode == 0
+    assert cli_case.run_cli(["context", "--set-group", name]).returncode == 0
 
     result = cli_case.run_cli(["curl", '{"query": "World"}'], cwd=_outside(cli_case))
 
@@ -259,7 +261,7 @@ def test_a_selected_deployment_that_is_gone_is_an_error_that_says_what_to_do(
     cli_case: CliCase,
 ):
     name = _record(cli_case, "app-abcz", FIRST_ID)
-    assert cli_case.run_cli(["select-context", name]).returncode == 0
+    assert cli_case.run_cli(["context", "--set-group", name]).returncode == 0
     shutil.rmtree(_record_dir(cli_case, name))
     outside = _outside(cli_case)
 
@@ -273,7 +275,7 @@ def test_a_selected_deployment_that_is_gone_is_an_error_that_says_what_to_do(
     assert listed.returncode == 0, _said(listed)
     assert f"`{name}` is no longer" in _said(listed) and PICK_AGAIN in _said(listed)
 
-    cleared = cli_case.run_cli(["select-context", "--clear"])
+    cleared = cli_case.run_cli(["context", "--clear"])
     assert cleared.returncode == 0, _said(cleared)
     assert not (cli_case.home / ".canyonos" / "context.json").exists()
 
@@ -283,7 +285,7 @@ def test_status_in_a_workflow_folder_acts_on_its_workflow_group_not_the_selected
 ):
     first = _record(cli_case, "app-abcz", FIRST_ID)
     second = _record(cli_case, "app-xyza", SECOND_ID)
-    assert cli_case.run_cli(["select-context", second]).returncode == 0
+    assert cli_case.run_cli(["context", "--set-group", second]).returncode == 0
     folder = cli_case.cwd / "app-abcz"
 
     for cwd in (folder, folder / "config"):

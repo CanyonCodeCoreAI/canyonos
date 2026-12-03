@@ -2,13 +2,16 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """
-Logic for `canyonos list` and `canyonos select-context`: the workflow groups on this
+Logic for `canyonos list` and `canyonos context --set-group`: the workflow groups on this
 machine, and the one picked to act on from a folder that is no workflow group's.
 
 The pick is the workflow group's name in `~/.canyonos/context.json`. `stop`, `clean`,
 `status`, `logs`, `test`, `sync`, `curl`, `config`, `doctor`, `chat` and `serve` use it
 when they are given no workflow group and run from a folder that belongs to none (see
 records.py); a name or the current folder always wins.
+
+The same file keeps the environment `canyonos context --set-env` picked, under
+`environment` (see environments.py). Each key is changed without touching the other.
 """
 
 import json
@@ -21,21 +24,65 @@ from canyonos.api import ApiError, is_running, start_api_for, workflow_group_sta
 CONTEXT_FILE = Path.home() / ".canyonos" / "context.json"
 PICK_AGAIN = (
     "See the workflow groups with `canyonos list`, then pick one with "
-    "`canyonos select-context <workflow group>`, or `canyonos select-context --clear`."
+    "`canyonos context --set-group <workflow group>`, or `canyonos context --clear`."
 )
+
+
+def _read_context():
+    """What `~/.canyonos/context.json` holds, or an empty dict when there is no file."""
+    try:
+        saved = json.loads(CONTEXT_FILE.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as e:
+        raise RuntimeError(
+            f"Could not read {CONTEXT_FILE}: {e}. " + PICK_AGAIN
+        ) from None
+    if not isinstance(saved, dict):
+        raise RuntimeError(f"Could not read {CONTEXT_FILE}. " + PICK_AGAIN)
+    return saved
+
+
+def _save_context(key, value):
+    """Set `key` in `~/.canyonos/context.json` to `value`, or remove it when `value` is
+    None, keeping the other keys. Remove the file when no key is left. A file the CLI
+    cannot read is replaced."""
+    try:
+        saved = _read_context()
+    except RuntimeError:
+        saved = {}
+    if value is None:
+        saved.pop(key, None)
+    else:
+        saved[key] = value
+    if not saved:
+        CONTEXT_FILE.unlink(missing_ok=True)
+        return
+    CONTEXT_FILE.parent.mkdir(parents=True, exist_ok=True)
+    CONTEXT_FILE.write_text(json.dumps(saved, indent=2), encoding="utf-8")
+
+
+def _saved_text(key):
+    """The text `~/.canyonos/context.json` keeps under `key`, or None."""
+    value = _read_context().get(key)
+    if value is not None and not isinstance(value, str):
+        raise RuntimeError(f"Could not read `{key}` in {CONTEXT_FILE}. " + PICK_AGAIN)
+    return value
 
 
 def _selected_name():
     """The name of the selected workflow group, or None when none is selected."""
-    try:
-        return json.loads(CONTEXT_FILE.read_text(encoding="utf-8"))["deployment"]
-    except FileNotFoundError:
-        return None
-    except (OSError, ValueError, KeyError, TypeError) as e:
-        raise RuntimeError(
-            f"Could not read the selected workflow group in {CONTEXT_FILE}: {e}. "
-            + PICK_AGAIN
-        ) from None
+    return _saved_text("deployment")
+
+
+def selected_environment():
+    """The name of the environment `canyonos context --set-env` picked, or None."""
+    return _saved_text("environment")
+
+
+def save_environment(name):
+    """Keep `name` as the selected environment, or forget it when `name` is None."""
+    _save_context("environment", name)
 
 
 def selected_deployment():
@@ -151,11 +198,12 @@ def run_list(as_json=False, status=True):
 
 
 def run_select_context(ref, clear=False):
-    """Run `canyonos select-context`: remember the recorded workflow group `ref` names, by
+    """Run `canyonos context --set-group`: remember the recorded workflow group `ref` names, by
     name, folder name or ID (or its start), as `stop` takes it, or forget the pick
-    with `clear`. Returns False when `ref` names no workflow group, or several."""
+    with `clear`, keeping the selected environment. Returns False when `ref` names no
+    workflow group, or several."""
     if clear:
-        CONTEXT_FILE.unlink(missing_ok=True)
+        _save_context("deployment", None)
         ui.ok("No workflow group is selected.")
         return True
     if ref is None:
@@ -166,10 +214,7 @@ def run_select_context(ref, clear=False):
         ui.hint("See the workflow groups with `canyonos list`.")
         return False
     picked = choice.deployments[0]
-    CONTEXT_FILE.parent.mkdir(parents=True, exist_ok=True)
-    CONTEXT_FILE.write_text(
-        json.dumps({"deployment": picked.name}, indent=2), encoding="utf-8"
-    )
+    _save_context("deployment", picked.name)
     ui.ok(f"Selected {picked.name}")
     ui.hint(
         "stop, clean, status, logs, test, sync, curl, config, doctor, chat and serve "

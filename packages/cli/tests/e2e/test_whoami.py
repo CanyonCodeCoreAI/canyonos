@@ -46,6 +46,7 @@ def test_whoami_prints_the_account(cli_case: CliCase):
     assert "Acting in: Individual (personal, owner)" in result.stdout
     assert "Also in:   Canyon Code (team, owner)" in result.stdout
     assert f"Signed in through {platform.url}" in result.stdout
+    assert "Environment: Development (local)" in result.stdout
     assert platform.calls("/token") == []
     (call,) = platform.calls("/v1/account/get")
     assert call.method == "POST"

@@ -250,7 +250,9 @@ def test_the_selected_deployment_is_the_one_commands_act_on_outside_its_folder(
     try:
         listed = canyonos(recorder, ["list"], cwd=fleet.outside)
         canyonos(
-            recorder, ["select-context", fleet.ids["second"][:12]], cwd=fleet.outside
+            recorder,
+            ["context", "--set-group", fleet.ids["second"][:12]],
+            cwd=fleet.outside,
         )
         selected = canyonos(recorder, ["list"], cwd=fleet.outside)
         status = canyonos(recorder, ["status", "--json"], cwd=fleet.outside)
@@ -272,7 +274,7 @@ def test_the_selected_deployment_is_the_one_commands_act_on_outside_its_folder(
             _workflow_id(fleet.dirs["first"])
         }
     finally:
-        canyonos(recorder, ["select-context", "--clear"], cwd=fleet.outside)
+        canyonos(recorder, ["context", "--clear"], cwd=fleet.outside)
 
 
 def test_dashboard_without_a_terminal_prints_a_link_that_signs_in_with_the_key(

@@ -25,7 +25,7 @@ def test_curl_without_a_selected_workflow_group_says_how_to_pick_one(
     assert result.returncode == 1, output
     assert "No workflow group is selected" in output, output
     assert "canyonos list" in output, output
-    assert "canyonos select-context <workflow group>" in output, output
+    assert "canyonos context --set-group <workflow group>" in output, output
     assert "Traceback" not in result.stderr, result.stderr
 
 

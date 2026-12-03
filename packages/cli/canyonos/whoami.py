@@ -2,11 +2,13 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """`canyonos whoami`: ask the Canyon Code platform who the shared session belongs to,
-and in which orgs. Without an org of its own the CLI acts in the personal one."""
+and in which orgs. Without an org of its own the CLI acts in the personal one. It also
+names the environment commands act on, Development when it is local."""
 
 from datetime import datetime
 from http import HTTPStatus
 
+from canyonos import environments
 from canyonos import session as session_store
 from canyonos import ui
 from canyonos.platform import PlatformError, request
@@ -87,6 +89,7 @@ def run_whoami(platform: str | None) -> bool:
     except (KeyError, TypeError, AttributeError):
         ui.fail(f"The platform at {platform} sent an account the CLI cannot read.")
         return False
+    lines.append(f"Environment: {environments.describe_in_effect()}")
     for line in lines:
         ui.say(line)
     return True

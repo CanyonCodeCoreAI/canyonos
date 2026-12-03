@@ -22,8 +22,11 @@ canyonos dashboard                    # open the dashboard, signed in
 canyonos stop                         # take the deploy down, keeping its images
 ```
 
-From any other folder, `canyonos select-context <workflow group>` picks the workflow
+From any other folder, `canyonos context --set-group <workflow group>` picks the workflow
 group those commands act on; see [Pick a workflow group](#pick-a-workflow-group).
+
+To deploy to Stage, Production or another environment you set up in the CanyonOS
+desktop app, see [Deploy to an environment](#deploy-to-an-environment).
 
 ## Start a workflow
 
@@ -112,7 +115,7 @@ group those commands act on; see [Pick a workflow group](#pick-a-workflow-group)
   result. It exits 0 on a 2xx answer, else 1 with the status code. A body that is not
   JSON is refused.
 - `curl` calls this folder's workflow group, else the selected one; with neither, it
-  fails and points to `canyonos list` and `canyonos select-context`. It calls Docker
+  fails and points to `canyonos list` and `canyonos context --set-group`. It calls Docker
   workflow groups.
 - `curl --route <workflow>/<agent>/<method>` picks the route of a workflow group that serves
   several; `<agent>/<method>`, `<method>` or the route's URL work too. Without it, a
@@ -161,15 +164,15 @@ group those commands act on; see [Pick a workflow group](#pick-a-workflow-group)
 ## Pick a workflow group
 
 ```bash
-canyonos list                                 # every workflow group on this machine
-canyonos select-context my-workflow-1a2b3c4d  # act on it from any other folder
-canyonos select-context --clear               # forget it
+canyonos list                                      # every workflow group on this machine
+canyonos context --set-group my-workflow-1a2b3c4d  # act on it from any other folder
+canyonos context --clear                           # forget it
 ```
 
-| Command          | What it does                                                            |
-| ---------------- | ----------------------------------------------------------------------- |
-| `list`           | One line per workflow group: name, `workflow_group_id`, whether it runs |
-| `select-context` | Pick the workflow group commands act on outside its workflow folders    |
+| Command               | What it does                                                            |
+| --------------------- | ----------------------------------------------------------------------- |
+| `list`                | One line per workflow group: name, `workflow_group_id`, whether it runs |
+| `context --set-group` | Pick the workflow group commands act on outside its workflow folders    |
 
 - `list --json` prints one JSON object: each workflow group under `workflow_groups`, with
   its name, `workflow_group_id`, its `record` folder, whether it is `deployed` and
@@ -181,7 +184,7 @@ canyonos select-context --clear               # forget it
   recorded but not deployed `not deployed`, and the selected one `(selected)`. It lists
   the workflow groups recorded in `~/.canyonos/workflows/`, the Docker ones on this
   machine.
-- `select-context` takes a name, ID or the start of an ID, as `stop` does.
+- `context --set-group` takes a name, ID or the start of an ID, as `stop` does.
 - Without a name, `stop`, `clean`, `status`, `logs`, `test`, `sync`, `curl`, `config`
   and `doctor` act on the workflow group of the folder they run from: one of its
   workflow folders, a folder inside one, or a folder that holds one. Else they act on
@@ -189,6 +192,65 @@ canyonos select-context --clear               # forget it
   none selected, is an error.
 - A selected workflow group that is no longer recorded is an error until you pick
   another or `--clear` it.
+
+## Deploy to an environment
+
+Development is this machine, and it is the default. Other environments, such as Stage
+or Production, are set up in the CanyonOS desktop app. The CLI deploys to them through
+the app's `canyonos-app` program.
+
+```bash
+canyonos context                    # Development and each environment
+canyonos context --set-env stage-2  # deploy, list, status and stop act on Stage 2
+canyonos deploy my-workflow         # deploy to Stage 2
+canyonos list                       # the deployments on Stage 2
+canyonos stop <deployment id>       # stop one of your deployments on Stage 2
+canyonos context --set-env local    # go back to Development
+canyonos context --delete stage-1   # delete Stage 1 from the desktop app
+```
+
+| Command                    | What it does                                                     |
+| -------------------------- | ---------------------------------------------------------------- |
+| `context`                  | List Development and each environment, and mark the selected one |
+| `context --set-env <name>` | Pick the environment `deploy`, `list`, `status` and `stop` use   |
+| `context --delete <name>`  | Delete an environment from the desktop app                       |
+
+- The environment a command uses is, highest first, its `--env <name>`, the
+  `CANYONOS_ENVIRONMENT` variable, the one `context --set-env` saved, else `local`.
+  `local` and `development` both mean Development.
+- The desktop app sets `CANYONOS_ENVIRONMENT=local` on every `canyonos` it runs. Those
+  commands always run on Development.
+- `context --set-env <name>` checks the name against the desktop app's environments. An
+  unknown name fails and lists the valid ones. Without the desktop app it fails.
+  `--set-env local` forgets the environment.
+- `context --clear` forgets the workflow group only. The environment stays selected.
+- `context --delete <name>` asks first. Pass `--yes` to skip the question. Without a
+  terminal, `--yes` is required. The desktop app refuses while deployments run on
+  the environment. The CLI never removes what the environment left on its target. Do
+  that in the app. Development can't be deleted. If the deleted environment was
+  selected, Development is selected.
+- `context --delete` needs a desktop app that can delete environments. With an older
+  app it fails and says to update the app.
+- `contexts` and `select-context` still work as old names for `context`.
+- `context --json` prints `{"environments": [{"name", "label", "kind", "selected"}],
+"selected": "<name>"}`. Development is `{"name": "local", "label": "Development",
+"kind": "local"}`.
+- On an environment, `deploy [folder ...]` runs `canyonos-app deploy`. It passes each
+  workflow folder as an absolute path and `--workflow-group` when given. `--upload`
+  uploads the workflows from the folder you run it in. It works only on an
+  environment. `--target`, `--api-key`, `--no-api-key`, `--serve`, `--verbose` and
+  `--detach` work only on Development, and the CLI refuses them. The exit code is the
+  app's. `deploy --json` prints `ok`, `code`, `errors`, `environment` and the app's
+  `deployment`.
+- On an environment, `list` and `status` show the environment's deployments. With
+  `--json` they print `{"environment": "<name>", "deployments": [...]}`.
+- On an environment, `stop <id> [<id> ...]` stops your deployments with those IDs.
+  `stop --all` works only on Development.
+- `test`, `curl`, `chat`, `logs`, `sync`, `serve`, `doctor`, `clean` and `config`
+  always run on Development. When another environment is selected, they say so.
+- `whoami` shows the environment in effect, such as `Environment: Stage 2 (stage-2)`.
+- The CLI finds `canyonos-app` at `CANYONOS_APP`, else on `PATH`, else in
+  `/Applications/CanyonOS.app` or `~/Applications/CanyonOS.app` on macOS.
 
 ## Stop and clean up
 
@@ -207,7 +269,7 @@ canyonos stop --all                 # every workflow group on this machine
   its ID), ID or the start of an ID; a name two workflow groups share is refused, so use
   the ID. Names and `--all` don't mix.
 - Without a name, they act on this folder's workflow group, else the selected one
-  (`canyonos select-context`), else the only workflow group. With more than one, they
+  (`canyonos context --set-group`), else the only workflow group. With more than one, they
   list them: tick the ones you want with space, then press enter. Without a terminal
   they list them and act on none, so pass the names. `stop` lists only the deployed
   ones.

@@ -34,6 +34,10 @@ UTIL_COMMANDS = (
         "cluster",
         "Make or delete a local Kubernetes cluster with CanyonOS (kind, or k3d with --k3d)",
     ),
+    (
+        "context",
+        "List, pick or delete the environment to deploy to, or pick the workflow group",
+    ),
     ("convert", "Optional: convert an existing workflow with a coding agent"),
     (
         "curl",
@@ -56,10 +60,6 @@ UTIL_COMMANDS = (
     (
         "provision",
         "Provision or tear down a cloud machine or cluster (AWS EC2, ROSA) to deploy with",
-    ),
-    (
-        "select-context",
-        "Pick the workflow group commands act on outside a workflow group's folders",
     ),
     ("serve", "Start local CanyonOS dashboard"),
     ("status", "Check whether a workflow group is running and where it answers"),
@@ -127,6 +127,11 @@ def print_custom_help():
     ui.console.print(
         "  [dim]2.[/dim] canyonos deploy --workflow-group my-workflow "
         "(redeploy it by name, from anywhere)"
+    )
+
+    ui.console.print(
+        "  [dim]3.[/dim] canyonos context --set-env stage "
+        "(deploy, list, status and stop then act on Stage)"
     )
 
     ui.console.print(

@@ -349,7 +349,7 @@ def enter_for_deploy(folders, ref=None, yes=False):
 
 def pick(here, selected):
     """The record a command that names none acts on: the only one of `here`, the records
-    the folder it runs from belongs to, else `selected`, the `select-context` pick (a
+    the folder it runs from belongs to, else `selected`, the `context --set-group` pick (a
     name, or None), when it is one of them or there are none; None when there is none.
     Raises when the folder belongs to several and the pick is none of them."""
     if len(here) == 1:
@@ -359,7 +359,7 @@ def pick(here, selected):
     if here:
         raise RuntimeError(
             f"This folder belongs to {len(here)} workflow groups ({', '.join(here)}): "
-            "name one, or pick one with `canyonos select-context <workflow group>`."
+            "name one, or pick one with `canyonos context --set-group <workflow group>`."
         )
     return None
 
