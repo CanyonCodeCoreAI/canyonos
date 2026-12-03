@@ -5,8 +5,9 @@
 
 Each mode names a method the agent does not have, so no stub can be generated,
 sets a retired key, sets a key that belongs in workflow_group.yaml, points the
-agent's entrypoint at an unset variable, or gives a webhook a method that does not
-take `event`, and returns the text one finding's summary has to contain.
+agent's entrypoint at an unset variable, gives a webhook a method that does not
+take `event`, or asks a router for a pick it can't make, and returns the text one
+finding's summary has to contain.
 """
 
 from pathlib import Path
@@ -47,6 +48,11 @@ def webhook_without_event(manifest, agent, function):
     return f"{function['name']!r} must take exactly one argument, `event`"
 
 
+def router_pick(manifest, agent, function):
+    manifest["router"] = {"url": "http://router.invalid:8090", "picks": ["speed"]}
+    return "expected one of provider, model, got 'speed'"
+
+
 MODES = {
     f.__name__: f
     for f in (
@@ -55,6 +61,7 @@ MODES = {
         deployment_key,
         entrypoint_env,
         webhook_without_event,
+        router_pick,
     )
 }
 

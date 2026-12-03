@@ -9,8 +9,14 @@ import { TimeRangeQuerySchema } from '@core/time-range';
 
 import { resolve_group_workflow_access } from '../workflows/workflows.access';
 import { GroupWorkflowParams } from '../workflows/workflows.types';
-import { get_request_trace, list_requests } from './requests.service';
-import { ListRequestsQuerySchema, RequestListSchema, RequestTraceSchema } from './requests.types';
+import { get_request_trace, list_finished_futures, list_requests } from './requests.service';
+import {
+  FutureListSchema,
+  ListFuturesQuerySchema,
+  ListRequestsQuerySchema,
+  RequestListSchema,
+  RequestTraceSchema,
+} from './requests.types';
 
 const doc = { tags: ['Requests'], security: [{ bearerAuth: [] }] };
 
@@ -54,5 +60,15 @@ export const requestsRoutes = new Elysia({ name: 'requests.routes' })
           'Returns the full trace of one request. The median values compare the request with the ' +
           'requests that started between `from` and `to`.',
       },
+    }
+  )
+  .get(
+    '/:workflow_group_id/workflows/:workflow_id/futures',
+    ({ params, query }) => list_finished_futures(params.workflow_id, query.finished_after),
+    {
+      params: GroupWorkflowParams,
+      query: ListFuturesQuerySchema,
+      response: { 200: FutureListSchema },
+      detail: { ...doc, summary: 'List the futures that finished after a time' },
     }
   );

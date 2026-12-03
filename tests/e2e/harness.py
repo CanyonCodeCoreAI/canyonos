@@ -33,7 +33,7 @@ import redis
 import requests
 import yaml
 
-from . import fake_bedrock
+from . import fake_bedrock, fake_openrouter
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DASHBOARD_API = "canyonos-dashboard-api"
@@ -614,7 +614,8 @@ def stage(recorder: Recorder, workflow, parent: Path, secrets: dict[str, str]) -
     source from this repo sits in; then its committed port as `.canyon`; then its
     overlay files; then its `workflow_group.yaml`, if any, moved up into the workflow group
     folder; then the workflow's `env` and `secrets`, and the fake Bedrock's address as
-    `BEDROCK_UPSTREAM_URL`, added to the workflow folder's `.env`."""
+    `BEDROCK_UPSTREAM_URL` and the fake OpenRouter's as `OPENROUTER_UPSTREAM_URL`, added
+    to the workflow folder's `.env`."""
     from .workflows import Git
 
     deployment = parent / workflow.name
@@ -644,7 +645,12 @@ def stage(recorder: Recorder, workflow, parent: Path, secrets: dict[str, str]) -
         (staged / "workflow_group.yaml").rename(deployment / "workflow_group.yaml")
     _write_env(
         staged / ".env",
-        {**workflow.env, **secrets, "BEDROCK_UPSTREAM_URL": fake_bedrock.url()},
+        {
+            **workflow.env,
+            **secrets,
+            "BEDROCK_UPSTREAM_URL": fake_bedrock.url(),
+            "OPENROUTER_UPSTREAM_URL": fake_openrouter.url(),
+        },
     )
     return deployment
 

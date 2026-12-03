@@ -45,9 +45,12 @@ def ensure_ready():
 
 def bring_up(key, banner):
     """Start the CanyonOS API here, create the Global Controller, and register the
-    workflow group with the dashboard before the upload starts it."""
+    workflow group with the dashboard and with each router its workflows name, at this
+    API's address, before the upload starts it."""
+    from canyonos.api import docker_api_url
     from canyonos.auth import gc_env
     from canyonos.init import load_state, run_init
+    from canyonos.routers import tell_routers
     from canyonos.serve import ensure_api, register_with_dashboard
 
     # First: replacing an old Global Controller and running the new one go through it.
@@ -59,6 +62,7 @@ def bring_up(key, banner):
         raise
     # Before the upload, so the dashboard knows the Global Controller's Redis in time.
     register_with_dashboard(load_state(), required=True)
+    tell_routers("/register", api_url=docker_api_url())
 
 
 def _stop_the_stack_it_started(started_api):

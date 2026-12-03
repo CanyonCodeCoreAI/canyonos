@@ -92,6 +92,7 @@ function read_every_sub_resource(
   return Promise.all([
     workflow.get(read),
     dashboard.requests.get({ ...read, $query: { ...RANGE, limit: 20, offset: 0 } }),
+    dashboard.futures.get({ ...read, $query: { finished_after: 0 } }),
     dashboard.metrics.kpis.get({ ...read, $query: RANGE }),
     dashboard.monitoring.series.get({ ...read, $query: RANGE }),
     dashboard.monitoring.logs.get({

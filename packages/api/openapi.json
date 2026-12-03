@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "CanyonOS API",
-    "description": "The CanyonOS API deploys workflow groups and reports on the workflows they run. The CanyonOS dashboard and the `canyonos` CLI both use this API.\n\n## Terms\n\n- **Workflow**: one folder deployed with `canyonos deploy`. The `workflow_id` identifies it.\n- **Workflow group**: the workflows deployed together. The `workflow_group_id` identifies it.\n- **Agent**: one entry under `agents:` in `workflow_config.yaml`.\n- **Replica**: one running copy of an agent. An agent can have many replicas.\n- **Global Controller**: the process that runs a workflow group. It sends the group's telemetry to this API.\n- **Target**: where the API runs workflow groups. The default target is Docker. Set `CANYONOS_TARGET=kubernetes` to use Kubernetes.\n\n## Get started\n\n1. Call `GET /v1/readyz`. A 200 response means the API is ready.\n2. Call `GET /v1/auth/status`. If `api_key_required` is `true`, send an API key with each request.\n3. Call `GET /v1/auth/check` with your key. A 200 response means the key is valid.\n4. Call `GET /v1/workflows` to list the workflows your key can read.\n5. Use the `workflow_group_id` and `workflow_id` of a workflow to call its routes under `/v1/workflow-groups/{workflow_group_id}/workflows/{workflow_id}`.\n\n## Authentication\n\nSend your key or token in the `Authorization: Bearer <key>` header.\n\n### API keys\n\nEach workflow group has its own API key. The deploy sets the key. A workflow group deployed without a key is open to every caller.\n\nThe API checks the key before it reads the rest of the request. When workflow groups have keys, a key that opens none of them returns 401. A missing key also returns 401, except on `/v1/workflows` and `GET /v1/resources/overview`. Without a key, those routes return only the workflows of open workflow groups.\n\n| Routes | Access |\n| --- | --- |\n| `GET /v1/healthz`, `GET /v1/readyz`, `GET /v1/auth/status` | No key needed. |\n| `GET /v1/auth/check` | Needs a key that opens a workflow group. If no workflow group has a key, every caller gets 200. |\n| `/v1/workflows` | Returns the workflows of open workflow groups and of the groups your key opens. |\n| `GET /v1/resources/overview` | Returns the totals for each workflow of open workflow groups and of the groups your key opens. |\n| `/v1/workflow-groups/{workflow_group_id}/workflows/{workflow_id}/` followed by `requests`, `metrics`, `monitoring`, `prompts`, `scaling`, `governance`, `history` or `sample-data` | Need the key of that workflow group. A key that opens a different workflow group returns 404 `workflows.not_found`. |\n| `POST /v1/workflow-groups/{workflow_group_id}/traces`, `/metrics` and `/logs` | No key needed. The Global Controller sends telemetry to these routes and holds no key. |\n| Other `/v1/workflow-groups` routes | Depend on the target. The next two sections describe each target. |\n\n### Workflow group routes on Docker\n\nThese routes accept the deploy key of the machine or the key of the workflow group. `CANYONOS_DEPLOY_KEY_HASH` holds the SHA-256 hash of the deploy key.\n\n- A workflow group without a key is open.\n- A new workflow group that the API has no record of accepts only the deploy key.\n- `GET /v1/workflow-groups` lists every workflow group for the deploy key. For any other key, it lists the open groups and the groups the key opens.\n- If `CANYONOS_DEPLOY_KEY_HASH` is not set, routes that need the deploy key accept every caller.\n\n### Workflow group routes on Kubernetes\n\nSend your Kubernetes token as `Authorization: Bearer <token>`. Your Kubernetes account needs permissions on CanyonProjects in the namespace of the workflow group:\n\n- `get` to read a workflow group.\n- `update` to change a workflow group.\n\n## Time ranges\n\nMost read routes take `from` and `to` query parameters as ISO 8601 date-times. The API returns 422 when the range breaks one of these rules:\n\n- `from` must be earlier than `to`.\n- `from` must not be earlier than 2000-01-01.\n- `to` must not be more than one day in the future.\n- The range must not span more than 366 days.\n\nThe API counts a request in the range where the request started. It includes the whole request, even if the request ended after `to`. Log records and machine samples use their own timestamps.\n\n## Errors\n\nEach error response is JSON with an `error` code and a `message`. Some errors also include `details`, `findings` or `warnings`. Each response has an `x-request-id` header. Include it when you report a problem.\n\nThe API starts before its database is ready. Until the database is migrated and reachable, each route that reads the database returns 503 `database.unavailable`. The key checks read the database too. Call `GET /v1/readyz` to find out when the API is ready.",
+    "description": "The CanyonOS API deploys workflow groups and reports on the workflows they run. The CanyonOS dashboard and the `canyonos` CLI both use this API.\n\n## Terms\n\n- **Workflow**: one folder deployed with `canyonos deploy`. The `workflow_id` identifies it.\n- **Workflow group**: the workflows deployed together. The `workflow_group_id` identifies it.\n- **Agent**: one entry under `agents:` in `workflow_config.yaml`.\n- **Replica**: one running copy of an agent. An agent can have many replicas.\n- **Global Controller**: the process that runs a workflow group. It sends the group's telemetry to this API.\n- **Target**: where the API runs workflow groups. The default target is Docker. Set `CANYONOS_TARGET=kubernetes` to use Kubernetes.\n\n## Get started\n\n1. Call `GET /v1/readyz`. A 200 response means the API is ready.\n2. Call `GET /v1/auth/status`. If `api_key_required` is `true`, send an API key with each request.\n3. Call `GET /v1/auth/check` with your key. A 200 response means the key is valid.\n4. Call `GET /v1/workflows` to list the workflows your key can read.\n5. Use the `workflow_group_id` and `workflow_id` of a workflow to call its routes under `/v1/workflow-groups/{workflow_group_id}/workflows/{workflow_id}`.\n\n## Authentication\n\nSend your key or token in the `Authorization: Bearer <key>` header.\n\n### API keys\n\nEach workflow group has its own API key. The deploy sets the key. A workflow group deployed without a key is open to every caller.\n\nThe API checks the key before it reads the rest of the request. When workflow groups have keys, a key that opens none of them returns 401. A missing key also returns 401, except on `/v1/workflows` and `GET /v1/resources/overview`. Without a key, those routes return only the workflows of open workflow groups.\n\n| Routes | Access |\n| --- | --- |\n| `GET /v1/healthz`, `GET /v1/readyz`, `GET /v1/auth/status` | No key needed. |\n| `GET /v1/auth/check` | Needs a key that opens a workflow group. If no workflow group has a key, every caller gets 200. |\n| `/v1/workflows` | Returns the workflows of open workflow groups and of the groups your key opens. |\n| `GET /v1/resources/overview` | Returns the totals for each workflow of open workflow groups and of the groups your key opens. |\n| `/v1/workflow-groups/{workflow_group_id}/workflows/{workflow_id}/` followed by `requests`, `futures`, `metrics`, `monitoring`, `prompts`, `scaling`, `governance`, `history` or `sample-data` | Need the key of that workflow group. A key that opens a different workflow group returns 404 `workflows.not_found`. |\n| `POST /v1/workflow-groups/{workflow_group_id}/traces`, `/metrics` and `/logs` | No key needed. The Global Controller sends telemetry to these routes and holds no key. |\n| Other `/v1/workflow-groups` routes | Depend on the target. The next two sections describe each target. |\n\n### Workflow group routes on Docker\n\nThese routes accept the deploy key of the machine or the key of the workflow group. `CANYONOS_DEPLOY_KEY_HASH` holds the SHA-256 hash of the deploy key.\n\n- A workflow group without a key is open.\n- A new workflow group that the API has no record of accepts only the deploy key.\n- `GET /v1/workflow-groups` lists every workflow group for the deploy key. For any other key, it lists the open groups and the groups the key opens.\n- If `CANYONOS_DEPLOY_KEY_HASH` is not set, routes that need the deploy key accept every caller.\n\n### Workflow group routes on Kubernetes\n\nSend your Kubernetes token as `Authorization: Bearer <token>`. Your Kubernetes account needs permissions on CanyonProjects in the namespace of the workflow group:\n\n- `get` to read a workflow group.\n- `update` to change a workflow group.\n\n## Time ranges\n\nMost read routes take `from` and `to` query parameters as ISO 8601 date-times. The API returns 422 when the range breaks one of these rules:\n\n- `from` must be earlier than `to`.\n- `from` must not be earlier than 2000-01-01.\n- `to` must not be more than one day in the future.\n- The range must not span more than 366 days.\n\nThe API counts a request in the range where the request started. It includes the whole request, even if the request ended after `to`. Log records and machine samples use their own timestamps.\n\n## Errors\n\nEach error response is JSON with an `error` code and a `message`. Some errors also include `details`, `findings` or `warnings`. Each response has an `x-request-id` header. Include it when you report a problem.\n\nThe API starts before its database is ready. Until the database is migrated and reachable, each route that reads the database returns 503 `database.unavailable`. The key checks read the database too. Call `GET /v1/readyz` to find out when the API is ready.",
     "version": "0.2.4-dev2"
   },
   "tags": [
@@ -5107,6 +5107,233 @@
           }
         },
         "operationId": "getV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idRequestsByRequest_id"
+      }
+    },
+    "/v1/workflow-groups/{workflow_group_id}/workflows/{workflow_id}/futures": {
+      "get": {
+        "tags": ["Requests"],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List the futures that finished after a time",
+        "parameters": [
+          {
+            "name": "workflow_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "workflow_group_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "finished_after",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "futures": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "parent_id": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "function": {
+                            "type": "string"
+                          },
+                          "started_at": {
+                            "type": "number"
+                          },
+                          "finished_at": {
+                            "type": "number"
+                          },
+                          "failed": {
+                            "type": "boolean"
+                          },
+                          "model": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "input_tokens": {
+                            "type": "number",
+                            "nullable": true
+                          },
+                          "output_tokens": {
+                            "type": "number",
+                            "nullable": true
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "parent_id",
+                          "function",
+                          "started_at",
+                          "finished_at",
+                          "failed",
+                          "model",
+                          "input_tokens",
+                          "output_tokens"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": ["futures"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Response for status 401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Response for status 403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Response for status 404",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Response for status 409",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Response for status 413",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Response for status 422",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Response for status 429",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Response for status 500",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Response for status 502",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Response for status 503",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Response for status 504",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "getV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idFutures"
       }
     },
     "/v1/workflow-groups/{workflow_group_id}/workflows/{workflow_id}/metrics/kpis": {

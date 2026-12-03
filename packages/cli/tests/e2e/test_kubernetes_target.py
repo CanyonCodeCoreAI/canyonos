@@ -20,7 +20,9 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -758,6 +760,106 @@ def test_stop_in_a_workflow_folder_reaches_its_workflow_group_s_cluster(
     assert [request["method"] for request in _lines(records / "requests.jsonl")] == [
         "DELETE"
     ], _said(result)
+
+
+def _router(records: Path) -> tuple[ThreadingHTTPServer, list]:
+    """Start a stand-in router on a free local port that keeps the path and body of
+    each POST it gets, with the methods the cluster API had been sent by then."""
+    received = []
+
+    class Router(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            sent = [request["method"] for request in _lines(records / "requests.jsonl")]
+            received.append((self.path, body, sent))
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, *_args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Router)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, received
+
+
+def test_deploy_registers_the_workflow_group_with_its_router(
+    cli_case: CliCase, close_forwards
+):
+    """A workflow whose `router:` names a router has `canyonos deploy` register its
+    workflow group there before the upload, with the cluster API's in-cluster address,
+    which a router in the cluster reads it through, and the workflow group's key."""
+    # The upload is refused, so the deploy stops once it has registered.
+    environment, records = _kubernetes_group(
+        cli_case, {"PUT": [500, {"error": "e2e", "message": "Not uploaded"}]}
+    )
+    router, received = _router(records)
+    workflow = cli_case.cwd / "echo"
+    _workflow(workflow)
+    with (workflow / "config" / "workflow_config.yaml").open("a") as config:
+        config.write(f"router:\n  url: http://127.0.0.1:{router.server_port}\n")
+    try:
+        result = cli_case.run_cli(
+            ["deploy", "echo", "--yes", "--api-key", "e2e-key"],
+            env=environment,
+            timeout=120,
+        )
+    finally:
+        router.shutdown()
+
+    assert received == [
+        (
+            "/register",
+            {
+                "workflow_group_id": WORKFLOW_GROUP_ID,
+                "api_key": "e2e-key",
+                "api_url": "http://canyonos-dashboard-api.canyonos-dashboard.svc:8080",
+            },
+            [],
+        )
+    ], _said(result)
+
+
+def test_stop_unregisters_the_workflow_group_from_its_router_first(cli_case: CliCase):
+    """`canyonos stop` unregisters the workflow group from each router its record's
+    workflows name, with the workflow group's key, and has the router's answer, before
+    it asks the cluster to delete it."""
+    environment, records = _kubernetes_group(
+        cli_case, {"DELETE": [200, {"workflow_group_id": WORKFLOW_GROUP_ID}]}
+    )
+    router, received = _router(records)
+    seed = cli_case.cwd / "workflow_group.yaml"
+    folder = cli_case.cwd / "echo"
+    folder.mkdir()
+    record = (
+        cli_case.home / ".canyonos" / "workflows" / f"group-{WORKFLOW_GROUP_ID[:8]}"
+    )
+    (record / "echo-1a2b3c4d" / "config").mkdir(parents=True)
+    workflows = f"workflows:\n  echo-1a2b3c4d:\n    path: {folder}\n"
+    (record / "workflow_group.yaml").write_text(seed.read_text() + workflows)
+    (record / "echo-1a2b3c4d" / "config" / "workflow_config.yaml").write_text(
+        f"router:\n  url: http://127.0.0.1:{router.server_port}\n"
+    )
+    (record / "api_key").write_text("e2e-key\n")
+    seed.unlink()
+    try:
+        result = cli_case.run_cli(["stop"], env=environment, cwd=folder, timeout=60)
+    finally:
+        router.shutdown()
+
+    assert result.returncode == 0, _said(result)
+    assert received == [
+        (
+            "/unregister",
+            {"workflow_group_id": WORKFLOW_GROUP_ID, "api_key": "e2e-key"},
+            [],
+        )
+    ], _said(result)
+    assert [request["method"] for request in _lines(records / "requests.jsonl")] == [
+        "DELETE"
+    ]
 
 
 OTHER_WORKFLOW_GROUP_ID = "6d2e3f4a-5b6c-4d7e-8f9a-0b1c2d3e4f5a"

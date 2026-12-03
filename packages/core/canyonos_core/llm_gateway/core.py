@@ -86,9 +86,10 @@ def _wait_while_paused(agent_name) -> Optional[str]:
 
 
 def proxy_request(hooks, provider, subpath, flask_request):
-    """Forward one agent request to its LLM provider, on the model its request's max cost
-    or governance switched the calling agent to if any, and record its token usage on the
-    calling future."""
+    """Forward one agent request to its LLM provider, on the model its request's max cost,
+    governance or its workflow's router switched it to if any and, for an OpenRouter call,
+    with the provider the router picked, and record its token usage on the calling
+    future. A call the router's model refuses with a 4xx goes out again on its own model."""
     body = flask_request.get_data()
     agent_name = flask_request.headers.get(AGENT_HEADER)
     # Agent code can set this header, so it may only name an agent this replica runs.
@@ -100,16 +101,27 @@ def proxy_request(hooks, provider, subpath, flask_request):
         if flask_request.headers.get(FUTURE_ID_HEADER)
         else _wait_while_paused(agent_name)
     )
-    target = flask_request.headers.get(MAX_COST_MODEL_HEADER) or (
+    prompt_name = f"{agent_name}.{flask_request.headers.get(FUNCTION_HEADER)}"
+    model = _guess_model(body) or hooks._bedrock_model_and_op(subpath)[0]
+    # A call without a model is not a model call (a file upload, a model listing).
+    routed = routing.ask_router(prompt_name, model, body) if model else {}
+    imposed = flask_request.headers.get(MAX_COST_MODEL_HEADER) or (
         governance.model_for(routing.rules, agent_name) if routing.rules else None
     )
+    target = imposed or routed.get("model")
+    routed_away = False
     if target:
         switched = _switch_model(provider, subpath, body, target)
         if switched != (subpath, body):
+            routed_away = not imposed
             subpath, body = switched
             log.info("Switched %s's call to %s", agent_name, target)
-    prompt_name = f"{agent_name}.{flask_request.headers.get(FUNCTION_HEADER)}"
     body, prompt_version = prompts.apply(provider, prompt_name, subpath, body)
+    host = urlsplit(flask_request.headers.get(UPSTREAM_HEADER, "")).hostname
+    if provider.name == "openai" and host == pricing.OPENROUTER_HOST:
+        body = routing.set_openrouter_provider(
+            prompt_name, body, routed.get("provider")
+        )
     ctx = Ctx(
         provider=provider.name,
         method=flask_request.method,
@@ -120,11 +132,7 @@ def proxy_request(hooks, provider, subpath, flask_request):
         model=_guess_model(body),
         prompt_name=prompt_name if prompt_version else None,
         prompt_version=prompt_version,
-        price_prefix=pricing.LLM_HOSTS.get(
-            pricing.llm_host(
-                urlsplit(flask_request.headers.get(UPSTREAM_HEADER, "")).hostname
-            )
-        ),
+        price_prefix=pricing.LLM_HOSTS.get(pricing.llm_host(host)),
     )
     hooks.on_request(ctx)
     # Policy/routing call; all routing and policy logic lives in routing.py.
@@ -136,6 +144,13 @@ def proxy_request(hooks, provider, subpath, flask_request):
     else:
         try:
             pr = provider.forward(flask_request, subpath, body)
+            if routed_away and 400 <= pr.status < 500:
+                subpath, body = _switch_model(provider, subpath, body, model)
+                ctx.subpath, ctx.body, ctx.model = subpath, body, _guess_model(body)
+                log.info(
+                    "%s refused %s's call; sending it on %s", target, agent_name, model
+                )
+                pr = provider.forward(flask_request, subpath, body)
         except Exception:
             # No response, so no cost: only free what the call reserved; the app answers the error.
             if RESERVATION_HEADER in ctx.headers and hooks.budget:

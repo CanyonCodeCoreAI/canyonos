@@ -1,0 +1,113 @@
+# SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# Workflow config — RAG judge
+#
+# One request scores one RAG answer on four metrics. Workflow.main sends every
+# metric call at once and waits for all of them:
+#
+#   FaithfulnessAgent.check   1 call, two model calls inside   the slow one
+#   RelevancyAgent.check      1 call
+#   PrecisionAgent.check      1 call per retrieved chunk
+#   RecallAgent.check         1 call
+#
+# One agent per metric, so each metric's calls carry their own function name:
+# that name is what an OpenRouter provider is chosen for.
+
+agents:
+  # Splits the answer into statements, then checks each against the chunks. Two
+  # model calls in a row, so it finishes last in nearly every request.
+  - name: FaithfulnessAgent
+    resources:
+      cpu: 1
+      memory: 512
+      gpu: 0
+    entrypoint: agents/faithfulness_agent.py
+    requirements: [httpx]
+    functions:
+      - name: check
+        arguments:
+          - name: question
+            type: str
+          - name: answer
+            type: str
+          - name: chunks
+            type: list
+        returns:
+          type: dict
+
+  # Writes the questions the answer would answer, to compare with the real one.
+  - name: RelevancyAgent
+    resources:
+      cpu: 1
+      memory: 512
+      gpu: 0
+    entrypoint: agents/relevancy_agent.py
+    requirements: [httpx]
+    functions:
+      - name: check
+        arguments:
+          - name: question
+            type: str
+          - name: answer
+            type: str
+        returns:
+          type: dict
+
+  # One short verdict per retrieved chunk: several calls at once per request.
+  - name: PrecisionAgent
+    resources:
+      cpu: 1
+      memory: 512
+      gpu: 0
+    entrypoint: agents/precision_agent.py
+    requirements: [httpx]
+    functions:
+      - name: check
+        arguments:
+          - name: question
+            type: str
+          - name: chunk
+            type: str
+          - name: reference
+            type: str
+        returns:
+          type: dict
+
+  # Says which sentences of the reference answer the chunks support.
+  - name: RecallAgent
+    resources:
+      cpu: 1
+      memory: 512
+      gpu: 0
+    entrypoint: agents/recall_agent.py
+    requirements: [httpx]
+    functions:
+      - name: check
+        arguments:
+          - name: reference
+            type: str
+          - name: chunks
+            type: list
+        returns:
+          type: dict
+
+  # The agent the endpoint serves over HTTP; it calls the metrics above.
+  - name: Workflow
+    resources:
+      cpu: 1
+      memory: 512
+      gpu: 0
+    entrypoint: agents/workflow.py
+    functions:
+      - name: main
+        arguments:
+          - name: query
+            type: str
+        returns:
+          type: dict
+
+endpoint:
+  routes:
+    - agent: Workflow
+      method: main

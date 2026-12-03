@@ -91,8 +91,11 @@ _AGENT_KEYS_BY_TYPE = {
 DEPLOYMENT_CONFIG = "workflow_group.yaml"
 CONFIG_PATH = os.path.join("config", "workflow_config.yaml")
 
-# What a folder runs and serves.
-_WORKFLOW_KEYS = frozenset({"agents", "endpoint"})
+# What a folder runs and serves, and the router its LLM gateways ask before each call.
+_WORKFLOW_KEYS = frozenset({"agents", "endpoint", "router"})
+_ROUTER_KEYS = frozenset({"url", "picks"})
+# What a router may pick for a call; `picks` lists those the gateways apply, all by default.
+ROUTER_PICKS = ("provider", "model")
 _WORKFLOW_ENDPOINT_KEYS = frozenset({"routes", "webhooks"})
 # Where and how every folder of the workflow group runs.
 _DEPLOYMENT_KEYS = frozenset(
@@ -970,6 +973,22 @@ def _read_document(path):
     return collector, document
 
 
+def _router(collector, document):
+    """Check the `router:` block: its `url`, and `picks`, each of ROUTER_PICKS."""
+    block = _mapping(collector, document, "router", "", _ROUTER_KEYS)
+    if block is None:
+        return
+    _string(collector, block, "url", "router", required=True)
+    for index, pick in enumerate(_string_list(collector, block, "picks", "router")):
+        if pick not in ROUTER_PICKS:
+            collector.add(
+                block["picks"],
+                index,
+                "router.picks",
+                f"expected one of {', '.join(ROUTER_PICKS)}, got {pick!r}",
+            )
+
+
 def load_workflow(path):
     """Parse and check a workflow's `config/workflow_config.yaml`, reading its `${VAR}`s
     from the workflow's own `.env` and reporting every problem at once.
@@ -987,6 +1006,7 @@ def load_workflow(path):
             collector, document, "", _WORKFLOW_KEYS | moved | _RETIRED_KEYS.keys()
         )
         agent_specs = _agents(collector, document)
+        _router(collector, document)
         routes = _routes(collector, document, agent_specs)
         workflow = Workflow(
             agents=agent_specs,

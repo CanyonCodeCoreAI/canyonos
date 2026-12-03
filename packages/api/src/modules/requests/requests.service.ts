@@ -6,6 +6,7 @@ import type { TimeRange } from '@core/time-range';
 
 import { requests_repo } from './requests.repo';
 import type {
+  FutureList,
   ListRequestsQuery,
   RequestList,
   RequestMetricRange,
@@ -55,4 +56,11 @@ export async function get_request_trace(
     throw notFound('requests.not_found', `Request "${session_id}" was not found`);
   }
   return trace;
+}
+
+export async function list_finished_futures(
+  workflow_id: string,
+  finished_after: number
+): Promise<FutureList> {
+  return { futures: await requests_repo.finished_futures(workflow_id, finished_after) };
 }

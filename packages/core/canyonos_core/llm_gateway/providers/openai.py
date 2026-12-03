@@ -9,6 +9,7 @@ import json
 from urllib.parse import urlsplit
 
 from canyonos_core.llm_gateway.hooks import UPSTREAM_HEADER
+from canyonos_core.llm_gateway.pricing import OPENROUTER_HOST
 from canyonos_core.llm_gateway.providers.base import (
     HttpProvider,
     UpstreamRequest,
@@ -26,10 +27,15 @@ class OpenAIProvider(HttpProvider):
     name = "openai"
 
     def target(self, req, subpath, body):
-        """Build the request to the host the agent addressed, with the agent's own credentials."""
+        """Build the request to the host the agent addressed, with the agent's own
+        credentials. A call addressed to OpenRouter goes to its stand-in when one is set."""
+        upstream = req.headers[UPSTREAM_HEADER]
+        stand_in = self.cfg.openrouter_upstream_url
+        if stand_in and urlsplit(upstream).hostname == OPENROUTER_HOST:
+            upstream = stand_in
         return UpstreamRequest(
             method=req.method,
-            url=f"{req.headers[UPSTREAM_HEADER]}/{subpath}",
+            url=f"{upstream}/{subpath}",
             headers=client_headers(req, drop=[UPSTREAM_HEADER]),
             params=req.args.to_dict(flat=True),
         )

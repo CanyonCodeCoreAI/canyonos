@@ -23,6 +23,7 @@ import {
   spanOutputTokens,
   spanPromptName,
   spanPromptVersion,
+  spanReplicaId,
   spanServerCost,
   spanTokenCost,
   spanTotalTokens,
@@ -30,6 +31,7 @@ import {
 } from '../metrics/metrics.sql';
 import { FailureCodeSchema } from './requests.types';
 import type {
+  Future,
   RequestList,
   RequestMetricRange,
   RequestSort,
@@ -316,5 +318,26 @@ export const requests_repo = {
         error_name: FailureCodeSchema.safeParse(block.error_name).data ?? null,
       })),
     };
+  },
+
+  /** The workflow's futures that finished after `finished_after` (Unix ms). Spans without a
+   * replica were sent in over OTLP, not run as futures, and are left out. */
+  async finished_futures(workflow_id: string, finished_after: number): Promise<Future[]> {
+    const rows = await db.execute(sql`
+      select
+        s.span_id as id,
+        s.parent_span_id as parent_id,
+        s.name as function,
+        (s.start_time_unix_nano / 1e6)::float8 as started_at,
+        (s.end_time_unix_nano / 1e6)::float8 as finished_at,
+        ${sql.raw(spanFailed('s'))} as failed,
+        ${sql.raw(spanModel('s'))} as model,
+        ${sql.raw(spanInputTokens('s'))}::float8 as input_tokens,
+        ${sql.raw(spanOutputTokens('s'))}::float8 as output_tokens
+      from (${allWorkflowSpans(workflow_id)}) s
+      where s.end_time_unix_nano > (${finished_after}::float8 * 1e6)::bigint
+        and ${sql.raw(spanReplicaId('s'))} is not null
+    `);
+    return rows as unknown as Future[];
   },
 };

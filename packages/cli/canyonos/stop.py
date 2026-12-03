@@ -38,6 +38,7 @@ from canyonos.dashboard_stack import (
     teardown_dashboard,
 )
 from canyonos.init import docker_env, load_state
+from canyonos.routers import tell_routers
 from canyonos.serve import ensure_api
 from canyonos.usage.consent import is_interactive
 from utils.tui import select_menu
@@ -89,10 +90,10 @@ def _delete(state):
 
 
 def stop_deployment(state, name=None):
-    """Stop workflow group `name`, by default this folder's: have the CanyonOS API stop
-    its Global Controller, then remove the container, its network and volume; when its
-    deploy was not running, remove every container, volume and network labelled with
-    the workflow group. The dashboard is left. Returns what it couldn't remove; the
+    """Stop workflow group `name`, by default this folder's: unregister it from its
+    routers, have the CanyonOS API stop its Global Controller, then remove the
+    container, its network and volume; when its deploy was not running, remove every
+    container, volume and network labelled with the workflow group. The dashboard is left. Returns what it couldn't remove; the
     state file stays whenever something is left, so the stop can be retried. When the
     API can't be asked, nothing is removed.
 
@@ -100,6 +101,7 @@ def stop_deployment(state, name=None):
     Teardown reports rather than raises, since it is also a step of `canyonos deploy`.
     """
     name = name or deployment.deployment_name()
+    tell_routers("/unregister", name)
     # The exact engine this deploy's container was created on, not whatever
     # context is active now -- they can differ (see docker_env).
     env = docker_env(state)
@@ -487,16 +489,19 @@ def _stop_stack(remove_everything):
 
 def stop_all(remove_everything=False):
     """`canyonos stop --all`: tear down every CanyonOS workflow group on this machine, from
-    any folder, and stop the dashboard, keeping its history. With `remove_everything`,
-    for `canyonos clean --all`, also remove the dashboard and its data, CanyonOS's
-    images and `~/.canyonos`, leaving only the CLI to uninstall. The CanyonOS API stops
-    each Global Controller, so the stack goes last, and stays when one could not be
-    stopped. Returns True when everything was removed."""
+    any folder, each unregistered from its routers first, and stop the dashboard, keeping
+    its history. With `remove_everything`, for `canyonos clean --all`, also remove the
+    dashboard and its data, CanyonOS's images and `~/.canyonos`, leaving only the CLI to
+    uninstall. The CanyonOS API stops each Global Controller, so the stack goes last,
+    and stays when one could not be stopped. Returns True when everything was
+    removed."""
     try:
         deployments = os.listdir(deployment.deployments_dir())
     except FileNotFoundError:
         deployments = []
     ui.json_result["workflow_groups"] = deployments
+    for name in _recorded_ids(deployments).values():
+        tell_routers("/unregister", name)
     ensure_api_for_stop()
     with ui.status("Tearing down every CanyonOS workflow group..."):
         failures, kept = _stop_listed_deployments(deployments)

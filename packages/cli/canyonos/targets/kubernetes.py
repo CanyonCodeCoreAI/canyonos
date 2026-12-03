@@ -22,6 +22,7 @@ from canyonos.constants import deployment_config_path, read_config
 from canyonos.deployment import deployment_name
 from canyonos.forwards import DASHBOARD, close_forward, forward_port, open_forward
 from canyonos.api import delete_workflow_group
+from canyonos.routers import tell_routers
 
 # Where the chart installs the cluster's CanyonOS API (the dashboard's, with the web app
 # beside it): its dashboard.namespace default.
@@ -259,7 +260,12 @@ def ensure_ready():
 
 
 def bring_up(key, banner):
-    pass
+    """Register the workflow group with each router its workflows name, at the cluster
+    API's in-cluster address, which a router in the cluster reads it through."""
+    tell_routers(
+        "/register",
+        api_url=f"http://{API_SERVICE_NAME}.{DASHBOARD_NAMESPACE}.svc:{API_PORT}",
+    )
 
 
 def dashboard_running():
@@ -304,10 +310,12 @@ def _delete_each(refs):
 
 
 def _delete():
-    """Delete this folder's workflow group through the cluster's CanyonOS API, then
-    close the forwards into the cluster, also when that fails."""
+    """Unregister this folder's workflow group from each router its workflows name,
+    delete it through the cluster's CanyonOS API, then close the forwards into the
+    cluster, also when that fails."""
     name = deployment_name()
     try:
+        tell_routers("/unregister")
         with ui.status(f"Stopping {name} (agents drain first)..."):
             delete_workflow_group(state())
         ui.ok(f"Stopped {name}")

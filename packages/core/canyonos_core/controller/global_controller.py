@@ -54,6 +54,7 @@ from canyonos_core.controller.utils.container_names import (
 )
 from canyonos_core.llm_gateway import llms, pricing
 from canyonos_core.llm_gateway.budget import MAX_COST_PER_REQUEST_KEY, ON_MAX_COST_KEY
+from canyonos_core.llm_gateway.routing import ROUTER_URLS_KEY
 from canyonos_core.reconciler import state
 from canyonos_core.reconciler.replicas import (
     machine_metrics_key,
@@ -85,6 +86,7 @@ from canyonos_core.schema import (
     qualified_name,
     workflow_names,
 )
+from canyonos_core.schema.manifest import ROUTER_PICKS
 from canyonos_core.schema.otel_destinations import (
     LOCAL_DASHBOARD_ENDPOINT,
 )
@@ -406,6 +408,7 @@ class GlobalController(ControllerContext):
         prompts = None
         governance_seed = None
         budgets = {MAX_COST_PER_REQUEST_KEY: {}, ON_MAX_COST_KEY: {}}
+        router_urls = {}
         for workflow_name in workflow_names(self.workspace):
 
             def qualify(name, workflow_name=workflow_name):
@@ -448,6 +451,12 @@ class GlobalController(ControllerContext):
                     else {"action": on_max_cost}
                 )
             workflow, _ = _read_config_file(config_dir, "workflow_config")
+            if workflow.get("router"):
+                router_urls[workflow_name] = {
+                    "url": workflow["router"]["url"],
+                    "picks": workflow["router"].get("picks", list(ROUTER_PICKS)),
+                    "workflow_group_id": str(self.config.get("workflow_group_id")),
+                }
             agents = [
                 spec["name"]
                 for spec in workflow.get("agents") or []
@@ -501,6 +510,7 @@ class GlobalController(ControllerContext):
         payloads = {
             "scaling:config": json.dumps({"workflows": scaling_policies}, default=str),
             "llms:config": json.dumps(llm_entries, default=str),
+            ROUTER_URLS_KEY: json.dumps(router_urls),
         }
         live_prompts = None
         if prompts is not None:

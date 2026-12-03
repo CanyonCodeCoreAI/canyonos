@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# helloworld with a Workflow that sends two OpenRouter calls together, both asking for
+# the model's fastest provider: WriterAgent's reply is long and LabelAgent's is short,
+# so the label has spare time. scenarios/test_router.py gives it a stand-in router.
+# The calls go to the suite's stand-in for OpenRouter, so no key is needed.
+source: examples/helloworld/helloworld
+overlay:
+  config/workflow_config.yaml: workflow_config.yaml
+  config/policy.yaml: policy.yaml
+  agents/label_agent.py: label_agent.py
+  agents/workflow.py: workflow.py
+  agents/writer_agent.py: writer_agent.py
+query: tides
+calls: {Workflow.main: 1, WriterAgent.write: 1, LabelAgent.label: 1}
+traits: [quick, text-query]
+timeout: 180
+# The scenario deploys it on every run; the cases only before a release.
+release_only: true

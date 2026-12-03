@@ -7,8 +7,10 @@ Runs a fake OpenAI-compatible server in the container, reached by the container'
 hostname so calls go through the proxy, and checks that LLM calls reach the gateway
 (their tokens land on the future in Redis), that streams arrive chunk by chunk, that a
 child process is caught too, that other calls pass through, that the prices the global
-controller published load, and that a killed gateway comes back. The futures it
-records tokens on are deleted from Redis when it ends, whether it passed or not.
+controller published load, that the model and provider the workflow's router picks for
+an agent function replace the ones its calls ask for, and that a killed gateway comes
+back. The futures it records tokens on are deleted from Redis when it ends, whether it
+passed or not.
 
 Usage (inside the replica): python gateway_check.py
 """
@@ -35,6 +37,15 @@ GATEWAY_PYTHON = "/opt/canyonos-gateway/bin/python"
 RESTART_TIMEOUT = 90
 CONFIG_TIMEOUT = 20
 USAGE = {"prompt_tokens": 3, "completion_tokens": 5, "total_tokens": 8}
+# Goes to the suite's OpenRouter stand-in, whose fastest provider is Swift, cheapest Thrift.
+OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+ROUTER_URLS_KEY = "router:urls"
+# The fake provider's replies as the workflow's router, by workflow group and function.
+ROUTES = {}
+# The workflow's router in the gateway's `router:urls`, but for its url.
+ROUTED = {"workflow_group_id": "group", "picks": ["provider", "model"]}
+# A model the fake provider answers 400 for, as one that refuses what a call asks for.
+REFUSED_MODEL = "refused-model"
 WORDS = ("one", "two", "three")
 seen = []
 created = []
@@ -50,18 +61,27 @@ class FakeProvider(BaseHTTPRequestHandler):
         self.wfile.write(b"%x\r\n%s\r\n" % (len(data), data))
         self.wfile.flush()
 
+    def send_json(self, reply, status=200):
+        out = json.dumps(reply)
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out.encode())
+
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])) or b"{}")
-        seen.append((self.path, body))
-        if not body.get("stream"):
-            out = json.dumps(
-                {"model": body.get("model"), "choices": [], "usage": USAGE}
+        if self.path == "/route":
+            self.send_json(
+                ROUTES.get((body["workflow_group_id"], body["function"]), {})
             )
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(out)))
-            self.end_headers()
-            self.wfile.write(out.encode())
+            return
+        seen.append((self.path, body))
+        if body.get("model") == REFUSED_MODEL:
+            self.send_json({"error": {"message": "this model refuses it"}}, 400)
+            return
+        if not body.get("stream"):
+            self.send_json({"model": body.get("model"), "choices": [], "usage": USAGE})
             return
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -85,12 +105,16 @@ def new_future():
     return created[-1]
 
 
-def post(path, body, future_id):
-    """POST through the container's proxy, as any agent code would."""
+def post(path, body, future_id, function=None):
+    """POST through the container's proxy, as any agent code would: to a path of the
+    fake provider, or to a full address. `function` names the agent function calling."""
+    headers = {"Content-Type": "application/json", "x-canyonos-future-id": future_id}
+    if function:
+        headers["x-canyonos-function"] = function
     request = urllib.request.Request(
-        FAKE_URL + path,
+        path if path.startswith("https://") else FAKE_URL + path,
         data=json.dumps(body).encode(),
-        headers={"Content-Type": "application/json", "x-canyonos-future-id": future_id},
+        headers=headers,
         method="POST",
     )
     return urllib.request.urlopen(request, timeout=30)
@@ -249,6 +273,132 @@ def check_llm_policy():
         _restore_llms(saved)
 
 
+def _openrouter_provider(function):
+    """The provider that served an OpenRouter call from `function` that asks, as an
+    agent after speed would, for the fastest."""
+    body = {"model": "fake-model", "messages": [], "provider": {"sort": "throughput"}}
+    with post(OPENROUTER_URL, body, new_future(), function=function) as response:
+        return json.loads(response.read())["provider"]
+
+
+def _wait_for_openrouter_provider(function, name):
+    """Call OpenRouter as `function` until the provider `name` serves the call, which a
+    change to the router URLs takes one gateway refresh to bring about, and return the
+    last provider that did."""
+    deadline = time.monotonic() + CONFIG_TIMEOUT
+    while True:
+        served = _openrouter_provider(function)
+        if served == name or time.monotonic() >= deadline:
+            return served
+        time.sleep(0.5)
+
+
+def _post_until(body, function, done):
+    """Send `body` as `function` until `done()` holds, which a change to the router URLs
+    takes one gateway refresh to bring about, and return the last reply."""
+    deadline = time.monotonic() + CONFIG_TIMEOUT
+    while True:
+        reply = json.loads(
+            post("/v1/chat/completions", body, new_future(), function=function).read()
+        )
+        if done() or time.monotonic() >= deadline:
+            return reply
+        time.sleep(0.5)
+
+
+def check_model_router():
+    """Point the agent's workflow at a router, as its `router:` setting does, and prove the
+    gateway sets the model and provider it picks for one agent function on that
+    function's calls and on no other call, applies only the picks the workflow asks for,
+    sends a call its model refuses again on the call's own model, and sends calls as
+    written when the router doesn't answer."""
+    saved = REDIS.get(ROUTER_URLS_KEY)
+    agent = os.environ["CANYONOS_AGENT_NAME"]
+    workflow = agent.partition(".")[0]
+    ROUTES[("group", f"{agent}.check")] = {
+        "model": "routed-model",
+        "provider": {"order": ["thrift"]},
+    }
+    try:
+        REDIS.delete(ROUTER_URLS_KEY)
+        served = _wait_for_openrouter_provider("check", "Swift")
+        check(
+            "an OpenRouter call with no router goes out as written",
+            served == "Swift",
+            served,
+        )
+        REDIS.set(
+            ROUTER_URLS_KEY,
+            json.dumps({workflow: {**ROUTED, "url": FAKE_URL}}),
+        )
+        served = _wait_for_openrouter_provider("check", "Thrift")
+        check(
+            "the router's provider replaces the one the call asks for",
+            served == "Thrift",
+            served,
+        )
+        served = _openrouter_provider("other")
+        check(
+            "another function's OpenRouter call goes out as written",
+            served == "Swift",
+            served,
+        )
+        body = {
+            "model": "fake-model",
+            "messages": [],
+            "provider": {"sort": "throughput"},
+        }
+        post("/v1/chat/completions", body, new_future(), function="check").read()
+        check(
+            "the router's model replaces the one the call asks for",
+            seen[-1][1]["model"] == "routed-model",
+            seen[-1],
+        )
+        check(
+            "the same function's call to another host keeps its provider",
+            seen[-1][1].get("provider") == {"sort": "throughput"},
+            seen[-1],
+        )
+        REDIS.set(
+            ROUTER_URLS_KEY,
+            json.dumps({workflow: {**ROUTED, "url": FAKE_URL, "picks": ["provider"]}}),
+        )
+        _post_until(body, "check", lambda: seen[-1][1]["model"] == "fake-model")
+        kept = seen[-1]
+        served = _openrouter_provider("check")
+        check(
+            "a workflow whose router picks only providers keeps its calls' models",
+            served == "Thrift" and kept[1]["model"] == "fake-model",
+            (served, kept),
+        )
+        REDIS.set(ROUTER_URLS_KEY, json.dumps({workflow: {**ROUTED, "url": FAKE_URL}}))
+        ROUTES[("group", f"{agent}.check")] = {"model": REFUSED_MODEL}
+        reply = _post_until(
+            body, "check", lambda: seen[-2][1]["model"] == REFUSED_MODEL
+        )
+        check(
+            "a call the router's model refuses goes out again on its own model",
+            [call[1]["model"] for call in seen[-2:]] == [REFUSED_MODEL, "fake-model"]
+            and reply["model"] == "fake-model",
+            (seen[-2:], reply),
+        )
+        down = f"http://{socket.gethostname()}:1"
+        REDIS.set(
+            ROUTER_URLS_KEY,
+            json.dumps({workflow: {**ROUTED, "url": down}}),
+        )
+        served = _wait_for_openrouter_provider("check", "Swift")
+        check(
+            "a call goes out as written when its router doesn't answer",
+            served == "Swift",
+            served,
+        )
+    finally:
+        REDIS.delete(ROUTER_URLS_KEY)
+        if saved:
+            REDIS.set(ROUTER_URLS_KEY, saved)
+
+
 def gateway_pids():
     pids = []
     for pid in filter(str.isdigit, os.listdir("/proc")):
@@ -371,6 +521,7 @@ def main():
     )
 
     check_llm_policy()
+    check_model_router()
 
     before = gateway_pids()
     check("the gateway is running", len(before) == 1, before)

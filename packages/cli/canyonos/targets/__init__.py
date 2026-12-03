@@ -16,10 +16,10 @@ Each module provides:
 | `state()` | How `canyonos.api` reaches the CanyonOS API that runs this folder's workflow group: its `workflow_group_id`, and for an API not on this machine its `api_url` and `api_headers`, `clean_timeout` (seconds a stop may take), and for its errors `api_name`, `older_api_fix` (an API older than this CLI) and `other_release` (one on another release: who runs it and the fix) |
 | `add_default_settings(config)` | When `deploy --target` sets it: adds what the workflow group's settings `config` lack, the local cluster's `kubernetes:` block on Kubernetes; nothing on Docker |
 | `ensure_ready()` | Before `deploy` changes anything: starts Docker here unless it runs, and raises `DockerUnavailableError` when it can't, or when the workflow group's Redis outlived its internal CA; nothing on Kubernetes |
-| `bring_up(key, banner)` | Before `deploy` uploads: starts the CanyonOS API here, creates the Global Controller with the API key `key`, and registers the workflow group with the dashboard; nothing on Kubernetes |
+| `bring_up(key, banner)` | Before `deploy` uploads: starts the CanyonOS API here, creates the Global Controller with the API key `key`, and registers the workflow group with the dashboard; on both, registers it with each router its workflows name, at the address of the CanyonOS API a router reads it through |
 | `dashboard_running()` | Whether the dashboard runs, for `deploy`, which starts it or, in toy mode, leaves it to `canyonos serve` when it doesn't: on Docker here, always on Kubernetes |
 | `start_dashboard_in_background()` | Starts the dashboard while `deploy` waits for the deploy, when it isn't running: on Docker; nothing on Kubernetes |
-| `stop(refs, from_folder)`, `clean(refs)` | `canyonos stop` and `clean` for the workflow groups on it that `refs` names, else this folder's, `from_folder` when `refs` names this folder's; True once done |
+| `stop(refs, from_folder)`, `clean(refs)` | `canyonos stop` and `clean` for the workflow groups on it that `refs` names, else this folder's, `from_folder` when `refs` names this folder's, each unregistered from its routers first; True once done |
 | `serve()` | `canyonos serve`; its exit code |
 | `open_dashboard()` | The dashboard's URL and its API's URL (None when unknown) for `canyonos dashboard`, or None when no dashboard runs |
 | `start_dashboard()` | The dashboard's URL once `deploy` started or found it; raises when it cannot |

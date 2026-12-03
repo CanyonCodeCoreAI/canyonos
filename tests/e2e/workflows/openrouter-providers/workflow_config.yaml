@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
+# SPDX-License-Identifier: AGPL-3.0-only
+
+agents:
+  - name: WriterAgent
+    resources:
+      cpu: 1
+      memory: 512
+    entrypoint: agents/writer_agent.py
+    requirements: [httpx]
+    functions:
+      - name: write
+        arguments:
+          - name: topic
+            type: str
+        returns:
+          type: dict
+
+  - name: LabelAgent
+    resources:
+      cpu: 1
+      memory: 512
+    entrypoint: agents/label_agent.py
+    requirements: [httpx]
+    functions:
+      - name: label
+        arguments:
+          - name: topic
+            type: str
+        returns:
+          type: dict
+
+  - name: Workflow
+    entrypoint: agents/workflow.py
+    functions:
+      - name: main
+        arguments:
+          - name: query
+            type: str
+        returns:
+          type: dict
+
+endpoint:
+  routes:
+    - agent: Workflow
+      method: main

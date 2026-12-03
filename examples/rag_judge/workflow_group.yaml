@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# The settings every workflow of the workflow group shares. The judge's agents and
+# route are in rag_judge/config/workflow_config.yaml.
+
+# Where the deployment runs: `docker` is Docker on this machine.
+target: docker
+
+# Where every replica runs: `local` (this machine).
+provider: local
+
+# Polling interval in seconds. The Global Controller also re-decides each agent
+# function's OpenRouter provider this often.
+poll_interval: 4

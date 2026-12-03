@@ -160,6 +160,25 @@ export const ListRequestsQuerySchema = timeRangeQuery({
   }
 });
 
+/** Lists the futures that finished after `finished_after`, in Unix milliseconds. */
+export const ListFuturesQuerySchema = z.object({ finished_after: z.coerce.number() });
+
+/** A finished future: one call of an agent function, `<workflow>.<agent>.<function>`, sent by the
+ * future `parent_id`. Times in Unix milliseconds. */
+export const FutureSchema = z.object({
+  id: z.string(),
+  parent_id: z.string().nullable(),
+  function: z.string(),
+  started_at: z.number(),
+  finished_at: z.number(),
+  failed: z.boolean(),
+  model: z.string().nullable(),
+  input_tokens: z.number().nullable(),
+  output_tokens: z.number().nullable(),
+});
+
+export const FutureListSchema = z.object({ futures: z.array(FutureSchema) });
+
 export type RequestStatus = z.infer<typeof RequestStatusSchema>;
 export type RequestListItem = z.infer<typeof RequestListItemSchema>;
 export type RequestList = z.infer<typeof RequestListSchema>;
@@ -169,6 +188,8 @@ export type RequestTrace = z.infer<typeof RequestTraceSchema>;
 export type RequestSort = z.infer<typeof RequestSortSchema>;
 export type SortDirection = z.infer<typeof SortDirectionSchema>;
 export type ListRequestsQuery = z.infer<typeof ListRequestsQuerySchema>;
+export type Future = z.infer<typeof FutureSchema>;
+export type FutureList = z.infer<typeof FutureListSchema>;
 
 /** The complete selection, once the query has been checked for it. */
 export type RequestMetricRange = Required<Pick<ListRequestsQuery, 'metric' | 'min' | 'max'>>;

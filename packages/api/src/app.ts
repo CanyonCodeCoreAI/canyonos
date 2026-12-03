@@ -102,7 +102,7 @@ The API checks the key before it reads the rest of the request. When workflow gr
 | \`GET /v1/auth/check\` | Needs a key that opens a workflow group. If no workflow group has a key, every caller gets 200. |
 | \`/v1/workflows\` | Returns the workflows of open workflow groups and of the groups your key opens. |
 | \`GET /v1/resources/overview\` | Returns the totals for each workflow of open workflow groups and of the groups your key opens. |
-| \`/v1/workflow-groups/{workflow_group_id}/workflows/{workflow_id}/\` followed by \`requests\`, \`metrics\`, \`monitoring\`, \`prompts\`, \`scaling\`, \`governance\`, \`history\` or \`sample-data\` | Need the key of that workflow group. A key that opens a different workflow group returns 404 \`workflows.not_found\`. |
+| \`/v1/workflow-groups/{workflow_group_id}/workflows/{workflow_id}/\` followed by \`requests\`, \`futures\`, \`metrics\`, \`monitoring\`, \`prompts\`, \`scaling\`, \`governance\`, \`history\` or \`sample-data\` | Need the key of that workflow group. A key that opens a different workflow group returns 404 \`workflows.not_found\`. |
 | \`POST /v1/workflow-groups/{workflow_group_id}/traces\`, \`/metrics\` and \`/logs\` | No key needed. The Global Controller sends telemetry to these routes and holds no key. |
 | Other \`/v1/workflow-groups\` routes | Depend on the target. The next two sections describe each target. |
 

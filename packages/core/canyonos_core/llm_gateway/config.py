@@ -15,8 +15,8 @@ from typing import Optional
 
 @dataclass
 class Config:
-    """The LLM gateway's settings: where it listens, where it forwards Bedrock calls, and
-    the Redis it writes telemetry to."""
+    """The LLM gateway's settings: where it listens, where it forwards Bedrock calls, the
+    Redis it writes telemetry to, and a stand-in for OpenRouter if one is set."""
 
     host: str
     port: int
@@ -30,6 +30,8 @@ class Config:
     redis_port: int
     # `host:port` of the main machine's Redis, which holds each request's budget; None uses this one.
     budget_redis: Optional[str]
+    # Where calls addressed to OpenRouter go instead, such as a test's fake; empty for OpenRouter itself.
+    openrouter_upstream_url: str
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -53,4 +55,7 @@ class Config:
             redis_host=os.getenv("CANYONOS_REDIS_HOST", "localhost"),
             redis_port=int(os.getenv("CANYONOS_REDIS_PORT", "6379")),
             budget_redis=os.getenv("CANYONOS_BUDGET_REDIS"),
+            openrouter_upstream_url=os.getenv("OPENROUTER_UPSTREAM_URL", "").rstrip(
+                "/"
+            ),
         )
