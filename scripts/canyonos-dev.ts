@@ -3,21 +3,20 @@
 
 /**
  * Builds every CanyonOS image from this checkout, syncs the workspace venv, and opens a shell in
- * which `canyonos` is the CLI from this checkout using those images. `exit` leaves it. When the
+ * which `cli-dev` is the CLI from this checkout using those images. `exit` leaves it. When the
  * local kind cluster (scripts/kind/up.sh) exists, CanyonOS on it is brought up to date too.
  * `--images-only` stops after the images, for scripts such as scripts/kind/e2e.sh.
  */
 
-import { existsSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 
 import { $ } from 'bun';
 
 const ROOT = join(import.meta.dir, '..');
-const VENV = join(ROOT, '.venv');
 const WINDOWS = process.platform === 'win32';
-// Where the venv keeps `canyonos`: uv makes Scripts on Windows, bin elsewhere.
-const VENV_BIN = join(VENV, WINDOWS ? 'Scripts' : 'bin');
+const CLI = join(ROOT, '.venv', WINDOWS ? 'Scripts/canyonos.exe' : 'bin/canyonos');
 const SHELL = Bun.env.SHELL || (WINDOWS ? Bun.env.ComSpec || 'cmd.exe' : '/bin/sh');
 const CLI_ENV = join(ROOT, 'packages/cli/.env');
 
@@ -67,15 +66,30 @@ if (clusters.split(/\r?\n/).includes(CLUSTER)) {
 
 await cliReady;
 
-console.log('\nCanyonOS dev shell: `canyonos` runs from this checkout. Type `exit` to leave.\n');
-
-const shell = Bun.spawn([SHELL], {
-  cwd: ROOT,
-  env: {
+// Add only the checkout CLI to PATH so the installed `canyonos` remains available.
+const launcherDir = mkdtempSync(join(tmpdir(), 'canyonos-dev-'));
+let exitCode: number;
+try {
+  const env: NodeJS.ProcessEnv = {
     ...Bun.env,
-    VIRTUAL_ENV: VENV,
-    PATH: `${VENV_BIN}${delimiter}${Bun.env.PATH}`,
-  },
-  stdio: ['inherit', 'inherit', 'inherit'],
-});
-process.exit(await shell.exited);
+    PATH: `${launcherDir}${delimiter}${Bun.env.PATH}`,
+  };
+  if (WINDOWS) {
+    // Windows symlinks can require elevated privileges. Use a batch launcher there.
+    writeFileSync(join(launcherDir, 'cli-dev.cmd'), '@"%CANYONOS_DEV_CLI%" %*\r\n');
+    env.CANYONOS_DEV_CLI = CLI;
+  } else {
+    symlinkSync(CLI, join(launcherDir, 'cli-dev'));
+  }
+
+  console.log('\nCanyonOS dev shell: `cli-dev` runs from this checkout. Type `exit` to leave.\n');
+  const shell = Bun.spawn([SHELL], {
+    cwd: ROOT,
+    env,
+    stdio: ['inherit', 'inherit', 'inherit'],
+  });
+  exitCode = await shell.exited;
+} finally {
+  rmSync(launcherDir, { recursive: true, force: true });
+}
+process.exit(exitCode);

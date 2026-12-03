@@ -641,7 +641,7 @@ def _missing_message(missing: list[tuple[str, str]], failure: str) -> str:
         variables = " and ".join(variable for _image, variable in missing)
         fix = (
             f"Point {variables} at an image this machine has, or build this "
-            "checkout's with `bun run canyonos:dev`."
+            "checkout's with `bun run canyonos:dev` and retry with `cli-dev` in that shell."
         )
     verb = "are" if len(missing) > 1 else "is"
     return f"{images} {verb} not on this machine and could not be pulled ({failure}). {fix}"

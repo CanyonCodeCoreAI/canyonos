@@ -55,7 +55,7 @@ kind get clusters 2>/dev/null | grep -qx "${CLUSTER_NAME}" \
 if [ -z "${version}" ]; then
   for name in core api web; do
     docker image inspect "canyonos-${name}:dev" >/dev/null 2>&1 \
-      || { echo "No canyonos-${name}:dev image: run \`bun run canyonos:dev\` first, which builds CanyonOS's images from this checkout" >&2; exit 1; }
+      || { echo "No canyonos-${name}:dev image: build the checkout's images with \`bun run canyonos:dev --images-only\` first" >&2; exit 1; }
   done
 fi
 cluster_kubectl() { kubectl --context "kind-${CLUSTER_NAME}" "$@"; }

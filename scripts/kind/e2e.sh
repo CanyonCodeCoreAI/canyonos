@@ -3,11 +3,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # End-to-end test of CanyonOS on Kubernetes, on the kind cluster scripts/kind/up.sh
-# makes. It builds CanyonOS's images from this checkout as `bun run canyonos:dev` does,
+# makes. It builds CanyonOS's images with `bun run canyonos:dev --images-only`,
 # installs them with scripts/kind/operator.sh (the operator, then the chart with the
 # in-cluster builder, the CanyonOS API and the dashboard), then, as a user who may only
 # edit one namespace, deploys examples/helloworld's deployment with `target: kubernetes`
-# and a plain `canyonos deploy helloworld` and checks that:
+# and `canyonos deploy helloworld` from the container's checkout venv. It checks that:
 #   - `canyonos deploy --api-key` hands the CanyonBuild and the CanyonProject the key's
 #     sha256 and neither holds the key itself; `deploy --no-api-key` opens the workflow
 #     group's calls, and CANYONOS_API_KEY sets the key for one deploy;
@@ -790,7 +790,7 @@ fi
 # On this machine: the images, then the test in a container on the kind network.
 # ------------------------------------------------------------------------------------
 command -v kind >/dev/null || { echo "Missing 'kind' on PATH (scripts/kind/up.sh needs it too)" >&2; exit 1; }
-command -v bun >/dev/null || { echo "Missing 'bun' on PATH: it builds the images (bun run canyonos:dev)" >&2; exit 1; }
+command -v bun >/dev/null || { echo "Missing 'bun' on PATH: it builds the images (bun run canyonos:dev --images-only)" >&2; exit 1; }
 kind get clusters 2>/dev/null | grep -qx "${CLUSTER_NAME}" || { echo "No kind cluster ${CLUSTER_NAME}: run scripts/kind/up.sh" >&2; exit 1; }
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && { pwd -W 2>/dev/null || pwd; })"
 

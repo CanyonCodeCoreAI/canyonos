@@ -376,8 +376,8 @@ def probe(state=None):
         raise ApiError(
             f"The CanyonOS API at {_connection(state)[0]} has no {PREFIX} routes: it "
             f"runs an older image than this CLI ({env.api_image}). In a checkout, build "
-            "it with `bun run canyonos:dev` or point CANYONOS_API_IMAGE at an image "
-            "built from it.",
+            "it with `bun run canyonos:dev` and retry with `cli-dev` in that shell, "
+            "or point CANYONOS_API_IMAGE at an image built from this checkout.",
             status=404,
             code=e.code,
         ) from None

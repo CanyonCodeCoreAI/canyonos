@@ -209,7 +209,8 @@ def _pull_image(image=GC_IMAGE):
         if image == env.LOCAL_CORE_IMAGE:
             raise RuntimeError(
                 f"No {image} image on this machine, and it is not in a registry. "
-                "Build it from the repo root with `bun run canyonos:dev`."
+                "Build it from the repo root with `bun run canyonos:dev`, "
+                "then retry with `cli-dev` in that shell."
             )
         raise RuntimeError(
             f"docker pull {image} failed: {result.stderr.strip() or result.stdout.strip()}"

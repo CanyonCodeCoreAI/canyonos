@@ -56,7 +56,7 @@ fail() {
 operator() { CANYONOS_KIND_CLUSTER="${CLUSTER_NAME}" "${HERE}/operator.sh" "$@"; }
 
 command -v kind >/dev/null || { echo "Missing 'kind' on PATH" >&2; exit 1; }
-command -v bun >/dev/null || { echo "Missing 'bun' on PATH: it builds the images (bun run canyonos:dev)" >&2; exit 1; }
+command -v bun >/dev/null || { echo "Missing 'bun' on PATH: it builds the images (bun run canyonos:dev --images-only)" >&2; exit 1; }
 kind get clusters 2>/dev/null | grep -qx "${CLUSTER_NAME}" \
   || { echo "No kind cluster ${CLUSTER_NAME}: run scripts/kind/up.sh --no-operator" >&2; exit 1; }
 

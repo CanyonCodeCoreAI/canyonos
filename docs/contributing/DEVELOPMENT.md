@@ -24,7 +24,7 @@ cd canyonos
 git remote add upstream https://github.com/CanyonCodeCoreAI/canyonos.git
 uv sync && bun install   # the Python and TypeScript workspaces
 bun run canyonos:dev     # build the images from this checkout and open the dev shell
-canyonos -v              # in the dev shell: prints "canyonos development"
+cli-dev -v               # in the dev shell: prints "canyonos development"
 ```
 
 The dev shell:
@@ -34,8 +34,8 @@ The dev shell:
 - creates `packages/cli/.env` from `packages/cli/.env.example` if it is missing, runs
   `uv sync` and bundles the starter workflows;
 - updates CanyonOS on the [kind cluster](#kubernetes-on-kind), if it exists;
-- opens a shell with the workspace `.venv` active, where `canyonos` is the CLI from this
-  checkout. `exit` leaves it.
+- opens a shell with `cli-dev` for this checkout and `canyonos` for the installed
+  release, if present. `exit` leaves it.
 
 Run `bun run canyonos:dev` again after changing Core or the dashboard (API, UI, web), so
 the images match the code.
@@ -45,7 +45,7 @@ and what it deploys:
 
 |             | Development                                                        | Released CLI                                            |
 | ----------- | ------------------------------------------------------------------ | ------------------------------------------------------- |
-| How it runs | `canyonos` in the dev shell, or `uv run canyonos` in the workspace | `canyonos`                                              |
+| How it runs | `cli-dev` in the dev shell, or `uv run canyonos` in the workspace  | `canyonos`                                              |
 | Environment | `development`, from `packages/cli/.env` (gitignored)               | `production`, with no `.env`                            |
 | Core image  | `canyonos-core:dev`, built locally                                 | `ghcr.io/canyoncodecoreai/canyonos-core:<version>`      |
 | Dashboard   | `canyonos-api:dev` and `canyonos-web:dev`, built locally           | `ghcr.io/canyoncodecoreai/canyonos-{api,web}:<version>` |
@@ -53,15 +53,15 @@ and what it deploys:
 
 ## Run the CLI from a checkout
 
-In the dev shell, `canyonos` works from any folder. Deploy an example; a deploy writes
+In the dev shell, `cli-dev` works from any folder. Deploy an example; a deploy writes
 default resources into the copy of its workflow's `config/` in the workflow group's
 record, `~/.canyonos/workflows/`, not into the checkout:
 
 ```bash
 cp -R examples/helloworld ../helloworld   # needs no LLM and no API keys
 cd ../helloworld
-canyonos deploy helloworld
-canyonos test "hi"
+cli-dev deploy helloworld
+cli-dev test "hi"
 ```
 
 The CLI reads its own `.env` from `packages/cli/`, never from the folder you run it in;
@@ -122,7 +122,7 @@ To change the API or web code without rebuilding images, run the dashboard on th
 In the dev shell:
 
 ```bash
-canyonos deploy helloworld --serve false   # the workflow, without the dashboard's web app
+cli-dev deploy helloworld --serve false    # the workflow, without the dashboard's web app
 bun run dashboard:dev                      # Postgres, then the API on :3000 and Vite on :5173
 ```
 
@@ -145,7 +145,7 @@ group's Redis and its password, and a client certificate its CA signs when that 
 takes only TLS:
 
 ```bash
-python -c 'import json; from canyonos.dashboard_registration import _registration; from canyonos.init import load_state; print(json.dumps(_registration(load_state())))' > registration.json
+uv run --project /path/to/checkout python -c 'import json; from canyonos.dashboard_registration import _registration; from canyonos.init import load_state; print(json.dumps(_registration(load_state())))' > registration.json
 curl -X PUT "http://localhost:3000/v1/workflow-groups/$(sed -n 's/^workflow_group_id: //p' workflow_group.yaml)/dashboard" \
   -H 'Content-Type: application/json' -d @registration.json
 ```
@@ -179,7 +179,7 @@ Good to know:
 
 ## Run a checkout on an EC2 machine
 
-From the dev shell, `canyonos provision` > **Provision AWS** asks whether the machine
+From the dev shell, `cli-dev provision` > **Provision AWS** asks whether the machine
 runs **this checkout** or the official release. With this checkout, it:
 
 1. Builds the Global Controller and CanyonOS API images here for `linux/amd64`, before
@@ -221,19 +221,19 @@ In the dev shell, point a workflow group at the cluster once, then use the comma
 Docker:
 
 ```bash
-canyonos target kubernetes   # namespace: the folder's name; registry: localhost:5001
-canyonos deploy              # builds its images in the cluster, waits until ready
-canyonos status              # its agents and replicas
-canyonos test "hi"           # one query to the deployed workflow, and its result
-canyonos logs                # the Global Controller's logs (or an agent's, or a replica's)
-canyonos doctor              # the cluster, the operator, the workflow group, its agents and endpoint
-canyonos serve               # the dashboard, on http://127.0.0.1:8081
-canyonos clean               # when done
+cli-dev target kubernetes   # namespace: the folder's name; registry: localhost:5001
+cli-dev deploy              # builds its images in the cluster, waits until ready
+cli-dev status              # its agents and replicas
+cli-dev test "hi"           # one query to the deployed workflow, and its result
+cli-dev logs                # the Global Controller's logs (or an agent's, or a replica's)
+cli-dev doctor              # the cluster, the operator, the workflow group, its agents and endpoint
+cli-dev serve               # the dashboard, on http://127.0.0.1:8081
+cli-dev clean               # when done
 ```
 
 The endpoint stays on `http://127.0.0.1:8080` and the dashboard on `8081`, through
-port-forwards a background `canyonos` process holds open until `canyonos stop`.
-`canyonos sync`, `stop --all` and `clean --all` work only on Docker, so deploy again
+port-forwards a background CLI process holds open until `cli-dev stop`.
+`cli-dev sync`, `stop --all` and `clean --all` work only on Docker, so deploy again
 after a change. [Kubernetes workflow group](../guides/KUBERNETES.md) has the other settings.
 Kubernetes deploys don't support multi-folder workflow groups yet.
 

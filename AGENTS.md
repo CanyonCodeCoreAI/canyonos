@@ -30,7 +30,7 @@ bun install              # TypeScript workspace
 bun run check            # lint, type check, format check: what CI runs
 bun run format           # fix formatting (Ruff, Prettier)
 
-bun run canyonos:dev     # shell with the CLI and images built from this checkout
+bun run canyonos:dev     # shell with cli-dev and images built from this checkout
 uv run canyonos <cmd>    # run the checkout's CLI from anywhere in the workspace
 
 bun run cli:test:e2e     # CLI end-to-end tests (packages/cli/tests/e2e)

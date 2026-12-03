@@ -77,7 +77,7 @@ if [ "${operator}" = "checkout" ]; then
   # when this checkout has none yet.
   for name in core api web; do
     if ! docker image inspect "canyonos-${name}:dev" >/dev/null 2>&1; then
-      need bun "https://bun.sh: it builds CanyonOS's images (bun run canyonos:dev)"
+      need bun "https://bun.sh: it builds CanyonOS's images (bun run canyonos:dev --images-only)"
       log "CanyonOS's images from this checkout (bun run canyonos:dev --images-only)"
       (cd "$(dirname "${BASH_SOURCE[0]}")/../.." && bun run canyonos:dev --images-only)
       break
@@ -246,12 +246,16 @@ log "Ready"
 kubectl get nodes -o wide
 echo "Registry: localhost:${REGISTRY_PORT}  ·  context: kind-${CLUSTER_NAME}"
 if [ "${operator}" != "none" ]; then
+  cli="canyonos"
+  if [ "${operator}" = "checkout" ]; then
+    cli="cli-dev"
+    echo "Open the dev shell with bun run canyonos:dev. Rerun it after changing CanyonOS."
+  fi
   cat <<EOF
 
-Deploy a project to it, in the dev shell (bun run canyonos:dev), from the project's folder:
-  1. canyonos target kubernetes   # once: the namespace is the folder's name, the registry localhost:${REGISTRY_PORT}
-  2. canyonos deploy              # the CanyonOS API on http://127.0.0.1:8080, the dashboard on 8081
-After changing CanyonOS, bun run canyonos:dev updates this cluster too.
-Done with it: canyonos clean, and scripts/kind/down.sh for the cluster.
+Deploy a workflow group to it from its folder:
+  1. ${cli} target kubernetes   # once: the namespace is the folder's name, the registry localhost:${REGISTRY_PORT}
+  2. ${cli} deploy              # the CanyonOS API on http://127.0.0.1:8080, the dashboard on 8081
+Done with it: ${cli} clean, and scripts/kind/down.sh for the cluster.
 EOF
 fi
