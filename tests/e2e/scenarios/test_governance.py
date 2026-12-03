@@ -5,13 +5,17 @@
 fake Bedrock: the deploy seeds `governance.yaml` as written, a required agent going
 down refuses its dependents (an inner call, then the endpoint's root call with a 403
 that `/status` repeats), the query passes again once it is back, spend under the
-threshold leaves ReviewAgent's model alone, over it switches the model and over a
-deny rule refuses the agent, a config reload seeds the file's new agents without
-touching the rules edited in Redis, and a crash-looping replica counts as down.
+threshold leaves ReviewAgent's model alone, over it switches the model (recording
+the request's cost), a call that might take a request past its `_context.max_cost`
+asks the person who sent it whether to go on, or, as its workflow's on_max_cost
+says, stops or switches the model, over a deny rule refuses the agent, over a pause
+rule its LLM call asks the person who sent the request whether to go on, a config
+reload seeds the file's new agents without touching the rules edited in Redis, and a
+crash-looping replica counts as down.
 
-Rules and spend are written straight to the controller's Redis, as the dashboard
-API does, so the deploy runs without the dashboard: its spend publisher would
-overwrite the forged figures every minute. BEDROCK_SWITCH_MODEL_ID names the model
+Rules and spend are written straight to the controller's Redis, as the CanyonOS
+API does, and the deploy starts the API with a day-long tick, so its spend
+publisher never writes the real spend over the forged figures. BEDROCK_SWITCH_MODEL_ID names the model
 the spend rule switches to. The cases are steps on one deploy: once one fails, the
 rest are skipped."""
 
@@ -27,11 +31,13 @@ from pathlib import Path
 import pytest
 import redis
 import yaml
+from canyonos_core.llm_gateway.budget import MAX_COST_PER_REQUEST_KEY, ON_MAX_COST_KEY
 from canyonos_core.llm_gateway.routing import REFRESH_SECONDS as GATEWAY_REFRESH
 
 from ..conftest import secrets_of
 from ..harness import (
     Endpoint,
+    answer,
     canyonos,
     deployed_endpoint,
     finished,
@@ -85,6 +91,7 @@ SPEND_UNDER = 4
 SPEND_OVER = 6
 DENY_RULE = {"above_usd": 7, "action": {"kind": "deny"}}
 SPEND_OVER_DENY = 8
+PAUSE_RULE = {"above_usd": 7, "action": {"kind": "pause"}}
 
 
 @dataclass
@@ -207,6 +214,21 @@ def _future(store, request_id: str, agent: str, method: str | None = None) -> st
     )
 
 
+def _question(recorder, governed: Governed, request_id: str) -> dict:
+    """The question `request_id` waits on, once it waits on one."""
+    url = f"{governed.endpoint.url}/status/{request_id}"
+
+    def asked():
+        status = http(recorder, "GET", url, headers=governed.endpoint.headers).json()
+        return (
+            status.get("question")
+            if status["status"] == "waiting_for_approval"
+            else None
+        )
+
+    return poll(asked, timeout=REQUEST_TIMEOUT, interval=1, what=f"{request_id} to ask")
+
+
 def _error_name(store, request_id: str, agent: str, method: str) -> str:
     future = _future(store, request_id, agent, method)
     return store.hget(f"future:{future}", "error_name") or ""
@@ -262,6 +284,8 @@ def governed(recorder, images, tmp_path_factory):
     # Not deployed yet, so no record: the workflow's name is the one set above.
     agents = {f"{NAME}.{spec['name']}" for spec in manifest(folder)["agents"]}
     deployed_at = time.time()
+    # The API reads it once, when this deploy starts it.
+    os.environ["WORKFLOWS_TICK_INTERVAL_MS"] = str(24 * 3600 * 1000)
     try:
         canyonos(
             recorder,
@@ -289,6 +313,7 @@ def governed(recorder, images, tmp_path_factory):
             seed=_parse_rules(seed_raw),
         )
     finally:
+        os.environ.pop("WORKFLOWS_TICK_INTERVAL_MS", None)
         stop = stop_workflow_group(recorder, directory)
     assert stop is None or stop.code == 0, stop.output[-2000:]
 
@@ -421,9 +446,8 @@ def test_the_query_succeeds_once_the_requirement_is_back(recorder, governed, che
 def test_spend_over_the_threshold_switches_the_model(recorder, governed, check):
     """Spend under the $5 rule leaves the review on its own model; over it, the
     gateway sends the call to BEDROCK_SWITCH_MODEL_ID. The spend is forged in
-    governance:spend: in a real deploy only the dashboard's publisher writes it,
-    from the recorded span costs, which is why this deploy runs without the
-    dashboard. Each edit is given the gateway's refresh period to be read."""
+    governance:spend: in a real deploy only the CanyonOS API's publisher writes it,
+    from the recorded span costs, which is why this deploy holds that publisher off. Each edit is given the gateway's refresh period to be read."""
     store = governed.store
     assert governed.baseline_model, "the previous case recorded no baseline model"
     assert governed.baseline_model != governed.switch_model, (
@@ -443,6 +467,94 @@ def test_spend_over_the_threshold_switches_the_model(recorder, governed, check):
     _expect_real_review(check, status)
     model = _review_model(store, request_id)
     assert model == governed.switch_model, f"{model} over the threshold"
+    assert store.get(f"request:{request_id}:cost") is not None, "no request cost"
+
+
+def test_a_request_at_its_max_cost_asks_to_go_on(recorder, governed, check):
+    """A request whose `_context.max_cost` is too small for ReviewAgent.review's LLM
+    call asks the person who sent it before that call, instead of sending it cut
+    short, and a yes that names who gave it raises the max cost to the cost so far
+    plus the call's most plus the workflow's approve_amount and lets the request
+    finish, the call freeing what it reserved of the max cost once it ends. The
+    request's own max cost overrides the workflow's default, which a request sent
+    without one gets."""
+    approve_amount = 0.25
+    governed.store.hset(MAX_COST_PER_REQUEST_KEY, NAME, 5)
+    governed.store.hset(
+        ON_MAX_COST_KEY,
+        NAME,
+        json.dumps({"action": "ask", "approve_amount": approve_amount}),
+    )
+    url = f"{governed.endpoint.url}/{governed.endpoint.route}"
+    call = http(
+        recorder,
+        "POST",
+        url,
+        json={governed.endpoint.argument: QUERY, "_context": {"max_cost": 0.000001}},
+        headers=governed.endpoint.headers,
+    )
+    assert call.code == 202, call.output
+    request_id = call.json()["request_id"]
+    question = _question(recorder, governed, request_id)
+    expected = {
+        "reason": "max_cost",
+        "agent": REVIEWER,
+        "max_cost": 0.000001,
+        "cost": 0,
+        "requested": approve_amount,
+    }
+    assert question["question"] == expected, question
+    answer(recorder, governed.endpoint, request_id, {"approve": True})
+    status = finished(recorder, governed.endpoint, request_id, timeout=REQUEST_TIMEOUT)
+    _expect_real_review(check, status)
+    future = _future(governed.store, request_id, REVIEWER, "review")
+    logs = governed.store.hget(f"future:{future}", "logs")
+    assert (
+        f"Budget: the person who sent the request approved $0.2500 more for {REVIEWER}"
+        in logs
+    ), logs
+    max_cost = float(governed.store.get(f"request:{request_id}:max_cost"))
+    assert max_cost > expected["cost"] + approve_amount, max_cost
+    reserved = governed.store.hgetall(f"request:{request_id}:reserved")
+    assert not reserved, reserved
+
+    request_id = submit(recorder, governed.endpoint, QUERY)
+    context = json.loads(governed.store.get(f"request:{request_id}:context"))
+    assert context == {"max_cost": 5.0}, context
+    finished(recorder, governed.endpoint, request_id, timeout=REQUEST_TIMEOUT)
+    governed.store.hdel(MAX_COST_PER_REQUEST_KEY, NAME)
+    governed.store.hdel(ON_MAX_COST_KEY, NAME)
+
+
+def test_a_request_at_its_max_cost_stops_or_switches_the_model(
+    recorder, governed, check
+):
+    """At a max cost of 0, the workflow's default here, on_max_cost `stop` refuses
+    ReviewAgent.review's LLM call, and `switch_model` sends it to that model instead.
+    Spend goes back under the $5 rule first, so only the max cost switches the model."""
+    store = governed.store
+    store.set(SPEND_KEY, json.dumps({REVIEWER: SPEND_UNDER}))
+    _settle(governed)
+    store.hset(MAX_COST_PER_REQUEST_KEY, NAME, 0)
+    store.hset(ON_MAX_COST_KEY, NAME, json.dumps({"action": "stop"}))
+    request_id, status = _send(recorder, governed)
+    assert status["status"] == "error", status
+    assert f"{REVIEWER}'s request reached its max cost of $0" in status["error"], status
+    logs = store.hget(
+        f"future:{_future(store, request_id, REVIEWER, 'review')}", "logs"
+    )
+    assert f"Budget: stopped {REVIEWER}: over its max cost" in logs, logs
+
+    switch = {"action": "switch_model", "model": governed.switch_model}
+    store.hset(ON_MAX_COST_KEY, NAME, json.dumps(switch))
+    request_id, status = _send(recorder, governed)
+    _expect_real_review(check, status)
+    record = store.hgetall(f"future:{_future(store, request_id, REVIEWER, 'review')}")
+    assert record["gen_ai.request.model"] == governed.switch_model, record
+    switched = f"Budget: switched {REVIEWER} to {governed.switch_model}"
+    assert switched in record["logs"], record["logs"]
+    store.hdel(MAX_COST_PER_REQUEST_KEY, NAME)
+    store.hdel(ON_MAX_COST_KEY, NAME)
 
 
 def test_spend_over_a_deny_threshold_refuses_the_agent(recorder, governed):
@@ -458,6 +570,44 @@ def test_spend_over_a_deny_threshold_refuses_the_agent(recorder, governed):
     _expect_refusal(status, "SpendLimit")
     assert f"{REVIEWER} is over its ${DENY_RULE['above_usd']} cap" in status["error"]
     assert _error_name(store, request_id, REVIEWER, "review") == "SpendLimit"
+
+
+def test_spend_over_a_pause_threshold_asks_to_go_on(recorder, governed, check):
+    """Over a pause rule, ReviewAgent.review asks the person who sent the request
+    before its LLM call: a yes lets the same request finish, a no fails it. Ends with
+    the deny rule stored, as the reload case expects."""
+    store = governed.store
+    agents = _seeded(governed)
+    agents[REVIEWER]["spend"]["rules"].append(PAUSE_RULE)
+    _write_rules(store, agents)
+    _settle(governed)
+
+    request_id = submit(recorder, governed.endpoint, QUERY)
+    question = _question(recorder, governed, request_id)
+    expected = {
+        "reason": "spend_cap",
+        "agent": REVIEWER,
+        "cap_usd": PAUSE_RULE["above_usd"],
+        "spent_usd": SPEND_OVER_DENY,
+    }
+    assert question["question"] == expected, question
+    answer(recorder, governed.endpoint, request_id, {"approve": True})
+    status = finished(recorder, governed.endpoint, request_id, timeout=REQUEST_TIMEOUT)
+    _expect_real_review(check, status)
+
+    request_id = submit(recorder, governed.endpoint, QUERY)
+    _question(recorder, governed, request_id)
+    answer(recorder, governed.endpoint, request_id, {"approve": False})
+    status = finished(recorder, governed.endpoint, request_id, timeout=REQUEST_TIMEOUT)
+    assert status["status"] == "error", status
+    assert f"{REVIEWER} is over its spend cap" in status["error"], status
+    logs = store.hget(
+        f"future:{_future(store, request_id, REVIEWER, 'review')}", "logs"
+    )
+    assert f"stopped {REVIEWER}: over its spend cap" in logs, logs
+
+    agents[REVIEWER]["spend"]["rules"][-1] = DENY_RULE
+    _write_rules(store, agents)
 
 
 def test_a_reload_keeps_the_rules_edited_in_redis(recorder, governed):

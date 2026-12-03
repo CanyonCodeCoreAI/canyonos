@@ -35,7 +35,7 @@ sequenceDiagram
     LC->>R: HSET future:{future_id}<br/>result / failed
     C->>E: GET /status/{id}
     E->>R: GET request:{id}:future,<br/>HGETALL future:{future_id}
-    E-->>C: pending, input_required<br/>+ question, done + result,<br/>or error + error
+    E-->>C: pending, input_required or<br/>waiting_for_approval + question,<br/>done + result, or error + error
 ```
 
 ## Code
@@ -96,7 +96,8 @@ A call to the agent named `endpoint` is a question for the caller. `input()`, a 
 
 The endpoint's Local Controller does not run it. It pushes the question on `request:<request_id>:waiting`, as `{"future_id", "question", "asked_at", "expires_at", "agent"}`: the asking call's future ID, which is the question's ID, the question and its `input_schema`, when it was asked and when the asker stops waiting, in epoch milliseconds, and the agent that asked (read from the asking call's parent future; left out when that record isn't in this Redis).
 
-- `GET /status/<request_id>` answers `input_required` while a question waits. `question` holds the oldest one's `{"question", "input_schema"}`, and `questions` every one, oldest first, each as `{"id", "question", "input_schema", "asked_at", "expires_at", "agent"}`.
+- `GET /status/<request_id>` answers `input_required` while a question waits, or `waiting_for_approval` when the oldest is a budget question (its `question` has `reason` `max_cost` or `spend_cap`). `question` holds the oldest one's `{"question", "input_schema"}`, and `questions` every one, oldest first, each as `{"id", "question", "input_schema", "asked_at", "expires_at", "agent"}`.
+- When a budget question arrives, the Local Controller also publishes `{"request_id", "status": "waiting_for_approval", "question"}` on the Redis channel `request:events`, `question` shaped like an entry of `questions`; the CanyonOS API streams them as Server-Sent Events at `GET /v1/workflow-groups/<workflow_group_id>/events`, with no replay.
 - `POST /answer/<request_id>` pops the oldest question and returns the body to the asking replica as that call's result. With `?question=<id>` it answers that one, removed with `LREM` so two answers at once can't both take it. Either answers `409` with `{"error"}` when no such question waits.
 - `GET /questions` answers `{"questions": [...]}`: every waiting question in the workflow group's Redis, oldest first, each as in `questions` plus its `request_id`. It reads every `request:*:waiting` list it finds with `SCAN` and lists the oldest 1,000 questions.
 - A question past its `expires_at` is no longer waited for: none of the three lists or answers it. Its entry stays until its request finishes.

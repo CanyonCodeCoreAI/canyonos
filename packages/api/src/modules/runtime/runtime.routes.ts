@@ -148,7 +148,8 @@ export const workflowCallRoutes = new Elysia({ name: 'runtime.call-routes' })
         operationId: 'getRequestStatus',
         summary: 'Get the status of a workflow call',
         description:
-          '`pending`, `input_required` with the questions it waits on, `done` with its result ' +
+          '`pending`, `input_required` with the questions it waits on (`waiting_for_approval` ' +
+          'when the oldest asks to go past a max cost or a spend cap), `done` with its result ' +
           "or `error` with its error. Takes the key of its workflow's group. 404 " +
           '`{error: "Request not found"}` for a request this API did not submit, or of which ' +
           'nothing is left.',

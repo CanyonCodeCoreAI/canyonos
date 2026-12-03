@@ -8,6 +8,7 @@ import type { Context } from 'elysia';
 import { databasePlugin } from '@api/db/database';
 import { early_refusal, payloadTooLarge } from '@core/errors';
 
+import { budgetRoutes } from '../budget/budget.routes';
 import { governanceRoutes } from '../governance/governance.routes';
 import { metricsRoutes } from '../metrics/metrics.routes';
 import { monitoringRoutes } from '../monitoring/monitoring.routes';
@@ -20,6 +21,7 @@ import { workflowHistoryRoutes } from '../workflows/workflows.routes';
 import { GroupWorkflowParams } from '../workflows/workflows.types';
 import { upload_started } from './workflow-groups.apply';
 import { check_settings_caller, opened_workflow_groups } from './workflow-groups.caller';
+import { request_events } from './workflow-groups.runtime';
 import {
   agent_logs,
   check_health,
@@ -292,6 +294,29 @@ export const workflowGroupsRoutes = new Elysia({ prefix: PREFIX, name: 'workflow
     }
   )
   .get(
+    '/:workflow_group_id/events',
+    (context) => {
+      lift_idle_timeout(context);
+      return request_events(context.params.workflow_group_id, context.request.signal);
+    },
+    {
+      params: WorkflowGroupParams,
+      // Text: the handler answers a stream of Server-Sent Events.
+      response: { 200: z.string(), ...refusals, 409: refused },
+      detail: {
+        ...doc,
+        operationId: 'getWorkflowGroupEvents',
+        summary: 'Stream request events',
+        description:
+          'Server-Sent Events, one per event the endpoint publishes while the caller listens: ' +
+          'today a request waiting for approval, as `{request_id, status: ' +
+          '"waiting_for_approval", question}` with `question` shaped like an entry of ' +
+          "`GET /status/<request_id>`'s `questions`. Nothing is replayed; read " +
+          '`/status` on connecting. 409 while the dashboard knows no Redis of the deploy.',
+      },
+    }
+  )
+  .get(
     '/:workflow_group_id/logs/agents/:agent_id',
     (context) => {
       lift_idle_timeout(context);
@@ -377,6 +402,7 @@ export const workflowGroupsRoutes = new Elysia({ prefix: PREFIX, name: 'workflow
   .use(promptsRoutes)
   .use(scalingRoutes)
   .use(governanceRoutes)
+  .use(budgetRoutes)
   .use(workflowHistoryRoutes)
   // The questions a workflow's calls ask and their answers take the key; its webhooks take
   // none, the provider's signature checked instead.

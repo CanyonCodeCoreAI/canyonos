@@ -27,7 +27,7 @@ handle /healthz {
 # What the dashboard reads and sets of one workflow, under its workflow group. Matched on the
 # request as it was sent, so an encoded `/` cannot make another route look like one of these. A
 # named matcher keeps its place in this file, so this comes before the 404 below.
-@workflow_dashboard `{http.request.uri}.matches("^/api/v1/workflow-groups/[0-9a-fA-F-]+/workflows/[0-9a-fA-F-]+/(requests|metrics|monitoring|prompts|scaling|governance|history|sample-data)([/?].*)?$")`
+@workflow_dashboard `{http.request.uri}.matches("^/api/v1/workflow-groups/[0-9a-fA-F-]+/workflows/[0-9a-fA-F-]+/(requests|metrics|monitoring|prompts|scaling|governance|budget|history|sample-data)([/?].*)?$")`
 handle @workflow_dashboard {
 	uri strip_prefix /api
 	reverse_proxy {$CANYONOS_API_UPSTREAM:api:8080}

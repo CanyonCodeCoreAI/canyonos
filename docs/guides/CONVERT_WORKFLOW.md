@@ -135,7 +135,7 @@ curl -H "Authorization: Bearer <your api key>" http://127.0.0.1:8080/status/<req
 ```
 
 The `status` is `pending` while it runs, then `done` with the result, or `error`. If an
-agent asks a question, it is `input_required`; answer at `POST /answer/<request_id>`.
+agent asks a question, it is `input_required` (`waiting_for_approval` for a budget question); answer at `POST /answer/<request_id>`.
 
 ### Watch it on the dashboard
 

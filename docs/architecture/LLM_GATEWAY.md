@@ -26,6 +26,7 @@ All under `packages/core/canyonos_core/llm_gateway/`:
 | `pricing.py`, `llm_prices.json` | `LLM_HOSTS`, token prices and call cost                           |
 | `prompts.py`                    | The live prompt version per `<workflow>.<agent>.<function>`       |
 | `hooks.py`                      | Usage extraction, and the telemetry each response writes to Redis |
+| `budget.py`                     | Each request's budget: reserving a call's worst case, settling it |
 | `proxy.py`                      | The mitmproxy addon on `127.0.0.1:8082` that catches LLM calls    |
 
 Pieces that live elsewhere, under `packages/core/canyonos_core/` unless noted:

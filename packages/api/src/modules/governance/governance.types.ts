@@ -3,10 +3,14 @@
 
 import { z } from 'zod';
 
-/** What a tripped spend rule does: rewrite the model of every LLM call, or refuse the call. */
+/**
+ * What a tripped spend rule does: rewrite the model of every LLM call, refuse the call, or
+ * hold each LLM call until the cap is raised.
+ */
 export const CostActionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('switch_model'), model: z.string().min(1) }),
   z.object({ kind: z.literal('deny') }),
+  z.object({ kind: z.literal('pause') }),
 ]);
 
 export const SpendRuleSchema = z.object({

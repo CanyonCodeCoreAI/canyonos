@@ -37,6 +37,7 @@ ROUTES = {
     (f"{PREFIX}/{{workflow_group_id}}/workflows", "get"),
     (f"{WORKFLOW}/graph", "get"),
     (f"{PREFIX}/{{workflow_group_id}}/dashboard", "put"),
+    (f"{PREFIX}/{{workflow_group_id}}/events", "get"),
     # The dashboard's routes of one workflow.
     (f"{WORKFLOW}/requests", "get"),
     (f"{WORKFLOW}/requests/{{request_id}}", "get"),
@@ -67,6 +68,10 @@ ROUTES = {
     (f"{WORKFLOW}/governance", "get"),
     (f"{WORKFLOW}/governance/agents/{{agent_id}}", "put"),
     (f"{WORKFLOW}/governance/agents/{{agent_id}}/stopped", "put"),
+    (f"{WORKFLOW}/budget", "get"),
+    (f"{WORKFLOW}/budget/max-cost-per-request", "put"),
+    (f"{WORKFLOW}/budget/on-max-cost", "put"),
+    (f"{WORKFLOW}/budget/requests/{{request_id}}/answer", "post"),
     (f"{WORKFLOW}/history", "delete"),
     (f"{WORKFLOW}/sample-data", "post"),
     # Where an outside service delivers a workflow's webhook, signed, with no key.

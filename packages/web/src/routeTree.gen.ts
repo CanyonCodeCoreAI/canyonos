@@ -17,6 +17,7 @@ import { Route as BrandLoginRouteImport } from './routes/_brand/login'
 import { Route as AuthenticatedWorkflowsIndexRouteImport } from './routes/_authenticated/workflows/index'
 import { Route as AuthenticatedWorkflowsWorkflow_idRouteImport } from './routes/_authenticated/workflows/$workflow_id'
 import { Route as AuthenticatedWorkflowsWorkflow_idIndexRouteImport } from './routes/_authenticated/workflows/$workflow_id/index'
+import { Route as AuthenticatedWorkflowsWorkflow_idBudgetRouteImport } from './routes/_authenticated/workflows/$workflow_id/budget'
 import { Route as AuthenticatedWorkflowsWorkflow_idErrorsRouteImport } from './routes/_authenticated/workflows/$workflow_id/errors'
 import { Route as AuthenticatedWorkflowsWorkflow_idGovernanceRouteImport } from './routes/_authenticated/workflows/$workflow_id/governance'
 import { Route as AuthenticatedWorkflowsWorkflow_idLogsRouteImport } from './routes/_authenticated/workflows/$workflow_id/logs'
@@ -65,6 +66,12 @@ const AuthenticatedWorkflowsWorkflow_idIndexRoute =
   AuthenticatedWorkflowsWorkflow_idIndexRouteImport.update({
     id: '/',
     path: '/',
+    getParentRoute: () => AuthenticatedWorkflowsWorkflow_idRoute,
+  } as any)
+const AuthenticatedWorkflowsWorkflow_idBudgetRoute =
+  AuthenticatedWorkflowsWorkflow_idBudgetRouteImport.update({
+    id: '/budget',
+    path: '/budget',
     getParentRoute: () => AuthenticatedWorkflowsWorkflow_idRoute,
   } as any)
 const AuthenticatedWorkflowsWorkflow_idErrorsRoute =
@@ -122,6 +129,7 @@ export interface FileRoutesByFullPath {
   '/login': typeof BrandLoginRoute
   '/workflows/$workflow_id': typeof AuthenticatedWorkflowsWorkflow_idRouteWithChildren
   '/workflows/': typeof AuthenticatedWorkflowsIndexRoute
+  '/workflows/$workflow_id/budget': typeof AuthenticatedWorkflowsWorkflow_idBudgetRoute
   '/workflows/$workflow_id/errors': typeof AuthenticatedWorkflowsWorkflow_idErrorsRoute
   '/workflows/$workflow_id/governance': typeof AuthenticatedWorkflowsWorkflow_idGovernanceRoute
   '/workflows/$workflow_id/logs': typeof AuthenticatedWorkflowsWorkflow_idLogsRoute
@@ -137,6 +145,7 @@ export interface FileRoutesByTo {
   '/register': typeof RegisterRoute
   '/login': typeof BrandLoginRoute
   '/workflows': typeof AuthenticatedWorkflowsIndexRoute
+  '/workflows/$workflow_id/budget': typeof AuthenticatedWorkflowsWorkflow_idBudgetRoute
   '/workflows/$workflow_id/errors': typeof AuthenticatedWorkflowsWorkflow_idErrorsRoute
   '/workflows/$workflow_id/governance': typeof AuthenticatedWorkflowsWorkflow_idGovernanceRoute
   '/workflows/$workflow_id/logs': typeof AuthenticatedWorkflowsWorkflow_idLogsRoute
@@ -156,6 +165,7 @@ export interface FileRoutesById {
   '/_authenticated/': typeof AuthenticatedIndexRoute
   '/_authenticated/workflows/$workflow_id': typeof AuthenticatedWorkflowsWorkflow_idRouteWithChildren
   '/_authenticated/workflows/': typeof AuthenticatedWorkflowsIndexRoute
+  '/_authenticated/workflows/$workflow_id/budget': typeof AuthenticatedWorkflowsWorkflow_idBudgetRoute
   '/_authenticated/workflows/$workflow_id/errors': typeof AuthenticatedWorkflowsWorkflow_idErrorsRoute
   '/_authenticated/workflows/$workflow_id/governance': typeof AuthenticatedWorkflowsWorkflow_idGovernanceRoute
   '/_authenticated/workflows/$workflow_id/logs': typeof AuthenticatedWorkflowsWorkflow_idLogsRoute
@@ -174,6 +184,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/workflows/$workflow_id'
     | '/workflows/'
+    | '/workflows/$workflow_id/budget'
     | '/workflows/$workflow_id/errors'
     | '/workflows/$workflow_id/governance'
     | '/workflows/$workflow_id/logs'
@@ -189,6 +200,7 @@ export interface FileRouteTypes {
     | '/register'
     | '/login'
     | '/workflows'
+    | '/workflows/$workflow_id/budget'
     | '/workflows/$workflow_id/errors'
     | '/workflows/$workflow_id/governance'
     | '/workflows/$workflow_id/logs'
@@ -207,6 +219,7 @@ export interface FileRouteTypes {
     | '/_authenticated/'
     | '/_authenticated/workflows/$workflow_id'
     | '/_authenticated/workflows/'
+    | '/_authenticated/workflows/$workflow_id/budget'
     | '/_authenticated/workflows/$workflow_id/errors'
     | '/_authenticated/workflows/$workflow_id/governance'
     | '/_authenticated/workflows/$workflow_id/logs'
@@ -282,6 +295,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedWorkflowsWorkflow_idIndexRouteImport
       parentRoute: typeof AuthenticatedWorkflowsWorkflow_idRoute
     }
+    '/_authenticated/workflows/$workflow_id/budget': {
+      id: '/_authenticated/workflows/$workflow_id/budget'
+      path: '/budget'
+      fullPath: '/workflows/$workflow_id/budget'
+      preLoaderRoute: typeof AuthenticatedWorkflowsWorkflow_idBudgetRouteImport
+      parentRoute: typeof AuthenticatedWorkflowsWorkflow_idRoute
+    }
     '/_authenticated/workflows/$workflow_id/errors': {
       id: '/_authenticated/workflows/$workflow_id/errors'
       path: '/errors'
@@ -342,6 +362,7 @@ declare module '@tanstack/react-router' {
 }
 
 interface AuthenticatedWorkflowsWorkflow_idRouteChildren {
+  AuthenticatedWorkflowsWorkflow_idBudgetRoute: typeof AuthenticatedWorkflowsWorkflow_idBudgetRoute
   AuthenticatedWorkflowsWorkflow_idErrorsRoute: typeof AuthenticatedWorkflowsWorkflow_idErrorsRoute
   AuthenticatedWorkflowsWorkflow_idGovernanceRoute: typeof AuthenticatedWorkflowsWorkflow_idGovernanceRoute
   AuthenticatedWorkflowsWorkflow_idLogsRoute: typeof AuthenticatedWorkflowsWorkflow_idLogsRoute
@@ -355,6 +376,8 @@ interface AuthenticatedWorkflowsWorkflow_idRouteChildren {
 
 const AuthenticatedWorkflowsWorkflow_idRouteChildren: AuthenticatedWorkflowsWorkflow_idRouteChildren =
   {
+    AuthenticatedWorkflowsWorkflow_idBudgetRoute:
+      AuthenticatedWorkflowsWorkflow_idBudgetRoute,
     AuthenticatedWorkflowsWorkflow_idErrorsRoute:
       AuthenticatedWorkflowsWorkflow_idErrorsRoute,
     AuthenticatedWorkflowsWorkflow_idGovernanceRoute:

@@ -40,6 +40,7 @@ describe('docs', () => {
       'Prompts',
       'Scaling',
       'Governance',
+      'Budget',
       'Telemetry',
     ]);
     const operations = Object.values(spec.paths).flatMap((path) =>

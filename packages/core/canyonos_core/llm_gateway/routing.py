@@ -10,10 +10,12 @@ import logging
 import os
 import threading
 import time
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
 from canyonos_core.llm_gateway import llms, pricing, prompts
-from canyonos_core.llm_gateway.providers.base import GatewayResponse
+
+if TYPE_CHECKING:
+    from canyonos_core.llm_gateway.providers.base import GatewayResponse
 
 try:
     from canyonos_core.controller import governance
@@ -89,7 +91,7 @@ def route(
             "cap can't be checked; remove the cap in llms.yaml"
         )
     try:
-        cost = worst_case_cost(body, llm, prefix)
+        cost = worst_case_cost(body, llms.normalize_model_id(llm["model_id"]), prefix)
     except ValueError:
         return (
             f"canyonos denied: {agent_name} has a per-request cap on {llm['name']}, "
@@ -103,20 +105,34 @@ def route(
     return None
 
 
-def worst_case_cost(body: bytes, llm: dict, prefix: Optional[str] = None) -> float:
-    """USD cost, at LiteLLM's provider `prefix`, if the call used every output token it is
-    allowed."""
+def worst_case_cost(
+    body: bytes,
+    model_id: str,
+    prefix: Optional[str] = None,
+    default_max_tokens: Optional[int] = None,
+) -> Optional[float]:
+    """USD cost, at LiteLLM's provider `prefix`, if the call to model_id used every output
+    token it is allowed: its own limit, else llms.yaml's max_tokens for the model, else the
+    model's largest output in the price data, else `default_max_tokens`. None when none of
+    them is known."""
     input_tokens = len(body) / BYTES_PER_TOKEN
     payload = json.loads(body)
     if not isinstance(payload, dict):
         raise ValueError("body is not a JSON object")
-    output_tokens = (_requested_max_tokens(payload) or llm["max_tokens"]) * (
-        payload.get("n") or 1
+    llm = (llms.llms_by_model_id or {}).get(llms.normalize_model_id(model_id), {})
+    prices = pricing.token_prices(model_id, prefix)
+    max_tokens = (
+        _requested_max_tokens(payload)
+        or llm.get("max_tokens")
+        or (prices and prices[4])
+        or default_max_tokens
     )
+    if not max_tokens:
+        return None
     return pricing.compute_token_cost(
-        llms.normalize_model_id(llm["model_id"]),
+        model_id,
         input_tokens,
-        output_tokens,
+        max_tokens * (payload.get("n") or 1),
         prefix=prefix,
     )
 
@@ -133,6 +149,9 @@ def _requested_max_tokens(payload: dict) -> Optional[int]:
 
 def denied_response(reason: str) -> GatewayResponse:
     """A 403 that the OpenAI, Anthropic and boto3 clients all surface with the reason."""
+    # Here, not at the top: the Local Controller imports this module, and agent images lack `requests`.
+    from canyonos_core.llm_gateway.providers.base import GatewayResponse
+
     body = {
         "message": reason,
         "error": {"type": "llm_policy_blocked", "message": reason},

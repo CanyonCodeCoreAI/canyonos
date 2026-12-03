@@ -53,9 +53,11 @@ from canyonos_core.controller.utils.container_names import (
     redis_container_name,
 )
 from canyonos_core.llm_gateway import llms, pricing
+from canyonos_core.llm_gateway.budget import MAX_COST_PER_REQUEST_KEY, ON_MAX_COST_KEY
 from canyonos_core.reconciler import state
 from canyonos_core.reconciler.replicas import (
     machine_metrics_key,
+    private_ip_for_other_machines,
     start_local_metrics_collector,
 )
 from canyonos_core.controller.utils.config_specs import write_config_specs
@@ -394,14 +396,16 @@ class GlobalController(ControllerContext):
     def _read_config_folder(self):
         """Parse every workflow's config files into what the workflow group publishes:
         returns (policy rules by workflow, payloads by Redis key, prompts.yaml's live
-        versions or None, governance.yaml's rules or None). Agent names in the files
-        become `<workflow>.<agent>`, as in the agent specs. A file that is not UTF-8, not
+        versions or None, governance.yaml's rules or None, llms.yaml's
+        max_cost_per_request and on_max_cost by Redis hash and workflow). Agent names
+        in the files become `<workflow>.<agent>`, as in the agent specs. A file that is not UTF-8, not
         valid YAML, or not the expected shape raises a RuntimeError that names it."""
         rules = {}
         scaling_policies = {}
         llm_entries = {}
         prompts = None
         governance_seed = None
+        budgets = {MAX_COST_PER_REQUEST_KEY: {}, ON_MAX_COST_KEY: {}}
         for workflow_name in workflow_names(self.workspace):
 
             def qualify(name, workflow_name=workflow_name):
@@ -415,6 +419,34 @@ class GlobalController(ControllerContext):
             if scaling and scaling.get("scaling") is not None:
                 scaling_policies[workflow_name] = scaling["scaling"]
             entries, path = _read_config_file(config_dir, "llms")
+            max_cost = (entries or {}).pop("max_cost_per_request", None)
+            if max_cost is not None:
+                if not llms._is_number(max_cost) or max_cost <= 0:
+                    raise RuntimeError(
+                        f"{path}: max_cost_per_request must be a positive number"
+                    )
+                budgets[MAX_COST_PER_REQUEST_KEY][workflow_name] = max_cost
+            on_max_cost = (entries or {}).pop("on_max_cost", None)
+            if on_max_cost is not None:
+                single = isinstance(on_max_cost, dict) and len(on_max_cost) == 1
+                model = on_max_cost.get("switch_model") if single else None
+                approve_amount = on_max_cost.get("ask") if single else None
+                if (
+                    on_max_cost not in ("stop", "ask")
+                    and not (isinstance(model, str) and model)
+                    and not (llms._is_number(approve_amount) and approve_amount > 0)
+                ):
+                    raise RuntimeError(
+                        f"{path}: on_max_cost must be stop, ask, {{ask: <USD>}} or "
+                        "{switch_model: <model id>}"
+                    )
+                budgets[ON_MAX_COST_KEY][workflow_name] = json.dumps(
+                    {"action": "switch_model", "model": model}
+                    if model
+                    else {"action": "ask", "approve_amount": approve_amount}
+                    if approve_amount
+                    else {"action": on_max_cost}
+                )
             workflow, _ = _read_config_file(config_dir, "workflow_config")
             agents = [
                 spec["name"]
@@ -475,11 +507,13 @@ class GlobalController(ControllerContext):
             # prompts.yaml only seeds the prompts the dashboard API stores and publishes.
             payloads["prompts:yaml"] = json.dumps(prompts, default=str)
             live_prompts = _live_prompts(prompts, "prompts.yaml")
-        return rules, payloads, live_prompts, governance_seed
+        return rules, payloads, live_prompts, governance_seed, budgets
 
-    def _write_policies(self, rules, payloads, live_prompts, governance_seed):
+    def _write_policies(self, rules, payloads, live_prompts, governance_seed, budgets):
         """Publish each workflow's policy rules, LiteLLM's prices, and each config file
-        under its key, to every host Redis."""
+        under its key, to every host Redis, and seed each workflow's max cost per
+        request and on_max_cost here where the dashboard has not set one; the poll copies
+        them to the other machines."""
         targets = list(self.machine_redis.values()) or [self.redis]
         rules_json = json.dumps(rules)
         prices_json = json.dumps(self.llm_prices)
@@ -495,6 +529,9 @@ class GlobalController(ControllerContext):
                 redis_client.set(key, payload)
             redis_client.delete(self.CONFIG_FILES_KEY)
             redis_client.sadd(self.CONFIG_FILES_KEY, *payloads)
+        for key, values in budgets.items():
+            for workflow_name, value in values.items():
+                self.redis.client.hsetnx(key, workflow_name, value)
         # Only an empty prompts:config: once the dashboard has published, its prompts are kept.
         if live_prompts is not None:
             self.redis.set(
@@ -623,6 +660,8 @@ class GlobalController(ControllerContext):
         redis_port = self.config.get("redis", {}).get("port", DEFAULT_REDIS_PORT)
         container_name = redis_container_name(host)
         connect_host = _redis_connect_host(host)
+        # Agents on other machines keep each request's budget here.
+        private_ip = private_ip_for_other_machines(self)
 
         running = self._redis_container_running(container_name, host)
         # Without this the ping below could be answered by an unrelated Redis
@@ -664,6 +703,21 @@ class GlobalController(ControllerContext):
                     container_name,
                 )
                 sys.exit(1)
+            ports = self._run_cmd(
+                ["docker", "port", container_name, f"{redis_port}/tcp"], host
+            )
+            if private_ip and f"{private_ip}:{redis_port}" not in ports.stdout:
+                deployment = os.environ.get(DOCKER_PROJECT_ENV, "<deployment>")
+                logger.critical(
+                    "Redis container %s on %s is not published on %s, so agents on "
+                    "other machines can't reach their requests' budgets. Run "
+                    "`canyonos stop %s` to remove the old Redis, then deploy again.",
+                    container_name,
+                    host,
+                    private_ip,
+                    deployment,
+                )
+                sys.exit(1)
             logger.info(
                 "Reusing existing Redis container %s on %s", container_name, host
             )
@@ -683,6 +737,11 @@ class GlobalController(ControllerContext):
                 *resource_limit_args(),
                 "-p",
                 f"127.0.0.1:{redis_port}:{redis_port}",
+                *(
+                    ["-p", f"{private_ip}:{redis_port}:{redis_port}"]
+                    if private_ip
+                    else []
+                ),
                 *password_env_args(),
             ]
             try:
@@ -982,9 +1041,9 @@ class GlobalController(ControllerContext):
                 except Exception as e:
                     logger.warning("Polling loop encountered an error: %s", e)
                 try:
-                    self._sync_prompts()
+                    self._sync_dashboard_edits()
                 except Exception as e:
-                    logger.warning("Prompt sync encountered an error: %s", e)
+                    logger.warning("Dashboard edit sync encountered an error: %s", e)
                 try:
                     self._apply_scaling()
                 except Exception as e:
@@ -994,16 +1053,27 @@ class GlobalController(ControllerContext):
         except KeyboardInterrupt:
             self.stop()
 
-    def _sync_prompts(self):
-        """Copy dashboard edits to prompts:config from this Redis to the other machines' Redis."""
+    def _sync_dashboard_edits(self):
+        """Copy dashboard edits to prompts:config, max cost per request and on_max_cost
+        from this Redis to the other machines' Redis."""
         payload = self.redis.get("prompts:config")
-        if payload is None:
-            return
+        budgets = {
+            key: self.redis.hgetall(key)
+            for key in (MAX_COST_PER_REQUEST_KEY, ON_MAX_COST_KEY)
+        }
         for redis_client in self.machine_redis.values():
             # Writing the snapshot back to its source would clobber an edit saved since the read.
             if redis_client is self.redis:
                 continue
-            redis_client.set("prompts:config", payload)
+            if payload is not None:
+                redis_client.set("prompts:config", payload)
+            for key, values in budgets.items():
+                # One transaction, so no reader sees the hash between delete and refill.
+                pipe = redis_client.client.pipeline()
+                pipe.delete(key)
+                if values:
+                    pipe.hset(key, mapping=values)
+                pipe.execute()
 
     def _poll_controllers(self):
         """

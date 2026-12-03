@@ -79,6 +79,9 @@ function call_body(text: string): {
   if (!is_object(context)) {
     throw badRequest('requests.invalid_context', '_context must be a JSON object');
   }
+  if ('max_cost' in context && !(typeof context.max_cost === 'number' && context.max_cost > 0)) {
+    throw badRequest('requests.invalid_context', '_context.max_cost must be a positive number');
+  }
   return { args, context };
 }
 

@@ -19,6 +19,8 @@ import {
   LAUNCH_ERRORS_KEY,
   LLMS_CONFIG_KEY,
   MACHINE_ERRORS_KEY,
+  MAX_COST_PER_REQUEST_KEY,
+  ON_MAX_COST_KEY,
   PROMPTS_CONFIG_KEY,
   PROMPTS_YAML_KEY,
   replica_key,
@@ -144,7 +146,11 @@ export async function reset_controller(): Promise<void> {
     await redis.del(SCALING_CONFIG_KEY);
     const agent_keys = (await redis.send('KEYS', ['agent:*'])) as string[];
     const replica_keys = (await redis.send('KEYS', [replica_key('*')])) as string[];
-    for (const key of [...agent_keys, ...replica_keys]) await redis.del(key);
+    const request_keys = (await redis.send('KEYS', ['request:*'])) as string[];
+    const future_keys = (await redis.send('KEYS', ['future:*'])) as string[];
+    for (const key of [...agent_keys, ...replica_keys, ...request_keys, ...future_keys]) {
+      await redis.del(key);
+    }
     await redis.del(ENDPOINT_KEY);
     await redis.del(ENDPOINT_WEBHOOKS_KEY);
     await redis.del(LAUNCH_ERRORS_KEY);
@@ -154,6 +160,8 @@ export async function reset_controller(): Promise<void> {
     await redis.del(GOVERNANCE_SPEND_KEY);
     await redis.del(LLMS_CONFIG_KEY);
     await redis.del(UP_AGENTS_KEY);
+    await redis.del(MAX_COST_PER_REQUEST_KEY);
+    await redis.del(ON_MAX_COST_KEY);
   });
 }
 
@@ -193,6 +201,39 @@ export async function seed_endpoint(record: Record<string, string>): Promise<voi
 /** Writes the webhooks, secrets included, the way the GlobalController does. */
 export async function seed_webhooks(webhooks: readonly Record<string, unknown>[]): Promise<void> {
   await with_test_redis((redis) => redis.set(ENDPOINT_WEBHOOKS_KEY, JSON.stringify(webhooks)));
+}
+
+/** A request's keys as the endpoint, its Local Controllers and the LLM gateway write them. */
+export interface SeededRequest {
+  readonly max_cost?: number;
+  readonly cost?: number;
+  /** The questions it asked, oldest first; the nth one's id is `<request_id>-<n>`. */
+  readonly waiting?: readonly unknown[];
+  /** Its root future's fields, while it has one. */
+  readonly future?: Record<string, string>;
+  /** The outcome kept once its futures expire. */
+  readonly result?: Record<string, string>;
+}
+
+export async function seed_request(request_id: string, request: SeededRequest): Promise<void> {
+  const key = (part: string) => `request:${request_id}:${part}`;
+  await with_test_redis(async (redis) => {
+    if (request.max_cost !== undefined) await redis.set(key('max_cost'), String(request.max_cost));
+    if (request.cost !== undefined) await redis.set(key('cost'), String(request.cost));
+    for (const [n, question] of (request.waiting ?? []).entries()) {
+      const entry = { future_id: `${request_id}-${n}`, question: { question, input_schema: {} } };
+      await redis.send('LPUSH', [key('waiting'), JSON.stringify(entry)]);
+    }
+    if (request.future) await redis.set(key('future'), request_id);
+    const hashes = [
+      [`future:${request_id}`, request.future],
+      [key('result'), request.result],
+    ] as const;
+    for (const [hash, fields] of hashes) {
+      for (const [field, value] of Object.entries(fields ?? {}))
+        await redis.hset(hash, field, value);
+    }
+  });
 }
 
 /** Records a replica of agent the way the reconciler does: `address` is written last, so a
@@ -285,6 +326,16 @@ export async function read_desired_replicas(agent: string): Promise<string | nul
 export async function read_governance_spend(): Promise<unknown> {
   const raw = await with_test_redis((redis) => redis.get(GOVERNANCE_SPEND_KEY));
   return raw === null ? null : JSON.parse(raw);
+}
+
+/** A workflow's default max cost of a request, as the endpoint reads it. */
+export async function read_max_cost_per_request(workflow: string): Promise<string | null> {
+  return with_test_redis((redis) => redis.hget(MAX_COST_PER_REQUEST_KEY, workflow));
+}
+
+/** A workflow's on_max_cost JSON, as its Local Controllers read it. */
+export async function read_on_max_cost(workflow: string): Promise<string | null> {
+  return with_test_redis((redis) => redis.hget(ON_MAX_COST_KEY, workflow));
 }
 
 /** Runs the tick's prompts job on workflow_id now, as the registered-workflows tick would: its

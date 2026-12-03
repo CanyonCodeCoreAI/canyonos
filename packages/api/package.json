@@ -49,6 +49,10 @@
       "types": "./dist/governance.d.ts",
       "import": "./dist/governance.js"
     },
+    "./budget": {
+      "types": "./dist/budget.d.ts",
+      "import": "./dist/budget.js"
+    },
     "./workflow-groups": {
       "types": "./dist/workflow-groups.d.ts",
       "import": "./dist/workflow-groups.js"

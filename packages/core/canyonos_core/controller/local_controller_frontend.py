@@ -24,6 +24,8 @@ sys.path.insert(0, os.path.abspath("grpc_stubs"))
 import local_controller_pb2
 import local_controller_pb2_grpc
 
+from canyonos_core.llm_gateway.budget import REQUEST_KEYS as BUDGET_KEYS
+
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
@@ -271,6 +273,7 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
                 f"request:{request_id}:future",
                 f"request:{request_id}:context",
                 f"request:{request_id}:waiting",
+                *(f"request:{request_id}:{part}" for part in BUDGET_KEYS),
             ]
             for fid in future_ids:
                 keys_to_expire.extend(

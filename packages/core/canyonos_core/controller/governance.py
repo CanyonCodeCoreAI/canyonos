@@ -22,7 +22,7 @@ SPEND_KEY = "governance:spend"
 ROUTING_UP_KEY = "routing_table:up"
 # Duplicated from canyonos_core.endpoint, which replica images do not carry.
 ENDPOINT_AGENT_NAME = "endpoint"
-ACTION_KINDS = ("switch_model", "deny")
+ACTION_KINDS = ("switch_model", "deny", "pause")
 # The codes of a refused call. The dashboard API's FAILURE_CODES lists them too.
 POLICY_DENIED = "PolicyDenied"
 DEPENDENCY_DOWN = "DependencyDown"
@@ -93,8 +93,8 @@ def _spend_rule(rule, path):
         raise ValueError(
             f"{path}.action.kind: must be one of {', '.join(ACTION_KINDS)}"
         )
-    if action["kind"] == "deny":
-        return {"above_usd": above_usd, "action": {"kind": "deny"}}
+    if action["kind"] in ("deny", "pause"):
+        return {"above_usd": above_usd, "action": {"kind": action["kind"]}}
     model = action.get("model")
     if not isinstance(model, str) or not model:
         raise ValueError(f"{path}.action.model: switch_model needs a model id")
@@ -269,7 +269,7 @@ def _policy_allows(policy, agent, context):
     return False
 
 
-def _tripped(rules, agent):
+def tripped_rule(rules, agent):
     """The spend rule with the highest threshold `agent`'s spend has passed, or None;
     it alone decides, as the dashboard shows it."""
     spend = rules.agents.get(agent, {}).get("spend")
@@ -320,7 +320,7 @@ def refuse_call(rules, agent, function, context, redis=None):
             DEPENDENCY_DOWN,
             f"{agent} requires {dependency}, which has no healthy replica right now.",
         )
-    tripped = _tripped(rules, agent)
+    tripped = tripped_rule(rules, agent)
     if tripped is not None and tripped["action"]["kind"] == "deny":
         since = rules.agents[agent]["spend"].get("since", "the deploy")
         return Refusal(
@@ -342,7 +342,7 @@ def review_for(rules, agent):
 def model_for(rules, agent):
     """The model `agent`'s LLM calls switch to, when its highest tripped spend rule is
     a `switch_model`; otherwise None."""
-    tripped = _tripped(rules, agent)
+    tripped = tripped_rule(rules, agent)
     if tripped is None or tripped["action"]["kind"] != "switch_model":
         return None
     return tripped["action"]["model"]

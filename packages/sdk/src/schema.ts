@@ -285,6 +285,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/v1/workflow-groups/{workflow_group_id}/events': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Stream request events
+     * @description Server-Sent Events, one per event the endpoint publishes while the caller listens: today a request waiting for approval, as `{request_id, status: "waiting_for_approval", question}` with `question` shaped like an entry of `GET /status/<request_id>`'s `questions`. Nothing is replayed; read `/status` on connecting. 409 while the dashboard knows no Redis of the deploy.
+     */
+    get: operations['getWorkflowGroupEvents'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/v1/workflow-groups/{workflow_group_id}/logs/agents/{agent_id}': {
     parameters: {
       query?: never;
@@ -857,6 +877,74 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/v1/workflow-groups/{workflow_group_id}/workflows/{workflow_id}/budget': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get the default max cost per request and what happens at it, the requests with a max cost, and those paused on a budget question */
+    get: operations['getV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idBudget'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/workflow-groups/{workflow_group_id}/workflows/{workflow_id}/budget/max-cost-per-request': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Set or clear the workflow's default max cost per request */
+    put: operations['putV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idBudgetMax-cost-per-request'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/workflow-groups/{workflow_group_id}/workflows/{workflow_id}/budget/on-max-cost': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Set what a request of the workflow does when it reaches its max cost */
+    put: operations['putV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idBudgetOn-max-cost'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/workflow-groups/{workflow_group_id}/workflows/{workflow_id}/budget/requests/{request_id}/answer': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Answer a paused request's budget question */
+    post: operations['postV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idBudgetRequestsByRequest_idAnswer'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/v1/workflow-groups/{workflow_group_id}/workflows/{workflow_id}/history': {
     parameters: {
       query?: never;
@@ -1046,7 +1134,7 @@ export interface paths {
     };
     /**
      * Get the status of a workflow call
-     * @description `pending`, `input_required` with the questions it waits on, `done` with its result or `error` with its error. Takes the key of its workflow's group. 404 `{error: "Request not found"}` for a request this API did not submit, or of which nothing is left.
+     * @description `pending`, `input_required` with the questions it waits on (`waiting_for_approval` when the oldest asks to go past a max cost or a spend cap), `done` with its result or `error` with its error. Takes the key of its workflow's group. 404 `{error: "Request not found"}` for a request this API did not submit, or of which nothing is left.
      */
     get: operations['getRequestStatus'];
     put?: never;
@@ -3355,6 +3443,136 @@ export interface operations {
         tail?: string;
         follow?: boolean | ('true' | 'false');
       };
+      header?: never;
+      path: {
+        workflow_group_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Response for status 200 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'text/plain': string;
+        };
+      };
+      /** @description Response for status 400 */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 401 */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 403 */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 404 */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 409 */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 413 */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 422 */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 429 */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 500 */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 502 */
+      502: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 503 */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 504 */
+      504: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+    };
+  };
+  getWorkflowGroupEvents: {
+    parameters: {
+      query?: never;
       header?: never;
       path: {
         workflow_group_id: string;
@@ -7727,6 +7945,10 @@ export interface operations {
                       | {
                           /** @enum {string} */
                           kind: 'deny';
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: 'pause';
                         };
                   }[];
                 } | null;
@@ -7749,6 +7971,10 @@ export interface operations {
                       | {
                           /** @enum {string} */
                           kind: 'deny';
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: 'pause';
                         }
                     )
                   | null;
@@ -7901,6 +8127,10 @@ export interface operations {
                 | {
                     /** @enum {string} */
                     kind: 'deny';
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'pause';
                   };
             }[];
           } | null;
@@ -7925,6 +8155,10 @@ export interface operations {
                 | {
                     /** @enum {string} */
                     kind: 'deny';
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'pause';
                   };
             }[];
           } | null;
@@ -7949,6 +8183,10 @@ export interface operations {
                 | {
                     /** @enum {string} */
                     kind: 'deny';
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'pause';
                   };
             }[];
           } | null;
@@ -7993,6 +8231,10 @@ export interface operations {
                       | {
                           /** @enum {string} */
                           kind: 'deny';
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: 'pause';
                         };
                   }[];
                 } | null;
@@ -8015,6 +8257,10 @@ export interface operations {
                       | {
                           /** @enum {string} */
                           kind: 'deny';
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: 'pause';
                         }
                     )
                   | null;
@@ -8196,6 +8442,10 @@ export interface operations {
                       | {
                           /** @enum {string} */
                           kind: 'deny';
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: 'pause';
                         };
                   }[];
                 } | null;
@@ -8219,6 +8469,10 @@ export interface operations {
                           /** @enum {string} */
                           kind: 'deny';
                         }
+                      | {
+                          /** @enum {string} */
+                          kind: 'pause';
+                        }
                     )
                   | null;
               } | null;
@@ -8227,6 +8481,767 @@ export interface operations {
             edges: {
               source: string;
               target: string;
+            }[];
+          };
+        };
+      };
+      /** @description Response for status 400 */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 401 */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 403 */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 404 */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 409 */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 413 */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 422 */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 429 */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 500 */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 502 */
+      502: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 503 */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 504 */
+      504: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+    };
+  };
+  'getV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idBudget': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        workflow_id: string;
+        workflow_group_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Response for status 200 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            max_cost_per_request: number | null;
+            on_max_cost:
+              | {
+                  /** @enum {string} */
+                  action: 'stop';
+                }
+              | {
+                  /** @enum {string} */
+                  action: 'ask';
+                  approve_amount?: number;
+                }
+              | {
+                  /** @enum {string} */
+                  action: 'switch_model';
+                  model: string;
+                };
+            requests: {
+              request_id: string;
+              max_cost: number | null;
+              cost: number;
+              question:
+                | (
+                    | {
+                        /** @enum {string} */
+                        reason: 'max_cost';
+                        agent: string;
+                        max_cost: number;
+                        cost: number;
+                        requested: number;
+                      }
+                    | {
+                        /** @enum {string} */
+                        reason: 'spend_cap';
+                        agent: string;
+                        cap_usd: number;
+                        spent_usd: number;
+                      }
+                  )
+                | null;
+            }[];
+          };
+        };
+      };
+      /** @description Response for status 400 */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 401 */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 403 */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 404 */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 409 */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 413 */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 422 */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 429 */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 500 */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 502 */
+      502: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 503 */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 504 */
+      504: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+    };
+  };
+  'putV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idBudgetMax-cost-per-request': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        workflow_id: string;
+        workflow_group_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          max_cost_per_request: number | null;
+        };
+        'application/x-www-form-urlencoded': {
+          max_cost_per_request: number | null;
+        };
+        'multipart/form-data': {
+          max_cost_per_request: number | null;
+        };
+      };
+    };
+    responses: {
+      /** @description Response for status 200 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            max_cost_per_request: number | null;
+            on_max_cost:
+              | {
+                  /** @enum {string} */
+                  action: 'stop';
+                }
+              | {
+                  /** @enum {string} */
+                  action: 'ask';
+                  approve_amount?: number;
+                }
+              | {
+                  /** @enum {string} */
+                  action: 'switch_model';
+                  model: string;
+                };
+            requests: {
+              request_id: string;
+              max_cost: number | null;
+              cost: number;
+              question:
+                | (
+                    | {
+                        /** @enum {string} */
+                        reason: 'max_cost';
+                        agent: string;
+                        max_cost: number;
+                        cost: number;
+                        requested: number;
+                      }
+                    | {
+                        /** @enum {string} */
+                        reason: 'spend_cap';
+                        agent: string;
+                        cap_usd: number;
+                        spent_usd: number;
+                      }
+                  )
+                | null;
+            }[];
+          };
+        };
+      };
+      /** @description Response for status 400 */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 401 */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 403 */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 404 */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 409 */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 413 */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 422 */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 429 */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 500 */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 502 */
+      502: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 503 */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 504 */
+      504: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+    };
+  };
+  'putV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idBudgetOn-max-cost': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        workflow_id: string;
+        workflow_group_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json':
+          | {
+              /** @enum {string} */
+              action: 'stop';
+            }
+          | {
+              /** @enum {string} */
+              action: 'ask';
+              approve_amount?: number;
+            }
+          | {
+              /** @enum {string} */
+              action: 'switch_model';
+              model: string;
+            };
+        'application/x-www-form-urlencoded':
+          | {
+              /** @enum {string} */
+              action: 'stop';
+            }
+          | {
+              /** @enum {string} */
+              action: 'ask';
+              approve_amount?: number;
+            }
+          | {
+              /** @enum {string} */
+              action: 'switch_model';
+              model: string;
+            };
+        'multipart/form-data':
+          | {
+              /** @enum {string} */
+              action: 'stop';
+            }
+          | {
+              /** @enum {string} */
+              action: 'ask';
+              approve_amount?: number;
+            }
+          | {
+              /** @enum {string} */
+              action: 'switch_model';
+              model: string;
+            };
+      };
+    };
+    responses: {
+      /** @description Response for status 200 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            max_cost_per_request: number | null;
+            on_max_cost:
+              | {
+                  /** @enum {string} */
+                  action: 'stop';
+                }
+              | {
+                  /** @enum {string} */
+                  action: 'ask';
+                  approve_amount?: number;
+                }
+              | {
+                  /** @enum {string} */
+                  action: 'switch_model';
+                  model: string;
+                };
+            requests: {
+              request_id: string;
+              max_cost: number | null;
+              cost: number;
+              question:
+                | (
+                    | {
+                        /** @enum {string} */
+                        reason: 'max_cost';
+                        agent: string;
+                        max_cost: number;
+                        cost: number;
+                        requested: number;
+                      }
+                    | {
+                        /** @enum {string} */
+                        reason: 'spend_cap';
+                        agent: string;
+                        cap_usd: number;
+                        spent_usd: number;
+                      }
+                  )
+                | null;
+            }[];
+          };
+        };
+      };
+      /** @description Response for status 400 */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 401 */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 403 */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 404 */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 409 */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 413 */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 422 */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 429 */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 500 */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 502 */
+      502: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 503 */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 504 */
+      504: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+    };
+  };
+  'postV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idBudgetRequestsByRequest_idAnswer': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        workflow_id: string;
+        workflow_group_id: string;
+        request_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          approve: boolean;
+        };
+        'application/x-www-form-urlencoded': {
+          approve: boolean;
+        };
+        'multipart/form-data': {
+          approve: boolean;
+        };
+      };
+    };
+    responses: {
+      /** @description Response for status 200 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            max_cost_per_request: number | null;
+            on_max_cost:
+              | {
+                  /** @enum {string} */
+                  action: 'stop';
+                }
+              | {
+                  /** @enum {string} */
+                  action: 'ask';
+                  approve_amount?: number;
+                }
+              | {
+                  /** @enum {string} */
+                  action: 'switch_model';
+                  model: string;
+                };
+            requests: {
+              request_id: string;
+              max_cost: number | null;
+              cost: number;
+              question:
+                | (
+                    | {
+                        /** @enum {string} */
+                        reason: 'max_cost';
+                        agent: string;
+                        max_cost: number;
+                        cost: number;
+                        requested: number;
+                      }
+                    | {
+                        /** @enum {string} */
+                        reason: 'spend_cap';
+                        agent: string;
+                        cap_usd: number;
+                        spent_usd: number;
+                      }
+                  )
+                | null;
             }[];
           };
         };
@@ -9579,7 +10594,7 @@ export interface operations {
           'application/json': {
             request_id: string;
             /** @enum {string} */
-            status: 'pending' | 'input_required' | 'done' | 'error';
+            status: 'pending' | 'input_required' | 'waiting_for_approval' | 'done' | 'error';
             result?: unknown;
             error?: string | null;
             question?: unknown;

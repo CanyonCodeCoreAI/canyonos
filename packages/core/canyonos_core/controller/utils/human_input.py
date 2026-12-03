@@ -175,6 +175,39 @@ def _approval(reply):
     return reply
 
 
+def ask_approval(question):
+    """Ask the person who made this request to approve `question`, and return their reply,
+    whose `approve` is true or false."""
+    return _answer(question, APPROVAL_SCHEMA, _approval)
+
+
+def is_budget_question(entry):
+    """Whether a request's waiting entry asks to go on past a max cost or a spend cap, as
+    the Local Controller asks with `ask_approval`."""
+    question = entry["question"].get("question")
+    return isinstance(question, dict) and question.get("reason") in (
+        "max_cost",
+        "spend_cap",
+    )
+
+
+def question_view(entry):
+    """One waiting question as the CanyonOS API's `/status` lists it: its id (the
+    asking future's), what it asks, the answer it takes, the agent that asked when
+    known, and when it was asked and stops being waited for, in epoch milliseconds."""
+    view = {
+        "id": entry["future_id"],
+        "question": entry["question"].get("question"),
+        "input_schema": entry["question"].get("input_schema"),
+        "asked_at": entry.get("asked_at"),
+    }
+    if entry.get("agent"):
+        view["agent"] = entry["agent"]
+    if entry.get("expires_at") is not None:
+        view["expires_at"] = entry["expires_at"]
+    return view
+
+
 class ReviewRefused(Exception):
     """A reviewer rejected a gated call, none answered in time, or the question failed
     first, such as when its request finished; the call fails with `error_name` and this

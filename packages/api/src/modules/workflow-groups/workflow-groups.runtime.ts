@@ -4,6 +4,7 @@
 import { z } from 'zod';
 import type { RedisClient } from 'bun';
 
+import { conflict } from '@core/errors';
 import { parse_json } from '@core/json';
 
 import {
@@ -14,6 +15,7 @@ import {
   LAUNCH_ERRORS_KEY,
   MACHINE_ERRORS_KEY,
   replica_key,
+  REQUEST_EVENTS_CHANNEL,
 } from '../registry/registry.contract';
 import { running_workflows } from '../registry/registry.redis';
 import { with_group_redis } from '../registry/registry.source';
@@ -124,4 +126,40 @@ export async function read_runtime_status(workflow_group_id: string): Promise<Ru
     const message = error instanceof Error ? error.message : String(error);
     return unread([`Could not read the deploy's state in Redis: ${message}`]);
   }
+}
+
+/** Each event the workflow group's endpoint publishes on REQUEST_EVENTS_CHANNEL, as one
+ * Server-Sent Event, until the caller goes; 409 while the dashboard knows no Redis of it. */
+export async function request_events(
+  workflow_group_id: string,
+  signal: AbortSignal
+): Promise<Response> {
+  const encoder = new TextEncoder();
+  let send = (_message: string): void => {};
+  let end = (): void => {};
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      send = (message) => controller.enqueue(encoder.encode(`data: ${message}\n\n`));
+      end = () => controller.close();
+    },
+  });
+  const subscribed = Promise.withResolvers<true>();
+  const streaming = with_group_redis(workflow_group_id, async (redis) => {
+    await redis.subscribe(REQUEST_EVENTS_CHANNEL, (message) => send(message));
+    subscribed.resolve(true);
+    // with_group_redis closes the connection, and with it the subscription, once this returns.
+    const dropped = await new Promise<boolean>((resolve) => {
+      signal.addEventListener('abort', () => resolve(false), { once: true });
+      redis.onclose = () => resolve(true);
+    });
+    // A dropped connection ends the stream, so the caller reconnects and subscribes again.
+    if (dropped) end();
+    return true;
+  });
+  if (!(await Promise.race([subscribed.promise, streaming]))) {
+    throw conflict('workflow_groups.not_registered', NOT_REGISTERED);
+  }
+  return new Response(body, {
+    headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' },
+  });
 }

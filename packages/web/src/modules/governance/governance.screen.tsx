@@ -63,6 +63,7 @@ import type {
 } from '@repo/ui/components/flow';
 import { EmptyState } from '@/modules/core/components/EmptyState';
 import { QueryError } from '@/modules/core/components/QueryError';
+import { UsdInput } from '@/modules/core/components/UsdInput';
 import {
   governanceErrorMessage,
   governanceQueryOptions,
@@ -160,6 +161,8 @@ function spendEffect(action: CostAction | null): string {
       return `Switched to ${action.model}`;
     case 'deny':
       return 'Calls refused';
+    case 'pause':
+      return 'Calls paused';
   }
 }
 
@@ -176,6 +179,8 @@ function actionTarget(action: CostAction): string {
       return action.model;
     case 'deny':
       return 'deny';
+    case 'pause':
+      return 'pause';
   }
 }
 
@@ -1142,6 +1147,7 @@ function RuleList({ empty, children }: { readonly empty: boolean; readonly child
 const ACTION_LABEL: Record<CostAction['kind'], string> = {
   switch_model: 'Switch model',
   deny: 'Refuse calls',
+  pause: 'Pause calls',
 };
 
 function SpendRuleRow({
@@ -1164,23 +1170,13 @@ function SpendRuleRow({
     >
       <label className="text-muted-foreground flex items-center gap-2 text-xs font-medium">
         Above
-        <span className="relative">
-          <span
-            className="pointer-events-none absolute inset-y-0 left-2.5 grid place-items-center"
-            aria-hidden
-          >
-            $
-          </span>
-          <Input
-            type="number"
-            step="0.01"
-            min="0"
-            className="text-foreground w-24 pl-5.5 tabular-nums"
-            aria-label="Above USD"
-            aria-invalid={threshold_invalid}
-            {...form.register(threshold, { valueAsNumber: true })}
-          />
-        </span>
+        <UsdInput
+          step="0.01"
+          className="w-24"
+          aria-label="Above USD"
+          aria-invalid={threshold_invalid}
+          {...form.register(threshold, { valueAsNumber: true })}
+        />
       </label>
       <ArrowRightIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden />
       <Controller
@@ -1235,7 +1231,11 @@ function ActionFields({
       <Select
         value={action.kind}
         onValueChange={(kind) =>
-          onChange(kind === 'deny' ? { kind } : { kind: 'switch_model', model: models?.[0] ?? '' })
+          onChange(
+            kind === 'deny' || kind === 'pause'
+              ? { kind }
+              : { kind: 'switch_model', model: models?.[0] ?? '' }
+          )
         }
       >
         <SelectTrigger aria-label="Action" className="w-36">
@@ -1246,6 +1246,7 @@ function ActionFields({
             {ACTION_LABEL.switch_model}
           </SelectItem>
           <SelectItem value="deny">{ACTION_LABEL.deny}</SelectItem>
+          <SelectItem value="pause">{ACTION_LABEL.pause}</SelectItem>
         </SelectContent>
       </Select>
       <ModelField action={action} models={models} invalid={invalid} onChange={onChange} />

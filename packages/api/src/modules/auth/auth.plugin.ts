@@ -33,7 +33,7 @@ const AUTH_CHECK_PATH = '/v1/auth/check';
  * workflow group's key on Kubernetes too, where the other /v1/workflow-groups routes take the
  * caller's Kubernetes login. */
 export const DASHBOARD_PATH =
-  /^\/v1\/workflow-groups\/[^/]+\/workflows\/[^/]+\/(?:requests|questions|metrics|monitoring|prompts|scaling|governance|history|sample-data)(?:\/|$)/;
+  /^\/v1\/workflow-groups\/[^/]+\/workflows\/[^/]+\/(?:requests|questions|metrics|monitoring|prompts|scaling|governance|budget|history|sample-data)(?:\/|$)/;
 
 /** Where a Global Controller sends its workflow group's telemetry, which takes no key. */
 export const TELEMETRY_PATH = /^\/v1\/workflow-groups\/[^/]+\/(traces|metrics|logs)$/;

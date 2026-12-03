@@ -62,6 +62,8 @@ services:
       # CLI has no setting for how long the API keeps metrics; unset, the API defaults.
       METRICS_RAW_RETENTION_DAYS:
       METRICS_ROLLUP_RETENTION_DAYS:
+      # Also from that shell: how often the API publishes each workflow's spend and live prompts.
+      WORKFLOWS_TICK_INTERVAL_MS:
     extra_hosts:
       - host.docker.internal:host-gateway
   web:

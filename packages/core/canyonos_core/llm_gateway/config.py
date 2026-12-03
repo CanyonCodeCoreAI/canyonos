@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from typing import Optional
 
 
 @dataclass
@@ -27,6 +28,8 @@ class Config:
 
     redis_host: str
     redis_port: int
+    # `host:port` of the main machine's Redis, which holds each request's budget; None uses this one.
+    budget_redis: Optional[str]
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -49,4 +52,5 @@ class Config:
             ),
             redis_host=os.getenv("CANYONOS_REDIS_HOST", "localhost"),
             redis_port=int(os.getenv("CANYONOS_REDIS_PORT", "6379")),
+            budget_redis=os.getenv("CANYONOS_BUDGET_REDIS"),
         )

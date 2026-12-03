@@ -41,6 +41,8 @@ def litellm_prices(source_url=LITELLM_PRICING_URL):
             for remote_key, local_key in CACHE_COST_KEYS.items():
                 if isinstance(remote.get(remote_key), (int, float)):
                     costs[local_key] = remote[remote_key] * 1_000_000
+            if isinstance(remote.get("max_output_tokens"), int):
+                costs["max_output_tokens"] = remote["max_output_tokens"]
             models[model_id] = costs
         return models
     except Exception as e:

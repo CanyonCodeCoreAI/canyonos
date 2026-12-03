@@ -20,6 +20,9 @@ from typing import Any, Dict, Optional
 
 import redis
 
+from canyonos_core.llm_gateway import pricing
+from canyonos_core.llm_gateway.budget import RESERVATION_HEADER, Budget
+
 try:
     from canyonos_core.controller.utils.redis_client import connection_options
 except ImportError:
@@ -28,6 +31,8 @@ except ImportError:
 log = logging.getLogger("llm_gateway")
 
 FUTURE_ID_HEADER = "x-canyonos-future-id"
+# The request the call belongs to, whose cost the gateway adds the call's cost to.
+REQUEST_ID_HEADER = "x-canyonos-request-id"
 # The agent function making the call, so the gateway can pick its prompt.
 FUNCTION_HEADER = "x-canyonos-function"
 # The agent making the call, for its prompts, LLM access and governance rules.
@@ -89,6 +94,19 @@ class Ctx:
         return (time.monotonic() - self.t0) * 1000.0
 
 
+def _guess_model(body: bytes) -> Optional[str]:
+    """Best-effort model name from the JSON body.
+
+    Never raises. Returns None for requests whose model isn't in the body
+    (e.g. Bedrock, where it's in the path and already shown via the subpath).
+    """
+    try:
+        model = json.loads(body).get("model")
+        return model if isinstance(model, str) else None
+    except Exception:
+        return None
+
+
 class Hooks:
     """Called before and after every proxied request: logs it and records its token
     usage on the calling future in Redis."""
@@ -96,6 +114,7 @@ class Hooks:
     def __init__(self, config=None):
         self.config = config
         self._redis = None
+        self.budget = None
 
         if config:
             try:
@@ -104,6 +123,9 @@ class Hooks:
                     port=config.redis_port,
                     decode_responses=True,
                     **connection_options(),
+                )
+                self.budget = Budget(
+                    config.redis_host, config.redis_port, config.budget_redis
                 )
                 log.info(
                     "Redis telemetry enabled: %s:%s",
@@ -192,6 +214,25 @@ class Hooks:
                     self._redis.hset(key, "prompt_version", ctx.prompt_version)
                 for field, count in counts.items():
                     self._redis.hincrby(key, field, count)
+                request_id = ctx.headers.get(REQUEST_ID_HEADER)
+                cost = (
+                    pricing.compute_token_cost(
+                        model_id,
+                        usage.input_tokens,
+                        usage.output_tokens,
+                        usage.input_cache_tokens,
+                        usage.input_cache_write_tokens,
+                        prefix=ctx.price_prefix,
+                    )
+                    if request_id and usage
+                    else 0.0
+                )
+                if RESERVATION_HEADER in ctx.headers and self.budget:
+                    self.budget.settle(
+                        request_id, ctx.headers[RESERVATION_HEADER], cost
+                    )
+                elif request_id and usage:
+                    self._redis.incrbyfloat(f"request:{request_id}:cost", cost)
                 log.info("Added telemetry to %s: model=%s %s", key, model_id, counts)
             except Exception as e:
                 log.error("Failed to write telemetry: %s", e)

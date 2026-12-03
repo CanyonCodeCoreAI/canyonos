@@ -185,7 +185,18 @@ When the machine has an API key, every request needs it, sent as
 body is read; see [API key](AUTHORIZATION.md#refusals).
 
 In `POST /<workflow_id>`, each key becomes a keyword argument. `_context`
-is taken out first and used for [policy](#policy); it must be a JSON object. A bad body
+is taken out first and used for [policy](#policy); it must be a JSON object. Its
+`max_cost`, a positive number of US dollars (anything else is a `400`), caps what the request's model calls cost: a call
+that might take them past it asks the person whether to go on before it is sent, counting
+calls still running at their most and 100,000 output tokens for a call nothing bounds, and
+each yes lets it spend the max cost again past what it has cost so far plus the most
+that call can cost. Without one, the request gets its workflow's default, set by
+`max_cost_per_request` in `llms.yaml` or on the dashboard's Budget page. The workflow's
+`on_max_cost`, set in the same places, can set a different amount for each yes, or instead stop the call or switch the request's
+calls to another model. The max cost is a safety net against runaway spending, not a hard
+limit: it checks calls made with httpx (the OpenAI and Anthropic SDKs) and boto3, and the
+gateway counts but doesn't check calls made any other way. An agent's own code can get
+around it. A bad body
 is one that isn't valid JSON or a JSON object, or that lacks a declared argument, so an
 empty body works only for a method with no arguments. `canyonos test`, the `curl`
 example `canyonos deploy` prints, and the dashboard take the argument names from the
@@ -199,6 +210,7 @@ method's `functions` entry, not from its signature.
 | `done`           | Finished                                    | `result`                                                |
 | `error`          | Failed or refused                           | `error`                                                 |
 | `input_required` | An agent is waiting for the person's answer | `question`; see [Asking the person](#asking-the-person) |
+| `waiting_for_approval` | The request is asking the person whether to go past its max cost or a spend cap | `question`; answered like `input_required` |
 
 ### Results
 
@@ -234,6 +246,7 @@ While an agent waits, `GET /status/<request_id>` answers `input_required`, with
 and each key the answer takes with its type. For an Agents SDK approval, the question is
 `{"agent", "tool", "arguments"}`. The person answers with a JSON object of those keys at
 `POST /answer/<request_id>`, such as `{"input": "1042"}`, and the request carries on.
+When the oldest question asks to go past the request's max cost or a spend cap, the status is `waiting_for_approval` instead, with the same fields and answer.
 
 A request can wait on several questions at once, such as two agents asking in
 parallel. `questions` in the same `/status` lists every one, oldest first, as
@@ -314,6 +327,7 @@ CanyonOS also sets these on each replica with `-e`, and they win over `.env`:
 | ------------------------------------------------------ | ---------------------------------------------------------- |
 | `CANYONOS_REDIS_HOST`, `CANYONOS_REDIS_PORT`           | The workflow group's Redis                                     |
 | `CANYONOS_REDIS_PASSWORD`                              | The password the workflow group's Redis requires               |
+| `CANYONOS_BUDGET_REDIS`                                | On EC2, `host:port` of the deploying machine's Redis, which holds each request's max cost and cost |
 | `CANYONOS_TLS_CA_CERT`, `CANYONOS_TLS_CERT`, `CANYONOS_TLS_KEY` | On Docker, the workflow group CA's certificate and this replica's own certificate and key, base64 PEM |
 | `CANYONOS_AGENT_HOST`, `CANYONOS_AGENT_PORT`           | Where this replica serves calls                            |
 | `CANYONOS_REPLICA_AGENT`, `CANYONOS_REPLICA_UID`       | This replica's agent and UID; its ID is `<agent>-<first 8 hex digits of the UID>` |
@@ -382,7 +396,7 @@ agents:
 | `requires`               | Refuse calls to the agent while one of these agents has no healthy replica                                            |
 | `spend.since`            | Count the agent's spend from this time. Default: when the file is first published                                     |
 | `spend.rules`            | Thresholds in US dollars, each above 0. The highest one the spend has passed decides                                  |
-| `action.kind`            | `deny` refuses calls; `switch_model` sends the agent's model calls to `action.model`                                  |
+| `action.kind`            | `deny` refuses calls; `switch_model` sends the agent's model calls to `action.model`; `pause` asks the person who sent the request, at its first model call past the cap, whether to go on, and fails the call on a no |
 | `review.reviewers`       | Hold each call for a person in this reviewer group to approve, 1 to 100 characters; see [Review gates](#review-gates) |
 | `review.timeout_seconds` | How long a reviewer has, 60 to 3600 seconds. Default: 3600                                                            |
 

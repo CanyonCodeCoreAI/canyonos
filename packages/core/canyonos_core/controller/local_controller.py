@@ -17,15 +17,24 @@ import signal
 import sys
 import threading
 import time
+import uuid
 import importlib.util
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 import grpc
 import redis
 
-from canyonos_core.llm_gateway.hooks import PROXY_PORT
+from canyonos_core.llm_gateway import budget, llms, pricing
+from canyonos_core.llm_gateway.budget import MAX_COST_MODEL_HEADER, RESERVATION_HEADER
+from canyonos_core.llm_gateway.hooks import (
+    PROXY_PORT,
+    REQUEST_ID_HEADER,
+    Hooks,
+    _guess_model,
+)
 
 try:
     from canyonos_core.controller import gateway_headers, governance
@@ -98,16 +107,12 @@ except ImportError:
     import human_input
 
 human_input.install()
-# After human_input: httpx loads click, which keeps the input() it imports with.
-gateway_headers.install(
-    canyonos_context.get_current_future_id,
-    canyonos_context.get_current_function,
-    canyonos_context.get_current_agent,
-)
 
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+# Not `logger`, whose lines the LogHandler leaves out, so these reach the agent's logs.
+budget_logger = logging.getLogger(f"{__name__}.budget")
 
 # CanyonOS's own modules, whose frames are cut from the traceback logged for an agent's failure.
 CANYONOS_FILES = {
@@ -133,6 +138,8 @@ REPLICA_REMOVED_ERROR = "ReplicaRemovedError"
 
 ROUTING_ADDRESSES_KEY = "routing_table:addresses"
 ROUTING_STATEFUL_KEY = "routing_table:stateful"
+# The endpoint's controller publishes each budget question here as it arrives, for the CanyonOS API.
+REQUEST_EVENTS_CHANNEL = "request:events"
 EXECUTOR_SHUTDOWN_TIMEOUT_SECONDS = 5
 CGROUP = Path("/sys/fs/cgroup")
 # A replica only queues a request forwarded to it, so one slower than this to
@@ -198,6 +205,25 @@ def _resolved(value):
     return value
 
 
+def _log_budget_answer(reply, agent, more, limit, spent):
+    """Log the person's yes (`more` for `agent`) or no (`agent` stopped over its `limit`)
+    to going on past a budget, with what was `spent`, into the agent's logs."""
+    if reply["approve"]:
+        budget_logger.info(
+            "Budget: the person who sent the request approved %s for %s (%s)",
+            more,
+            agent,
+            spent,
+        )
+    else:
+        budget_logger.info(
+            "Budget: the person who sent the request stopped %s: over its %s (%s)",
+            agent,
+            limit,
+            spent,
+        )
+
+
 class LocalController(object):
     """Manages the gRPC frontend and processes incoming requests from the queue."""
 
@@ -221,6 +247,9 @@ class LocalController(object):
         redis_host = os.environ.get("CANYONOS_REDIS_HOST", "localhost")
         redis_port = int(os.environ.get("CANYONOS_REDIS_PORT", 6379))
         self.redis = RedisClient(host=redis_host, port=redis_port)
+        self._budget = budget.Budget(
+            redis_host, redis_port, os.environ.get("CANYONOS_BUDGET_REDIS")
+        )
         self._metrics_interval = float(os.environ.get("CANYONOS_POLL_INTERVAL", 5))
         # Before the server serves, so no call arrives ahead of its admission check.
         try:
@@ -230,6 +259,16 @@ class LocalController(object):
                 "Could not load the governance rules, admitting every call: %s", e
             )
             self._rules = governance.Rules({}, {}, {}, frozenset())
+        pricing.load_published_prices(self.redis.client)
+        # After human_input.install: httpx loads click, which keeps the input() it imports with.
+        gateway_headers.install(
+            canyonos_context.get_current_future_id,
+            canyonos_context.get_current_function,
+            canyonos_context.get_current_agent,
+            canyonos_context.get_request_id,
+            self._enforce_spend_cap_and_max_cost,
+            self._free_reservation,
+        )
 
         # The server admits calls from here on, so what failing a refused one touches
         # (its failure entry, the fan-out to its consumers) exists before it starts;
@@ -646,6 +685,7 @@ class LocalController(object):
         while not self._metrics_stop_event.is_set():
             # First and on its own, so a failure later in the tick never leaves stale rules.
             self._refresh_rules()
+            llms.refresh_llms(self.redis.client)
             try:
                 self._watch_llm_gateway()
                 # Read before collecting, so a heartbeat saying draining comes after refusals began.
@@ -801,6 +841,118 @@ class LocalController(object):
             self.redis.get(f"request:{request_id}:context") if request_id else None
         )
         return json.loads(context_json) if context_json else {}
+
+    def _enforce_spend_cap_and_max_cost(self, headers, url, body):
+        """Before an LLM call, ask the person who made the request whether to go on past the
+        agent's pausing spend rule (once per request), and when the call to `url` with
+        `body` might take the request past its max cost, stop, ask, or switch the call's
+        model as its workflow's on_max_cost says. Returns why the call is refused; None
+        sends it, with its new model and the id of what it reserved of the max cost in `headers`."""
+        agent = canyonos_context.get_current_agent()
+        request_id = canyonos_context.get_request_id()
+        rule = governance.tripped_rule(self._rules, agent)
+        if request_id and rule and rule["action"]["kind"] == "pause":
+            approved = self._budget.spend_approved(request_id)
+            if approved is None:
+                cap, spent = rule["above_usd"], self._rules.spend.get(agent, 0.0)
+                reply = human_input.ask_approval(
+                    {
+                        "reason": "spend_cap",
+                        "agent": agent,
+                        "cap_usd": cap,
+                        "spent_usd": spent,
+                    }
+                )
+                _log_budget_answer(
+                    reply,
+                    agent,
+                    "more spending",
+                    "spend cap",
+                    f"spent ${spent:.2f} of ${cap:.2f}",
+                )
+                approved = reply["approve"]
+                self._budget.set_spend_approved(request_id, approved)
+            if not approved:
+                return (
+                    f"{agent} is over its spend cap, and the person who made the request "
+                    "said not to keep spending."
+                )
+        requested = canyonos_context.get_max_cost()
+        if requested is None:
+            return None
+        parts = urlsplit(url)
+        bedrock_subpath = unquote(parts.path).removeprefix("/bedrock/")
+        model_id = _guess_model(body) or Hooks._bedrock_model_and_op(bedrock_subpath)[0]
+        # Like the proxy: a call that names no model is not a model call.
+        if not model_id:
+            return None
+        call_id = uuid.uuid4().hex
+        check = self._budget.reserve(request_id, call_id, model_id, url, body)
+        if check is None:
+            return None
+        headers[RESERVATION_HEADER] = call_id
+        if check.switched_to:
+            headers[MAX_COST_MODEL_HEADER] = check.switched_to
+            return None
+        if not check.priced:
+            return (
+                f"canyonos denied: this request has a max cost, but CanyonOS has no "
+                f"price for {model_id}, so it can't count what the request costs"
+            )
+        if check.over:
+            max_cost, cost = check.over
+            on_max_cost = budget.on_max_cost(self.redis, agent.split(".", 1)[0])
+            spent = f"spent ${cost:.4f} of ${max_cost:.4f}"
+            if on_max_cost["action"] == "stop":
+                budget_logger.info(
+                    "Budget: stopped %s: over its max cost (%s)", agent, spent
+                )
+                return f"{agent}'s request reached its max cost of ${max_cost:g}"
+            if on_max_cost["action"] == "switch_model":
+                model = on_max_cost["model"]
+                headers[MAX_COST_MODEL_HEADER] = model
+                if self._budget.switch_model(request_id, model):
+                    budget_logger.info(
+                        "Budget: switched %s to %s: over its max cost (%s)",
+                        agent,
+                        model,
+                        spent,
+                    )
+                return None
+            requested = on_max_cost.get("approve_amount", requested)
+            reply = human_input.ask_approval(
+                {
+                    "reason": "max_cost",
+                    "agent": agent,
+                    "max_cost": max_cost,
+                    "cost": cost,
+                    "requested": requested,
+                }
+            )
+            _log_budget_answer(
+                reply,
+                agent,
+                f"${requested:.4f} more",
+                "max cost",
+                spent,
+            )
+            if not reply["approve"]:
+                return (
+                    f"{agent}'s request is over its max cost, and the person who made "
+                    "the request said not to go on."
+                )
+            # Room for what was spent and reserved meanwhile, this call and `requested` more.
+            self._budget.raise_and_reserve(
+                request_id, call_id, check.worst_case, requested
+            )
+        return None
+
+    def _free_reservation(self, headers):
+        """Free what a call that failed to send, with `headers`, reserved of its request's
+        max cost; the gateway, which never saw it, can't."""
+        call_id = headers.get(RESERVATION_HEADER)
+        if call_id:
+            self._budget.free(headers[REQUEST_ID_HEADER], call_id)
 
     def _admit(self, data):
         """Refuse a call before it is queued when governance says so, failing its
@@ -1133,10 +1285,15 @@ class LocalController(object):
                 self.redis.sadd(f"request:{request_id}:futures", future_id)
                 # Before listing the question, so its answer or failure always reaches the asker.
                 self.redis.sadd(f"future:{future_id}:consumers", origin)
-                self.redis.lpush(
-                    f"request:{request_id}:waiting",
-                    json.dumps(self._waiting_question(future_id, args, parent)),
-                )
+                waiting = self._waiting_question(future_id, args, parent)
+                self.redis.lpush(f"request:{request_id}:waiting", json.dumps(waiting))
+                if human_input.is_budget_question(waiting):
+                    event = {
+                        "request_id": request_id,
+                        "status": "waiting_for_approval",
+                        "question": human_input.question_view(waiting),
+                    }
+                    self.redis.client.publish(REQUEST_EVENTS_CHANNEL, json.dumps(event))
                 # A question can arrive after its request finished; checking after holding closes the race.
                 root = self.redis.hgetall(
                     f"future:{self.redis.get(f'request:{request_id}:future')}"
@@ -1159,6 +1316,7 @@ class LocalController(object):
                 parent,
                 created_at,
                 future_refs,
+                context.get("max_cost"),
             )
             with self._executor_futures_lock:
                 self._agent_queue.append(
@@ -1295,6 +1453,7 @@ class LocalController(object):
         parent=None,
         created_at=None,
         future_args=(),
+        max_cost=None,
     ):
         """Execute a request on the local agent and write the result to Redis.
 
@@ -1328,6 +1487,7 @@ class LocalController(object):
         canyonos_context.set_current_function(function)
         canyonos_context.set_current_agent(agent_name)
         canyonos_context.set_current_metrics_key(self._metrics_key)
+        canyonos_context.set_max_cost(max_cost)
         agent = self.agents.get(agent_name)
         if agent is None:
             logger.error("No agent loaded, cannot execute %s.%s", agent_name, function)

@@ -217,6 +217,15 @@ def launch(controller, machine, agent_spec, host_port, replica_id, replica_uid):
             f"CANYONOS_REDIS_HOST={redis_host}",
             "-e",
             f"CANYONOS_REDIS_PORT={redis_port}",
+            *(
+                [
+                    "-e",
+                    f"CANYONOS_BUDGET_REDIS={private_ip_for_other_machines(controller)}:"
+                    f"{controller.redis_ports['localhost']}",
+                ]
+                if not is_local
+                else []
+            ),
             *password_env_args(is_local),
             "-e",
             f"CANYONOS_POLL_INTERVAL={controller.config.get('poll_interval', 5)}",
@@ -466,6 +475,13 @@ def _callback_host(controller, agent_spec):
     workflow group's is read from the config."""
     if agent_spec.get("type") != "endpoint":
         return None
+    return private_ip_for_other_machines(controller)
+
+
+def private_ip_for_other_machines(controller):
+    """This machine's private IP, where the workflow group's other machines reach it, or
+    None when its provider runs every agent on this machine, or when the CLI found no
+    private IP."""
     provider = controller.config.get("provider", providers.DEFAULT)
     # A provider that declares no machines, as a pool or one per replica, has one
     # machine: this one.

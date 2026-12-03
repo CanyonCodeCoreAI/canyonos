@@ -8,11 +8,13 @@ import { parse_json } from '@core/json';
 // The Redis keys a workflow group's Global Controller, reconciler and LLM gateway write, and
 // the dashboard reads or writes, in one place. The Python side owns them:
 // packages/core/canyonos_core/endpoint/__init__.py (IDENTITY_KEY, ADDRESS_KEY, WEBHOOKS_KEY),
+// llm_gateway/budget.py (MAX_COST_PER_REQUEST_KEY, ON_MAX_COST_KEY),
 // reconciler/state.py (LAUNCH_ERRORS_KEY, MACHINE_ERRORS_KEY, desired_key),
 // controller/utils/config_specs.py (agents:active, agent:<name>:spec),
 // controller/controller_context.py (list_replicas: agent:<name>:instances, agent_instance:<id>),
 // scaling/contract.py (agent:<name>:samples), reconciler/routing.py (routing_table:up),
-// controller/governance.py (governance:config, governance:spend) and
+// controller/governance.py (governance:config, governance:spend),
+// controller/local_controller.py (REQUEST_EVENTS_CHANNEL) and
 // llm_gateway/prompts.py, llm_gateway/llms.py (prompts:*, llms:config).
 
 export const CONTROLLER_IDENTITY_KEY = 'controller:identity';
@@ -33,6 +35,10 @@ export const LLMS_CONFIG_KEY = 'llms:config';
 export const UP_AGENTS_KEY = 'routing_table:up';
 export const PROMPTS_CONFIG_KEY = 'prompts:config';
 export const PROMPTS_YAML_KEY = 'prompts:yaml';
+export const MAX_COST_PER_REQUEST_KEY = 'budget:max_cost_per_request';
+export const ON_MAX_COST_KEY = 'budget:on_max_cost';
+/** The channel the endpoint's controller publishes each request waiting for approval on. */
+export const REQUEST_EVENTS_CHANNEL = 'request:events';
 
 export const agent_spec_key = (name: string): string => `agent:${name}:spec`;
 export const desired_replicas_key = (name: string): string => `agent:${name}:desired_replicas`;

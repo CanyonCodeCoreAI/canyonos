@@ -19,6 +19,7 @@
     - 22 must be accessible over ssh.
   - On the host, ports 8080 and 8081 need to be accessible by whoever queries the endpoint (0.0.0.0 for example)
   - On the host, the port the endpoint publishes for its gRPC controller (on the host's private IP only) needs to be accessible by the machines' security group over custom TCP. Agents send results back there; without it every request stays "pending".
+  - On the host, its Redis port (6379 unless `redis.port` sets another or the deploy picked a free one; published on the host's private IP too) needs to be accessible by the machines' security group over custom TCP. Agents keep each request's max cost and cost there.
 
 ## Config (`ec2-pool:` block in `workflow_group.yaml`)
 

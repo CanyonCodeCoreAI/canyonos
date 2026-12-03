@@ -42,7 +42,7 @@ export const QuestionSchema = z.object({
 
 export const RequestStatusSchema = z.object({
   request_id: z.string(),
-  status: z.enum(['pending', 'input_required', 'done', 'error']),
+  status: z.enum(['pending', 'input_required', 'waiting_for_approval', 'done', 'error']),
   result: z.unknown().optional(),
   error: z.string().nullable().optional(),
   /** The oldest waiting question, as its agent asked it. */

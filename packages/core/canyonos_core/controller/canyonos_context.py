@@ -19,13 +19,15 @@ _current_future_id = ContextVar("canyonos_current_future_id", default="")
 _current_function = ContextVar("canyonos_current_function", default="")
 _current_agent = ContextVar("canyonos_current_agent", default="")
 _current_metrics_key = ContextVar("canyonos_current_metrics_key", default="")
+_max_cost = ContextVar("canyonos_max_cost", default=None)
 # Threads and worker processes receive exactly these, so a new request variable goes here too.
-REQUEST_CONTEXT = (
+REQUEST_CONTEXT: tuple[ContextVar, ...] = (
     _request_id,
     _current_future_id,
     _current_function,
     _current_agent,
     _current_metrics_key,
+    _max_cost,
 )
 
 
@@ -77,6 +79,16 @@ def set_current_metrics_key(metrics_key: str):
 def get_current_metrics_key() -> str:
     """Get the current metrics-hash key, or an empty string if not set."""
     return _current_metrics_key.get()
+
+
+def set_max_cost(max_cost):
+    """Set the max cost in USD the current request's `_context` gave, or None."""
+    _max_cost.set(max_cost)
+
+
+def get_max_cost():
+    """Get the max cost in USD the current request's `_context` gave, or None if it gave none."""
+    return _max_cost.get()
 
 
 def _run_with_request_context(values, func, /, *args, **kwargs):

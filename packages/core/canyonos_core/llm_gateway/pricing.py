@@ -64,8 +64,9 @@ def _load_pricing_data(prices_path=DEFAULT_PRICES_PATH):
 
 
 def _token_costs(models):
-    """(input, output, cache read, cache write) USD per million tokens keyed by model id,
-    from llm_prices.json's `models:` shape; a missing cache price is the input price."""
+    """(input, output, cache read, cache write) USD per million tokens and the most output
+    tokens one call can return, or None, keyed by model id, from llm_prices.json's
+    `models:` shape; a missing cache price is the input price."""
     return {
         model_id: (
             costs["input_cost_per_million_tokens"],
@@ -78,6 +79,7 @@ def _token_costs(models):
                 "cache_write_cost_per_million_tokens",
                 costs["input_cost_per_million_tokens"],
             ),
+            costs.get("max_output_tokens"),
         )
         for model_id, costs in models.items()
     }
@@ -135,8 +137,9 @@ def _candidate_model_ids(model_id, prefix=None):
 
 
 def token_prices(model_id, prefix=None):
-    """(input, output, cache read, cache write) USD per million tokens for model_id under
-    LiteLLM's provider `prefix`, or None if it has no price."""
+    """(input, output, cache read, cache write) USD per million tokens and the most output
+    tokens one call can return, or None, for model_id under LiteLLM's provider `prefix`,
+    or None if it has no price."""
     if not model_id:
         return None
     token_costs, _ = _load_cache()
@@ -164,7 +167,7 @@ def compute_token_cost(
             _unpriced_model_ids.add(key)
             logger.warning("No price for model %s; its calls cost $0", key)
         return 0.0
-    input_price, output_price, cache_read_price, cache_write_price = costs
+    input_price, output_price, cache_read_price, cache_write_price = costs[:4]
     uncached_input = (
         input_token_count - cache_read_token_count - cache_write_token_count
     )

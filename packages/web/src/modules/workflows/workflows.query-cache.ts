@@ -15,6 +15,7 @@ export const workflowQueryKeys = {
   scaling: (workflow_id: string) => ['workflows', workflow_id, 'scaling'] as const,
   scalingAgents: (workflow_id: string) => ['workflows', workflow_id, 'scaling', 'agents'] as const,
   governance: (workflow_id: string) => ['workflows', workflow_id, 'governance'] as const,
+  budget: (workflow_id: string) => ['workflows', workflow_id, 'budget'] as const,
 };
 
 export async function retryWorkflowDetailLoader(

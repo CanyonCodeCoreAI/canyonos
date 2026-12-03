@@ -9,6 +9,8 @@ import { conflict, serviceUnavailable } from '@core/errors';
 import { parse_json } from '@core/json';
 import { LOG_DOMAINS, logger } from '@core/logger';
 
+import { BudgetQuestionSchema } from '../budget/budget.types';
+import { MAX_COST_PER_REQUEST_KEY } from '../registry/registry.contract';
 import { internal_tls } from '../registry/registry.source';
 import {
   ANY_REQUEST_WAITING,
@@ -105,16 +107,25 @@ async function record_unsent(
   await redis.sadd(COMPLETED_REQUESTS_KEY, request_id);
 }
 
-/** Queues `call` as a new request: written to the workflow group's Redis, recorded here, then
- * handed to its runtime, retried while the runtime does not answer. */
+/** Queues `call` as a new request, with its workflow's default max cost when its `_context`
+ * sets none: written to the workflow group's Redis, recorded here, then handed to its runtime,
+ * retried while the runtime does not answer. */
 export async function submit_call(redis: RedisClient, call: WorkflowCall): Promise<Submitted> {
   const target = await runtime_target(redis, call.workflow_id);
   const request_id = crypto.randomUUID().replaceAll('-', '');
   // 64 bits: the id doubles as the root span's id.
   const future_id = randomBytes(8).toString('hex');
   const created_at = epoch_ns();
-  if (Object.keys(call.context).length > 0) {
-    await redis.set(request_context_key(request_id), JSON.stringify(call.context));
+  const context = { ...call.context };
+  if (!('max_cost' in context)) {
+    const max_cost = await redis.hget(MAX_COST_PER_REQUEST_KEY, call.agent.split('.')[0]!);
+    if (max_cost !== null) context.max_cost = Number(max_cost);
+  }
+  if (Object.keys(context).length > 0) {
+    await redis.set(request_context_key(request_id), JSON.stringify(context));
+  }
+  if ('max_cost' in context) {
+    await redis.set(`request:${request_id}:max_cost`, String(context.max_cost));
   }
   await hset(redis, future_key(future_id), {
     id: future_id,
@@ -224,8 +235,9 @@ const parsed_result = (result: string): unknown => {
 };
 
 /** The request's status: `error` or `done` with its outcome once its root call has one, else
- * `input_required` with the questions it waits on, else `pending`; null when nothing of it is
- * left. `redis` is null when the workflow group's Redis cannot be read, as once it stopped. */
+ * `input_required` with the questions it waits on (`waiting_for_approval` when the oldest is a
+ * budget question), else `pending`; null when nothing of it is left. `redis` is null when the
+ * workflow group's Redis cannot be read, as once it stopped. */
 export async function request_status(
   redis: RedisClient | null,
   request_id: string
@@ -238,7 +250,9 @@ export async function request_status(
   if (waiting.length === 0) return { request_id, status: 'pending' };
   return {
     request_id,
-    status: 'input_required',
+    status: BudgetQuestionSchema.safeParse(waiting[0]!.question.question).success
+      ? 'waiting_for_approval'
+      : 'input_required',
     question: waiting[0]!.question,
     questions: waiting.map(question_view),
   };

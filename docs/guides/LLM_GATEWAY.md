@@ -40,14 +40,16 @@ haiku:
 | `model_id`   | yes                     | The model ID your code sends to the provider. An entry without one is ignored.                                                                                                                                                           |
 | `max_tokens` | when an agent is capped | The output tokens to assume when a call doesn't set its own limit                                                                                                                                                                        |
 | `agents`     | no                      | The agents allowed to call this model, each with the most one call may cost, in US dollars. An empty value, like `AdvisorAgent` above, means no cap. Leave `agents` out to let every agent of this workflow call the model; an empty `agents:` lets none. |
+| `max_cost_per_request` | no | A top-level key, not an entry: the default `_context.max_cost` of a request to this workflow, in US dollars ([Runtime contract](RUNTIME_CONTRACT.md)). A deploy sets it only when the dashboard's Budget page has none for the workflow. |
+| `on_max_cost` | no | A top-level key, not an entry: what a request does before an LLM call that might take it past its max cost: `stop` refuses the call, `ask` (the default) asks the person who sent it, where each yes lets it spend its own max cost again past its cost so far plus the most that call can cost, `{ask: <USD>}` asks the same with that amount instead, and `{switch_model: <model id>}` sends that call and the ones after it to that model with no further cap. A deploy sets it only when the Budget page has none for the workflow, and fails on any other value. |
 
 `model_id` is matched without a Bedrock region prefix (`us.`, `eu.`, `apac.` and the
 like) or an ARN around it, so `us.anthropic.claude-haiku-4-5-20251001-v1:0` also matches
 calls to `anthropic.claude-haiku-4-5-20251001-v1:0`.
 
 `canyonos deploy` fails when `llms.yaml` isn't valid YAML, when `agents` isn't a
-mapping, or when an entry with a cap has no numeric `max_tokens` or a cap that isn't a
-number. It also fails when two workflows of a workflow group set an entry of the same name
+mapping, when an entry with a cap has no numeric `max_tokens` or a cap that isn't a
+number, or when `max_cost_per_request` isn't a positive number. It also fails when two workflows of a workflow group set an entry of the same name
 differently, or give one model two entry names. A typo in a `model_id` is not caught:
 real calls don't match the entry, so they run with no cap.
 

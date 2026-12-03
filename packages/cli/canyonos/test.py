@@ -36,6 +36,8 @@ DEFAULT_QUERY = "hello"
 REQUEST_TIMEOUT = 300
 SUBMIT_TIMEOUT = 30
 POLL_INTERVAL = 2
+# A request waiting on the person: a question, or a budget question to approve.
+WAITING_STATUSES = ("input_required", "waiting_for_approval")
 
 
 def _error_body(e):
@@ -86,7 +88,7 @@ def _await_result(route_url, request_id, timeout, sign):
                 # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
                 with urllib.request.urlopen(request, timeout=10) as resp:
                     data = json.loads(resp.read())
-                if data.get("status") in ("done", "error", "input_required"):
+                if data.get("status") in ("done", "error", *WAITING_STATUSES):
                     return data
             except (OSError, ValueError):
                 # A network blip or a malformed body while the workflow is busy; keep polling.
@@ -196,7 +198,7 @@ def _query_route(run, url, workflow_group_id, body, timeout, sign, answer=_type_
 
     run.request_id = request_id
     data = _await_result(url, request_id, timeout, sign)
-    while data.get("status") == "input_required":
+    while data.get("status") in WAITING_STATUSES:
         if workflow_group_id is None:
             raise RuntimeError(
                 f"The workflow at {url} asks a question, but its workflow group is not "

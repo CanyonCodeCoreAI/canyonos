@@ -51,6 +51,10 @@
       "description": "Set rules and spend limits for agents, and stop or start agents."
     },
     {
+      "name": "Budget",
+      "description": "Set a workflow's max cost per request, and answer a paused request's budget question."
+    },
+    {
       "name": "Telemetry",
       "description": "Receive OpenTelemetry (OTLP) traces, metrics and logs from a Global Controller. These routes need no key."
     }
@@ -3541,6 +3545,165 @@
                 }
               ],
               "default": false
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Response for status 401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Response for status 403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Response for status 404",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Response for status 409",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Response for status 413",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Response for status 422",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Response for status 429",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Response for status 500",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Response for status 502",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Response for status 503",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Response for status 504",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workflow-groups/{workflow_group_id}/events": {
+      "get": {
+        "tags": ["WorkflowGroups"],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "kubernetesToken": []
+          }
+        ],
+        "operationId": "getWorkflowGroupEvents",
+        "summary": "Stream request events",
+        "description": "Server-Sent Events, one per event the endpoint publishes while the caller listens: today a request waiting for approval, as `{request_id, status: \"waiting_for_approval\", question}` with `question` shaped like an entry of `GET /status/<request_id>`'s `questions`. Nothing is replayed; read `/status` on connecting. 409 while the dashboard knows no Redis of the deploy.",
+        "parameters": [
+          {
+            "name": "workflow_group_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
             }
           }
         ],
@@ -11088,6 +11251,17 @@
                                               },
                                               "required": ["kind"],
                                               "additionalProperties": false
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "kind": {
+                                                  "type": "string",
+                                                  "enum": ["pause"]
+                                                }
+                                              },
+                                              "required": ["kind"],
+                                              "additionalProperties": false
                                             }
                                           ]
                                         }
@@ -11156,6 +11330,17 @@
                                       "kind": {
                                         "type": "string",
                                         "enum": ["deny"]
+                                      }
+                                    },
+                                    "required": ["kind"],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": ["pause"]
                                       }
                                     },
                                     "required": ["kind"],
@@ -11433,6 +11618,17 @@
                                   },
                                   "required": ["kind"],
                                   "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "enum": ["pause"]
+                                    }
+                                  },
+                                  "required": ["kind"],
+                                  "additionalProperties": false
                                 }
                               ]
                             }
@@ -11524,6 +11720,17 @@
                                   },
                                   "required": ["kind"],
                                   "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "enum": ["pause"]
+                                    }
+                                  },
+                                  "required": ["kind"],
+                                  "additionalProperties": false
                                 }
                               ]
                             }
@@ -11611,6 +11818,17 @@
                                     "kind": {
                                       "type": "string",
                                       "enum": ["deny"]
+                                    }
+                                  },
+                                  "required": ["kind"],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "enum": ["pause"]
                                     }
                                   },
                                   "required": ["kind"],
@@ -11755,6 +11973,17 @@
                                               },
                                               "required": ["kind"],
                                               "additionalProperties": false
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "kind": {
+                                                  "type": "string",
+                                                  "enum": ["pause"]
+                                                }
+                                              },
+                                              "required": ["kind"],
+                                              "additionalProperties": false
                                             }
                                           ]
                                         }
@@ -11823,6 +12052,17 @@
                                       "kind": {
                                         "type": "string",
                                         "enum": ["deny"]
+                                      }
+                                    },
+                                    "required": ["kind"],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": ["pause"]
                                       }
                                     },
                                     "required": ["kind"],
@@ -12185,6 +12425,17 @@
                                               },
                                               "required": ["kind"],
                                               "additionalProperties": false
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "kind": {
+                                                  "type": "string",
+                                                  "enum": ["pause"]
+                                                }
+                                              },
+                                              "required": ["kind"],
+                                              "additionalProperties": false
                                             }
                                           ]
                                         }
@@ -12253,6 +12504,17 @@
                                       "kind": {
                                         "type": "string",
                                         "enum": ["deny"]
+                                      }
+                                    },
+                                    "required": ["kind"],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": ["pause"]
                                       }
                                     },
                                     "required": ["kind"],
@@ -12431,6 +12693,1400 @@
           }
         },
         "operationId": "putV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idGovernanceAgentsByAgent_idStopped"
+      }
+    },
+    "/v1/workflow-groups/{workflow_group_id}/workflows/{workflow_id}/budget": {
+      "get": {
+        "tags": ["Budget"],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Get the default max cost per request and what happens at it, the requests with a max cost, and those paused on a budget question",
+        "parameters": [
+          {
+            "name": "workflow_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "workflow_group_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "max_cost_per_request": {
+                      "type": "number",
+                      "nullable": true
+                    },
+                    "on_max_cost": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "action": {
+                              "type": "string",
+                              "enum": ["stop"]
+                            }
+                          },
+                          "required": ["action"],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "action": {
+                              "type": "string",
+                              "enum": ["ask"]
+                            },
+                            "approve_amount": {
+                              "type": "number",
+                              "exclusiveMinimum": true,
+                              "minimum": 0
+                            }
+                          },
+                          "required": ["action"],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "action": {
+                              "type": "string",
+                              "enum": ["switch_model"]
+                            },
+                            "model": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "required": ["action", "model"],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "requests": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "request_id": {
+                            "type": "string"
+                          },
+                          "max_cost": {
+                            "type": "number",
+                            "nullable": true
+                          },
+                          "cost": {
+                            "type": "number"
+                          },
+                          "question": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "reason": {
+                                    "type": "string",
+                                    "enum": ["max_cost"]
+                                  },
+                                  "agent": {
+                                    "type": "string"
+                                  },
+                                  "max_cost": {
+                                    "type": "number"
+                                  },
+                                  "cost": {
+                                    "type": "number"
+                                  },
+                                  "requested": {
+                                    "type": "number"
+                                  }
+                                },
+                                "required": ["reason", "agent", "max_cost", "cost", "requested"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "reason": {
+                                    "type": "string",
+                                    "enum": ["spend_cap"]
+                                  },
+                                  "agent": {
+                                    "type": "string"
+                                  },
+                                  "cap_usd": {
+                                    "type": "number"
+                                  },
+                                  "spent_usd": {
+                                    "type": "number"
+                                  }
+                                },
+                                "required": ["reason", "agent", "cap_usd", "spent_usd"],
+                                "additionalProperties": false
+                              }
+                            ],
+                            "nullable": true
+                          }
+                        },
+                        "required": ["request_id", "max_cost", "cost", "question"],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": ["max_cost_per_request", "on_max_cost", "requests"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Response for status 401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Response for status 403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Response for status 404",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Response for status 409",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Response for status 413",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Response for status 422",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Response for status 429",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Response for status 500",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Response for status 502",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Response for status 503",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Response for status 504",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "getV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idBudget"
+      }
+    },
+    "/v1/workflow-groups/{workflow_group_id}/workflows/{workflow_id}/budget/max-cost-per-request": {
+      "put": {
+        "tags": ["Budget"],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Set or clear the workflow's default max cost per request",
+        "parameters": [
+          {
+            "name": "workflow_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "workflow_group_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "max_cost_per_request": {
+                    "type": "number",
+                    "exclusiveMinimum": true,
+                    "minimum": 0,
+                    "nullable": true
+                  }
+                },
+                "required": ["max_cost_per_request"],
+                "additionalProperties": false
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "max_cost_per_request": {
+                    "type": "number",
+                    "exclusiveMinimum": true,
+                    "minimum": 0,
+                    "nullable": true
+                  }
+                },
+                "required": ["max_cost_per_request"],
+                "additionalProperties": false
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "max_cost_per_request": {
+                    "type": "number",
+                    "exclusiveMinimum": true,
+                    "minimum": 0,
+                    "nullable": true
+                  }
+                },
+                "required": ["max_cost_per_request"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "max_cost_per_request": {
+                      "type": "number",
+                      "nullable": true
+                    },
+                    "on_max_cost": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "action": {
+                              "type": "string",
+                              "enum": ["stop"]
+                            }
+                          },
+                          "required": ["action"],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "action": {
+                              "type": "string",
+                              "enum": ["ask"]
+                            },
+                            "approve_amount": {
+                              "type": "number",
+                              "exclusiveMinimum": true,
+                              "minimum": 0
+                            }
+                          },
+                          "required": ["action"],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "action": {
+                              "type": "string",
+                              "enum": ["switch_model"]
+                            },
+                            "model": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "required": ["action", "model"],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "requests": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "request_id": {
+                            "type": "string"
+                          },
+                          "max_cost": {
+                            "type": "number",
+                            "nullable": true
+                          },
+                          "cost": {
+                            "type": "number"
+                          },
+                          "question": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "reason": {
+                                    "type": "string",
+                                    "enum": ["max_cost"]
+                                  },
+                                  "agent": {
+                                    "type": "string"
+                                  },
+                                  "max_cost": {
+                                    "type": "number"
+                                  },
+                                  "cost": {
+                                    "type": "number"
+                                  },
+                                  "requested": {
+                                    "type": "number"
+                                  }
+                                },
+                                "required": ["reason", "agent", "max_cost", "cost", "requested"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "reason": {
+                                    "type": "string",
+                                    "enum": ["spend_cap"]
+                                  },
+                                  "agent": {
+                                    "type": "string"
+                                  },
+                                  "cap_usd": {
+                                    "type": "number"
+                                  },
+                                  "spent_usd": {
+                                    "type": "number"
+                                  }
+                                },
+                                "required": ["reason", "agent", "cap_usd", "spent_usd"],
+                                "additionalProperties": false
+                              }
+                            ],
+                            "nullable": true
+                          }
+                        },
+                        "required": ["request_id", "max_cost", "cost", "question"],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": ["max_cost_per_request", "on_max_cost", "requests"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Response for status 401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Response for status 403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Response for status 404",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Response for status 409",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Response for status 413",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Response for status 422",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Response for status 429",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Response for status 500",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Response for status 502",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Response for status 503",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Response for status 504",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "putV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idBudgetMax-cost-per-request"
+      }
+    },
+    "/v1/workflow-groups/{workflow_group_id}/workflows/{workflow_id}/budget/on-max-cost": {
+      "put": {
+        "tags": ["Budget"],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Set what a request of the workflow does when it reaches its max cost",
+        "parameters": [
+          {
+            "name": "workflow_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "workflow_group_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": ["stop"]
+                      }
+                    },
+                    "required": ["action"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": ["ask"]
+                      },
+                      "approve_amount": {
+                        "type": "number",
+                        "exclusiveMinimum": true,
+                        "minimum": 0
+                      }
+                    },
+                    "required": ["action"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": ["switch_model"]
+                      },
+                      "model": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": ["action", "model"],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": ["stop"]
+                      }
+                    },
+                    "required": ["action"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": ["ask"]
+                      },
+                      "approve_amount": {
+                        "type": "number",
+                        "exclusiveMinimum": true,
+                        "minimum": 0
+                      }
+                    },
+                    "required": ["action"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": ["switch_model"]
+                      },
+                      "model": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": ["action", "model"],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": ["stop"]
+                      }
+                    },
+                    "required": ["action"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": ["ask"]
+                      },
+                      "approve_amount": {
+                        "type": "number",
+                        "exclusiveMinimum": true,
+                        "minimum": 0
+                      }
+                    },
+                    "required": ["action"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": ["switch_model"]
+                      },
+                      "model": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": ["action", "model"],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "max_cost_per_request": {
+                      "type": "number",
+                      "nullable": true
+                    },
+                    "on_max_cost": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "action": {
+                              "type": "string",
+                              "enum": ["stop"]
+                            }
+                          },
+                          "required": ["action"],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "action": {
+                              "type": "string",
+                              "enum": ["ask"]
+                            },
+                            "approve_amount": {
+                              "type": "number",
+                              "exclusiveMinimum": true,
+                              "minimum": 0
+                            }
+                          },
+                          "required": ["action"],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "action": {
+                              "type": "string",
+                              "enum": ["switch_model"]
+                            },
+                            "model": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "required": ["action", "model"],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "requests": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "request_id": {
+                            "type": "string"
+                          },
+                          "max_cost": {
+                            "type": "number",
+                            "nullable": true
+                          },
+                          "cost": {
+                            "type": "number"
+                          },
+                          "question": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "reason": {
+                                    "type": "string",
+                                    "enum": ["max_cost"]
+                                  },
+                                  "agent": {
+                                    "type": "string"
+                                  },
+                                  "max_cost": {
+                                    "type": "number"
+                                  },
+                                  "cost": {
+                                    "type": "number"
+                                  },
+                                  "requested": {
+                                    "type": "number"
+                                  }
+                                },
+                                "required": ["reason", "agent", "max_cost", "cost", "requested"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "reason": {
+                                    "type": "string",
+                                    "enum": ["spend_cap"]
+                                  },
+                                  "agent": {
+                                    "type": "string"
+                                  },
+                                  "cap_usd": {
+                                    "type": "number"
+                                  },
+                                  "spent_usd": {
+                                    "type": "number"
+                                  }
+                                },
+                                "required": ["reason", "agent", "cap_usd", "spent_usd"],
+                                "additionalProperties": false
+                              }
+                            ],
+                            "nullable": true
+                          }
+                        },
+                        "required": ["request_id", "max_cost", "cost", "question"],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": ["max_cost_per_request", "on_max_cost", "requests"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Response for status 401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Response for status 403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Response for status 404",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Response for status 409",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Response for status 413",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Response for status 422",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Response for status 429",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Response for status 500",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Response for status 502",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Response for status 503",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Response for status 504",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "putV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idBudgetOn-max-cost"
+      }
+    },
+    "/v1/workflow-groups/{workflow_group_id}/workflows/{workflow_id}/budget/requests/{request_id}/answer": {
+      "post": {
+        "tags": ["Budget"],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Answer a paused request's budget question",
+        "parameters": [
+          {
+            "name": "workflow_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "workflow_group_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "approve": {
+                    "type": "boolean"
+                  }
+                },
+                "required": ["approve"],
+                "additionalProperties": false
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "approve": {
+                    "type": "boolean"
+                  }
+                },
+                "required": ["approve"],
+                "additionalProperties": false
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "approve": {
+                    "type": "boolean"
+                  }
+                },
+                "required": ["approve"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "max_cost_per_request": {
+                      "type": "number",
+                      "nullable": true
+                    },
+                    "on_max_cost": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "action": {
+                              "type": "string",
+                              "enum": ["stop"]
+                            }
+                          },
+                          "required": ["action"],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "action": {
+                              "type": "string",
+                              "enum": ["ask"]
+                            },
+                            "approve_amount": {
+                              "type": "number",
+                              "exclusiveMinimum": true,
+                              "minimum": 0
+                            }
+                          },
+                          "required": ["action"],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "action": {
+                              "type": "string",
+                              "enum": ["switch_model"]
+                            },
+                            "model": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "required": ["action", "model"],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "requests": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "request_id": {
+                            "type": "string"
+                          },
+                          "max_cost": {
+                            "type": "number",
+                            "nullable": true
+                          },
+                          "cost": {
+                            "type": "number"
+                          },
+                          "question": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "reason": {
+                                    "type": "string",
+                                    "enum": ["max_cost"]
+                                  },
+                                  "agent": {
+                                    "type": "string"
+                                  },
+                                  "max_cost": {
+                                    "type": "number"
+                                  },
+                                  "cost": {
+                                    "type": "number"
+                                  },
+                                  "requested": {
+                                    "type": "number"
+                                  }
+                                },
+                                "required": ["reason", "agent", "max_cost", "cost", "requested"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "reason": {
+                                    "type": "string",
+                                    "enum": ["spend_cap"]
+                                  },
+                                  "agent": {
+                                    "type": "string"
+                                  },
+                                  "cap_usd": {
+                                    "type": "number"
+                                  },
+                                  "spent_usd": {
+                                    "type": "number"
+                                  }
+                                },
+                                "required": ["reason", "agent", "cap_usd", "spent_usd"],
+                                "additionalProperties": false
+                              }
+                            ],
+                            "nullable": true
+                          }
+                        },
+                        "required": ["request_id", "max_cost", "cost", "question"],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": ["max_cost_per_request", "on_max_cost", "requests"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Response for status 401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Response for status 403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Response for status 404",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Response for status 409",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Response for status 413",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Response for status 422",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Response for status 429",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Response for status 500",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Response for status 502",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Response for status 503",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Response for status 504",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "postV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idBudgetRequestsByRequest_idAnswer"
       }
     },
     "/v1/workflow-groups/{workflow_group_id}/workflows/{workflow_id}/history": {
@@ -14045,7 +15701,7 @@
         ],
         "operationId": "getRequestStatus",
         "summary": "Get the status of a workflow call",
-        "description": "`pending`, `input_required` with the questions it waits on, `done` with its result or `error` with its error. Takes the key of its workflow's group. 404 `{error: \"Request not found\"}` for a request this API did not submit, or of which nothing is left.",
+        "description": "`pending`, `input_required` with the questions it waits on (`waiting_for_approval` when the oldest asks to go past a max cost or a spend cap), `done` with its result or `error` with its error. Takes the key of its workflow's group. 404 `{error: \"Request not found\"}` for a request this API did not submit, or of which nothing is left.",
         "parameters": [
           {
             "name": "request_id",
@@ -14069,7 +15725,7 @@
                     },
                     "status": {
                       "type": "string",
-                      "enum": ["pending", "input_required", "done", "error"]
+                      "enum": ["pending", "input_required", "waiting_for_approval", "done", "error"]
                     },
                     "result": {},
                     "error": {

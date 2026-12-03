@@ -172,6 +172,11 @@ const API_TAGS = [
     description: 'Set rules and spend limits for agents, and stop or start agents.',
   },
   {
+    name: 'Budget',
+    description:
+      "Set a workflow's max cost per request, and answer a paused request's budget question.",
+  },
+  {
     name: 'Telemetry',
     description:
       'Receive OpenTelemetry (OTLP) traces, metrics and logs from a Global Controller. These routes need no key.',
