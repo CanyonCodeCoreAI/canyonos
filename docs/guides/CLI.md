@@ -248,9 +248,34 @@ canyonos context --delete stage-1   # delete Stage 1 from the desktop app
   `stop --all` works only on Development.
 - `test`, `curl`, `chat`, `logs`, `sync`, `serve`, `doctor`, `clean` and `config`
   always run on Development. When another environment is selected, they say so.
+- `context` shows where each environment comes from: your IT team, a platform or
+  controller you're connected to, added by you, or built in.
 - `whoami` shows the environment in effect, such as `Environment: Stage 2 (stage-2)`.
 - The CLI finds `canyonos-app` at `CANYONOS_APP`, else on `PATH`, else in
   `/Applications/CanyonOS.app` or `~/Applications/CanyonOS.app` on macOS.
+- Before `deploy`, `list`, `status` or `stop` on an environment, the CLI runs
+  `canyonos-app version --json`. If the app says it can't run the command, the CLI
+  says to update the app. If the app is newer than this CLI can read, the CLI says to
+  run `canyonos upgrade`. An app from before `version --json` is used as before.
+
+## The platform the CLI signs in to
+
+The CLI picks the platform in this order, highest first:
+
+1. `--platform-url`.
+2. `CANYONOS_PLATFORM_URL`.
+3. The IT file, `~/.canyonos/config.json`.
+4. The hosted platform.
+
+An IT team writes the IT file. The CanyonOS desktop app reads the same file:
+
+```json
+{ "platform": { "url": "https://canyonos.example.com/api", "locked": true } }
+```
+
+Every call to the platform sends `X-Client: canyonos-cli/<version>`. The platform may
+refuse a version that is too old. The error says how to update. If the platform
+recommends a newer version, the CLI prints that advice once per command.
 
 ## Stop and clean up
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import html
 import http.cookiejar
+import json
 import os
 import re
 import secrets
@@ -309,6 +310,21 @@ def test_login_reports_an_unreachable_issuer(cli_case: CliCase):
     assert f"Could not reach the sign-in server at {issuer}:" in _said(result)
     assert "openid-connect/auth" not in result.stdout + result.stderr
     assert not session_file(cli_case.home).exists()
+
+
+def test_login_uses_the_platform_the_it_file_sets(cli_case: CliCase):
+    issuer = f"http://127.0.0.1:{_free_port()}/realms/canyonos"
+    with PlatformStub(issuer=issuer) as platform:
+        managed = cli_case.home / ".canyonos" / "config.json"
+        managed.parent.mkdir(parents=True, exist_ok=True)
+        managed.write_text(
+            json.dumps({"platform": {"url": platform.url, "locked": True}})
+        )
+        result = cli_case.run_cli(["login"], timeout=30)
+        asked = platform.calls("/config")
+    assert result.returncode == 1, _said(result)
+    assert len(asked) == 1
+    assert f"Could not reach the sign-in server at {issuer}" in _said(result)
 
 
 def test_login_reports_a_keycloak_error(cli_case: CliCase, keycloak: str):

@@ -13,10 +13,13 @@ import urllib.request
 from dataclasses import dataclass
 
 from canyonos import session as session_store
+from canyonos import ui
 from canyonos.env import VERSION
 
 DEFAULT_PLATFORM_URL = "https://app.canyonos.ai/api"
 PLATFORM_URL_ENV = "CANYONOS_PLATFORM_URL"
+# The settings an IT team sets for everyone on a machine, in ~/.canyonos.
+MANAGED_FILE = "config.json"
 REQUEST_TIMEOUT_SECONDS = 10
 
 
@@ -50,17 +53,37 @@ class PlatformConfig:
     app_client_id: str | None
 
 
+def managed_platform_url() -> str | None:
+    """The platform the IT file, `~/.canyonos/config.json`, sets for this machine, if
+    any. The desktop app reads the same file. A file that can't be read sets nothing."""
+    path = os.path.join(os.path.expanduser("~"), ".canyonos", MANAGED_FILE)
+    try:
+        with open(path, encoding="utf-8") as f:
+            managed = json.load(f)
+    except (OSError, ValueError):
+        return None
+    platform = managed.get("platform") if isinstance(managed, dict) else None
+    url = platform.get("url") if isinstance(platform, dict) else None
+    return url.strip() if isinstance(url, str) and url.strip() else None
+
+
 def platform_url(flag: str | None) -> str:
-    """The platform's API URL: `flag`, else the environment's, else the default."""
-    return (flag or os.environ.get(PLATFORM_URL_ENV) or DEFAULT_PLATFORM_URL).rstrip(
-        "/"
-    )
+    """The platform's API URL: `flag`, else the environment's, else the IT file's,
+    else the default."""
+    return (
+        flag
+        or os.environ.get(PLATFORM_URL_ENV)
+        or managed_platform_url()
+        or DEFAULT_PLATFORM_URL
+    ).rstrip("/")
 
 
 def _headers(access_token: str | None, has_body: bool) -> dict[str, str]:
     headers = {
         "User-Agent": f"canyonos/{VERSION}",
         "Accept": "application/json",
+        # The platform checks this version: too old is refused with 426, old is warned.
+        "X-Client": f"canyonos-cli/{VERSION}",
     }
     if access_token is not None:
         headers["Authorization"] = f"Bearer {access_token}"
@@ -69,17 +92,26 @@ def _headers(access_token: str | None, has_body: bool) -> dict[str, str]:
     return headers
 
 
+_warned = False
+
+
+def _warn_once(warning: str | None) -> None:
+    """Show the platform's advice to update the CLI, once per command."""
+    global _warned
+    if warning and not _warned:
+        _warned = True
+        ui.notice(warning)
+
+
 def _refusal(platform: str, error: urllib.error.HTTPError) -> PlatformError:
     try:
         body = json.load(error)
     except (OSError, http.client.HTTPException, ValueError):
         body = None
-    if (
-        isinstance(body, dict)
-        and isinstance(body.get("code"), str)
-        and isinstance(body.get("message"), str)
-    ):
-        return PlatformError(error.code, body["code"], body["message"])
+    # The platform's error envelope is {error, message}; `code` is kept for older stubs.
+    code = body.get("error", body.get("code")) if isinstance(body, dict) else None
+    if isinstance(code, str) and isinstance(body.get("message"), str):
+        return PlatformError(error.code, code, body["message"])
     return PlatformError(
         error.code,
         None,
@@ -105,6 +137,7 @@ def _send(
         with urllib.request.urlopen(
             request, timeout=REQUEST_TIMEOUT_SECONDS
         ) as response:
+            _warn_once(response.headers.get("X-Client-Warning"))
             return json.load(response)
     except urllib.error.HTTPError as error:
         raise _refusal(platform, error) from error

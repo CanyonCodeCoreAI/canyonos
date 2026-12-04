@@ -59,9 +59,11 @@ class _Server(ThreadingHTTPServer):
         account: Answer,
         tokens: Answer,
         revocation: Answer,
+        client_warning: str | None = None,
     ):
         super().__init__(("127.0.0.1", 0), _Handler)
         self.config = config
+        self.client_warning = client_warning
         self.answers = {
             "/v1/account/get": account,
             "/token": tokens,
@@ -107,6 +109,8 @@ class _Handler(BaseHTTPRequestHandler):
     def _answer(self, status: int, payload: dict | None) -> None:
         body = json.dumps(payload).encode() if payload is not None else b""
         self.send_response(status)
+        if self.server.client_warning:
+            self.send_header("X-Client-Warning", self.server.client_warning)
         if payload is not None:
             self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -122,7 +126,8 @@ class PlatformStub:
     for an older platform whose `/config` names no app client. `account`, `tokens` and
     `revocation` are what `/v1/account/get`, `/token` and `/revoke` answer: a JSON
     object, a bare status with no body (the load balancer's refusal), or a status with
-    a JSON body."""
+    a JSON body. `client_warning` is the X-Client-Warning every answer carries, as the
+    platform sends to a client older than it recommends."""
 
     def __init__(
         self,
@@ -131,12 +136,13 @@ class PlatformStub:
         account: Answer = DEFAULT_ACCOUNT,
         tokens: Answer = FRESH_TOKENS,
         revocation: Answer = HTTPStatus.OK,
+        client_warning: str | None = None,
     ):
         oidc = {"issuer": issuer, "clientId": "platform-web"}
         if app_client_id is not None:
             oidc["appClientId"] = app_client_id
         config = {"oidc": oidc, "addWorkflowEnabled": True}
-        self._server = _Server(config, account, tokens, revocation)
+        self._server = _Server(config, account, tokens, revocation, client_warning)
 
     @property
     def url(self) -> str:

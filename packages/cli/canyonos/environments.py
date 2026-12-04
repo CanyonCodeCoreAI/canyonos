@@ -24,6 +24,7 @@ CanyonOS.app under /Applications or ~/Applications on macOS.
 """
 
 import json
+import urllib.parse
 import os
 import shutil
 import subprocess
@@ -140,6 +141,9 @@ def app_environments(app, quiet=False):
                 "name": str(entry["name"]),
                 "label": str(entry.get("label") or entry["name"]),
                 "kind": str(entry.get("kind") or ""),
+                # Where the app found it: the IT file, a platform or controller, your file, or
+                # built in. Apps before canyonos.conf don't say.
+                **({"source": str(entry["source"])} if entry.get("source") else {}),
             }
             for entry in listed
             if normalize(str(entry["name"])) != LOCAL
@@ -174,6 +178,22 @@ def describe_in_effect():
     return f"{label_of(name)} ({name})"
 
 
+def source_label(source):
+    """Where an environment comes from, in a few words: "from your IT team", "built in",
+    "from app.canyonos.ai". Empty when the app doesn't say."""
+    if not source:
+        return ""
+    kind, _, where = source.partition(":")
+    host = urllib.parse.urlparse(where).netloc or where
+    return {
+        "it": "from your IT team",
+        "user": "added by you",
+        "builtin": "built in",
+        "platform": f"from {host}",
+        "controller": f"from the controller at {host}",
+    }.get(kind, source)
+
+
 def run_contexts(as_json=False):
     """Run `canyonos context`: list Development and each environment the desktop app
     has, marking the one in effect. With `as_json`, print one JSON object instead."""
@@ -189,7 +209,9 @@ def run_contexts(as_json=False):
     width = max(len(entry["label"]) for entry in entries)
     for entry in entries:
         mark = "  (selected)" if entry["selected"] else ""
-        ui.say(f"* {entry['label']:<{width}}  {entry['name']}{mark}")
+        source = source_label(entry.get("source"))
+        source = f"  {source}" if source else ""
+        ui.say(f"* {entry['label']:<{width}}  {entry['name']}{mark}{source}")
     if app is None:
         ui.hint(INSTALL_APP)
     elif selected not in {entry["name"] for entry in entries}:
@@ -316,12 +338,65 @@ def environment_for(args):
     return None
 
 
+# The JSON shape of the app's answers this CLI reads (`canyonos-app version --json`).
+APP_SCHEMA = 1
+# What each forwarded command needs the app to support.
+_NEEDS = {
+    "deploy": "deploy.env",
+    "list": "deployments.json",
+    "status": "deployments.json",
+    "stop": "stop.env",
+}
+_capabilities_by_app = {}
+
+
+def app_capabilities(app):
+    """What `canyonos-app` says it supports: `(schema, capabilities)`, or None for an app
+    from before `version --json`, which supports every forwarded command. Asked once per
+    app per command."""
+    if app not in _capabilities_by_app:
+        done = _run_app(app, ["version", "--json"], capture=True, quiet=True)
+        answer = None
+        if done.returncode == 0:
+            try:
+                parsed = json.loads(done.stdout)
+                answer = (int(parsed["schema"]), set(parsed["capabilities"]))
+            except (ValueError, KeyError, TypeError):
+                answer = None
+        _capabilities_by_app[app] = answer
+    return _capabilities_by_app[app]
+
+
+def _unsupported(app, command, name):
+    """Why `canyonos-app` can't run `command` for this CLI, or None when it can."""
+    known = app_capabilities(app)
+    if known is None:
+        return None
+    schema, capabilities = known
+    if schema > APP_SCHEMA:
+        return (
+            "This canyonos CLI is too old for the installed CanyonOS desktop app. "
+            "Run `canyonos upgrade`."
+        )
+    if _NEEDS[command] not in capabilities:
+        return (
+            f"The installed CanyonOS desktop app can't {command} on {label_of(name)}. "
+            "Update the app, then try again."
+        )
+    return None
+
+
 def run_on_environment(name, args):
     """Run `deploy`, `list`, `status` or `stop` on environment `name` through
     `canyonos-app`. Returns the exit code."""
     app = find_app()
     if app is None:
         ui.fail(INSTALL_APP)
+        ui.hint(BACK_TO_DEVELOPMENT)
+        return 1
+    problem = _unsupported(app, args.command, name)
+    if problem:
+        ui.fail(problem)
         ui.hint(BACK_TO_DEVELOPMENT)
         return 1
     if args.command == "deploy":

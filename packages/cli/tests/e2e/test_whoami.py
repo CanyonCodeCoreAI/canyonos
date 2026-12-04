@@ -11,6 +11,7 @@ import json
 import shutil
 import socket
 import subprocess
+from http import HTTPStatus
 from urllib.parse import parse_qs
 
 from .harness import CliCase
@@ -208,3 +209,33 @@ def test_whoami_shows_an_account_without_email(cli_case: CliCase):
     assert result.returncode == 0, _said(result)
     assert result.stdout.splitlines()[0] == "Felipe Augustos"
     assert "<" not in result.stdout
+
+
+def test_whoami_names_the_cli_and_shows_the_platforms_advice_to_update(
+    cli_case: CliCase,
+):
+    warning = "A newer version of the canyonos CLI is available. Run canyonos upgrade."
+    with PlatformStub(issuer="http://unused", client_warning=warning) as platform:
+        write_session(cli_case.home, platform.url)
+        result = cli_case.run_cli(["whoami"], timeout=30)
+        sent = platform.calls("/v1/account/get")[0].headers
+    assert result.returncode == 0, _said(result)
+    assert sent["x-client"].startswith("canyonos-cli/")
+    assert warning in _said(result)
+
+
+def test_whoami_says_how_to_update_a_cli_the_platform_refuses(cli_case: CliCase):
+    too_old = (
+        HTTPStatus.UPGRADE_REQUIRED,
+        {
+            "error": "client.too_old",
+            "message": "Update the canyonos CLI to 9.0.0 or later. Run canyonos upgrade.",
+        },
+    )
+    with PlatformStub(issuer="http://unused", account=too_old) as platform:
+        write_session(cli_case.home, platform.url)
+        result = cli_case.run_cli(["whoami"], timeout=30)
+    assert result.returncode == 1, _said(result)
+    assert "Update the canyonos CLI to 9.0.0 or later. Run canyonos upgrade." in _said(
+        result
+    )
