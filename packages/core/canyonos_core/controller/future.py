@@ -241,6 +241,7 @@ class Future(object):
     # Defaults for a Future rebuilt without __init__, such as by a test.
     returns = None
     _typed = _NOT_RESOLVED
+    waited_at = None
 
     # Single local controller connection, shared across all futures
     _lc_host = os.environ.get("CANYONOS_LC_HOST", "localhost")
@@ -424,8 +425,14 @@ class Future(object):
         """
         This method will block until the value is computed or the timeout is reached.
         Returns immediately if the result is already available locally.
-        Waits for the result in Redis (see wait_for_result).
+        Waits for the result in Redis (see wait_for_result). The first call records
+        its time on the parent's record, as `waited:<id>`, for the parent's span.
         """
+        if self.parent and self.waited_at is None:
+            self.waited_at = time.time_ns()
+            self.redis.hset(
+                f"future:{self.parent}", f"waited:{self.id}", self.waited_at
+            )
         failed = self.redis.hget(self._key(), "failed")
         if str(failed) == "1":
             raise AgentCallError(

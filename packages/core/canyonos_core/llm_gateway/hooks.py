@@ -209,6 +209,8 @@ class Hooks:
                 key = f"future:{future_id}"
                 self._redis.hset(key, "gen_ai.request.model", model_id)
                 self._redis.hset(key, "price_prefix", ctx.price_prefix or "")
+                if served_by := self._served_by(resp):
+                    self._redis.hset(key, "gen_ai.provider.name", served_by)
                 if ctx.prompt_version:
                     self._redis.hset(key, "prompt_name", ctx.prompt_name)
                     self._redis.hset(key, "prompt_version", ctx.prompt_version)
@@ -283,15 +285,29 @@ class Hooks:
         return None
 
     @staticmethod
-    def _extract_json_usage(resp: Any, parser) -> Optional[TokenUsage]:
-        """Parse resp.content as JSON and hand its "usage" key to `parser`."""
+    def _json_body(resp: Any) -> Optional[Dict[str, Any]]:
+        """A whole 200 response's JSON body; None for any other response."""
         if getattr(resp, "status", None) != 200:
             return None
         try:
-            data = json.loads(resp.content.decode("utf-8"))
+            return json.loads(resp.content.decode("utf-8"))
         except Exception:
             return None
-        return parser(data.get("usage"))
+
+    @classmethod
+    def _extract_json_usage(cls, resp: Any, parser) -> Optional[TokenUsage]:
+        """Parse resp.content as JSON and hand its "usage" key to `parser`."""
+        data = cls._json_body(resp)
+        return None if data is None else parser(data.get("usage"))
+
+    @classmethod
+    def _served_by(cls, resp: Any) -> Optional[str]:
+        """The provider an LLM marketplace says answered the call, from a stream's chunks
+        or a whole response's body; None from any other upstream."""
+        if getattr(resp, "stream", None) is not None:
+            return resp.stream_provider
+        data = cls._json_body(resp)
+        return None if data is None else data.get("provider")
 
     @staticmethod
     def _usage_from_dict(usage: Optional[Dict[str, Any]]) -> Optional[TokenUsage]:

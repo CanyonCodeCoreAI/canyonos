@@ -37,6 +37,8 @@ GATEWAY_PYTHON = "/opt/canyonos-gateway/bin/python"
 RESTART_TIMEOUT = 90
 CONFIG_TIMEOUT = 20
 USAGE = {"prompt_tokens": 3, "completion_tokens": 5, "total_tokens": 8}
+# The provider the fake provider says answered, as an LLM marketplace names one.
+PROVIDER = "Fake"
 # Goes to the suite's OpenRouter stand-in, whose fastest provider is Swift, cheapest Thrift.
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 ROUTER_URLS_KEY = "router:urls"
@@ -81,14 +83,24 @@ class FakeProvider(BaseHTTPRequestHandler):
             self.send_json({"error": {"message": "this model refuses it"}}, 400)
             return
         if not body.get("stream"):
-            self.send_json({"model": body.get("model"), "choices": [], "usage": USAGE})
+            self.send_json(
+                {
+                    "model": body.get("model"),
+                    "provider": PROVIDER,
+                    "choices": [],
+                    "usage": USAGE,
+                }
+            )
             return
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Transfer-Encoding", "chunked")
         self.end_headers()
         for word in WORDS:
-            delta = {"choices": [{"index": 0, "delta": {"content": word}}]}
+            delta = {
+                "provider": PROVIDER,
+                "choices": [{"index": 0, "delta": {"content": word}}],
+            }
             self.send_chunk(f"data: {json.dumps(delta)}\n\n".encode())
             time.sleep(1)
         if (body.get("stream_options") or {}).get("include_usage"):
@@ -443,6 +455,10 @@ def main():
         tokens(future) == (3, 5),
         tokens(future),
     )
+    check(
+        "the reply's provider is recorded",
+        REDIS.hget(f"future:{future}", "gen_ai.provider.name") == PROVIDER,
+    )
 
     future = new_future()
     arrivals, lines = [], []
@@ -465,6 +481,10 @@ def main():
         "the usage chunk is not relayed", not any(b'"usage"' in line for line in lines)
     )
     check("the stream's tokens are recorded", tokens(future) == (3, 5), tokens(future))
+    check(
+        "the stream's provider is recorded",
+        REDIS.hget(f"future:{future}", "gen_ai.provider.name") == PROVIDER,
+    )
 
     future = new_future()
     code = (

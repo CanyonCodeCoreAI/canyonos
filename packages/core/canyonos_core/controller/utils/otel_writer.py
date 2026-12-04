@@ -125,7 +125,14 @@ def _span_row(raw, redis_client, workflow_group_id):
         if workflow_id and service
         else None,
         "canyonos.replica.id": replica_id,
+        "canyonos.uses": json.loads(raw["uses"]) if raw.get("uses") else None,
+        "waits": {
+            key.removeprefix("waited:"): int(value)
+            for key, value in raw.items()
+            if key.startswith("waited:")
+        },
         "gen_ai.request.model": raw.get("gen_ai.request.model"),
+        "gen_ai.provider.name": raw.get("gen_ai.provider.name"),
         "prompt_name": raw.get("prompt_name"),
         "prompt_version": raw.get("prompt_version"),
         "cpu": float(raw.get("cpu_resource") or 0),

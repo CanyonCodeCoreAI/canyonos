@@ -77,6 +77,8 @@ class GatewayResponse:
     stream: Optional[Iterator[bytes]] = None
     # Filled in by the stream generator once usage is known (only available after the trailing "metadata" event).
     stream_usage: Optional[dict] = None
+    # The provider an LLM marketplace's chunks say answered the call, read as they arrive.
+    stream_provider: Optional[str] = None
     stream_error: bool = False
 
     def json(self):
@@ -184,6 +186,9 @@ class HttpProvider(Provider):
                         payload = _parse_llm_stream_line(line)
                         if isinstance(payload, dict):
                             self.merge_stream_usage(payload, usage)
+                            pr.stream_provider = payload.get(
+                                "provider", pr.stream_provider
+                            )
                     except Exception:  # noqa: BLE001 - telemetry must never truncate the relay
                         log.warning(
                             "Failed to parse stream usage for telemetry", exc_info=True

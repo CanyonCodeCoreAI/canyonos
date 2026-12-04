@@ -1479,6 +1479,10 @@ class LocalController(object):
 
         if created_at is not None:
             initial_fields["created_at"] = created_at
+        if future_args:
+            initial_fields["uses"] = json.dumps(
+                [_at_path(args, ref["path"]) for ref in future_args]
+            )
         self.redis.hset_multiple(f"future:{future_id}", initial_fields)
         if request_id:
             self.redis.sadd(f"request:{request_id}:futures", future_id)

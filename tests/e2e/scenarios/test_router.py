@@ -24,7 +24,9 @@ from ..harness import (
     canyonos,
     deployed_endpoint,
     finished,
+    poll,
     qualified,
+    spans_of,
     stage,
     stop_workflow_group,
     submit,
@@ -39,6 +41,7 @@ QUERY = "tides"
 REQUEST_TIMEOUT = 120
 DEPLOY_TIMEOUT = 1800
 ROUTED_MODEL = "routed/model"
+SPANS_TIMEOUT = 60
 
 
 class _Router(BaseHTTPRequestHandler):
@@ -159,6 +162,30 @@ def test_the_gateway_applies_what_the_router_answers(recorder, routed):
         (routed.group_id, routed.writer),
         (routed.group_id, routed.label),
     }, asked
+
+
+def test_spans_name_the_provider_that_answered(recorder, routed):
+    """Each call's span names the provider that answered it."""
+    stand_in = fake_openrouter.shared
+    with stand_in.lock:
+        stand_in.ledger.clear()
+    request_id = submit(recorder, routed.endpoint, QUERY)
+    status = finished(recorder, routed.endpoint, request_id, timeout=REQUEST_TIMEOUT)
+    assert status["status"] == "done", status
+    with stand_in.lock:
+        answered = {call["function"]: call["provider"] for call in stand_in.ledger}
+
+    def all_spans():
+        spans = spans_of(recorder, request_id)
+        return spans if len(spans) == 3 else None
+
+    spans = poll(all_spans, timeout=SPANS_TIMEOUT, what="the request's 3 spans")
+    named = {
+        span["name"].rsplit(".", 1)[1]: span["attributes"].get("gen_ai.provider.name")
+        for span in spans
+        if span["parent_span_id"]
+    }
+    assert named == answered, spans
 
 
 def test_the_stop_unregisters_the_workflow_group(recorder, routed):

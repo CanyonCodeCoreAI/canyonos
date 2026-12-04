@@ -26,9 +26,12 @@ Fields currently written into `future:{future_id}`, and where:
 | `gpu_resource`              | `local_controller.py` |
 | `agent`                     | `local_controller.py` (ID of the replica that ran this step) |
 | `queue_time`                | `local_controller.py` (only when `submitted_at` is known) |
+| `uses`                      | `local_controller.py` (`_execute_locally`) -- JSON list of the ids of the Futures passed in as arguments; absent when there are none |
+| `waited:<child id>`         | `future.py` (`Future.value`, on its first call for that child) -- when this call first waited on that child, Unix nanoseconds |
 | `gen_ai.request.model`      | `llm_gateway/hooks.py` (on_response) |
 | `prompt_name`               | `llm_gateway/hooks.py` (on_response) |
 | `prompt_version`            | `llm_gateway/hooks.py` (on_response) |
+| `gen_ai.provider.name`      | `llm_gateway/hooks.py` (on_response) -- the provider that answered, when an LLM marketplace such as OpenRouter names one; the last call's when a future makes several |
 | `gen_ai.usage.input_tokens` | `llm_gateway/hooks.py` |
 | `gen_ai.usage.output_tokens` | `llm_gateway/hooks.py` |
 | `token_count`               | `llm_gateway/hooks.py` |

@@ -377,6 +377,22 @@ def docker(
     )
 
 
+def spans_of(recorder: Recorder, request_id: str) -> list[dict]:
+    """The request's `otel_spans` rows, read from the dashboard database through its
+    private container network; none while the database can't be read."""
+    query = (
+        "select coalesce(json_agg(s), '[]'::json)::text from otel_spans s"
+        f" where trace_id = '{request_id}'"
+    )
+    call = docker(
+        recorder,
+        ["exec", "canyonos-dashboard-db", "psql", "-U", "canyonos", "-d", "canyonos"]
+        + ["-tA", "-c", query],
+        check=False,
+    )
+    return _json.loads(call.output) if call.code == 0 else []
+
+
 def http(
     recorder: Recorder,
     method: str,

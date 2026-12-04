@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# helloworld with a Workflow whose calls use one another's results and wait on each
+# other in each way a span records: a result passed into a call, `.value()` (twice on
+# one call), and `await`. tests/e2e/scenarios/test_call_links.py reads their spans.
+source: examples/helloworld/helloworld
+overlay:
+  agents/workflow.py: workflow.py
+query: World
+calls: {Workflow.main: 1, HelloAgent.hello: 4}
+timeout: 180

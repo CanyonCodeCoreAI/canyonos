@@ -104,13 +104,16 @@ def _post(signal, body):
 
 
 def _key_values(attributes):
-    """A flat attribute mapping as OTLP key-value pairs."""
+    """An attribute mapping of numbers, strings and lists of strings as OTLP key-value
+    pairs."""
     pairs = []
     for key, value in attributes.items():
         if isinstance(value, int):
             typed = {"intValue": str(value)}
         elif isinstance(value, float):
             typed = {"doubleValue": value}
+        elif isinstance(value, list):
+            typed = {"arrayValue": {"values": [{"stringValue": v} for v in value]}}
         else:
             typed = {"stringValue": value}
         pairs.append({"key": key, "value": typed})

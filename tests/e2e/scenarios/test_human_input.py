@@ -24,7 +24,6 @@ from ..harness import (
     canyonos_in_terminal,
     deployed_endpoint,
     deployment_group,
-    docker,
     workflow_group_containers,
     Endpoint,
     finished,
@@ -34,6 +33,7 @@ from ..harness import (
     redis_client_files,
     workflow_dir,
     workflow_group_redis,
+    spans_of,
     stage,
     stop_workflow_group,
     submit,
@@ -41,7 +41,6 @@ from ..harness import (
 from ..workflows import load_workflow
 
 CLEANUP_TIMEOUT = 240
-DASHBOARD_DATABASE = "canyonos-dashboard-db"
 QUESTION = "What should the workflow remember?"
 FAILURE = "the workflow failed after human input"
 REVIEWERS = "greeters"
@@ -183,32 +182,11 @@ def _hello_failure(store, request_id):
 
 
 def _dashboard_failure(recorder, request_id):
-    """Read the actual dashboard database through its private container network."""
-    query = (
-        "select coalesce(json_agg(json_build_array(status_code, status_message)), "
-        "'[]'::json)::text from otel_spans"
-        f" where trace_id = '{request_id}' and parent_span_id is null"
-    )
-    call = docker(
-        recorder,
-        [
-            "exec",
-            DASHBOARD_DATABASE,
-            "psql",
-            "-U",
-            "canyonos",
-            "-d",
-            "canyonos",
-            "-tA",
-            "-c",
-            query,
-        ],
-        check=False,
-    )
-    if call.code != 0:
-        return None
-    rows = json.loads(call.output)
-    return tuple(rows[0]) if rows else None
+    """The root span's status, as the dashboard database holds it."""
+    for span in spans_of(recorder, request_id):
+        if span["parent_span_id"] is None:
+            return span["status_code"], span["status_message"]
+    return None
 
 
 def _runtime_answers(recorder, deployment):

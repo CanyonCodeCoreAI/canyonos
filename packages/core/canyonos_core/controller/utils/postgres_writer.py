@@ -46,6 +46,7 @@ _SPAN_FIELDS = frozenset(
         "status_code",
         "status_message",
         "exception.type",
+        "waits",
     }
 )
 
@@ -205,7 +206,14 @@ def span_record(row):
         for key, value in row.items()
         if key not in _SPAN_FIELDS and value is not None
     }
-    events = []
+    events = [
+        {
+            "time_unix_nano": str(waited_at),
+            "name": "canyonos.wait",
+            "attributes": {"canyonos.future.id": child},
+        }
+        for child, waited_at in sorted(row["waits"].items(), key=lambda wait: wait[1])
+    ]
     if failed:
         exception = {"exception.message": row["status_message"] or ""}
         if row["exception.type"]:
