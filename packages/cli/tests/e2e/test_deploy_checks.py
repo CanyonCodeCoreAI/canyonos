@@ -13,6 +13,7 @@ that. `canyonos serve`, which takes no key, stops there too."""
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import uuid
@@ -155,13 +156,23 @@ def test_deploy_with_an_api_key_stores_it_before_the_workflow_checks(
     assert _key_file(cli_case).read_text().strip() == "deploy-checks-key"
 
 
+@pytest.mark.parametrize("installation", ["console-script", "standalone"])
 def test_deploy_from_inside_a_workflow_folder_names_the_workflow_group_after_it(
-    cli_case: CliCase,
+    cli_case: CliCase, installation: str
 ):
+    executable = cli_case.cli
+    if installation == "standalone":
+        binary = os.environ.get("CANYONOS_STANDALONE_BINARY")
+        if not binary:
+            pytest.skip("Set CANYONOS_STANDALONE_BINARY to the built CLI executable")
+        executable = Path(binary).resolve()
+
     folder = cli_case.cwd / "echo"
     _workflow(folder)
 
-    _deployed_up_to_docker(cli_case, ".", cwd=folder)
+    # Hide Docker so the command stops after creating the record in either installation.
+    result = cli_case.run([executable, "deploy", "."], cwd=folder, env={"PATH": ""})
+    assert result.returncode == DOCKER_UNAVAILABLE, _said(result)
 
     record = workflow_group_record(cli_case, folder)
     workflow_group_id = _settings(record)["workflow_group_id"]
