@@ -18,6 +18,7 @@ import pytest
 
 from .. import fake_openrouter
 from ..harness import (
+    Api,
     Endpoint,
     api_url,
     canyonos,
@@ -41,11 +42,14 @@ ROUTED_MODEL = "routed/model"
 
 
 class _Router(BaseHTTPRequestHandler):
-    """A stand-in router that keeps the path and body of each POST it gets, and answers
-    `/route` from `answers`, by function."""
+    """A stand-in router that keeps the path and body of each POST it gets, the
+    workflow groups the API lists for the key it registers with, and answers `/route`
+    from `answers`, by function."""
 
     received: list = []
+    listed: set = set()
     answers: dict = {}
+    recorder = None
 
     def log_message(self, format, *args):
         """Keep the server quiet."""
@@ -53,6 +57,10 @@ class _Router(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         _Router.received.append((self.path, body))
+        if self.path == "/register":
+            api = Api(_Router.recorder, body["api_url"], body["api_key"])
+            workflows = api.get("/v1/workflows").json()
+            _Router.listed = {workflow["workflow_group_id"] for workflow in workflows}
         answer = _Router.answers.get(body.get("function"), {})
         reply = json.dumps(answer if self.path == "/route" else {}).encode()
         self.send_response(200)
@@ -88,7 +96,9 @@ def routed(recorder, images, tmp_path_factory):
     router = ThreadingHTTPServer(("0.0.0.0", 0), _Router)
     threading.Thread(target=router.serve_forever, daemon=True).start()
     _Router.received.clear()
+    _Router.listed = set()
     _Router.answers.clear()
+    _Router.recorder = recorder
     workflow = load_workflow("openrouter-providers")
     directory = stage(recorder, workflow, tmp_path_factory.mktemp("router"), {})
     folder = workflow_dir(directory)
@@ -117,7 +127,8 @@ def routed(recorder, images, tmp_path_factory):
 
 def test_the_deploy_registers_the_workflow_group(recorder, routed):
     """The deploy sends the router the workflow group's id, and the CanyonOS API's
-    address and key it reads the workflow group through."""
+    address and key it reads the workflow group through, once that API lists the
+    workflow group for the key."""
     assert [body for path, body in _Router.received if path == "/register"] == [
         {
             "workflow_group_id": routed.group_id,
@@ -125,6 +136,7 @@ def test_the_deploy_registers_the_workflow_group(recorder, routed):
             "api_key": recorder.api_key,
         }
     ], _Router.received
+    assert routed.group_id in _Router.listed, _Router.listed
 
 
 def test_the_gateway_applies_what_the_router_answers(recorder, routed):

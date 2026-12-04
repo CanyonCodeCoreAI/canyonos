@@ -58,6 +58,7 @@ from canyonos.init import load_state
 from canyonos.new_app import deployment_template
 from canyonos.os_support import is_terminal
 from canyonos.resources import configure_resources
+from canyonos.routers import tell_routers
 from canyonos.sync import run_sync
 
 _STATUS_POLL_SECONDS = 1.0
@@ -162,6 +163,8 @@ def run_deploy(
     # Upload the workflow group into the container before building/deploying.
     if not run_sync(workflows, api_key_hash=hash_api_key(key)):
         raise RuntimeError("Could not sync the workflow group into the container.")
+    # After the upload, so the router's key check finds the workflow group.
+    tell_routers("/register", api_url=deploy_target.router_api_url())
     records.mark_deployed(workflows)
 
     state = load_state()

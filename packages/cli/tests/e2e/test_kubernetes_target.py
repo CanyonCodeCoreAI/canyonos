@@ -789,11 +789,10 @@ def test_deploy_registers_the_workflow_group_with_its_router(
     cli_case: CliCase, close_forwards
 ):
     """A workflow whose `router:` names a router has `canyonos deploy` register its
-    workflow group there before the upload, with the cluster API's in-cluster address,
+    workflow group there after the upload, with the cluster API's in-cluster address,
     which a router in the cluster reads it through, and the workflow group's key."""
-    # The upload is refused, so the deploy stops once it has registered.
     environment, records = _kubernetes_group(
-        cli_case, {"PUT": [500, {"error": "e2e", "message": "Not uploaded"}]}
+        cli_case, {"GET": [200, APPLIED], "PUT": [200, UPLOADED]}
     )
     router, received = _router(records)
     workflow = cli_case.cwd / "echo"
@@ -802,24 +801,23 @@ def test_deploy_registers_the_workflow_group_with_its_router(
         config.write(f"router:\n  url: http://127.0.0.1:{router.server_port}\n")
     try:
         result = cli_case.run_cli(
-            ["deploy", "echo", "--yes", "--api-key", "e2e-key"],
+            ["deploy", "echo", "--yes", "--detach", "--api-key", "e2e-key"],
             env=environment,
             timeout=120,
         )
     finally:
         router.shutdown()
 
-    assert received == [
-        (
-            "/register",
-            {
-                "workflow_group_id": WORKFLOW_GROUP_ID,
-                "api_key": "e2e-key",
-                "api_url": "http://canyonos-dashboard-api.canyonos-dashboard.svc:8080",
-            },
-            [],
-        )
-    ], _said(result)
+    [(path, body, sent)] = received
+    assert (path, body) == (
+        "/register",
+        {
+            "workflow_group_id": WORKFLOW_GROUP_ID,
+            "api_key": "e2e-key",
+            "api_url": "http://canyonos-dashboard-api.canyonos-dashboard.svc:8080",
+        },
+    ), _said(result)
+    assert "PUT" in sent, sent
 
 
 def test_stop_unregisters_the_workflow_group_from_its_router_first(cli_case: CliCase):

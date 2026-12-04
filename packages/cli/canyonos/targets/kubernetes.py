@@ -260,12 +260,13 @@ def ensure_ready():
 
 
 def bring_up(key, banner):
-    """Register the workflow group with each router its workflows name, at the cluster
-    API's in-cluster address, which a router in the cluster reads it through."""
-    tell_routers(
-        "/register",
-        api_url=f"http://{API_SERVICE_NAME}.{DASHBOARD_NAMESPACE}.svc:{API_PORT}",
-    )
+    pass
+
+
+def router_api_url():
+    """The cluster API's in-cluster address, which a router in the cluster reads the
+    workflow group through."""
+    return f"http://{API_SERVICE_NAME}.{DASHBOARD_NAMESPACE}.svc:{API_PORT}"
 
 
 def dashboard_running():
