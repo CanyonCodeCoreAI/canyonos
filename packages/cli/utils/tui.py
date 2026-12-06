@@ -38,6 +38,13 @@ QUIT_ACTION = object()
 MENU_CONTINUE = object()
 
 
+def can_prompt():
+    """True when someone can answer a menu or a typed line: stdin, where its keys are
+    read, and stderr, where it is drawn, are both terminals. Otherwise it would wait
+    for a key no one can type, or draw where no one sees it."""
+    return is_terminal(sys.stdin) and is_terminal(sys.stderr)
+
+
 def select_menu(
     options, title, deletable=False, quittable=False, footer=None, header=None
 ):
@@ -58,7 +65,7 @@ def select_menu(
     first line. `header` lines are drawn above the options and `footer` lines
     under them; neither can be selected.
     """
-    if not options or not is_terminal(sys.stdin):
+    if not options or not can_prompt():
         return None
     n = len(options)
     # Shown only when single digits can reach every option.
@@ -90,7 +97,7 @@ def multi_select_menu(options, title, selected=()):
     Returns the ticked values in option order, possibly none, or None if there's
     nothing to choose from or the user cancelled (Esc/Ctrl-C).
     """
-    if not options or not is_terminal(sys.stdin):
+    if not options or not can_prompt():
         return None
     ticked = {i for i, (value, _) in enumerate(options) if value in selected}
 
@@ -172,7 +179,7 @@ def _run_menu(options, title, hints, on_key, mark=None, header=None, footer=None
 
 def input_line(prompt, hint="enter save · esc back", error=None):
     """Read one line of typed text, with an optional red error under it; returns None on Esc/Ctrl-C."""
-    if not is_terminal(sys.stdin):
+    if not can_prompt():
         return None
 
     out = sys.stderr
@@ -208,7 +215,7 @@ def input_form(labels, hint, error=None, commands=None, history=()):
     returns oldest first. The `commands` (name to description) that start with what the
     first box holds replace the hint, and tab fills in the first of them. Returns None
     on Ctrl-C or Ctrl-D."""
-    if not is_terminal(sys.stdin):
+    if not can_prompt():
         return None
 
     out = sys.stderr

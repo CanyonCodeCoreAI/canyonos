@@ -8,16 +8,14 @@ any of them, and the result is written back to the workflow config.
 """
 
 import math
-import sys
 
 from rich.text import Text
 from ruamel.yaml.comments import CommentedMap
 
 from canyonos import ui
 from canyonos.constants import load_yaml, read_config, round_trip_yaml, write_config
-from canyonos.os_support import is_terminal
 from canyonos.theme import GREEN, WHITE
-from utils.tui import input_line, select_menu
+from utils.tui import can_prompt, input_line, select_menu
 
 DEPLOY = "__deploy__"
 CONFIGURE = "__configure__"
@@ -299,7 +297,7 @@ def configure_resources(workflow_configs, deployment_config, ask=True):
 
         if (
             ask
-            and is_terminal(sys.stdin)
+            and can_prompt()
             and not _pick(
                 workflow, agent_specs, _machine_types(deployment, workflow), pool
             )

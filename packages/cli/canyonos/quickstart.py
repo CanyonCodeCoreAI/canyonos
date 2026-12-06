@@ -40,7 +40,7 @@ from canyonos.doctor import run_doctor
 from canyonos.init import load_state
 from canyonos.new_app import PYTHON_TEMPLATE_SUFFIX
 from canyonos.os_support import write_private_file
-from utils.tui import select_menu
+from utils.tui import can_prompt, select_menu
 
 
 # Every stage in order. `_step` takes its heading from here, so a stage is named
@@ -255,7 +255,7 @@ def _get_starter():
     if name is None:
         # The menu answers None both for Esc and for having no terminal to draw
         # on, and only one of those is something the user chose.
-        if sys.stdin.isatty():
+        if can_prompt():
             ui.say("Cancelled.")
         else:
             ui.fail("`canyonos quickstart` needs a terminal to ask what to deploy.")

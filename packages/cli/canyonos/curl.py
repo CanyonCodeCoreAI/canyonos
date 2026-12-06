@@ -11,7 +11,6 @@ else: the answer to a queued request is its `request_id`, whose result
 
 import json
 import os
-import sys
 import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
@@ -21,7 +20,6 @@ from canyonos.auth import bearer_header, group_api_key
 from canyonos.constants import deployment_config_path
 from canyonos.deploy import _curl_example
 from canyonos.api import deployed_endpoint, existing_deploy
-from canyonos.os_support import is_terminal
 from utils import tui
 
 REQUEST_TIMEOUT_SECONDS = 30
@@ -64,7 +62,7 @@ def _pick_route(routes, wanted):
     if not routes:
         ui.fail("The running workflow group serves no route.")
         return None
-    if not is_terminal(sys.stdin):
+    if not tui.can_prompt():
         ui.fail(
             "This workflow group serves several routes; pick one with --route: "
             + _listed(routes)

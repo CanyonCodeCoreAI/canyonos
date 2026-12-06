@@ -24,7 +24,7 @@ from canyonos import deployment, env, ui
 from canyonos.constants import CANYON_DIR
 from canyonos.os_support import is_terminal
 from canyonos.validate import UNCHECKED, run_validate
-from utils.tui import select_menu
+from utils.tui import can_prompt, select_menu
 
 SKILL_OWNER = "CanyonCodeCoreAI"
 SKILL_REPO = "canyonos"
@@ -474,10 +474,7 @@ def run_convert(
     in the directory, so it fails without consulting it. With `install_only`, stop
     once the skill is installed.
     """
-    # The menus read keys off stdin and draw on stderr; without both, flags are
-    # the only way in.
-    can_prompt = is_terminal(sys.stdin) and is_terminal(sys.stderr)
-    if not yes and (agent is None or scope is None) and not can_prompt:
+    if not yes and (agent is None or scope is None) and not can_prompt():
         ui.fail("`canyonos convert` needs a terminal for the agent and scope menus.")
         ui.hint(
             f"Re-run with --agent {DEFAULT_AGENT} --scope {DEFAULT_SCOPE}, "

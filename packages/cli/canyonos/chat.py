@@ -36,7 +36,7 @@ from canyonos.api import (
     existing_deploy,
     request_status_url,
 )
-from canyonos.os_support import is_terminal, write_private_file
+from canyonos.os_support import write_private_file
 from canyonos.test import _error_body, _parse_answer, _query_route, _Run
 from canyonos.theme import GREEN, WHITE
 from utils import tui
@@ -327,7 +327,7 @@ def run_chat():
     """Run `canyonos chat`, starting on the newest remembered workflow, until /quit,
     Ctrl-C or Ctrl-D in its boxes, each call sending the API key of the workflow's
     workflow group; return the exit code."""
-    if not is_terminal(sys.stdin):
+    if not tui.can_prompt():
         ui.fail("`canyonos chat` needs a terminal to type in.")
         return 1
     workflows = _load_workflows()

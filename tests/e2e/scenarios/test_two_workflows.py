@@ -1,10 +1,11 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Two `canyonos new-app` workflows deployed as one workflow group from the folder
-that holds them, each answer at their own route, `canyonos sync` of one leaves the
-other in the workflow group, and a redeploy of the workflow group with one of them, by
-`--workflow-group`, reuses the Global Controller and drops the other. Each workflow's
+"""Two `canyonos new-app` workflows deployed as one workflow group from the folder that
+holds them, each answer at their own route, `canyonos curl` with no `--route` and no
+terminal names both routes instead of waiting on a menu, `canyonos sync` of one leaves
+the other in the workflow group, and a redeploy of the workflow group with one of them,
+by `--workflow-group`, reuses the Global Controller and drops the other. Each workflow's
 `config/` is copied into the workflow group's record on its first deploy, so that
 redeploy works with the kept workflow's own `config/` deleted from its folder, and it
 removes the copy of the workflow it drops. Two folders of the same name are two
@@ -29,6 +30,8 @@ from ..harness import (
 
 WORKFLOWS = ("alpha", "beta")
 TEST_TIMEOUT = 300
+# Longer than a refusal takes: a menu waiting on a key no one can type runs out.
+CURL_TIMEOUT = 60
 
 
 @pytest.fixture
@@ -55,6 +58,22 @@ def _answered_routes(recorder, folder):
     )
     assert call.code == 0, call.output
     return sorted(r["url"].split("/", 3)[3] for r in call.json()["results"])
+
+
+def _assert_curl_asks_for_a_route(recorder, folder, workflows):
+    """`canyonos curl` without `--route` and with no terminal fails at once, naming
+    the route of each of `workflows` to pick, instead of opening a menu."""
+    call = canyonos(
+        recorder,
+        ["curl", '{"query": "hello"}'],
+        cwd=folder,
+        timeout=CURL_TIMEOUT,
+        check=False,
+    )
+    assert call.code == 1, call.output
+    assert "pick one with --route" in call.output, call.output
+    for workflow in workflows:
+        assert f"{workflow}/" in call.output, call.output
 
 
 def _holds(recorder, controller, workflow):
@@ -84,6 +103,9 @@ def test_two_workflows_share_a_workflow_group_and_sync_one(recorder, deployment)
         assert (kept / "workflow_config.yaml").is_file(), kept
     routes = _workflow_ids([deployment / name for name in WORKFLOWS])
     assert _answered_routes(recorder, deployment) == routes
+    _assert_curl_asks_for_a_route(
+        recorder, deployment, [workflow_name(deployment / name) for name in WORKFLOWS]
+    )
 
     canyonos(recorder, ["sync", "../alpha"], cwd=deployment / "beta")
 
