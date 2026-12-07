@@ -4507,6 +4507,9 @@ export interface operations {
               model: string | null;
               input_tokens: number | null;
               output_tokens: number | null;
+              cache_read_input_tokens: number | null;
+              provider: string | null;
+              cost: number | null;
             }[];
           };
         };
@@ -5966,6 +5969,7 @@ export interface operations {
               failed: boolean;
               status_message: string | null;
               model: string | null;
+              provider: string | null;
               input_tokens: number | null;
               output_tokens: number | null;
               cost: number | null;
@@ -6141,6 +6145,7 @@ export interface operations {
                 status_message: string | null;
                 llm: {
                   model: string | null;
+                  provider: string | null;
                   input_tokens: number | null;
                   output_tokens: number | null;
                   cost: number | null;

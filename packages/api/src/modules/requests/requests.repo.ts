@@ -11,6 +11,7 @@ import { OTEL_DISTRIBUTION_VALUES } from '../metrics/metrics.distribution';
 import {
   allWorkflowSpans,
   isModelSpan,
+  spanCacheReadTokens,
   spanCost,
   spanDurationMs,
   spanErrorCount,
@@ -23,6 +24,7 @@ import {
   spanOutputTokens,
   spanPromptName,
   spanPromptVersion,
+  spanProvider,
   spanReplicaId,
   spanServerCost,
   spanTokenCost,
@@ -333,7 +335,10 @@ export const requests_repo = {
         ${sql.raw(spanFailed('s'))} as failed,
         ${sql.raw(spanModel('s'))} as model,
         ${sql.raw(spanInputTokens('s'))}::float8 as input_tokens,
-        ${sql.raw(spanOutputTokens('s'))}::float8 as output_tokens
+        ${sql.raw(spanOutputTokens('s'))}::float8 as output_tokens,
+        ${sql.raw(spanCacheReadTokens('s'))}::float8 as cache_read_input_tokens,
+        ${sql.raw(spanProvider('s'))} as provider,
+        ${sql.raw(spanCost('s'))}::float8 as cost
       from (${allWorkflowSpans(workflow_id)}) s
       where s.end_time_unix_nano > (${finished_after}::float8 * 1e6)::bigint
         and ${sql.raw(spanReplicaId('s'))} is not null

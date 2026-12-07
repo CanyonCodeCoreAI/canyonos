@@ -80,7 +80,7 @@ export const spanTotalTokens = (alias: string): string =>
   `(case when ${spanInputTokens(alias)} is null and ${spanOutputTokens(alias)} is null then null
       else coalesce(${spanInputTokens(alias)}, 0) + coalesce(${spanOutputTokens(alias)}, 0) end)`;
 
-const spanCacheReadTokens = (alias: string): string =>
+export const spanCacheReadTokens = (alias: string): string =>
   attrCount(alias, GEN_AI.CACHE_READ_INPUT_TOKENS);
 
 // Cache reads sit outside `input_tokens` in the conventions, so the denominator is the whole prompt.

@@ -175,6 +175,12 @@ export const FutureSchema = z.object({
   model: z.string().nullable(),
   input_tokens: z.number().nullable(),
   output_tokens: z.number().nullable(),
+  /** Of `input_tokens`, those read from the provider's cache. */
+  cache_read_input_tokens: z.number().nullable(),
+  /** The provider an LLM marketplace such as OpenRouter says answered. */
+  provider: z.string().nullable(),
+  /** What the call cost, in USD. */
+  cost: z.number().nullable(),
 });
 
 export const FutureListSchema = z.object({ futures: z.array(FutureSchema) });

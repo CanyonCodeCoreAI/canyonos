@@ -5189,6 +5189,18 @@
                           "output_tokens": {
                             "type": "number",
                             "nullable": true
+                          },
+                          "cache_read_input_tokens": {
+                            "type": "number",
+                            "nullable": true
+                          },
+                          "provider": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "cost": {
+                            "type": "number",
+                            "nullable": true
                           }
                         },
                         "required": [
@@ -5200,7 +5212,10 @@
                           "failed",
                           "model",
                           "input_tokens",
-                          "output_tokens"
+                          "output_tokens",
+                          "cache_read_input_tokens",
+                          "provider",
+                          "cost"
                         ],
                         "additionalProperties": false
                       }

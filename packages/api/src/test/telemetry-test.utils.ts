@@ -46,6 +46,7 @@ export interface SpanFixture {
   readonly error_count?: AttributeValue;
   readonly input?: string;
   readonly output?: string;
+  readonly attributes?: Record<string, AttributeValue>;
 }
 
 const DEFAULT_START_UNIX_NANO = 1_788_000_000_000_000_000n;
@@ -76,7 +77,11 @@ async function insert_span(span: SpanFixture, attributes: Record<string, unknown
     status_message: span.status_message ?? null,
     start_time_unix_nano: start,
     end_time_unix_nano: span.end_time_unix_nano ?? start + 1_000_000n,
-    attributes: { ...attributes, ...Object.fromEntries(attribute_entries(span)) },
+    attributes: {
+      ...attributes,
+      ...Object.fromEntries(attribute_entries(span)),
+      ...span.attributes,
+    },
     events: span.events ?? [],
     input: span.input ?? null,
     output: span.output ?? null,

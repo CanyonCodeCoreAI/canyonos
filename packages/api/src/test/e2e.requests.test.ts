@@ -3,6 +3,8 @@
 
 import { beforeEach, describe, expect, test } from 'bun:test';
 
+import { GEN_AI, RUNTIME_ATTRIBUTES } from '@api/modules/metrics/metrics.contract';
+
 import { group_workflow, setupE2ETests } from './e2e.setup';
 import { write_unattributed_span, write_workflow_span } from './telemetry-test.utils';
 import {
@@ -1247,5 +1249,47 @@ describe('GET /v1/workflow-groups/:workflow_group_id/workflows/:workflow_id/requ
       errors: 0,
       total_cost: '0.0000040000',
     });
+  });
+});
+
+describe('GET /v1/workflow-groups/:workflow_group_id/workflows/:workflow_id/futures', () => {
+  test("a future carries its call's provider, cost and cached tokens", async () => {
+    const workflow_id = await create_workflow();
+    await write_workflow_span(workflow_id, {
+      span_id: 'fut-call',
+      trace_id: 'fut-trace',
+      parent_span_id: 'fut-parent',
+      name: 'Judge.check',
+      start_time_unix_nano: ago(2000),
+      end_time_unix_nano: ago(1000),
+      model: 'deepseek/deepseek-v4-flash',
+      input_tokens: 300,
+      output_tokens: 200,
+      cost: 0.0000356,
+      attributes: {
+        [RUNTIME_ATTRIBUTES.REPLICA_ID]: 'judge-0',
+        [GEN_AI.CACHE_READ_INPUT_TOKENS]: 256,
+        [GEN_AI.PROVIDER_NAME]: 'Cohere',
+      },
+    });
+
+    const res = await group_workflow(workflow_id).futures.get({
+      $query: { finished_after: 0 },
+      $headers: bearer(TEST_API_KEY),
+    });
+    expect(res.error).toBeNull();
+    expect(res.data!.futures).toMatchObject([
+      {
+        id: 'fut-call',
+        parent_id: 'fut-parent',
+        function: 'Judge.check',
+        model: 'deepseek/deepseek-v4-flash',
+        input_tokens: 300,
+        output_tokens: 200,
+        cache_read_input_tokens: 256,
+        provider: 'Cohere',
+        cost: 0.0000356,
+      },
+    ]);
   });
 });
