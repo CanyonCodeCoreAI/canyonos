@@ -849,6 +849,7 @@ describe('GET /v1/workflow-groups/:workflow_group_id/workflows/:workflow_id/moni
           at: at_ago(HOUR_MS),
           name: 'quote',
           model: 'gpt-x',
+          provider: null,
           replica: 'price-0',
           duration_ms: 1500,
           input_tokens: 100,
@@ -867,6 +868,7 @@ describe('GET /v1/workflow-groups/:workflow_group_id/workflows/:workflow_id/moni
           at: at_ago(2 * HOUR_MS),
           name: 'assess',
           model: 'claude-y',
+          provider: null,
           replica: null,
           duration_ms: 250,
           input_tokens: null,
@@ -1092,6 +1094,7 @@ describe('GET /v1/workflow-groups/:workflow_group_id/workflows/:workflow_id/moni
       duration_ms: 30,
       attributes: {
         [GEN_AI.REQUEST_MODEL]: 'claude-test',
+        [GEN_AI.PROVIDER_NAME]: 'Cohere',
         [GEN_AI.INPUT_TOKENS]: 120,
         [GEN_AI.OUTPUT_TOKENS]: 30,
         [GEN_AI.USAGE_COST]: 0.25,
@@ -1112,6 +1115,7 @@ describe('GET /v1/workflow-groups/:workflow_group_id/workflows/:workflow_id/moni
         name: 'Planner.plan',
         llm: {
           model: 'claude-test',
+          provider: 'Cohere',
           input_tokens: 120,
           output_tokens: 30,
           cost: 0.25,

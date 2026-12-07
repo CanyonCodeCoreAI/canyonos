@@ -339,6 +339,20 @@ def check_model_router():
             served == "Swift",
             served,
         )
+        future = new_future()
+        body = {
+            "model": "fake-model",
+            "messages": [],
+            "provider": {"sort": "throughput"},
+        }
+        with post(OPENROUTER_URL, body, future, function="check") as response:
+            served = json.loads(response.read())["provider"]
+        prefix = REDIS.hget(f"future:{future}", "price_prefix")
+        check(
+            "an OpenRouter call is priced at the provider that answered it",
+            prefix == f"openrouter/{served}",
+            prefix,
+        )
         REDIS.set(
             ROUTER_URLS_KEY,
             json.dumps({workflow: {**ROUTED, "url": FAKE_URL}}),

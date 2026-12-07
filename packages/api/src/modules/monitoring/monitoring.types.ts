@@ -107,6 +107,8 @@ export const MonitoringLogsResponseSchema = MonitoringScopeSchema.extend({
 
 export const MonitoringLlmDetailsSchema = z.object({
   model: z.string().nullable(),
+  /** The provider an LLM marketplace such as OpenRouter says answered. */
+  provider: z.string().nullable(),
   input_tokens: z.number().nullable(),
   output_tokens: z.number().nullable(),
   cost: z.number().nullable(),

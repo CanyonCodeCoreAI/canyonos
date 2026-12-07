@@ -242,7 +242,10 @@ class GlobalController(ControllerContext):
             # Start what the replicas need, then write routing table and policies
             self.orchestrator.start_support_services()
             # Fetched before any replica starts, so every gateway finds them in Redis at startup.
-            self.llm_prices = pricing_refresh.litellm_prices()
+            self.llm_prices = {
+                **pricing_refresh.litellm_prices(),
+                **pricing_refresh.openrouter_prices(),
+            }
             pricing.add_prices(self.llm_prices)
             self._apply_config(
                 self._read_config_folder(), load_deployment(self.workspace)

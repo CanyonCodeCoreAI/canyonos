@@ -83,6 +83,7 @@ const LLM_TRACE: MonitoringTrace = {
       failed: false,
       status_message: null,
       llm: {
+        provider: null,
         model: 'gpt-test',
         input_tokens: 1200,
         output_tokens: 45,
@@ -101,6 +102,7 @@ const LLM_TRACE: MonitoringTrace = {
       failed: false,
       status_message: null,
       llm: {
+        provider: null,
         model: 'gpt-test',
         input_tokens: 80,
         output_tokens: 20,
@@ -115,6 +117,7 @@ const LLM_TRACE: MonitoringTrace = {
 const LLM_CALL: MonitoringLlmCall = {
   at: '2026-10-06 12:05:00',
   name: 'chat',
+  provider: null,
   model: 'gpt-test',
   replica: 'PriceAgent',
   duration_ms: 1500,

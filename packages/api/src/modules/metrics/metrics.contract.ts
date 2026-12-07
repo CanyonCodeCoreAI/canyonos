@@ -9,6 +9,7 @@ export const GEN_AI = {
   OUTPUT_TOKENS: 'gen_ai.usage.output_tokens',
   CACHE_READ_INPUT_TOKENS: 'gen_ai.usage.cache_read.input_tokens',
   USAGE_COST: 'gen_ai.usage.cost',
+  PROVIDER_NAME: 'gen_ai.provider.name',
 } as const;
 
 export const RUNTIME_ATTRIBUTES = {

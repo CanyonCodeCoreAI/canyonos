@@ -21,7 +21,7 @@ OPENROUTER_HOST = "openrouter.ai"
 LLM_HOSTS = {
     "api.openai.com": None,
     "api.anthropic.com": None,
-    OPENROUTER_HOST: None,
+    OPENROUTER_HOST: "openrouter",
     AZURE_OPENAI_HOSTS: "azure",
     "api.together.xyz": "together_ai",
     "api.together.ai": "together_ai",
@@ -115,9 +115,11 @@ def load_published_prices(redis):
 
 def _candidate_model_ids(model_id, prefix=None):
     """Yield the pricing keys a model id could match, most specific first; `prefix` is
-    LiteLLM's prefix for the provider that served the call."""
-    if prefix:
+    LiteLLM's prefix for the provider that served the call, or `openrouter/<provider>`
+    for the provider OpenRouter sent it to, which falls back to OpenRouter's own price."""
+    while prefix:
         yield f"{prefix}/{model_id}"
+        prefix = prefix.rpartition("/")[0]
     yield model_id
     undated = re.sub(r"-\d{4}-?\d{2}-?\d{2}$", "", model_id)
     if undated != model_id:

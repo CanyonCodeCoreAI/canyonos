@@ -56,6 +56,8 @@ export const spanPromptName = (alias: string): string =>
 export const spanPromptVersion = (alias: string): string =>
   attrText(alias, RUNTIME_ATTRIBUTES.PROMPT_VERSION);
 
+export const spanProvider = (alias: string): string => attrText(alias, GEN_AI.PROVIDER_NAME);
+
 export const spanModel = (alias: string): string =>
   `coalesce(${attrText(alias, GEN_AI.RESPONSE_MODEL)}, ${attrText(alias, GEN_AI.REQUEST_MODEL)})`;
 

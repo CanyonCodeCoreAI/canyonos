@@ -207,9 +207,16 @@ class Hooks:
 
                 # A future can make several LLM calls, so each call adds to its totals.
                 key = f"future:{future_id}"
+                served_by = self._served_by(resp)
+                if (
+                    served_by
+                    and ctx.price_prefix == pricing.LLM_HOSTS[pricing.OPENROUTER_HOST]
+                ):
+                    # Priced at what the provider OpenRouter sent the call to charges.
+                    ctx.price_prefix = f"{ctx.price_prefix}/{served_by}"
                 self._redis.hset(key, "gen_ai.request.model", model_id)
                 self._redis.hset(key, "price_prefix", ctx.price_prefix or "")
-                if served_by := self._served_by(resp):
+                if served_by:
                     self._redis.hset(key, "gen_ai.provider.name", served_by)
                 if ctx.prompt_version:
                     self._redis.hset(key, "prompt_name", ctx.prompt_name)

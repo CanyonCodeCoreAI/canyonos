@@ -106,7 +106,7 @@ flowchart TB
 
 The Global Controller publishes `config/llms.yaml` to `llms:config` in every machine Redis. Every 5 seconds the gateway reloads it, and keeps the last good copy if a load fails.
 
-The policy is an allow-list of agents per model, plus an optional cost cap. A capped call is refused when its worst-case cost is over the cap. Prices come from `llm_prices.json` plus LiteLLM's current prices, which the Global Controller publishes to `llm_prices:models`. The rules a user writes are in [LLM Gateway](../guides/LLM_GATEWAY.md).
+The policy is an allow-list of agents per model, plus an optional cost cap. A capped call is refused when its worst-case cost is over the cap. Prices come from `llm_prices.json` plus LiteLLM's and OpenRouter's current prices, which the Global Controller publishes to `llm_prices:models`. An OpenRouter call is priced at what the provider that answered charges, else at OpenRouter's price for the model. The rules a user writes are in [LLM Gateway](../guides/LLM_GATEWAY.md).
 
 Spend rules can switch a model. The gateway evaluates them itself (`governance.model_for`) and rewrites the call's model before the policy check, so the switched model is the one checked and recorded.
 

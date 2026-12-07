@@ -21,6 +21,7 @@ import {
   spanInputTokens,
   spanModel,
   spanOutputTokens,
+  spanProvider,
   spanReplicaId,
   spanStart,
   workflowGroupId,
@@ -375,6 +376,7 @@ export const monitoring_repo = {
           'YYYY-MM-DD"T"HH24:MI:SSZ') as at,
         s.name,
         ${sql.raw(spanModel('s'))} as model,
+        ${sql.raw(spanProvider('s'))} as provider,
         nullif(${sql.raw(spanReplicaId('s'))}, '') as replica,
         ${sql.raw(spanDurationMs('s'))}::float8 as duration_ms,
         ${sql.raw(spanInputTokens('s'))}::int as input_tokens,
@@ -432,6 +434,7 @@ export const monitoring_repo = {
             'status_message', s.status_message,
             'llm', case when ${sql.raw(isModelSpan('s'))} then json_build_object(
               'model', ${sql.raw(spanModel('s'))},
+              'provider', ${sql.raw(spanProvider('s'))},
               'input_tokens', ${sql.raw(spanInputTokens('s'))}::int,
               'output_tokens', ${sql.raw(spanOutputTokens('s'))}::int,
               'cost', ${sql.raw(spanCost('s'))}::float8,
