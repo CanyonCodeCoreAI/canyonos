@@ -104,13 +104,13 @@ def _missing_sources(agent_specs, path, root):
     return violations
 
 
-def check_workflow(root):
+def check_workflow(root, keys_in_secret=False):
     """`(workflow, violations)` for the workflow folder `root`: its `config/workflow_config.yaml`
     and the code its agents point at. Never raises; the workflow is None when its config
-    did not parse."""
+    did not parse. `keys_in_secret` is `load_workflow`'s."""
     path = os.path.join(root, CONFIG_PATH)
     try:
-        workflow = load_workflow(path)
+        workflow = load_workflow(path, keys_in_secret)
     except SchemaError as error:
         return None, tuple(error.violations)
     return workflow, tuple(_missing_sources(workflow.agents, path, root))

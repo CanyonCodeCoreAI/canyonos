@@ -740,10 +740,12 @@ def _agent_function(collector, agent_specs, agent, method, at):
     return functions.get(agent, {}).get(method)
 
 
-def _webhooks(collector, node, agent_specs, routes):
+def _webhooks(collector, node, agent_specs, routes, keys_in_secret):
     """Parse the workflow's optional `endpoint.webhooks`, which maps each provider to the
     `<agent>.<method>` its webhook calls, or to a mapping of that `method` and optional
-    `secret`, `events` and `url`; without a method, the webhook calls the route's."""
+    `secret`, `events` and `url`; without a method, the webhook calls the route's. With
+    `keys_in_secret`, an unset `<PROVIDER>_WEBHOOK_SECRET` is not reported: the keys are
+    in a Kubernetes Secret this check can't read."""
     block = node.get("endpoint")
     if not isinstance(block, dict) or block.get("webhooks") is None:
         return ()
@@ -806,7 +808,7 @@ def _webhooks(collector, node, agent_specs, routes):
             secret = _string(collector, entry, "secret", prefix, required=True)
         else:
             secret = _resolve("${" + secret_var + "}")
-            if _unset_reference(secret):
+            if _unset_reference(secret) and not keys_in_secret:
                 collector.add(
                     target_node,
                     key,
@@ -989,9 +991,10 @@ def _router(collector, document):
             )
 
 
-def load_workflow(path):
+def load_workflow(path, keys_in_secret=False):
     """Parse and check a workflow's `config/workflow_config.yaml`, reading its `${VAR}`s
-    from the workflow's own `.env` and reporting every problem at once.
+    from the workflow's own `.env` and reporting every problem at once. `keys_in_secret`
+    is `_webhooks`'.
 
     Raises:
         SchemaError: the file is unusable; `.violations` holds them all.
@@ -1011,7 +1014,9 @@ def load_workflow(path):
         workflow = Workflow(
             agents=agent_specs,
             routes=routes,
-            webhooks=_webhooks(collector, document, agent_specs, routes),
+            webhooks=_webhooks(
+                collector, document, agent_specs, routes, keys_in_secret
+            ),
         )
     if collector.violations:
         raise SchemaError(collector.violations)

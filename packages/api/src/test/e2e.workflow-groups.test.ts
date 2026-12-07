@@ -967,7 +967,8 @@ describe("put-workflow reads each upload's agent graph from its code", () => {
         'sh',
         CORE_IMAGE,
         '-c',
-        'mkdir -p /tmp/workspace && cd /tmp/workspace && cat > /tmp/upload.tar.gz && ' +
+        'mkdir -p /tmp/workspace && cd /tmp/workspace && echo "target: docker" > workflow_group.yaml && ' +
+          'cat > /tmp/upload.tar.gz && ' +
           `${python} put-workflow ${workflow} --archive /tmp/upload.tar.gz`,
       ],
       { stdin: await gzip_tar(files), stdout: 'pipe', stderr: 'pipe' }

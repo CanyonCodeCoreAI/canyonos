@@ -987,3 +987,58 @@ def test_each_workflow_s_agents_get_the_group_s_env_under_their_own(tmp_path: Pa
 
     assert secrets["team-hello-env"] == {"SHARED": "group", "GREETING": "hi"}
     assert secrets["team-env"] == {"SHARED": "group", "GREETING": "from-group"}
+
+
+WEBHOOK_MANIFEST = """\
+agents:
+  - name: Echo
+    entrypoint: agents/echo.py
+    functions:
+      - name: on_github
+        arguments:
+          - name: event
+            type: dict
+        returns:
+          type: dict
+endpoint:
+  routes:
+    - agent: Echo
+      method: on_github
+  webhooks:
+    github: Echo.on_github
+"""
+
+
+@pytest.mark.parametrize("env_secret", [True, False])
+def test_an_upload_with_a_webhook_needs_its_secret_only_without_an_env_secret(
+    tmp_path: Path, env_secret: bool
+):
+    """With the keys in `kubernetes.env_secret`, the upload check can't read the
+    webhook's secret and leaves it to the in-cluster build, which can."""
+    from canyonos_core.workspace_jobs import CommandError, put_workflow
+
+    secret_line = "  env_secret: team-keys\n" if env_secret else ""
+    (tmp_path / "workflow_group.yaml").write_text(
+        "target: kubernetes\n"
+        f"kubernetes:\n  namespace: {NAMESPACE}\n  registry: localhost:5001\n"
+        + secret_line
+    )
+    workflow = tmp_path / "upload"
+    (workflow / "agents").mkdir(parents=True)
+    (workflow / "agents" / "echo.py").write_text(
+        "class Echo:\n    def on_github(self, event: dict) -> dict:\n        return event\n"
+    )
+    (workflow / "config").mkdir()
+    (workflow / "config" / "workflow_config.yaml").write_text(WEBHOOK_MANIFEST)
+    archive = tmp_path / "hook.tar.gz"
+    with tarfile.open(archive, "w:gz") as tar:
+        for file in workflow.rglob("*.*"):
+            tar.add(file, arcname=str(file.relative_to(workflow)))
+
+    if env_secret:
+        put_workflow(str(tmp_path), "hook", str(archive))
+        assert (tmp_path / "hook" / "agents" / "echo.py").is_file()
+    else:
+        with pytest.raises(CommandError) as refused:
+            put_workflow(str(tmp_path), "hook", str(archive))
+        assert "GITHUB_WEBHOOK_SECRET" in " ".join(refused.value.fields["findings"])

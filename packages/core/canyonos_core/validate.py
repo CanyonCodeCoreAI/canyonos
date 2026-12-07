@@ -496,8 +496,9 @@ class _Report:
             return path
 
 
-def validate_root(root):
+def validate_root(root, keys_in_secret=False):
     """Every violation in the workflow at `root`, schema first, contracts after.
+    `keys_in_secret` is `check_workflow`'s.
 
     Raise `ManifestNotFound` when `root` holds no manifest; otherwise never raise,
     and leave the caller to decide how to report. Schema violations come back
@@ -511,7 +512,7 @@ def validate_root(root):
         )
 
     report = _Report(root)
-    manifest, violations = check_workflow(root)
+    manifest, violations = check_workflow(root, keys_in_secret)
     for violation in violations:
         report.add(
             "CANYON-SCHEMA",

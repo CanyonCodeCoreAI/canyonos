@@ -13,6 +13,8 @@ import sys
 import tarfile
 import tempfile
 
+import yaml
+
 from canyonos_core.controller.utils.config_env import load_dotenv, read_dotenv
 from canyonos_core.graph import build_graph
 from canyonos_core.schema import CONFIG_PATH, DEPLOYMENT_CONFIG
@@ -93,7 +95,7 @@ def put_workflow(workspace, name, archive_path):
             with tempfile.TemporaryDirectory() as checked:
                 archive.extractall(checked, members, filter="tar")
                 warnings = _env_warnings(checked, name)
-                _validate(checked, name, warnings)
+                _validate(checked, name, warnings, _keys_in_secret(workspace))
                 graph = _graph(checked, name)
             previous = _read_entries(workspace, name) or {}
             # Kept first with both uploads' entries, so an unpack cut short is still
@@ -146,13 +148,23 @@ def _env_warnings(workflow_dir, name):
     ]
 
 
-def _validate(workflow_dir, name, warnings):
+def _keys_in_secret(workspace):
+    """Whether the workflow group in `workspace` deploys to Kubernetes with its keys in
+    the `kubernetes.env_secret` Secret, which the in-cluster build reads, not its `.env`."""
+    with open(os.path.join(workspace, DEPLOYMENT_CONFIG), encoding="utf-8") as f:
+        config = yaml.safe_load(f)
+    return str(config.get("target")).casefold() == "kubernetes" and bool(
+        (config.get("kubernetes") or {}).get("env_secret")
+    )
+
+
+def _validate(workflow_dir, name, warnings, keys_in_secret):
     """Raise CommandError with every finding `canyonos validate` reports for workflow
     `name`, unpacked in `workflow_dir`, and `warnings`, unless it has none."""
     try:
         findings = [
             finding_text(finding._replace(path=os.path.join(name, finding.path)))
-            for finding in validate_root(workflow_dir)
+            for finding in validate_root(workflow_dir, keys_in_secret)
         ]
     except ManifestNotFound:
         findings = [f"{name}/{CONFIG_PATH} is missing, so nothing was checked."]
