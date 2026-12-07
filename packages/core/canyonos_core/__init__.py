@@ -5,4 +5,4 @@
 the Global Controller container."""
 
 # CanyonOS - Distributed Agent Framework
-__version__ = "0.2.4.dev6"
+__version__ = "0.2.4.dev7"
