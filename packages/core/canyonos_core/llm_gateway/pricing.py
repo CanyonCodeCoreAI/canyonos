@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+from urllib.parse import urlsplit
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +43,24 @@ LLM_HOSTS = {
     "api.z.ai": "zai",
     "api.lambda.ai": "lambda_ai",
 }
+# The CanyonOS model passthrough's host and path, from the URL the workflow calls models
+# at; a None host when it sets none. The host serves other APIs under other paths. The
+# passthrough serves Baseten's models, so its calls are priced as Baseten's.
+_MODEL_ACCESS_URL = urlsplit(os.environ.get("CANYONOS_MODEL_URL", ""))
+MODEL_ACCESS_HOST = _MODEL_ACCESS_URL.hostname
+MODEL_ACCESS_PATH = _MODEL_ACCESS_URL.path.rstrip("/")
+if MODEL_ACCESS_HOST:
+    LLM_HOSTS[MODEL_ACCESS_HOST] = "baseten"
+
+
+def is_model_access(host, path):
+    """Whether a call to `host` at `path` goes to the CanyonOS model passthrough: its host,
+    under its URL's path."""
+    return (
+        bool(host)
+        and host == MODEL_ACCESS_HOST
+        and (path == MODEL_ACCESS_PATH or path.startswith(f"{MODEL_ACCESS_PATH}/"))
+    )
 
 
 def llm_host(host):

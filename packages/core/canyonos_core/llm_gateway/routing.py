@@ -44,10 +44,18 @@ ROUTER_URLS_KEY = "router:urls"
 # Each workflow's `{url, picks, workflow_group_id}`, by workflow name. A workflow without one has its calls sent as is.
 router_urls: dict = {}
 
+# The workflow group's id and each workflow's, as the Global Controller publishes them
+# (`endpoint.IDENTITY_KEY`, which the gateway's image cannot import).
+IDENTITY_KEY = "controller:identity"
+# None until the Global Controller has published it.
+workflow_group_id: Optional[str] = None
+# Each workflow's workflow_id, by workflow name.
+workflow_ids: dict = {}
+
 
 def start_refresh(redis) -> None:
-    """Load LLM prices once, and llms.yaml, prompts.yaml, the governance rules and the
-    router URLs now and then in the background, from Redis."""
+    """Load LLM prices once, and llms.yaml, prompts.yaml, the governance rules, the
+    router URLs and the workflow ids now and then in the background, from Redis."""
 
     def loop():
         while True:
@@ -60,9 +68,9 @@ def start_refresh(redis) -> None:
 
 
 def refresh(redis) -> None:
-    """Reload llms.yaml, prompts.yaml, the governance rules and the router URLs from
-    Redis."""
-    global rules, router_urls
+    """Reload llms.yaml, prompts.yaml, the governance rules, the router URLs and the
+    workflow ids from Redis."""
+    global rules, router_urls, workflow_group_id, workflow_ids
     llms.refresh_llms(redis)
     prompts.refresh_prompts(redis)
     try:
@@ -77,6 +85,13 @@ def refresh(redis) -> None:
         log.warning(
             "Failed to refresh %s; keeping the last ones: %s", ROUTER_URLS_KEY, e
         )
+    try:
+        identity = redis.hgetall(IDENTITY_KEY)
+        names = json.loads(identity.get("workflows") or "{}")
+        workflow_group_id = identity.get("workflow_group_id")
+        workflow_ids = {name: workflow_id for workflow_id, name in names.items()}
+    except Exception as e:
+        log.warning("Failed to refresh %s; keeping the last one: %s", IDENTITY_KEY, e)
 
 
 def ask_router(function_name: str, model: str, body: bytes) -> dict:

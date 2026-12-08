@@ -40,7 +40,7 @@ class OpenAIProvider(HttpProvider):
             params=req.args.to_dict(flat=True),
         )
 
-    def forward(self, req, subpath, body):
+    def forward(self, req, subpath, body, added_headers):
         """Send the request upstream, asking streamed completions for the token usage
         they leave out unless the caller sets `stream_options.include_usage`. A caller that
         did not ask never sees the usage chunk."""
@@ -53,7 +53,7 @@ class OpenAIProvider(HttpProvider):
                 params["stream_options"] = {**stream_options, "include_usage": True}
                 body = json.dumps(params).encode()
                 added_usage = True
-        pr = super().forward(req, subpath, body)
+        pr = super().forward(req, subpath, body, added_headers)
         if added_usage and pr.stream is not None:
             pr.stream = _drop_usage_chunk(pr.stream)
         return pr

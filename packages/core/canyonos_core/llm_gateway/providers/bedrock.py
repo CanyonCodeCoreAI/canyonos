@@ -112,8 +112,10 @@ class BedrockProvider(Provider):
             endpoint_url=cfg.bedrock_upstream_url,
         )
 
-    def forward(self, req, subpath, body):
-        """Run the Bedrock operation named in the path and return its response."""
+    def forward(self, req, subpath, body, added_headers):
+        """Run the Bedrock operation named in the path and return its response. The
+        gateway's boto3 client sends no `added_headers`: they are only ever for the
+        CanyonOS model passthrough, never Bedrock."""
         model_id, op = self._parse(subpath)
 
         try:

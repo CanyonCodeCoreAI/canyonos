@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# The settings every workflow of the workflow group shares. The workflow's agent and
+# route are in model_access/config/workflow_config.yaml.
+
+# Where the deployment runs: `docker` is Docker on this machine.
+target: docker
+
+# Where every replica runs: `local` (this machine).
+provider: local

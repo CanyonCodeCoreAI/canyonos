@@ -111,8 +111,11 @@ class Provider:
     def __init__(self, cfg):
         self.cfg = cfg
 
-    def forward(self, req, subpath: str, body: bytes) -> GatewayResponse:
-        """Send the agent's request to the provider and return its response."""
+    def forward(
+        self, req, subpath: str, body: bytes, added_headers: Dict[str, str]
+    ) -> GatewayResponse:
+        """Send the agent's request to the provider, with `added_headers` over the
+        agent's own of the same name, and return its response."""
         raise NotImplementedError
 
     def set_system(self, params: dict, subpath: str, text: str) -> bool:
@@ -146,10 +149,16 @@ class HttpProvider(Provider):
         """
         raise NotImplementedError
 
-    def forward(self, req, subpath, body):
-        """Send the request upstream and return the response; server-sent-event replies
-        are streamed back as they arrive."""
+    def forward(self, req, subpath, body, added_headers):
+        """Send the request upstream, with `added_headers` over the agent's own of the
+        same name, and return the response; server-sent-event replies are streamed back
+        as they arrive."""
         up = self.target(req, subpath, body)
+        up.headers = {
+            name: value
+            for name, value in up.headers.items()
+            if name.lower() not in added_headers
+        } | added_headers
         resp = _SESSION.request(
             up.method,
             up.url,

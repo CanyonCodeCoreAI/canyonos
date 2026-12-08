@@ -21,9 +21,9 @@ All under `packages/core/canyonos_core/llm_gateway/`:
 | `app.py`                        | The Flask app: `GET /healthz` and `/<provider>/<path>`            |
 | `core.py`                       | `proxy_request`, the per-call path                                |
 | `providers/`                    | One forwarder per provider: OpenAI, Anthropic, Bedrock            |
-| `routing.py`                    | The 5-second config refresh, and the allow-list and cap decision  |
+| `routing.py`                    | The 5-second config refresh, workflow ids included, and the allow-list and cap decision |
 | `llms.py`                       | Loads `llms:config`                                               |
-| `pricing.py`, `llm_prices.json` | `LLM_HOSTS`, token prices and call cost                           |
+| `pricing.py`, `llm_prices.json` | `LLM_HOSTS`, `CANYONOS_MODEL_URL`'s host, prices and call cost    |
 | `prompts.py`                    | The live prompt version per `<workflow>.<agent>.<function>`       |
 | `hooks.py`                      | Usage extraction, and the telemetry each response writes to Redis |
 | `budget.py`                     | Each request's budget: reserving a call's worst case, settling it |
@@ -74,12 +74,30 @@ The agent is never told about the gateway. The container's environment sends its
 2. `AWS_ENDPOINT_URL_BEDROCK_RUNTIME` points at `http://127.0.0.1:8081/bedrock`, so boto3 sends Bedrock calls straight to the gateway.
 3. `HTTP_PROXY` and `HTTPS_PROXY` point at `http://127.0.0.1:8082`, so every other HTTP(S) call goes to the proxy. They are uppercase only, so gRPC between controllers skips it.
 4. `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE` and `AWS_CA_BUNDLE` point at a bundle the proxy writes: system roots plus its own CA. Clients then trust the proxy's certificates.
-5. The proxy decrypts only hosts in `LLM_HOSTS`. A `POST` to an OpenAI-format or Anthropic path with a string `model` in its JSON body goes to the gateway. Everything else goes to its host unchanged.
+5. The proxy decrypts only hosts in `LLM_HOSTS`, which includes the host of `CANYONOS_MODEL_URL` when the container sets it. A `POST` to an OpenAI-format or Anthropic path with a string `model` in its JSON body goes to the gateway. Everything else goes to its host unchanged.
 6. `NO_PROXY` keeps localhost and the cloud metadata addresses direct, so boto3 still gets its credentials.
 
 Calls that miss all of this reach the provider directly. The user guide lists them in [Code that bypasses the gateway](../guides/LLM_GATEWAY.md#code-that-bypasses-the-gateway).
 
 The gateway speaks three provider APIs: OpenAI-format (any host in `LLM_HOSTS`), Anthropic, and Bedrock (when boto3 is installed).
+
+### CanyonOS model access
+
+`pricing.py` reads `CANYONOS_MODEL_URL` from the container's environment once, at import: its host into `MODEL_ACCESS_HOST`, which it adds to `LLM_HOSTS` with the `baseten` price prefix, and its path, without a trailing `/`, into `MODEL_ACCESS_PATH`. With the variable unset, `LLM_HOSTS` is unchanged.
+
+The host serves other APIs too (`app.canyonos.ai` serves `/api/*` and `/guard/*`), so the proxy decrypts every call to it but hands the gateway only those under `MODEL_ACCESS_PATH` (`pricing.is_model_access`). mitmproxy sends any other call to the host itself, unchanged: the gateway never records, prices or attributes it. An empty path counts every path.
+
+`core.proxy_request` adds five headers to a call forwarded to that host under that path, and to no other, over the caller's own of the same names:
+
+| Header                      | Source                                                                     |
+| --------------------------- | -------------------------------------------------------------------------- |
+| `x-canyonos-workflow-group` | `workflow_group_id` in `controller:identity`                               |
+| `x-canyonos-workflow`       | The `workflow_id` `controller:identity` gives the calling agent's workflow |
+| `x-canyonos-agent`          | The calling agent as the gateway resolved it: one the replica runs         |
+| `x-canyonos-function`       | The caller's `x-canyonos-function`                                         |
+| `x-canyonos-request-id`     | The caller's `x-canyonos-request-id`                                       |
+
+The Global Controller writes `controller:identity` to every machine Redis on each deploy. `routing.refresh` reads it with the rest of the config, every 5 seconds. A header whose value is unknown is left out. Bedrock calls never get them: the gateway re-issues those through its own boto3 client.
 
 ## Request path
 
@@ -126,7 +144,7 @@ The rules a user sees are in [Prompt management](../guides/PROMPTS.md).
 
 The gateway ties each call to the future that made it:
 
-- At startup the Local Controller installs `gateway_headers`. It adds `x-canyonos-future-id`, `x-canyonos-agent` and `x-canyonos-function` to every LLM call from the agent's process.
+- At startup the Local Controller installs `gateway_headers`. It adds `x-canyonos-future-id`, `x-canyonos-agent`, `x-canyonos-function` and `x-canyonos-request-id` to every LLM call from the agent's process. The gateway passes them on to the provider with the caller's other headers.
 - The gateway takes the calling agent from `x-canyonos-agent` only when the replica runs that agent, which is how a toy bundle's agents keep their own rules and prompts. Any other name, or none, counts as the replica's own agent.
 - After each response, the gateway adds the call to `future:<future_id>` in the machine Redis. A future that makes several calls sums them.
 - It records `gen_ai.request.model` and `price_prefix`, and `prompt_name` and `prompt_version` when a prompt was applied.
@@ -137,7 +155,7 @@ The gateway ties each call to the future that made it:
 
 ## Changing it
 
-- The end-to-end workflows with model calls, and the governance scenario, cover the gateway. See [Testing](../contributing/TESTING.md#end-to-end-tests).
+- The end-to-end workflows with model calls, and the governance scenario, cover the gateway. The model access scenario runs the gateway alone in an agent base image, against stand-ins for the passthrough and OpenRouter. See [Testing](../contributing/TESTING.md#end-to-end-tests).
 - A new dependency goes into `agent_base/Dockerfile`, not the agent's requirements.
 - A new provider needs an entry in the provider registry, its paths in `hooks.LLM_PATHS`, its hosts in `LLM_HOSTS`, and a usage parser in `hooks.py`.
 - `llm_gateway/README.md` covers running the gateway on its own. Its environment settings are in `config.py`.

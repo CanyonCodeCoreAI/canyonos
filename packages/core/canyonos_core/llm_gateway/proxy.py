@@ -21,14 +21,22 @@ from canyonos_core.llm_gateway.hooks import (
     PROXY_PORT,
     UPSTREAM_HEADER,
 )
-from canyonos_core.llm_gateway.pricing import llm_host
+from canyonos_core.llm_gateway.pricing import (
+    MODEL_ACCESS_HOST,
+    is_model_access,
+    llm_host,
+)
 
 
 def _llm_provider(req):
-    """The provider whose LLM-call path a POST goes to, or None for any other request."""
+    """The provider whose LLM-call path a POST goes to, or None for any other request,
+    such as one to the CanyonOS model passthrough's host outside its URL's path."""
     if req.method != "POST":
         return None
     path = req.path.partition("?")[0]
+    host = req.pretty_host
+    if host == MODEL_ACCESS_HOST and not is_model_access(host, path):
+        return None
     return next((name for name, p in LLM_PATHS.items() if p.search(path)), None)
 
 

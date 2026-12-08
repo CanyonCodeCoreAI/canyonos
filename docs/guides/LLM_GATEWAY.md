@@ -105,6 +105,8 @@ OpenRouter, Azure OpenAI (any `*.openai.azure.com`), Together, Fireworks, Basete
 Moonshot, DeepInfra, Groq, Mistral, Cerebras, DeepSeek, Gemini, Vercel AI Gateway,
 Perplexity, SambaNova, Hyperbolic, Z.ai and Lambda. The current list is `LLM_HOSTS` in
 [`pricing.py`](https://github.com/CanyonCodeCoreAI/canyonos/blob/main/packages/core/canyonos_core/llm_gateway/pricing.py).
+The host of `CANYONOS_MODEL_URL` is one more, priced as Baseten; see
+[CanyonOS model access](#canyonos-model-access).
 
 ## Switching model on spend
 
@@ -123,6 +125,57 @@ The gateway rewrites the model the call names and nothing else, so:
 
 The switched call is then checked against `llms.yaml` like any other, so the new model
 must be allowed for the agent.
+
+## CanyonOS model access
+
+A workflow can call models through the CanyonOS model passthrough instead of a
+provider of its own, with the OpenAI SDK and three variables in its `.env`:
+
+```python
+from openai import OpenAI
+
+client = OpenAI(
+    base_url=os.environ["CANYONOS_MODEL_URL"],
+    api_key=os.environ["CANYONOS_MODEL_KEY"],
+)
+client.chat.completions.create(model=os.environ["CANYONOS_MODEL_ID"], messages=[...])
+```
+
+| Variable             | What it holds                                                                          |
+| -------------------- | -------------------------------------------------------------------------------------- |
+| `CANYONOS_MODEL_URL` | The passthrough's OpenAI-compatible URL, such as `https://app.canyonos.ai/gateway/v1` |
+| `CANYONOS_MODEL_KEY` | A CanyonOS model key of your organization                                              |
+| `CANYONOS_MODEL_ID`  | The model to call                                                                      |
+
+The gateway reads `CANYONOS_MODEL_URL` when it starts. Its host is then read like a
+known LLM host, and a model call under the URL's path, such as
+`/gateway/v1/chat/completions`, has its tokens and cost recorded on its request,
+priced as Baseten's, which serves the passthrough's models. A call to the same host
+outside that path, such as `/api/v1/chat/completions`, is another API: it goes to the
+host unchanged, unrecorded and without the headers below. A URL with no path counts
+every path of its host. A change to the variable takes a redeploy.
+
+Calls under that path also carry where in the workflow group they come from, so the
+passthrough can record the usage under them. The gateway sets these headers on them,
+over any the agent's code sent:
+
+| Header                      | Value                                    |
+| --------------------------- | ---------------------------------------- |
+| `x-canyonos-workflow-group` | The workflow group's `workflow_group_id` |
+| `x-canyonos-workflow`       | The calling workflow's `workflow_id`     |
+| `x-canyonos-agent`          | The calling agent, `<workflow>.<agent>`  |
+| `x-canyonos-function`       | The agent function making the call       |
+| `x-canyonos-request-id`     | The request the call belongs to          |
+
+A header is left out when the gateway doesn't know its value, for example the workflow
+ids before the Global Controller has published them. The agent named is always one the
+replica runs, whatever the agent's code sends. No other host gets the workflow group
+or workflow headers. Without `CANYONOS_MODEL_URL`, nothing changes: a call to the
+passthrough is an HTTPS call to an unknown host, and passes through still encrypted
+and unrecorded.
+
+[`examples/model_access`](https://github.com/CanyonCodeCoreAI/canyonos/tree/main/examples/model_access)
+is the smallest workflow that uses it.
 
 ## Which calls go through it
 
@@ -143,8 +196,8 @@ passes through untouched.
 That covers OpenAI, Azure OpenAI, Gemini, Groq, Together, Fireworks, OpenRouter,
 Baseten, vLLM, Ollama, any other OpenAI-compatible API and Anthropic, through any client
 that reads the proxy variables. Plain HTTP is always read. HTTPS is read only to the
-known hosts listed under [Model prices](#model-prices); to any other host it passes
-through still encrypted.
+known hosts listed under [Model prices](#model-prices) and the host of
+`CANYONOS_MODEL_URL`; to any other host it passes through still encrypted.
 
 For those known hosts, the proxy answers with its own certificates, signed by a
 certificate authority it creates when the container starts. `SSL_CERT_FILE`,

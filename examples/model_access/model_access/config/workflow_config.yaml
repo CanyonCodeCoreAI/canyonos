@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# The agent CanyonOS runs, and the route the CanyonOS API calls.
+agents:
+  - name: ModelAgent
+    resources:
+      cpu: 1
+      memory: 512
+    entrypoint: agents/model_agent.py
+    requirements: [openai]
+    functions:
+      - name: ask
+        arguments:
+          - name: query
+            type: str
+        returns:
+          type: str
+
+endpoint:
+  routes:
+    - agent: ModelAgent
+      method: ask

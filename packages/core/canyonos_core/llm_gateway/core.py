@@ -21,6 +21,8 @@ from canyonos_core.llm_gateway.hooks import (
     FUTURE_ID_HEADER,
     REQUEST_ID_HEADER,
     UPSTREAM_HEADER,
+    WORKFLOW_GROUP_HEADER,
+    WORKFLOW_HEADER,
     Ctx,
     _guess_model,
 )
@@ -85,11 +87,26 @@ def _wait_while_paused(agent_name) -> Optional[str]:
     return None
 
 
+def _attribution(agent_name, headers) -> dict[str, str]:
+    """The headers naming the workflow group, workflow, agent, function and request a
+    call comes from, each one only when it is known."""
+    values = {
+        WORKFLOW_GROUP_HEADER: routing.workflow_group_id,
+        WORKFLOW_HEADER: routing.workflow_ids.get((agent_name or "").partition(".")[0]),
+        AGENT_HEADER: agent_name,
+        FUNCTION_HEADER: headers.get(FUNCTION_HEADER),
+        REQUEST_ID_HEADER: headers.get(REQUEST_ID_HEADER),
+    }
+    return {name: value for name, value in values.items() if value}
+
+
 def proxy_request(hooks, provider, subpath, flask_request):
     """Forward one agent request to its LLM provider, on the model its request's max cost,
     governance or its workflow's router switched it to if any and, for an OpenRouter call,
     with the provider the router picked, and record its token usage on the calling
-    future. A call the router's model refuses with a 4xx goes out again on its own model."""
+    future. A call the router's model refuses with a 4xx goes out again on its own model.
+    A call to the CanyonOS model passthrough also says where in the workflow group it
+    comes from; no other host is told."""
     body = flask_request.get_data()
     agent_name = flask_request.headers.get(AGENT_HEADER)
     # Agent code can set this header, so it may only name an agent this replica runs.
@@ -134,6 +151,11 @@ def proxy_request(hooks, provider, subpath, flask_request):
         prompt_version=prompt_version,
         price_prefix=pricing.LLM_HOSTS.get(pricing.llm_host(host)),
     )
+    attribution = (
+        _attribution(agent_name, flask_request.headers)
+        if pricing.is_model_access(host, f"/{subpath}")
+        else {}
+    )
     hooks.on_request(ctx)
     # Policy/routing call; all routing and policy logic lives in routing.py.
     denied = paused or route(
@@ -143,14 +165,14 @@ def proxy_request(hooks, provider, subpath, flask_request):
         pr = denied_response(denied)
     else:
         try:
-            pr = provider.forward(flask_request, subpath, body)
+            pr = provider.forward(flask_request, subpath, body, attribution)
             if routed_away and 400 <= pr.status < 500:
                 subpath, body = _switch_model(provider, subpath, body, model)
                 ctx.subpath, ctx.body, ctx.model = subpath, body, _guess_model(body)
                 log.info(
                     "%s refused %s's call; sending it on %s", target, agent_name, model
                 )
-                pr = provider.forward(flask_request, subpath, body)
+                pr = provider.forward(flask_request, subpath, body, attribution)
         except Exception:
             # No response, so no cost: only free what the call reserved; the app answers the error.
             if RESERVATION_HEADER in ctx.headers and hooks.budget:

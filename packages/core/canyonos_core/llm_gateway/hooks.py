@@ -37,6 +37,10 @@ REQUEST_ID_HEADER = "x-canyonos-request-id"
 FUNCTION_HEADER = "x-canyonos-function"
 # The agent making the call, for its prompts, LLM access and governance rules.
 AGENT_HEADER = "x-canyonos-agent"
+# The workflow group and workflow making the call, sent only to the CanyonOS model
+# passthrough, which records its usage under them.
+WORKFLOW_GROUP_HEADER = "x-canyonos-workflow-group"
+WORKFLOW_HEADER = "x-canyonos-workflow"
 # The gateway always runs on localhost inside the agent's own container.
 GATEWAY_HOST = "http://127.0.0.1:8081"
 # Every HTTP(S) call in the container leaves through the gateway's proxy on this port.
