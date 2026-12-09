@@ -40,7 +40,7 @@ except ImportError:
 
 log = logging.getLogger("llm_gateway")
 
-# How long a paused agent's call waits for its cap to be raised; under boto3's 60s read timeout.
+# Under boto3's 60s read timeout.
 PAUSE_SECONDS = 55
 
 
@@ -57,7 +57,6 @@ def _switch_model(provider, subpath: str, body: bytes, model: str) -> tuple[str,
         payload = json.loads(body)
     except ValueError:
         return subpath, body
-    # A body without a model is not a model call (a file upload, a model listing).
     if not isinstance(payload, dict) or payload.get("model") in (None, model):
         return subpath, body
     payload["model"] = model
@@ -109,10 +108,10 @@ def proxy_request(hooks, provider, subpath, flask_request):
     comes from; no other host is told."""
     body = flask_request.get_data()
     agent_name = flask_request.headers.get(AGENT_HEADER)
-    # Agent code can set this header, so it may only name an agent this replica runs.
+    # Agent code can set this header, so only trust agents this replica runs.
     if agent_name not in HOSTED_AGENTS:
         agent_name = REPLICA_AGENT
-    # A call that names its future was already asked about in the agent's process.
+    # Calls made inside a future already had the spend-cap pause handled in the agent's process.
     paused = (
         None
         if flask_request.headers.get(FUTURE_ID_HEADER)
@@ -120,8 +119,17 @@ def proxy_request(hooks, provider, subpath, flask_request):
     )
     prompt_name = f"{agent_name}.{flask_request.headers.get(FUNCTION_HEADER)}"
     model = _guess_model(body) or hooks._bedrock_model_and_op(subpath)[0]
-    # A call without a model is not a model call (a file upload, a model listing).
-    routed = routing.ask_router(prompt_name, model, body) if model else {}
+    routed = (
+        routing.ask_router(
+            prompt_name,
+            model,
+            body,
+            flask_request.headers.get(REQUEST_ID_HEADER),
+            flask_request.headers.get(FUTURE_ID_HEADER),
+        )
+        if model
+        else {}
+    )
     imposed = flask_request.headers.get(MAX_COST_MODEL_HEADER) or (
         governance.model_for(routing.rules, agent_name) if routing.rules else None
     )
@@ -157,7 +165,6 @@ def proxy_request(hooks, provider, subpath, flask_request):
         else {}
     )
     hooks.on_request(ctx)
-    # Policy/routing call; all routing and policy logic lives in routing.py.
     denied = paused or route(
         agent_name, hooks._extract_model_id(ctx), body, ctx.price_prefix
     )
@@ -174,7 +181,6 @@ def proxy_request(hooks, provider, subpath, flask_request):
                 )
                 pr = provider.forward(flask_request, subpath, body, attribution)
         except Exception:
-            # No response, so no cost: only free what the call reserved; the app answers the error.
             if RESERVATION_HEADER in ctx.headers and hooks.budget:
                 hooks.budget.free(
                     ctx.headers[REQUEST_ID_HEADER], ctx.headers[RESERVATION_HEADER]
@@ -183,7 +189,7 @@ def proxy_request(hooks, provider, subpath, flask_request):
 
     stream = pr.stream
     if stream is not None:
-        # Streamed responses: relay chunks as they arrive, and only take telemetry when the whole response is done.
+
         def relay():
             try:
                 yield from stream

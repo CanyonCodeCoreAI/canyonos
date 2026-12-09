@@ -94,10 +94,17 @@ def refresh(redis) -> None:
         log.warning("Failed to refresh %s; keeping the last one: %s", IDENTITY_KEY, e)
 
 
-def ask_router(function_name: str, model: str, body: bytes) -> dict:
+def ask_router(
+    function_name: str,
+    model: str,
+    body: bytes,
+    request_id: Optional[str],
+    future_id: Optional[str],
+) -> dict:
     """The `{model?, provider?}` that the router of the calling function's workflow
     picks for this call, only those of its `picks`, or `{}` when the workflow has no
-    router or it can't answer."""
+    router or it can't answer. The router is also told the call's request and future,
+    so it can tell which calls belong to the same request."""
     router = router_urls.get(function_name.partition(".")[0])
     if not router:
         return {}
@@ -112,6 +119,8 @@ def ask_router(function_name: str, model: str, body: bytes) -> dict:
                     "function": function_name,
                     "model": model,
                     "body": json.loads(body),
+                    "request_id": request_id,
+                    "future_id": future_id,
                 }
             ).encode("utf-8"),
             headers={"Content-Type": "application/json"},

@@ -50,6 +50,7 @@ ROUTED = {"workflow_group_id": "group", "picks": ["provider", "model"]}
 REFUSED_MODEL = "refused-model"
 WORDS = ("one", "two", "three")
 seen = []
+router_asks = []
 created = []
 
 
@@ -74,6 +75,7 @@ class FakeProvider(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])) or b"{}")
         if self.path == "/route":
+            router_asks.append(body)
             self.send_json(
                 ROUTES.get((body["workflow_group_id"], body["function"]), {})
             )
@@ -117,12 +119,15 @@ def new_future():
     return created[-1]
 
 
-def post(path, body, future_id, function=None):
+def post(path, body, future_id, function=None, request_id=None):
     """POST through the container's proxy, as any agent code would: to a path of the
-    fake provider, or to a full address. `function` names the agent function calling."""
+    fake provider, or to a full address. `function` names the agent function calling,
+    and `request_id` the request it serves."""
     headers = {"Content-Type": "application/json", "x-canyonos-future-id": future_id}
     if function:
         headers["x-canyonos-function"] = function
+    if request_id:
+        headers["x-canyonos-request-id"] = request_id
     request = urllib.request.Request(
         path if path.startswith("https://") else FAKE_URL + path,
         data=json.dumps(body).encode(),
@@ -321,12 +326,14 @@ def _post_until(body, function, done):
 def check_model_router():
     """Point the agent's workflow at a router, as its `router:` setting does, and prove the
     gateway sets the model and provider it picks for one agent function on that
-    function's calls and on no other call, applies only the picks the workflow asks for,
-    sends a call its model refuses again on the call's own model, and sends calls as
-    written when the router doesn't answer."""
+    function's calls and on no other call, tells the router each call's request and
+    future, applies only the picks the workflow asks for, sends a call its model refuses
+    again on the call's own model, and sends calls as written when the router doesn't
+    answer."""
     saved = REDIS.get(ROUTER_URLS_KEY)
     agent = os.environ["CANYONOS_AGENT_NAME"]
     workflow = agent.partition(".")[0]
+    request_id = uuid.uuid4().hex
     ROUTES[("group", f"{agent}.check")] = {
         "model": "routed-model",
         "provider": {"order": ["thrift"]},
@@ -374,7 +381,14 @@ def check_model_router():
             "messages": [],
             "provider": {"sort": "throughput"},
         }
-        post("/v1/chat/completions", body, new_future(), function="check").read()
+        future = new_future()
+        post(
+            "/v1/chat/completions",
+            body,
+            future,
+            function="check",
+            request_id=request_id,
+        ).read()
         check(
             "the router's model replaces the one the call asks for",
             seen[-1][1]["model"] == "routed-model",
@@ -384,6 +398,12 @@ def check_model_router():
             "the same function's call to another host keeps its provider",
             seen[-1][1].get("provider") == {"sort": "throughput"},
             seen[-1],
+        )
+        check(
+            "the router is told the call's request and future",
+            router_asks[-1].get("request_id") == request_id
+            and router_asks[-1].get("future_id") == future,
+            router_asks[-1],
         )
         REDIS.set(
             ROUTER_URLS_KEY,
@@ -420,7 +440,7 @@ def check_model_router():
             served,
         )
     finally:
-        REDIS.delete(ROUTER_URLS_KEY)
+        REDIS.delete(ROUTER_URLS_KEY, f"request:{request_id}:cost")
         if saved:
             REDIS.set(ROUTER_URLS_KEY, saved)
 
