@@ -122,9 +122,12 @@ To change the API or web code without rebuilding images, run the dashboard on th
 In the dev shell:
 
 ```bash
-cli-dev deploy helloworld --serve false    # the workflow, without the dashboard's web app
-bun run dashboard:dev                      # Postgres, then the API on :3000 and Vite on :5173
+cli-dev deploy helloworld --serve false   # the workflow, without the dashboard's web app
+PORT=3000 bun run dashboard:dev           # Postgres, the API on :3000, Vite on :5173
 ```
+
+The deploy's own CanyonOS API holds `8080`, the API's default port, so `PORT` moves the
+host's API to `3000`. Vite follows `PORT`.
 
 API and web edits reload while it runs. Core edits need `bun run canyonos:dev` and a
 redeploy. To check the dashboard as users run it, deploy with the dashboard's images
@@ -168,8 +171,9 @@ The API reads it when it starts, so restart it after a change.
 
 Good to know:
 
-- It uses the ports `3000` (API), `5173` (web) and `5432` (Postgres), next to the
-  workflow's `8080` and `6379`. Free them, or change them, first.
+- It uses the ports `3000` (API, from `PORT`), `5173` (web) and `5432` (Postgres), next
+  to the deploy's CanyonOS API on `8080` and Redis on `6379`. Free them, or change
+  them, first.
 - `scripts/dashboard-dev.ts` sets the local defaults: no deploy worker, no API
   key, and `127.0.0.1:6379` as the default Redis, the one read at start and for
   workflows that never registered. A variable in your shell wins over them, and they win over
@@ -179,8 +183,9 @@ Good to know:
 
 ## Run a checkout on an EC2 machine
 
-From the dev shell, `cli-dev provision` > **Provision AWS** asks whether the machine
-runs **this checkout** or the official release. With this checkout, it:
+From the dev shell, `cli-dev provision aws` (or `cli-dev provision`, then **Provision**
+and **AWS EC2 machine**) asks whether the machine runs **this checkout** or the
+official release. With this checkout, it:
 
 1. Builds the Global Controller and CanyonOS API images here for `linux/amd64`, before
    anything is created in AWS. They're tagged `canyonos-core:dev-amd64` and
@@ -221,7 +226,7 @@ In the dev shell, point a workflow group at the cluster once, then use the comma
 Docker:
 
 ```bash
-cli-dev target kubernetes   # namespace: the folder's name; registry: localhost:5001
+cli-dev deploy . --target kubernetes   # once: namespace canyonos-local-dev
 cli-dev deploy              # builds its images in the cluster, waits until ready
 cli-dev status              # its agents and replicas
 cli-dev test "hi"           # one query to the deployed workflow, and its result
@@ -231,8 +236,9 @@ cli-dev serve               # the dashboard, on http://127.0.0.1:8081
 cli-dev clean               # when done
 ```
 
-The endpoint stays on `http://127.0.0.1:8080` and the dashboard on `8081`, through
-port-forwards a background CLI process holds open until `cli-dev stop`.
+The cluster's CanyonOS API, which takes each workflow's calls, stays on
+`http://127.0.0.1:8080` and the dashboard on `8081`, through port-forwards a background
+CLI process holds open until `cli-dev stop`.
 `cli-dev sync`, `stop --all` and `clean --all` work only on Docker, so deploy again
 after a change. [Kubernetes workflow group](../guides/KUBERNETES.md) has the other settings.
 Kubernetes deploys don't support multi-folder workflow groups yet.

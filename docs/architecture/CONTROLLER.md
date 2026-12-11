@@ -9,7 +9,8 @@ CanyonOS has two controllers, at two scales.
   OTel Collector running.
 - The **Local Controller** runs inside every agent replica and owns that replica. It
   serves the agent over gRPC, routes the calls the agent makes, and reports the replica's
-  health and metrics. The [endpoint](ENDPOINT.md) runs one too, with no agent.
+  health and metrics. The [endpoint](ENDPOINT.md) runs one too, with no agent: the
+  CanyonOS API hands it each workflow call.
 
 Neither one starts or removes replicas. That is the orchestrator's job: the
 [Reconciler](RECONCILER.md) on Docker and EC2, the [operator](OPERATOR.md) on Kubernetes.
@@ -18,7 +19,7 @@ Neither one starts or removes replicas. That is the orchestrator's job: the
 
 ```text
 canyonos CLI
-  │ HTTP /v1/workflow-groups, on the API's port (3000)
+  │ HTTP /v1/workflow-groups, on the API's port (8080)
   ▼
 CanyonOS API (canyonos-dashboard-api)
   │ Docker Engine API, through the host's socket
@@ -38,8 +39,8 @@ CanyonOS API (canyonos-dashboard-api)
 │  ├─ agent replica: Local Controller + agent code,          │
 │  │    gRPC :50051, LLM Gateway on 127.0.0.1:8081           │
 │  ├─ endpoint (on the Global Controller's machine only):    │
-│  │    gunicorn :8080 published on api_port,                │
-│  │    routing-only Local Controller :50051                 │
+│  │    routing-only Local Controller :50051, which the      │
+│  │    CanyonOS API calls over gRPC                         │
 │  └─ metrics poller (host network)                          │
 └────────────────────────────────────────────────────────────┘
 ```
@@ -72,13 +73,13 @@ external Redis: its traffic stays as you configured it.
 | --- | --- |
 | Redis | TLS only (`--port 0 --tls-port <redis_port>`), a client certificate the CA signed, and the password |
 | gRPC between controllers | Mutual TLS: the server requires a client certificate, the client checks the server's name |
-| Dashboard API to Redis | TLS with a client certificate the CA signed |
+| CanyonOS API to Redis | TLS with a client certificate the CA signed |
 
 A container reads its certificate in `controller/utils/internal_tls.py` (flat as
 `canyonos_internal_tls.py` in agent images), which writes it to files and sets
 `CANYONOS_REDIS_TLS`, `CANYONOS_REDIS_CA_FILE`, `CANYONOS_REDIS_CERT_FILE` and
-`CANYONOS_REDIS_KEY_FILE` before agent code loads. The endpoint's public port and the
-dashboard, its API included, stay as they are.
+`CANYONOS_REDIS_KEY_FILE` before agent code loads. The CanyonOS API's port and the dashboard's port stay as
+they are.
 
 ### On Docker
 
@@ -97,7 +98,7 @@ dashboard, its API included, stay as they are.
    the workflow group's network, the address its callers dial (on an EC2 machine, the
    machine's private IP) and `localhost`. An EC2 machine's Redis also names
    `host.docker.internal`, where that machine's replicas reach it.
-5. The CLI signs the dashboard API's client certificate when it registers the workflow
+5. The CLI signs the CanyonOS API's client certificate when it registers the workflow
    group, and the API stores it encrypted like the password.
 
 An EC2 machine's Redis that is running but refuses the Global Controller, such as one
@@ -125,12 +126,12 @@ The operator makes and keeps each project's CA, so no CA reaches a pod or your m
    changes.
 5. `<project>-canyonos-tls-client` is the certificate of the project's clients from
    outside it: the operator, which writes replicas and routing to Redis, and the
-   dashboard API, which gets it with the project's entry in `canyonos-dashboard-projects`.
+   CanyonOS API, which gets it with the project's entry in `canyonos-dashboard-projects`.
 
 An operator upgrade turns it on for running projects: it adds the TLS settings to the
 `redis.conf` in the Secret `<project>-canyonos-redis`, keeping the password, and Redis
 and every pod restart with their certificates. Requests fail for about a minute, until
-the dashboard API has the client certificate; see
+the CanyonOS API has the client certificate; see
 [Upgrading the operator](../guides/KUBERNETES.md#upgrading-the-operator).
 
 ## Global Controller
@@ -185,15 +186,17 @@ group's own API key, or no key while that workflow group has none. Only the depl
 creates a workflow group. A missing or wrong key gets `401`. They send no CORS headers, and the dashboard's web port
 answers them `404`. An upload over 512 MiB gets `413`.
 
-The exception is what the dashboard reads and sets of one workflow: its `requests`,
-`metrics`, `monitoring`, `prompts`, `scaling`, `governance`, `history` and `sample-data`
-routes, under
+The exception is what the dashboard and its callers read and set of one workflow: its
+`requests`, `futures`, `questions`, `metrics`, `monitoring`, `prompts`, `scaling`,
+`governance`, `budget`, `history` and `sample-data` routes, under
 `/v1/workflow-groups/<workflow_group_id>/workflows/<workflow_id>/`. These take that
-workflow group's API key, on Kubernetes too, never the deploy key, send CORS headers
-and pass the dashboard's web port. The three routes the Global
+workflow group's API key, on Kubernetes too, never the deploy key, and send CORS
+headers. All but `futures` and `questions` also pass the dashboard's web port
+(`packages/web/Caddyfile`). The three routes the Global
 Controller sends the group's telemetry to, `POST
 /v1/workflow-groups/<workflow_group_id>/traces`, `/metrics` and `/logs`, take no key and
-answer on the API's own port only.
+answer on the API's own port only. So does a workflow's webhook route, which checks
+the provider's signature instead; see [Endpoint](ENDPOINT.md).
 
 On Kubernetes, the CLI reaches the same routes through a `kubectl port-forward` to the
 same API, which the operator's chart runs as `canyonos-dashboard-api` with
@@ -281,8 +284,7 @@ Startup:
 7. Imports each file in `CANYONOS_AGENTS` (agent name to file: one agent, or every agent
    of a toy bundle) and instantiates its class, then runs each call on the agent it
    names. If one fails, the replica is marked `failed`, the gateway killed, and the
-   process exits. Otherwise the status becomes `healthy`. The endpoint passes
-   `publish_ready=False` and calls `mark_ready()` once gunicorn answers on `8080`.
+   process exits. Otherwise the status becomes `healthy`.
 
 Then it takes requests off a queue until the process stops or a drain ends.
 
@@ -294,12 +296,13 @@ On Kubernetes, `controller/health.py` answers the probes from memory, never from
 
 ## Request lifecycle
 
-Every call between agents, and every call the endpoint makes, takes this path:
+Every call between agents, and every workflow call the CanyonOS API hands the endpoint,
+takes this path:
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant S as Caller<br/>(agent code<br/>or endpoint)
+    participant S as Caller<br/>(agent code<br/>or CanyonOS API)
     participant OL as Caller's<br/>Local Controller
     participant OR as Caller's<br/>machine Redis
     participant TL as Target's<br/>Local Controller
@@ -321,7 +324,9 @@ sequenceDiagram
    `Execute` to its own Local Controller (`CANYONOS_LC_HOST`:`CANYONOS_LC_PORT`,
    default `localhost:50051`). Each `Future` in the arguments, at any depth, travels
    as its ID, listed in `future_refs` with its path and its function's declared
-   `returns` type; `future_args` keeps the top-level names.
+   `returns` type; `future_args` keeps the top-level names. For a workflow call, the
+   CanyonOS API writes the root future the same way and sends `Execute` to the
+   endpoint's Local Controller (`packages/api/src/modules/runtime/runtime.requests.ts`).
 2. `LocalControllerServicer.Execute` drops a call it already accepted
    (`execute:<address>:<future_id>:accepted`, `SET NX` with a 1-hour expiry). On the
    first hop (no `route_to`), it checks governance against its snapshot of the rules:
@@ -345,9 +350,9 @@ sequenceDiagram
    `WriteResult` with the full hash back to the origin, which writes it and fans it out
    to the call's consumers (`_fan_out_to_consumers`).
 6. The first line that uses the result (`Future.resolved()`, see
-   [Lazy values](#lazy-values)), or `Future.value()`, waits on `future:<future_id>` on
-   the caller's Redis: the Local Controller wakes it when it writes the value, and it
-   rereads Redis every second anyway. For a root future, `GET /status/<request_id>`
+   [Results and `.value()`](#results-and-value)), or `Future.value()`, waits on
+   `future:<future_id>` on the caller's Redis: the Local Controller wakes it when it
+   writes the value, and it rereads Redis every second anyway. For a root future, `GET /status/<request_id>`
    reads the same hash.
 
 Things the diagram does not show:
@@ -368,7 +373,7 @@ Forwarding failures:
   `routing_table:replicas` without draining.
 - The `error_name` values are constants in `controller/local_controller.py`,
   `controller/future.py`, `controller/governance.py` and `controller/utils/human_input.py`.
-  The dashboard API's `FAILURE_CODES` (`modules/requests/requests.types.ts`) lists them
+  The CanyonOS API's `FAILURE_CODES` (`modules/requests/requests.types.ts`) lists them
   too, and reports any other value as `null`.
 
 ### Futures
@@ -406,13 +411,14 @@ The keys another component or a contributor needs. The Reconciler's are in
 | `agent:<name>:desired_replicas`, `agent_instance:<replica_id>`    | the orchestrator contract above                                 | no expiry                                          |
 | `<file>:config`, `policy:rules`, `llm_prices:models`              | config published to every machine's Redis                       | rewritten on each config publish                   |
 | `prompts:config`, `governance:config`, `governance:spend`         | live prompt and governance state, also edited in the dashboard  | no expiry; a config publish keeps dashboard edits to prompts, and only seeds governance for agents it lacks |
-| `endpoint:address`                                                | where the endpoint answers ([ENDPOINT](ENDPOINT.md#where-callers-find-it)) | deleted at teardown                    |
+| `endpoint:address`, `endpoint:webhooks`                           | the routes and webhooks the CanyonOS API serves ([ENDPOINT](ENDPOINT.md#where-callers-find-it)) | deleted at teardown |
+| `router:urls`                                                     | each workflow's `router:`, which its LLM gateways ask before each model call | rewritten on each config publish |
 | `routing_table:addresses`, `:stateful`, `:replicas`, `:up`        | where each agent's replicas are                                 | kept current by the Reconciler or operator         |
 | `controller:<host>:<port>:status`, `:metrics`, `:draining`        | replica status, heartbeat, drain flag                           | no expiry on status; heartbeat every `CANYONOS_POLL_INTERVAL` (5 s) |
 | `future:<future_id>`, `:consumers`                                | one call's record, and the replicas waiting on it               | expires `max(30, 3 × poll interval)` s after cleanup |
-| `request:<request_id>:futures`, `:context`, `:future`, `:waiting` | a request's futures, context, root future and open questions; each `:waiting` entry is `{"future_id", "question", "asked_at", "expires_at"}`, times in epoch ms ([ENDPOINT](ENDPOINT.md#answering-a-question)) | same expiry as its futures                         |
+| `request:<request_id>:futures`, `:context`, `:future`, `:waiting` | a request's futures, context, root future and open questions; each `:waiting` entry is `{"future_id", "question", "asked_at", "expires_at", "agent"}`, times in epoch ms ([ENDPOINT](ENDPOINT.md#answering-a-question)) | same expiry as its futures                         |
 | `request:<request_id>:max_cost`, `:cost`, `:reserved`, `:switched_to`, `:spend_approved` | the request's budget, in the main machine's Redis, which other machines reach at `CANYONOS_BUDGET_REDIS`: its max cost, LLM cost, the most each of its calls in flight can cost (a hash by call), the model on_max_cost switched it to, and the answer to going past a pausing spend rule | same expiry as its futures |
-| `request:<request_id>:result`                                     | the root future's outcome, read by the endpoint                 | 1 day                                              |
+| `request:<request_id>:result`                                     | the root future's outcome, read by the CanyonOS API's `GET /status` | 1 day                                          |
 | `request:completed`                                               | requests whose root call finished                               | removed once no machine holds a future of the request |
 | `reconciler:wake`, `:replace`, `:stopping`, `:images_ready`       | signals from the Global Controller to the Reconciler            | `:stopping` expires after 60 s; the rest cleared at startup |
 
@@ -433,8 +439,8 @@ It does two things:
 
 | Method        | Called by                                                  | Does                                                     |
 | ------------- | ---------------------------------------------------------- | -------------------------------------------------------- |
-| `Execute`     | the caller's `Future` (local), a Local Controller (remote) | admits the call and puts it on the request queue         |
-| `WriteResult` | a Local Controller (to origin or consumer), `POST /answer` | `HSET future:<future_id>`, then fans out to its consumers |
+| `Execute`     | the caller's `Future` (local), a Local Controller (remote), the CanyonOS API (a workflow call, to the endpoint) | admits the call and puts it on the request queue |
+| `WriteResult` | a Local Controller (to origin or consumer), the CanyonOS API (an answer, to the endpoint) | `HSET future:<future_id>`, then fans out to its consumers |
 | `Cleanup`     | the Global Controller, to every replica                    | expires a delivered request's keys                       |
 
 Every method takes and returns a `JsonResponse`, a single `string response`. The service is

@@ -5,10 +5,11 @@ its dashboard. Each workflow group has its own API key:
 
 - The key is any string you choose. A request passes when it carries
   `Authorization: Bearer <your api key>` with that exact string.
-- A workflow group's key opens its endpoint and its routes on the CanyonOS API, and
+- A workflow group's key opens its workflows and its routes on the CanyonOS API, and
   never another workflow group's. There are no scopes and no users.
 - A workflow group deployed with no key is open: nothing is checked, and everyone who
-  reaches its endpoint or its dashboard routes can use them. `deploy` warns about it.
+  reaches the CanyonOS API can call its workflows and use its dashboard routes. `deploy`
+  warns about it.
 - Changing one workflow group's key touches only that workflow group: the CanyonOS API
   keeps running, and every other workflow group keeps its own key.
 
@@ -20,11 +21,7 @@ over HTTPS with a certificate CanyonOS sets up.
 flowchart LR
     K["canyonos deploy --api-key"] --> F["~/.canyonos/workflows/&lt;group&gt;/api_key"]
     F -->|"SHA-256, in the deploy's PUT"| API["CanyonOS API<br/>workflow_groups.api_key_hash"]
-    F -->|"SHA-256"| GC["Global Controller<br/>CANYONOS_API_KEY_HASH"]
-    GC -->|"auth:api_key_hash"| R["Redis"]
-    R --> E["Endpoint"]
-    C["curl, canyonos test, the dashboard"] -->|"Authorization: Bearer"| E
-    C -->|"Authorization: Bearer"| API
+    C["curl, canyonos test, the dashboard"] -->|"Authorization: Bearer"| API
 ```
 
 ## Set the key
@@ -51,8 +48,8 @@ canyonos deploy my-workflow --api-key <your api key>
 Redeploy the workflow group with the new key: `canyonos deploy my-workflow --api-key
 <new key>`. That is the whole rotation:
 
-- The workflow group's endpoint and its dashboard routes take the new key from the next
-  request. The old one stops working.
+- The workflow group's workflows and its dashboard routes take the new key from the
+  next request. The old one stops working.
 - Other workflow groups and the CanyonOS API are left as they are.
 
 `--no-api-key` removes the workflow group's key, and the deploy runs it open.
@@ -97,7 +94,7 @@ On Kubernetes these routes take your Kubernetes login instead; see
 
 ## Send the key
 
-To the endpoint, on port `8080` on a Docker deploy:
+To a workflow, through the CanyonOS API, on port `8080` on a Docker deploy:
 
 ```bash
 curl -X POST http://127.0.0.1:8080/<workflow_id> \
@@ -106,17 +103,19 @@ curl -X POST http://127.0.0.1:8080/<workflow_id> \
 curl -H "Authorization: Bearer <your api key>" http://127.0.0.1:8080/status/<request_id>
 ```
 
-To the dashboard API, on port `3000`, from a script:
+To the dashboard routes of the same API, from a script:
 
 ```bash
-curl -H "Authorization: Bearer <your api key>" http://127.0.0.1:3000/v1/workflows
+curl -H "Authorization: Bearer <your api key>" http://127.0.0.1:8080/v1/workflows
 ```
 
 - `/v1/workflows`, `/v1/workflows/<workflow_id>` and `/v1/resources/overview` answer
   with the workflows of the workflow groups the key opens, and of the open ones. With no
   key, the open ones only.
-- The routes under `/v1/workflow-groups/<workflow_group_id>/workflows/<workflow_id>/`
-  take that workflow group's key. Another workflow group's key gets `404`, as for a
+- `POST /<workflow_id>`, `GET /status/<request_id>` and the routes under
+  `/v1/workflow-groups/<workflow_group_id>/workflows/<workflow_id>/` take that workflow
+  group's key. A webhook a workflow takes needs no key: the API checks the provider's
+  signature instead. Another workflow group's key gets `404`, as for a
   workflow that is not there: it is a good key, and that workflow is not its own.
 - The `curl` lines the CLI prints show the `<your api key>` placeholder, never the key.
 - `canyonos test`, `canyonos curl`, `canyonos chat`, quickstart's own requests and the
@@ -145,12 +144,11 @@ hex, and compares in constant time.
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | CanyonOS API      | Each workflow group's in `workflow_groups.api_key_hash`, from its deploy's PUT; read on every request, so a new key holds from the next one |
 | Global Controller | `CANYONOS_API_KEY_HASH`, its own workflow group's, set by its deploy. It publishes it to every machine's Redis as `auth:api_key_hash`       |
-| Endpoint          | Reads `auth:api_key_hash` from its machine's Redis on each request                                                                          |
 | Deploy key        | `CANYONOS_DEPLOY_KEY_HASH` on the Docker API, which the CLI writes into `~/.canyonos/dashboard/.env`                                        |
 | Kubernetes        | `spec.auth.apiKeyHash` on each workflow group's CanyonBuild and CanyonProject, which the API reads back when it starts                      |
 
-- On EC2, the key stays on the machine that runs `canyonos deploy`. Agent machines get
-  only the hash, through Redis.
+- On EC2, the key stays on the machine that runs `canyonos deploy`, and only its API
+  checks it. Agent machines get only the hash, through Redis.
 - A deploy's `api_key_hash` that is not 64 lowercase hex characters (or `""` for none)
   is refused with `422`.
 - `canyonos clean` deletes a workflow group's record, its key included; `clean --all`
@@ -165,12 +163,12 @@ hex, and compares in constant time.
 | `404`  | `workflows.not_found`     | A dashboard route of a workflow the key's workflow groups don't hold, with a key that opens another workflow group             |
 | `409`  | `registry.workflow_taken` | A deploy registers a workflow another workflow group holds, which only that workflow group's key, or the deploy key, moves     |
 | `503`  | `database.unavailable`    | The CanyonOS API: its database is not ready, so it can't read the keys                                                         |
-| `503`  | `auth.not_ready`          | The endpoint only: the Global Controller has not published the hash, or Redis can't be read                                    |
 
-- The endpoint answers `{"error": <message>, "error_name": <code>}`, and the dashboard
-  API `{"error": <code>, "message": <message>}`.
+- `POST /<workflow_id>` and `GET /status/<request_id>` answer
+  `{"error": <message>, "error_name": <code>}`, and the API's other routes
+  `{"error": <code>, "message": <message>}`.
 - A `401` carries `WWW-Authenticate: Bearer`.
-- The dashboard API checks the key before it reads anything else the request sends, so a
+- The CanyonOS API checks the key before it reads anything else the request sends, so a
   request without the key gets `401` whatever it holds.
 - A workflow group the API holds no row for is nobody's: its dashboard routes refuse
   every key, `404` to a good one and `401` to any other.

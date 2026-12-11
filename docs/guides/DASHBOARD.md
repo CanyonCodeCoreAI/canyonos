@@ -30,8 +30,8 @@ Each workflow group is listed under **Workflow groups**, named after its folder.
 to open its **Status** page, then go to **Costs** and choose **Per-Query view** to see
 each request with its status, cost and latency.
 
-Each request is listed by the `request_id` the endpoint returned. Hover over an ID to see
-it in full.
+Each request is listed by the `request_id` the CanyonOS API returned for it. Hover over
+an ID to see it in full.
 
 Every page shows the last 7 days at first. Use the time window control to change that.
 
@@ -39,24 +39,25 @@ Every page shows the last 7 days at first. Use the time window control to change
 
 The pages are in the order the sidebar lists them under each workflow group.
 
-| Page       | What it shows                                                                                                                                                     |
-| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Status     | Whether the workflow group is running, its routes, replicas, agents, active requests and errors in the last 24 hours, and a button to delete a stopped workflow group     |
-| Costs      | Query count, spend, tokens and cost per query, in a **Per-Agent view** and a **Per-Query view**                                                                   |
-| Traces     | Traffic, p95 latency, and one row per request with its LLM calls, cost and duration. **LLM calls** lists every model call; expand one to see its input and output |
-| Errors     | Errors grouped by type and by agent, and the full list                                                                                                            |
-| Metrics    | CPU and other resource use for each machine and each agent                                                                                                        |
-| Logs       | Log lines, which you can filter by agent and by replica                                                                                                           |
-| Prompts    | Each agent function's prompt and its versions, named `<workflow>.<agent>.<function>`                                                                              |
-| Scaling    | Each workflow's scaling policy, and each of its agents' replicas and load                                                                                         |
-| Governance | Each agent, the agents it calls, whether it is up, and its spend against its caps                                                                                 |
+| Page       | What it shows                                                                                                                                                         |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Status     | Whether the workflow group is running, its routes, replicas, agents, active requests and errors in the last 24 hours, and a button to delete a stopped workflow group |
+| Costs      | Query count, spend, tokens and cost per query, in a **Per-Agent view** and a **Per-Query view**                                                                       |
+| Traces     | Traffic, p95 latency, and one row per request with its LLM calls, cost and duration. **LLM calls** lists every model call; expand one to see its input and output     |
+| Errors     | Errors grouped by type and by agent, and the full list                                                                                                                |
+| Metrics    | CPU and other resource use for each machine and each agent                                                                                                            |
+| Logs       | Log lines, which you can filter by agent and by replica                                                                                                               |
+| Prompts    | Each agent function's prompt and its versions, named `<workflow>.<agent>.<function>`                                                                                  |
+| Scaling    | Each workflow's scaling policy, and each of its agents' replicas and load                                                                                             |
+| Governance | Each agent, the agents it calls, whether it is up, and its spend against its caps                                                                                     |
+| Budget     | The workflow's default max cost per request, what a request does before passing it, and each request's cost, with **Approve** and **Stop** for paused ones            |
 
 Deleting a stopped workflow group on **Status** removes it and its telemetry from the
 dashboard, and can't be undone. It doesn't touch its folders.
 
 ## Change a running workflow
 
-The last three pages change a workflow while it runs:
+The last four pages change a workflow while it runs:
 
 - **Prompts**: edit a prompt, save it as a new version, and make that version live.
   Edits are not written back to `prompts.yaml`. See
@@ -69,16 +70,19 @@ The last three pages change a workflow while it runs:
   (refuse calls, or switch model above a threshold), or stop and start it. Rules apply
   on the controller's next poll. See
   [Governance rules](RUNTIME_CONTRACT.md#governance-rules).
+- **Budget**: set the default max cost of a request and `on_max_cost`, what a request
+  does before a model call that might pass it, and approve or stop a request that is
+  paused, waiting for that answer. See [LLM Gateway](LLM_GATEWAY.md).
 
 ## Who can open it
 
 Each workflow group has its own API key, the one it was deployed with. Once any workflow
 group has one, the dashboard asks for a key before it shows anything, and shows the
 workflows of the workflow groups that key opens, the ones deployed with no key included;
-its API, on port `3000`, takes the key from scripts the same way. `canyonos dashboard`
-signs you in with the key of the workflow group you run it from. A workflow group with no
-key is open: anyone who reaches either port can read and change it. Both ports listen on
-every interface.
+its API, the CanyonOS API on port `8080`, takes the key from scripts the same way.
+`canyonos dashboard` signs you in with the key of the workflow group you run it from. A
+workflow group with no key is open: anyone who reaches either port can read and change
+it. Both ports listen on every interface.
 
 ```bash
 canyonos deploy . --api-key <your api key>   # set or replace this workflow group's key
@@ -87,7 +91,7 @@ canyonos deploy . --no-api-key               # remove it: the workflow group ope
 
 How to set, send and replace a key is in [API key](AUTHORIZATION.md).
 
-The dashboard API also keeps each workflow group's Redis password, encrypted with
+The CanyonOS API also keeps each workflow group's Redis password, encrypted with
 `REDIS_PASSWORD_ENCRYPTION_KEY`, and won't start without that key (32 characters or
 more). `canyonos serve` makes the key once and keeps it in
 `~/.canyonos/dashboard/.env`.

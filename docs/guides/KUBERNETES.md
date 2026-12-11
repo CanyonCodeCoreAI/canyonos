@@ -6,9 +6,10 @@ deploy workflows there.
 
 The CanyonOS operator, installed once per cluster, runs each workflow's Redis, Global
 Controller, endpoint and agents in the workflow's namespace. Its chart also installs the
-CanyonOS API, which `canyonos deploy` uploads the workflow to; the cluster then builds
-the agents' images, pushes them to your registry and starts them. Nothing else on the
-cluster changes. How the operator works is in [Operator](../architecture/OPERATOR.md).
+CanyonOS API, which `canyonos deploy` uploads the workflow to and which takes every call
+to a workflow; the cluster then builds the agents' images, pushes them to your registry
+and starts them. Nothing else on the cluster changes. How the operator works is in
+[Operator](../architecture/OPERATOR.md).
 
 A workflow group is laid out as for a [Docker deploy](LOCAL.md): `canyonos deploy` takes
 the workflow folders to deploy, and keeps the workflow group's `workflow_group.yaml` in
@@ -193,9 +194,9 @@ canyonos doctor      # check the cluster, the operator and the deployed workflow
 ```
 
 `canyonos deploy --api-key <key>` sets the workflow group's API key, as on Docker (see
-[API key](AUTHORIZATION.md)); later deploys reuse it. Without a key, the endpoint
-answers anyone who reaches it. The deploy prints the endpoint's URL and the `curl`
-commands to call it. Every command uses the workflow's `target`.
+[API key](AUTHORIZATION.md)); later deploys reuse it. Without a key, anyone who
+reaches the CanyonOS API can call the workflow. The deploy prints the workflow's URL and
+the `curl` commands to call it. Every command uses the workflow's `target`.
 
 **Estimated time:** on a cluster that already runs CanyonOS, pointing a workflow at it
 is two keys in `workflow_group.yaml` and the deploy is one command; the cluster then
@@ -221,7 +222,7 @@ port-forward, signed in with your kubectl login. `.git`, `.venv`, `node_modules`
    that hash in `spec.auth.apiKeyHash`. The operator hands it to the Global Controller
    from the Secret `<project>-canyonos-api-key`. A redeploy of unchanged code restarts nothing.
 5. The API waits until the operator reports the workflow and every agent ready; the CLI
-   then forwards the endpoint to this machine and opens the dashboard.
+   then opens the dashboard.
 
 The first deploy writes a `workflow_group_id` into the record's `workflow_group.yaml`,
 and later deploys keep it, so telemetry stays under one workflow across deploys and
@@ -233,7 +234,7 @@ that name is refused in a namespace where one runs.
 ### Several workflow groups in one namespace
 
 A namespace can run several workflow groups side by side. Each one's objects are named
-after its CanyonProject, `<project>-canyonos-redis`, `<project>-canyonos-endpoint`,
+after its CanyonProject, `<project>-canyonos-redis`, `<project>-endpoint`,
 `<project>-<agent>` and so on, and labelled `canyonos.canyoncode.ai/project:
 <project>`, so they share nothing: not Redis, not the endpoint, not an agent of the
 same name. A NetworkPolicy per workflow group, `<project>-canyonos-pods`, admits its
@@ -260,35 +261,40 @@ your own, create it before the first deploy, without the
 and the operator never changes or deletes it. Each build gets a Role of its own, bound
 to `canyonos-build` while it runs, allowing only what applying its workflow group needs.
 
-### Reach the endpoint
+### Call a workflow
 
-| In the `kubernetes:` block | Where the endpoint is                                                                                                                                                                                      |
-| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Neither setting below      | Inside the cluster only, at `http://<project>-canyonos-endpoint.<namespace>.svc:8080` (the CanyonProject's `status.endpointURL`). `canyonos deploy` forwards it to `http://127.0.0.1:8080` on this machine |
-| `endpoint.host`            | An Ingress at that host; the deploy prints its address                                                                                                                                                     |
-| `endpoint.url`             | That URL, which you expose yourself; the deploy prints it                                                                                                                                                  |
+Every workflow on the cluster is called through the cluster's CanyonOS API, at
+`/<workflow_id>`, with its workflow group's API key, as on Docker (see
+[API key](AUTHORIZATION.md#send-the-key)).
 
-The forward takes `8080`, or the next free port by the same rule as on Docker (see
-[Ports a deploy opens](WORKFLOW_CONFIG.md#ports-a-deploy-opens)). An
-`endpoint.api_port` you set is never moved: if it's taken, the endpoint isn't forwarded
-and the deploy warns. A background `canyonos` process holds the forward open, starts it
-again when the endpoint's pod is replaced, as on a redeploy, and runs until
-`canyonos stop`.
+| From                | Where the workflow is                                                                                                                                     |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| This machine        | `http://127.0.0.1:8080/<workflow_id>`, through the port-forward to `svc/canyonos-dashboard-api` the CLI holds, or the next free port when `8080` is taken |
+| Outside the cluster | `https://<host>/<workflow_id>`, once the admin turns on `dashboard.api.ingress` (see [Dashboard settings](#dashboard-settings))                           |
+
+Without the Ingress, the API's NetworkPolicy admits only the dashboard's web front end
+and each Global Controller; a port-forward is not subject to it. With the Ingress, it
+admits requests from anywhere, and each workflow still takes only its workflow group's
+key.
+
+A background `canyonos` process holds the forward open, starts it again when the API's
+pod is replaced, and runs until `canyonos stop`. Every workflow group deployed from this
+machine shares it.
 
 ### Differences from Docker
 
 The commands take the same options as on Docker, with these differences:
 
-- `test` never deploys. It queries the workflow as deployed, once it's ready, through a
-  port-forward it opens and closes itself.
+- `test` never deploys. It queries the workflow as deployed, once it's ready, through
+  the port-forward to the CanyonOS API.
 - `logs <agent>` keeps following until Ctrl-C, as `logs` does. `--no-follow` prints
   and exits.
 - `deploy -v` has no effect.
 - `canyonos sync`, and changes saved in `canyonos config`, don't reach the cluster. Run
   `canyonos deploy` again after any change.
-- `deploy --api-key` and `--no-api-key` set the workflow group's key: its endpoint's
-  and its routes on the cluster dashboard. The API reads each CanyonProject's
-  `spec.auth.apiKeyHash` back when it starts.
+- `deploy --api-key` and `--no-api-key` set the workflow group's key: for its workflows
+  and its dashboard routes on the cluster's CanyonOS API. The API reads each
+  CanyonProject's `spec.auth.apiKeyHash` back when it starts.
 
 ## Configuration
 
@@ -307,29 +313,26 @@ filled in from that file too, not from the workflow's own `.env`.
 
 Optional settings:
 
-| Setting                  | Default                 | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| ------------------------ | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `platform`               | the nodes' own          | `linux/amd64` or `linux/arm64`. Left out, the build targets the architecture of the node it runs on, so an ARM cluster (Graviton, kind on Apple silicon) gets ARM images. On a mixed cluster, set it and a `node_selector` for `kubernetes.io/arch`.                                                                                                                                                                                                                                                                                                                                                                                  |
-| `image_pull_secret`      | none                    | A `docker-registry` Secret in the namespace, for a private registry. The build pushes with it, and every pod pulls with it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `service_account`        | the namespace's default | The ServiceAccount agents run as, for IRSA or workload identity. Agents get no Kubernetes API token either way.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `env_secret`             | made from `.env`        | An existing Secret to give every pod as its environment, instead of the one `canyonos deploy` makes from `.env`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `node_selector`          | none                    | The node labels the workflow's pods must match.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `redis.storage`          | `1Gi`                   | The disk of the Redis the operator runs.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `redis.storage_class`    | the cluster's default   | The storage class of that disk.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `redis.host`             | none                    | Your own Redis (for example, ElastiCache) instead of one the operator runs. `redis.storage` and `redis.storage_class` then don't apply.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `redis.port`             | `6379`                  | The port of your own Redis. Needs `redis.host`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `redis.tls`              | `false`                 | Connect to your own Redis over TLS. Needs `redis.host`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `redis.password_secret`  | none                    | A Secret with `password`, and optionally `username`, for your own Redis. Needs `redis.host`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `endpoint.host`          | none                    | Expose the endpoint through an Ingress at this host, served by the cluster's default ingress class. On OpenShift, the router serves the Ingress as a Route.                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `endpoint.ingress_class` | the cluster's default   | The ingress class of that Ingress. Needs `endpoint.host`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `endpoint.tls_secret`    | none                    | A Secret with the host's certificate. The endpoint is then served over HTTPS. Needs `endpoint.host`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `endpoint.tls`           | `false`                 | The ingress controller serves the host over HTTPS with a default certificate of its own, so no Secret is needed: the Ingress gets one empty `tls` entry, and the endpoint's URL is `https://`. OpenShift's router makes it an edge Route with the router's certificate. Only OpenShift's router and ingress-nginx serve it over HTTPS; others, AWS Load Balancer Controller and Traefik among them, ignore the empty entry and serve plain HTTP while the URL says `https://`. Use it only with a controller whose default certificate callers trust: ingress-nginx, for one, would serve its self-signed one. Needs `endpoint.host`. |
-| `endpoint.annotations`   | none                    | Annotations for that Ingress, for the ingress controller in use. On OpenShift, `haproxy.router.openshift.io/timeout` allows calls longer than the router's 30 seconds. Needs `endpoint.host`.                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `endpoint.url`           | none                    | The URL callers use when you expose the endpoint yourself (Gateway API, a service mesh, a Route made by hand). CanyonOS creates nothing for it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `databases`              | none                    | Settings for each `type: database` agent. See [Databases](#databases).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Setting                 | Default                 | What it does                                                                                                                                                                                                                                         |
+| ----------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `platform`              | the nodes' own          | `linux/amd64` or `linux/arm64`. Left out, the build targets the architecture of the node it runs on, so an ARM cluster (Graviton, kind on Apple silicon) gets ARM images. On a mixed cluster, set it and a `node_selector` for `kubernetes.io/arch`. |
+| `image_pull_secret`     | none                    | A `docker-registry` Secret in the namespace, for a private registry. The build pushes with it, and every pod pulls with it.                                                                                                                          |
+| `service_account`       | the namespace's default | The ServiceAccount agents run as, for IRSA or workload identity. Agents get no Kubernetes API token either way.                                                                                                                                      |
+| `env_secret`            | made from `.env`        | An existing Secret to give every pod as its environment, instead of the one `canyonos deploy` makes from `.env`.                                                                                                                                     |
+| `node_selector`         | none                    | The node labels the workflow's pods must match.                                                                                                                                                                                                      |
+| `redis.storage`         | `1Gi`                   | The disk of the Redis the operator runs.                                                                                                                                                                                                             |
+| `redis.storage_class`   | the cluster's default   | The storage class of that disk.                                                                                                                                                                                                                      |
+| `redis.host`            | none                    | Your own Redis (for example, ElastiCache) instead of one the operator runs. `redis.storage` and `redis.storage_class` then don't apply.                                                                                                              |
+| `redis.port`            | `6379`                  | The port of your own Redis. Needs `redis.host`.                                                                                                                                                                                                      |
+| `redis.tls`             | `false`                 | Connect to your own Redis over TLS. Needs `redis.host`.                                                                                                                                                                                              |
+| `redis.password_secret` | none                    | A Secret with `password`, and optionally `username`, for your own Redis. Needs `redis.host`.                                                                                                                                                         |
+| `databases`             | none                    | Settings for each `type: database` agent. See [Databases](#databases).                                                                                                                                                                               |
 
 Each agent's `resources` become its pods' limits: `cpu` cores, `memory` in MB, and `gpu`
 as `nvidia.com/gpu`. Each pod requests 100m of CPU and all of its memory.
+
+An `endpoint:` block in `kubernetes:` is refused: workflows are called through the
+CanyonOS API, which the admin exposes with `dashboard.api.ingress`.
 
 On Kubernetes, `provider` and the `ec2-pool:` and `ec2-assign:` sections have no effect.
 An `otel` destination on the local dashboard or on `host.docker.internal` is skipped.
@@ -414,12 +417,12 @@ canyonos serve    # http://127.0.0.1:8081, until canyonos stop
 
 - **Opening it:** `canyonos deploy` opens it unless you pass `--serve false`, and says
   so and carries on when the cluster has none; `canyonos serve` opens it on its own. It
-  is a port-forward held open in the background, like the endpoint's, on `8081` or the
-  next free port; a `dashboard_port` you set is never moved. `canyonos stop` closes it
-  with the last workflow forwarded from this machine.
+  is a port-forward held open in the background, like the CanyonOS API's, on `8081` or
+  the next free port; a `dashboard_port` you set is never moved. `canyonos stop` closes
+  it with the last workflow forwarded from this machine.
 - **Who can open it:** someone allowed to port-forward to `svc/canyonos-dashboard-web`
-  in `canyonos-dashboard`, with a workflow group's API key; nothing is exposed outside the cluster. As
-  the local dashboard does, it asks for the key (see
+  in `canyonos-dashboard`, with a workflow group's API key; the web front end is never
+  exposed outside the cluster. As the local dashboard does, it asks for the key (see
   [API key](AUTHORIZATION.md#send-the-key)).
 - **Which key it takes:** each workflow group's own, the one its `canyonos deploy
 --api-key` set, whose sha256 its CanyonProject holds in `spec.auth.apiKeyHash`. A
@@ -446,14 +449,20 @@ canyonos serve    # http://127.0.0.1:8081, until canyonos stop
 | `dashboard.workspaceSize`              | `4Gi`                                            | The CanyonOS API's `/workspace`, which holds every uploaded workflow group while its pod runs.                                                                                                                                                                            |
 | `dashboard.metricsRawRetentionDays`    | `3`                                              | Days to keep raw five-second metric ticks, which ranges of 30 minutes or less read.                                                                                                                                                                                       |
 | `dashboard.metricsRollupRetentionDays` | `120`                                            | Days to keep five-minute rollups, which longer ranges read.                                                                                                                                                                                                               |
+| `dashboard.api.ingress.enabled`        | `false`                                          | An Ingress for the CanyonOS API, so callers outside the cluster reach each workflow at `/<workflow_id>` on its host. Off, the API is reached inside the cluster and by port-forward only. On OpenShift, the router serves it as a Route.                                  |
+| `dashboard.api.ingress.host`           | none                                             | The host callers use, which the cluster's DNS and ingress controller serve. Required when the Ingress is on.                                                                                                                                                              |
+| `dashboard.api.ingress.className`      | the cluster's default                            | The Ingress's ingress class.                                                                                                                                                                                                                                              |
+| `dashboard.api.ingress.tls`            | `false`                                          | Serve the host over HTTPS with the ingress controller's own certificate: the Ingress gets one empty `tls` entry, which OpenShift's router makes an edge Route. Use it only with a controller whose default certificate callers trust.                                     |
+| `dashboard.api.ingress.tlsSecretName`  | none                                             | A Secret in `canyonos-dashboard` with the host's certificate. The host is then served over HTTPS.                                                                                                                                                                         |
+| `dashboard.api.ingress.annotations`    | `{}`                                             | Annotations for the ingress controller in use. On OpenShift, `haproxy.router.openshift.io/timeout` allows calls longer than the router's 30 seconds.                                                                                                                      |
 
 ## Stop and clean up
 
-| Command                 | What it removes                                                                                                                                                                                                       | What stays                                                                                  |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `canyonos stop`         | The workflow's CanyonProject, and with it the endpoint, agents, Global Controller and Redis with its disk. The endpoint's port-forward on this machine, and the dashboard's when no other workflow here is forwarded. | The namespace, the workflow group's ConfigMap, its `.env` Secrets, and each database's disk |
-| `canyonos clean`        | What `stop` removes, then the ConfigMap and the `.env` Secrets                                                                                                                                                        | The namespace, each database's disk, and everything on this machine but the port-forwards   |
-| `canyonos cluster down` | The local kind cluster, and the port-forwards to it                                                                                                                                                                   | The registry and the images in it, unless you pass `--all`                                  |
+| Command                 | What it removes                                                                                                                                                                     | What stays                                                                                  |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `canyonos stop`         | The workflow's CanyonProject, and with it the endpoint, agents, Global Controller and Redis with its disk. The port-forwards to the CanyonOS API and the dashboard on this machine. | The namespace, the workflow group's ConfigMap, its `.env` Secrets, and each database's disk |
+| `canyonos clean`        | What `stop` removes, then the ConfigMap and the `.env` Secrets                                                                                                                      | The namespace, each database's disk, and everything on this machine but the port-forwards   |
+| `canyonos cluster down` | The local kind cluster, and the port-forwards to it                                                                                                                                 | The registry and the images in it, unless you pass `--all`                                  |
 
 - **Order:** `stop` takes the endpoint down first, so no new request arrives, then each
   agent, taken out of routing before its pods stop, and Redis and the Global Controller
@@ -554,15 +563,24 @@ target: kubernetes
 kubernetes:
   namespace: acme
   registry: image-registry.openshift-image-registry.svc:5000/acme
-  endpoint:
-    host: acme.apps.<cluster domain>
-    tls: true
-    annotations:
-      haproxy.router.openshift.io/timeout: 5m
 ```
 
-The router serves the endpoint's Ingress as a Route under the cluster's apps domain,
-over https with the router's certificate. Leave `image_pull_secret` out with the
+To call workflows from outside the cluster, the admin exposes the CanyonOS API once,
+with these chart values (`helm upgrade ... --reuse-values -f values.yaml`):
+
+```yaml
+dashboard:
+  api:
+    ingress:
+      enabled: true
+      host: canyonos.apps.<cluster domain>
+      tls: true
+      annotations:
+        haproxy.router.openshift.io/timeout: 5m
+```
+
+The router serves the API's Ingress as a Route under the cluster's apps domain, over
+https with the router's certificate. Leave `image_pull_secret` out with the
 built-in registry: pods would pull with it instead of the namespace's own credentials
 for the registry. The build would still push as `canyonos-build`, unless the Secret
 has credentials for the built-in registry itself.
@@ -604,7 +622,6 @@ cluster.
 | The deploy waits with "no node to run on"                | The message gives the scheduler's reason: too little CPU or memory (see [Configuration](#configuration) for what each pod requests), a taint, or a `node_selector` that no node matches. On a local cluster, give Docker more CPU and memory. |
 | An agent fails the deploy at once                        | The operator can never start it as configured. The error gives the operator's reason.                                                                                                                                                         |
 | "Not ready after 10 minutes"                             | Look at `kubectl -n <namespace> get pods` and `kubectl -n <namespace> describe canyonagents`.                                                                                                                                                 |
-| "The endpoint is not forwarded to this machine"          | The warning gives the reason. Most often the `endpoint.api_port` you set is taken: free it, or remove the setting to take the next free port.                                                                                                 |
 | The operator itself misbehaves                           | Read its logs: `kubectl -n canyonos-system logs deploy/canyonos-controller-manager`.                                                                                                                                                          |
 | `canyonos-dashboard-db-0` stays `Pending`                | Its PersistentVolumeClaim has no StorageClass to bind to: set `dashboard.storageClassName`, or give the cluster a default one.                                                                                                                |
 | A deploy fails inside the CanyonOS API                   | Read both of its containers' logs: `kubectl -n canyonos-dashboard logs deploy/canyonos-dashboard-api -c api`, then `-c core`.                                                                                                                 |

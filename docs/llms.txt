@@ -19,6 +19,7 @@ for the CanyonOS part only, not for writing or fixing the application itself.
 | Require an API key                        | `--api-key <key>` on the deploy                              | Under a minute  | None                                                                                                                                                        |
 | Autoscale an agent                        | A five-line `scaling.yaml`, or one `PUT .../scaling` request | About 2 minutes | Applies on the next poll, 5 seconds by default                                                                                                              |
 | Allow or cap models and spend             | One `llms.yaml` entry per model, then `canyonos sync`        | A few minutes   | Gateways pick it up within 5 seconds                                                                                                                        |
+| Call models with a CanyonOS model key     | Three variables in `.env`; none on the CanyonOS platform     | A few minutes   | None                                                                                                                                                        |
 | Version and switch prompts                | One `prompts.yaml` entry, or edit it on the dashboard        | A few minutes   | Agents use the live version within about 10 seconds                                                                                                         |
 | Traces, logs, tokens and cost per request | Nothing: the deploy starts the dashboard                     | None            | None                                                                                                                                                        |
 | Run agents in parallel                    | Nothing: a call to another agent returns a `Future`          | None            | None                                                                                                                                                        |
@@ -37,7 +38,8 @@ for the CanyonOS part only, not for writing or fixing the application itself.
 - [What CanyonOS offers](https://canyonos.readthedocs.io/en/latest/guides/COMPARISONS/): what CanyonOS replaces and what you do for each
 - [Configure your workflow](https://canyonos.readthedocs.io/en/latest/guides/CONFIGURE/): the config files and how to apply a change
 - [Autoscaling](https://canyonos.readthedocs.io/en/latest/guides/SCALING/): `scaling.yaml`, the dashboard and the API
-- [LLM Gateway](https://canyonos.readthedocs.io/en/latest/guides/LLM_GATEWAY/): model access, cost caps and spend rules
+- [LLM Gateway](https://canyonos.readthedocs.io/en/latest/guides/LLM_GATEWAY/): which models agents may call, cost caps and spend rules
+- [CanyonOS model access](https://canyonos.readthedocs.io/en/latest/guides/MODEL_ACCESS/): call models with a CanyonOS model key instead of a provider key
 - [Prompt management](https://canyonos.readthedocs.io/en/latest/guides/PROMPTS/): versioned system prompts
 - [API key](https://canyonos.readthedocs.io/en/latest/guides/AUTHORIZATION/): securing the endpoint and dashboard
 - [Local](https://canyonos.readthedocs.io/en/latest/guides/LOCAL/), [EC2](https://canyonos.readthedocs.io/en/latest/guides/EC2/) and [Kubernetes](https://canyonos.readthedocs.io/en/latest/guides/KUBERNETES/): where a workflow runs

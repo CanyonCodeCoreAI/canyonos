@@ -18,6 +18,7 @@ On each call, the gateway also applies these settings:
 | `llms.yaml`           | Refuses the call when the file doesn't allow it                              | [What gets refused](#what-gets-refused)               |
 | `prompts.yaml`        | Puts in the live system prompt, when the file has one for the agent function | [Prompt management](PROMPTS.md)                       |
 | A `switch_model` rule | Sends the call to another model once the agent's spend passes the rule       | [Switching model on spend](#switching-model-on-spend) |
+| `router:`             | Asks your router for the call's model and, for OpenRouter, its provider      | [Router](WORKFLOW_CONFIG.md#router)                   |
 
 ## Define the limits in a file
 
@@ -92,8 +93,10 @@ Prices come from CanyonOS's own price list, used both to check caps and to repor
 on the dashboard. A model with no price shows as costing $0 on the dashboard, and a
 capped call to it is refused.
 
-When the Global Controller starts, it downloads LiteLLM's current prices once and adds
-them to its copy of the list; where both list a model, LiteLLM's price wins. It
+When the Global Controller starts, it downloads LiteLLM's current prices once, and
+OpenRouter's price for each model and for each provider OpenRouter sends it to (waiting
+at most 15 seconds for the provider lists). It adds them to its copy of the list; where
+both list a model, LiteLLM's price wins. It
 publishes them to each machine's Redis before any replica starts, and each gateway adds
 them to its copy when it starts. If the download fails, everything uses CanyonOS's list
 alone.
@@ -105,6 +108,10 @@ OpenRouter, Azure OpenAI (any `*.openai.azure.com`), Together, Fireworks, Basete
 Moonshot, DeepInfra, Groq, Mistral, Cerebras, DeepSeek, Gemini, Vercel AI Gateway,
 Perplexity, SambaNova, Hyperbolic, Z.ai and Lambda. The current list is `LLM_HOSTS` in
 [`pricing.py`](https://github.com/CanyonCodeCoreAI/canyonos/blob/main/packages/core/canyonos_core/llm_gateway/pricing.py).
+An OpenRouter call is priced at what the provider that answered it charges, as
+OpenRouter's reply names it, else at OpenRouter's price for the model. A cap is checked
+before the call, at OpenRouter's price.
+
 The host of `CANYONOS_MODEL_URL` is one more, priced as Baseten; see
 [CanyonOS model access](#canyonos-model-access).
 
@@ -126,37 +133,28 @@ The gateway rewrites the model the call names and nothing else, so:
 The switched call is then checked against `llms.yaml` like any other, so the new model
 must be allowed for the agent.
 
+A workflow's [router](WORKFLOW_CONFIG.md#router) switches models the same way, with the
+same limits. A model a max cost or spend rule switched the call to wins over the
+router's.
+
 ## CanyonOS model access
 
-A workflow can call models through the CanyonOS model passthrough instead of a
-provider of its own, with the OpenAI SDK and three variables in its `.env`:
-
-```python
-from openai import OpenAI
-
-client = OpenAI(
-    base_url=os.environ["CANYONOS_MODEL_URL"],
-    api_key=os.environ["CANYONOS_MODEL_KEY"],
-)
-client.chat.completions.create(model=os.environ["CANYONOS_MODEL_ID"], messages=[...])
-```
-
-| Variable             | What it holds                                                                          |
-| -------------------- | -------------------------------------------------------------------------------------- |
-| `CANYONOS_MODEL_URL` | The passthrough's OpenAI-compatible URL, such as `https://app.canyonos.ai/gateway/v1` |
-| `CANYONOS_MODEL_KEY` | A CanyonOS model key of your organization                                              |
-| `CANYONOS_MODEL_ID`  | The model to call                                                                      |
+A workflow can call models through CanyonOS's model gateway, with a CanyonOS model key
+and the `CANYONOS_MODEL_URL`, `CANYONOS_MODEL_KEY` and `CANYONOS_MODEL_ID` variables,
+instead of a provider of its own. How to set it up, on the CanyonOS platform or
+anywhere else, is in [CanyonOS model access](MODEL_ACCESS.md). This section covers what
+the LLM Gateway does with those calls.
 
 The gateway reads `CANYONOS_MODEL_URL` when it starts. Its host is then read like a
 known LLM host, and a model call under the URL's path, such as
 `/gateway/v1/chat/completions`, has its tokens and cost recorded on its request,
-priced as Baseten's, which serves the passthrough's models. A call to the same host
+priced as Baseten's, which serves the model gateway's models. A call to the same host
 outside that path, such as `/api/v1/chat/completions`, is another API: it goes to the
 host unchanged, unrecorded and without the headers below. A URL with no path counts
 every path of its host. A change to the variable takes a redeploy.
 
 Calls under that path also carry where in the workflow group they come from, so the
-passthrough can record the usage under them. The gateway sets these headers on them,
+model gateway can record the usage under them. The gateway sets these headers on them,
 over any the agent's code sent:
 
 | Header                      | Value                                    |
@@ -171,11 +169,8 @@ A header is left out when the gateway doesn't know its value, for example the wo
 ids before the Global Controller has published them. The agent named is always one the
 replica runs, whatever the agent's code sends. No other host gets the workflow group
 or workflow headers. Without `CANYONOS_MODEL_URL`, nothing changes: a call to the
-passthrough is an HTTPS call to an unknown host, and passes through still encrypted
+model gateway is an HTTPS call to an unknown host, and passes through still encrypted
 and unrecorded.
-
-[`examples/model_access`](https://github.com/CanyonCodeCoreAI/canyonos/tree/main/examples/model_access)
-is the smallest workflow that uses it.
 
 ## Which calls go through it
 

@@ -37,6 +37,7 @@ nav:
       - Start from scratch: guides/FROM_SCRATCH.md
       - Configure your workflow: guides/CONFIGURE.md
       - Convert an existing workflow: guides/CONVERT_WORKFLOW.md
+      - CanyonOS model access: guides/MODEL_ACCESS.md
   - Deploy:
       - Local: guides/LOCAL.md
       - EC2: guides/EC2.md

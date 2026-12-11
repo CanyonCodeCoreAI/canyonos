@@ -6,12 +6,16 @@
 - **Optional**, each only for its task:
     - A coding agent that runs in your terminal, such as Claude Code or Codex, to
       [convert an existing workflow](guides/CONVERT_WORKFLOW.md).
+    - A CanyonOS model key, for agents that call models through
+      [CanyonOS model access](guides/MODEL_ACCESS.md) on your own machines.
     - An AWS account, to deploy on [EC2](guides/EC2.md).
     - `kubectl` set to a cluster running the CanyonOS operator, to deploy on
       [Kubernetes](guides/KUBERNETES.md). A local cluster also needs
       [`kind`](https://kind.sigs.k8s.io/docs/user/quick-start/#installation).
 
 ## Install
+
+With [uv](https://docs.astral.sh/uv/getting-started/installation/) installed:
 
 ```bash
 uv tool install canyonos      # recommended
@@ -65,6 +69,8 @@ curl -fsSL https://raw.githubusercontent.com/CanyonCodeCoreAI/canyonos/main/pack
 canyonos --version
 ```
 
+It prints the installed version.
+
 ## Check your machine
 
 ```bash
@@ -82,7 +88,8 @@ already installed.
 Once `canyonos doctor` passes, [Start from scratch](guides/FROM_SCRATCH.md) builds and
 deploys your first workflow, step by step. To bring an app built with another
 framework, see [Convert an existing workflow](guides/CONVERT_WORKFLOW.md). For a guided
-first run with a ready-made workflow, run `canyonos quickstart`.
+first run with a ready-made workflow, run `canyonos quickstart`; its first workflow,
+Hello World, needs no key.
 
 ## Upgrade
 

@@ -45,7 +45,6 @@ CanyonOS uses these names itself. Don't use them for your own files, folders or 
 | `stubs/`, `grpc_stubs/`, `docker_container/`                  | Top of the workflow root | The build writes them in the Global Controller's copy of the root. Yours never reach an agent image.                                                          |
 | `Dockerfile`, `requirements.txt`                              | Top of the workflow root | The build writes its own. Yours are left out of the image with a warning.                                                                                     |
 | The platform's runtime modules, such as `local_controller.py` | Top of the workflow root | The build overwrites them, and `canyonos validate` reports `CANYON-FLAT-COLLISION`. [The full list](IMAGES_AND_DEPENDENCIES.md#what-the-build-writes-on-top). |
-| `endpoint`, in any casing                                     | An agent's `name`        | The HTTP endpoint's container uses it, so the workflow config fails validation.                                                                               |
 
 The conversion skill stops at a top-level `config/`, `stubs/`, `grpc_stubs/` or
 `docker_container/` folder: rename it, or approve the rename when the coding agent asks.

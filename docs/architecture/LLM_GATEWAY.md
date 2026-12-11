@@ -83,6 +83,8 @@ The gateway speaks three provider APIs: OpenAI-format (any host in `LLM_HOSTS`),
 
 ### CanyonOS model access
 
+How a workflow sets it up is in [CanyonOS model access](../guides/MODEL_ACCESS.md).
+
 `pricing.py` reads `CANYONOS_MODEL_URL` from the container's environment once, at import: its host into `MODEL_ACCESS_HOST`, which it adds to `LLM_HOSTS` with the `baseten` price prefix, and its path, without a trailing `/`, into `MODEL_ACCESS_PATH`. With the variable unset, `LLM_HOSTS` is unchanged.
 
 The host serves other APIs too (`app.canyonos.ai` serves `/api/*` and `/guard/*`), so the proxy decrypts every call to it but hands the gateway only those under `MODEL_ACCESS_PATH` (`pricing.is_model_access`). mitmproxy sends any other call to the host itself, unchanged: the gateway never records, prices or attributes it. An empty path counts every path.
@@ -133,7 +135,7 @@ Spend rules can switch a model. The gateway evaluates them itself (`governance.m
 A prompt is a live version per `<workflow>.<agent>.<function>`. The gateway swaps the system prompt in flight, so agent code never holds it.
 
 - The source is each workflow's `config/prompts.yaml`. The Global Controller stores them as `prompts:yaml`, each prompt keyed `<workflow>.<agent>.<function>`, and seeds `prompts:config` from it only when that key is empty.
-- The dashboard API stores versions and the live flag in Postgres, and writes each prompt's live version to `prompts:config`.
+- The CanyonOS API stores versions and the live flag in Postgres, and writes each prompt's live version to `prompts:config`.
 - On each poll, the Global Controller copies `prompts:config` to the other machines' Redis.
 - The gateway reloads `prompts:config` every 5 seconds.
 - The Local Controller sets the current agent and function before running it, so `gateway_headers` adds `x-canyonos-agent` and `x-canyonos-function` to the call. The gateway looks up `<workflow>.<agent>.<function>` and puts the live text where that provider takes its system prompt.
@@ -155,7 +157,7 @@ The gateway ties each call to the future that made it:
 
 ## Changing it
 
-- The end-to-end workflows with model calls, and the governance scenario, cover the gateway. The model access scenario runs the gateway alone in an agent base image, against stand-ins for the passthrough and OpenRouter. See [Testing](../contributing/TESTING.md#end-to-end-tests).
+- The end-to-end workflows with model calls, and the governance scenario, cover the gateway. The model access scenario runs the gateway alone in an agent base image, against stand-ins for the CanyonOS model gateway and OpenRouter. See [Testing](../contributing/TESTING.md#end-to-end-tests).
 - A new dependency goes into `agent_base/Dockerfile`, not the agent's requirements.
 - A new provider needs an entry in the provider registry, its paths in `hooks.LLM_PATHS`, its hosts in `LLM_HOSTS`, and a usage parser in `hooks.py`.
 - `llm_gateway/README.md` covers running the gateway on its own. Its environment settings are in `config.py`.

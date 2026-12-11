@@ -95,6 +95,9 @@ OPENAI_MODEL=gpt-4.1-mini
 Don't hardcode an API key, an account-specific resource ID, or a model that can't be
 changed, and check that the configured model is still available.
 
+Without a provider key of your own, a workflow can call models through CanyonOS; see
+[CanyonOS model access](MODEL_ACCESS.md).
+
 ## 4. Dependencies declared in the workflow config
 
 Each agent entry's `requirements` in the workflow config lists every package its
@@ -137,8 +140,9 @@ agents:
             type: str
 
 endpoint:
-  agent: Workflow
-  method: main
+  routes:
+    - agent: Workflow
+      method: main
 ```
 
 Copy exact versions from the app's lockfile or pinned `requirements.txt`. If it pins

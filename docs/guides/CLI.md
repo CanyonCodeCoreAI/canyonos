@@ -28,6 +28,9 @@ group those commands act on; see [Pick a workflow group](#pick-a-workflow-group)
 To deploy to Stage, Production or another environment you set up in the CanyonOS
 desktop app, see [Deploy to an environment](#deploy-to-an-environment).
 
+A command shows a menu or asks a question only when stdin and stderr are both
+terminals. Otherwise it fails or lists the choices, as each command below says.
+
 ## Start a workflow
 
 | Command      | What it does                                                                    |
@@ -56,7 +59,8 @@ desktop app, see [Deploy to an environment](#deploy-to-an-environment).
 | `deploy`    | Build an image per agent, start the workflow, and open the dashboard                   |
 | `test`      | Send one query end to end and show the answer                                          |
 | `curl`      | POST one JSON body to the workflow and print what it answers                           |
-| `status`    | Show whether a workflow group is running, its endpoint, and how to query it            |
+| `chat`      | Send queries to the running workflows and answer their questions                       |
+| `status`    | Show whether a workflow group is running, where it answers, and how to query it        |
 | `logs`      | Stream the Global Controller's logs until Ctrl-C                                       |
 | `config`    | View or edit `workflow_group.yaml`; `sync` applies the changes                         |
 | `sync`      | Apply changes you made by hand in the record's `config/` to the running workflow group |
@@ -91,11 +95,11 @@ desktop app, see [Deploy to an environment](#deploy-to-an-environment).
   build and deploy logs instead of a progress summary.
 - `deploy --api-key <key>` saves the workflow group's API key in its record,
   `~/.canyonos/workflows/<workflow group>/api_key`, replacing its saved one, and says
-  `This workflow group now uses an API key for secure connections.`; later deploys of
-  it reuse it. Other workflow groups keep their own keys. `--no-api-key` deletes it and
+  `This workflow group now uses an API key for secure connections.`; later deploys of it
+  reuse it. Other workflow groups keep their own keys. `--no-api-key` deletes it and
   runs the workflow group open. Without a key, `deploy` warns that anyone who reaches
-  its endpoint and its dashboard routes can use them. `serve` takes no key. See
-  [API key](AUTHORIZATION.md).
+  the CanyonOS API can call its workflows and its dashboard routes. `serve` takes no
+  key. See [API key](AUTHORIZATION.md).
 - `test` sends the workflow group's API key with each request.
 - `deploy -y` deploys the resources the config sets, without the resource picker, and
   replaces a workflow group's workflows without asking.
@@ -108,8 +112,8 @@ desktop app, see [Deploy to an environment](#deploy-to-an-environment).
 - `test` on Kubernetes queries the workflow already deployed there.
 - `test --timeout SECONDS` sets the wait (default 300), which restarts after each answer
   you give. `--json` prints one JSON result, for CI.
-- `curl '<json>'` POSTs that body to the running workflow group's workflow endpoint, with
-  the workflow group's API key, and prints the answer, indented when it is JSON:
+- `curl '<json>'` POSTs that body to the workflow's route on the CanyonOS API, with the
+  workflow group's API key, and prints the answer, indented when it is JSON:
   `canyonos curl '{"query": "World"}'` prints the queued request's `request_id`. It
   sends that one request and waits for nothing more; `/status/<request_id>` has the
   result. It exits 0 on a 2xx answer, else 1 with the status code. A body that is not
@@ -144,15 +148,14 @@ desktop app, see [Deploy to an environment](#deploy-to-an-environment).
 - `dashboard` opens the dashboard signed in, with the workflow group's API key in the
   link's `#key=` fragment, which the browser never sends to a server; the sign-in screen saves it and
   drops the fragment. For a workflow group with no key, it opens the dashboard as it is.
-- `deploy`, `sync`, `stop`, `clean`, `logs`, `doctor` and `provision` take `--json`: they
-  print one JSON object, `ok`, the `errors` they hit, a `code` and their result, and
-  nothing else. `code` is null on success, else why it failed, such as `no_deploy`,
+- `deploy`, `sync`, `stop`, `clean`, `logs`, `doctor` and `provision` take `--json`:
+  they print one JSON object, `ok`, the `errors` they hit, a `code` and their result,
+  and nothing else. `code` is null on success, else why it failed, such as `no_deploy`,
   `docker_unavailable`, `workflow_invalid`, `deploy_failed`, `version_mismatch` or, on
-  Kubernetes, `canyonos_missing`: the cluster has no CanyonOS API (`cluster up` sets it up
-  on a local cluster).
-  `deploy` adds what `status --json` prints under `status`, `stop` and `clean` the
-  `workflow_groups` they acted on, `logs` the lines it read under `logs`, `doctor` its
-  `checks`, `sync` the `reload` it applied, `target` the `target`, `provision aws` the
+  Kubernetes, `canyonos_missing`: the cluster has no CanyonOS API (`cluster up` sets it
+  up on a local cluster). `deploy` adds what `status --json` prints under `status`,
+  `stop` and `clean` the `workflow_groups` they acted on, `logs` the lines it read under
+  `logs`, `doctor` its `checks`, `sync` the `reload` it applied, `provision aws` the
   `machine` it launched (ID, address, region, SSH user and key) and `provision teardown`
   what it `removed`.
 - After upgrading the CLI, run `deploy` again: `status`, `sync`, `test`, `logs` and
@@ -258,7 +261,41 @@ canyonos context --delete stage-1   # delete Stage 1 from the desktop app
   says to update the app. If the app is newer than this CLI can read, the CLI says to
   run `canyonos upgrade`. An app from before `version --json` is used as before.
 
-## The platform the CLI signs in to
+## Sign in to the platform
+
+`canyonos login` signs you in to the Canyon Code platform. The CanyonOS desktop app
+shares the session, so signing in to one signs in to both, and `logout` signs out of
+both.
+
+```bash
+canyonos login            # in the browser
+canyonos login --device   # with a code, on a machine without a browser
+canyonos whoami           # who is signed in, in which org, and the environment
+canyonos logout           # sign out here and in the desktop app
+```
+
+| Command  | What it does                                                                      |
+| -------- | --------------------------------------------------------------------------------- |
+| `login`  | Sign in through the platform's sign-in page and save the session                  |
+| `whoami` | Show who is signed in, the org they act in, their other orgs, and the environment |
+| `logout` | End the session at the sign-in server and forget it on this machine               |
+
+- `login` opens the sign-in page in your browser and waits up to 5 minutes. It prints
+  the address too, for when the browser doesn't open. `--device` prints an address and
+  a code to enter on any device instead, and waits up to 10 minutes.
+- `login` asks the platform's `/config` for its sign-in server and client. `--issuer`
+  and `--client-id`, or `CANYONOS_LOGIN_ISSUER` and `CANYONOS_LOGIN_CLIENT_ID`, name
+  them instead.
+- The session is kept encrypted in `~/.canyonos/session.enc`. Its key is in the OS
+  keychain, else in `~/.canyonos/session.key`. The CLI and the desktop app each refresh
+  it when it expires. Signing in to another platform replaces it, and `login` says so.
+- `whoami` asks the platform the session signed in through, or `--platform-url`. It
+  fails, and says to run `canyonos login`, when there is no session or the platform
+  refuses it.
+- An older CLI kept a session in `~/.canyonos/session.json`. `login`, `whoami` and
+  `logout` delete it without reading it, so sign in again.
+
+### The platform the CLI signs in to
 
 The CLI picks the platform in this order, highest first:
 
@@ -317,14 +354,29 @@ group>/`, its `workflow_group.yaml`, each workflow's `config/` and Redis passwor
 
 ## Where it runs
 
-| Command     | What it does                                                                     |
-| ----------- | -------------------------------------------------------------------------------- |
-| `cluster`   | Make (`up`) or delete (`down`) a local Kubernetes cluster with CanyonOS, on kind |
-| `provision` | Set up or tear down an AWS machine to deploy from                                |
+| Command     | What it does                                                            |
+| ----------- | ----------------------------------------------------------------------- |
+| `cluster`   | Make (`up`) or delete (`down`) a local Kubernetes cluster with CanyonOS |
+| `provision` | Set up or tear down an AWS EC2 machine or a ROSA cluster to deploy with |
 
 - `cluster up --workers N` sets a new cluster's worker count (default 1). `cluster up`
   again keeps the cluster and upgrades CanyonOS on it to the CLI's release.
-  `cluster down --all` also removes the local registry and its images.
+  `cluster up --k3d` makes the cluster with k3d instead of kind. `cluster down` deletes
+  either, and `--all` also removes the local registry and its images. See
+  [Kubernetes workflow group](KUBERNETES.md#set-up-the-cluster).
+- `provision` asks whether to provision or tear down, then what: an
+  [AWS EC2 machine](EC2.md#create-the-deploying-machine) to deploy from, or a Red Hat
+  OpenShift on AWS (ROSA) cluster with CanyonOS on it, which `kubectl` then points at.
+  Nothing is made or deleted until you confirm the summary.
+- `provision aws` and `provision teardown` skip the first questions and act on the EC2
+  machine. With `--yes` or `--json` they ask nothing, for scripts; see
+  [Without a terminal](EC2.md#without-a-terminal). A ROSA cluster is made and torn down
+  only through the menus.
+- ROSA needs `kubectl`. `provision` signs in to AWS and to Red Hat (a service account or
+  an offline token, never saved), offers the OpenShift versions CanyonOS runs on (4.20
+  or later), and checks the account's limits and permissions before it makes anything.
+  It keeps the cluster's Terraform state in `~/.canyonos/clusters/`, so tear it down
+  from the same machine. Then deploy to it as in [OpenShift](KUBERNETES.md#openshift).
 - `deploy`, `status`, `test`, `logs`, `serve`, `doctor`, `stop` and `clean` use the
   `target` in the workflow group's `workflow_group.yaml`, else `docker`. See
   [Kubernetes workflow group](KUBERNETES.md) and [EC2 workflow group](EC2.md).

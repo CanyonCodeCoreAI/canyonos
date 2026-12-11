@@ -38,6 +38,9 @@ my-workflow/
 | The other files in `config/`  | Models, prompts, scaling and access; all optional | [4](#4-turn-on-what-you-need-optional)          |
 | `.env.example`                | The names of the keys your agents need            | [5](#5-add-your-keys)                           |
 
+The starter workflow runs as it is. To see it work before you change anything, go
+straight to [7. Run it](#7-run-it), then come back to step 2.
+
 ## 2. Write your agents
 
 Each agent is a class in its own file under `agents/`. The template's
@@ -73,8 +76,9 @@ and CanyonOS waits for a result only at the first line that needs it; see
 
 Every agent needs an entry in `config/workflow_config.yaml`. This is the template's,
 with one more agent added: `ResearchAgent`, in `agents/research_agent.py`, which needs
-the `openai` package, two replicas and more memory. Add an entry like it for each agent
-you write:
+the `openai` package, two replicas and more memory. It is only an example: the template
+has no such file, and [step 5](#5-add-your-keys) shows its code. Add an entry like it
+for each agent you write:
 
 ```yaml
 agents:
@@ -130,11 +134,10 @@ What each setting does:
 | `requirements`    | The Python packages this agent needs, like `openai` or `pandas==2.2.3`                      | none             |
 | `replicas`        | How many copies of the agent run at once                                                    | `1`              |
 | `resources`       | `cpu` cores, `memory` in MB and `gpu` count for each copy                                   | `1`, `512`, none |
-| `endpoint.routes` | The methods a request runs: `POST /<workflow_id>` runs `Workflow.main`          | required         |
+| `endpoint.routes` | The methods a request runs: `POST /<workflow_id>` runs `Workflow.main`                      | required         |
 
 The keys can come in any order. Every other setting has a default that suits most
-workflows;
-[Workflow config](WORKFLOW_CONFIG.md) lists them all.
+workflows; [Workflow config](WORKFLOW_CONFIG.md) lists them all.
 
 ## 4. Turn on what you need (optional)
 
@@ -159,13 +162,47 @@ refusing calls or switching model above a cost, with no file needed.
 cp .env.example .env
 ```
 
-Put the keys your agents read in `.env`, such as `OPENAI_API_KEY=sk-...`. Every agent
-gets them as environment variables.
+Put the keys your agents read in `.env`. Every agent gets them as environment
+variables. An agent that calls no model needs none.
+
+To call a model, use CanyonOS model access: the OpenAI SDK, with CanyonOS's model keys
+instead of your own. `ResearchAgent` from step 3 would call it like this:
+
+```python
+import os
+from openai import OpenAI
+
+
+class ResearchAgent:
+    def research(self, topic: str) -> str:
+        client = OpenAI(
+            base_url=os.environ["CANYONOS_MODEL_URL"],
+            api_key=os.environ["CANYONOS_MODEL_KEY"],
+        )
+        reply = client.chat.completions.create(
+            model=os.environ["CANYONOS_MODEL_ID"],
+            messages=[{"role": "user", "content": f"Research {topic}."}],
+        )
+        return reply.choices[0].message.content
+```
+
+List the three variables in `.env.example`. Deployed through the CanyonOS platform,
+they are then set for you. On your own machines, set them in `.env`, with a model key
+from [CanyonOS model access](MODEL_ACCESS.md):
+
+```bash
+CANYONOS_MODEL_URL=https://app.canyonos.ai/gateway/v1
+CANYONOS_MODEL_KEY=<your CanyonOS model key>
+CANYONOS_MODEL_ID=<the model to call>
+```
+
+Your own OpenAI-compatible provider, Anthropic or Bedrock key also works, through the
+[LLM Gateway](LLM_GATEWAY.md).
 
 ## 6. Choose where it runs
 
-By default the workflow runs locally, on Docker on your machine. To run it somewhere
-else, set that up first:
+By default the workflow runs locally, on Docker on your machine: for that, go on to
+[step 7](#7-run-it). To run it somewhere else, set that up first:
 
 | Where                | What to do                                                                                                                             | Details                     |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
@@ -187,14 +224,22 @@ canyonos deploy . --api-key <your api key>  # deploy and keep it running
 canyonos test "your query"                # send one request
 ```
 
-`canyonos deploy` keeps the workflow group's `workflow_group.yaml` in its record,
+`<your api key>` is any string you choose. `--api-key` sets it as the key every request
+must carry; later deploys reuse it (see [API key](AUTHORIZATION.md)).
+
+`canyonos deploy` first shows each agent's CPU, memory, GPU and replicas. Choose
+**1. Deploy**, or **2. Configure an agent** to change them first. When the terminal
+shows **Deploy is live**, the workflow is up. `canyonos test` then ends with **Test
+passed** and the workflow's answer.
+
+The deploy keeps the workflow group's `workflow_group.yaml` in its record,
 `~/.canyonos/workflows/my-workflow-<id>/`, not in `my-workflow/`, and copies `config/`
 there on the first deploy; from then on, edit the record's copy (see
-[Configure your workflow](CONFIGURE.md)). It first shows each agent's CPU, memory, GPU
-and replicas. Choose **1. Deploy**, or **2. Configure an agent** to change them first.
-What it deploys with, defaults included, is saved in the record's workflow config. `--api-key` sets the key every request must carry; later deploys reuse
-it (see [API key](AUTHORIZATION.md)). When it's up, send a request with it, to the
-`workflow_id` the deploy prints and keeps in the record's `workflow_group.yaml`:
+[Configure your workflow](CONFIGURE.md)). What it deploys with, defaults included, is
+saved in the record's workflow config.
+
+To send a request yourself, use the key and the `workflow_id` the deploy prints and
+keeps in the record's `workflow_group.yaml`:
 
 ```bash
 curl -X POST http://127.0.0.1:8080/<workflow_id> \

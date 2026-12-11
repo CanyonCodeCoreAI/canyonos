@@ -11,13 +11,13 @@
 
 [CanyonOS](https://canyonos.ai) is an open source platform that deploys, observes and scales a multi-agent application written in plain Python, with no SDK, no decorators and no tracing code, locally or on your own infrastructure.
 
-Maintained by [CanyonCode](https://canyoncode.ai/).
+Maintained by [Canyon Code](https://canyoncode.ai/).
 
 ## Core Features
-- **Easy deployment**: Developers write agents in python locally without any special features. CanyonOS instruments the code to simplify and automate workflow group.
-- **Complete Observability**: All metrics, logs, and traces from your runtime are collected and displayed, with OTel-compatability allowing connection to any OTel-compatable frontend. A Dashboard is included.
+- **Easy deployment**: Developers write agents in Python locally without any special features. CanyonOS instruments the code to simplify and automate the deploy.
+- **Complete Observability**: All metrics, logs, and traces from your runtime are collected and displayed, with OTel compatibility allowing connection to any OTel-compatible frontend. A Dashboard is included.
 - **Fully Asynchronous**: Asynchronous execution for scale is built in, without modifying your workflow.
-- **Non-invasive**: None of your existing code is changed. A new `.canyon` folder is created when building on top of a existing workflow.
+- **Non-invasive**: None of your existing code is changed. A new `.canyon` folder is created when building on top of an existing workflow.
 
 ## Why CanyonOS is Better
 
@@ -33,7 +33,7 @@ Maintained by [CanyonCode](https://canyoncode.ai/).
 | Cost Transparency | Difficult calculations and spreadsheets | Out of the box insights per workflow and per agent | Nothing to see cost. To cap it, one `llms.yaml` entry per model, **a few minutes** |
 
 ## Requirements
-- Python 3+
+- Python 3.10+
 - [Docker](https://docs.docker.com/desktop/) with Compose v2
 - Agents run on Python 3.15 by default. For an earlier one (3.10 or later), add a `.python-version` file with that version, such as `3.12`, to your workflow folder.
 - _Optional_: A coding agent of your choice to convert an existing workflow
@@ -49,40 +49,42 @@ Your code says what the application does, and the config says how it runs: how m
 
 Each agent completes a specialized job, running and scaling in its own containers. A few well-chosen agents are easier to run than many small ones. See our docs on [workflow design](docs/guides/WORKFLOW_DESIGN.md) for more information.
 
-## Installation
-### To install CanyonOS:
-```bash
-curl -fsSL https://raw.githubusercontent.com/CanyonCodeCoreAI/canyonos/main/packages/cli/install.sh | sh
-```
-or
+## Get started
+
+### 1. Install CanyonOS
+
 ```bash
 uv tool install canyonos
 ```
-or
-```bash
-pip install canyonos
-```
 
----
-### To verify the local installation:
+No uv? `pip install canyonos` works too. [Installation](docs/INSTALLATION.md#install)
+also has Homebrew and an install script.
+
+### 2. Check your machine
 
 ```bash
 canyonos doctor
 ```
----
-### To run a quick tutorial and local deployment:
+
+It checks that Docker is installed and running, and tells you how to fix a check that
+fails.
+
+### 3. Run the guided first deploy
 
 ```bash
 canyonos quickstart
 ```
 
-## To build a new workflow:
+It picks a sample workflow, deploys it on your machine and sends it a first request. Its
+first workflow, Hello World, needs no key.
+
+## Build a new workflow
 
 Create a new directory and run `canyonos new-app`.
 
 ```bash
-mkdir my-proj
-cd my-proj
+mkdir my-workflow
+cd my-workflow
 canyonos new-app
 ```
 
@@ -114,19 +116,49 @@ Deploy it from its folder:
 canyonos deploy .
 ```
 
+It shows each agent's resources first: choose **1. Deploy**. When the terminal shows
+**Deploy is live**, send it a request:
+
+```bash
+canyonos test "hello"
+```
+
+It ends with **Test passed** and the workflow's answer.
+
 **Estimated time:** a few minutes with Docker running. The deploy is live in under a
 minute for a small workflow once the CanyonOS images are on the machine; the first
 deploy takes longer while Docker downloads them.
+
+### Call a model
+
+Use the OpenAI SDK with CanyonOS model access, so your agents call models with
+CanyonOS's model keys instead of your own:
+
+```python
+import os
+from openai import OpenAI
+
+client = OpenAI(
+    base_url=os.environ["CANYONOS_MODEL_URL"],
+    api_key=os.environ["CANYONOS_MODEL_KEY"],
+)
+client.chat.completions.create(model=os.environ["CANYONOS_MODEL_ID"], messages=[...])
+```
+
+List the three variables in the workflow's `.env.example`. Deployed through the
+CanyonOS platform, they are set for you. On your own machines, put them in `.env`;
+[CanyonOS model access](docs/guides/MODEL_ACCESS.md) says how to get a model key. Your own OpenAI-compatible provider, Anthropic or Bedrock
+key also works, through the [LLM Gateway](docs/guides/LLM_GATEWAY.md).
 
 For details on new workflows, read: [building a new workflow](docs/guides/FROM_SCRATCH.md).
 
 For configuration, read: [workflow configuration](docs/guides/WORKFLOW_CONFIG.md).
 
----
-### To convert an existing non-CanyonOS workflow:
-For an existing non-cayonOS workflow, run `canyonos convert` in its folder, then deploy it and test it.
+## Convert an existing workflow
+
+For an existing non-CanyonOS workflow, run `canyonos convert` in its folder, then deploy it and test it.
 Converting needs a coding agent in your terminal, such as Claude Code, Codex, Gemini CLI
-or Cursor CLI; [Convert your own workflow](docs/guides/CONVERT_WORKFLOW.md) lists them
+or Cursor CLI; [Convert an existing workflow](docs/guides/CONVERT_WORKFLOW.md) lists them
 all.
 
 ```bash
@@ -153,7 +185,7 @@ The complete path, including credentials, requests, and cleanup, is in the
 | Command | What it does |
 |---|---|
 | `deploy` | Build Docker images, launch the workflow, start the dashboard |
-| `stop` | Stops the current local deployment |
+| `stop` | Stop the workflow group and remove its containers |
 | `dashboard` | Open the dashboard, signed in with this workflow group's API key |
 | `convert` | Optional: convert an existing workflow to CanyonOS format using your coding agent |
 | `feedback` | Send feedback to developers | 

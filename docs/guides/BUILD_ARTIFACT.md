@@ -43,7 +43,7 @@ few others are reserved; see [Reserved names](WORKFLOW_DESIGN.md#reserved-names)
 
 | File in `config/`        | What it holds                                    | Guide                                                    |
 | ------------------------ | ------------------------------------------------ | -------------------------------------------------------- |
-| `workflow_config.yaml` | The agents and the endpoint                      | [Workflow config](WORKFLOW_CONFIG.md)                  |
+| `workflow_config.yaml`   | The agents, the endpoint and the model router    | [Workflow config](WORKFLOW_CONFIG.md)                    |
 | `llms.yaml`              | Which models agents may use, and spending caps   | [LLM Gateway](LLM_GATEWAY.md)                            |
 | `prompts.yaml`           | Prompts you edit on the dashboard                | [Prompt management](PROMPTS.md)                          |
 | `scaling.yaml`           | The autoscaling policy                           | [Autoscaling](SCALING.md)                                |
@@ -92,13 +92,15 @@ workflow group's record, the `.env` in it included.
 ## What `.env` is for
 
 `.env` lives in the workflow folder, beside `.canyon` after convert. Put API keys and
-any other secrets your code reads there.
+any other secrets your code reads there. A workflow with no model provider key of its
+own can call models through CanyonOS; see [CanyonOS model access](MODEL_ACCESS.md).
 
 `canyonos deploy` copies it into the Global Controller's `/workspace`. The Global
 Controller reads it for `${VAR}` references in the workflow's config files. On Docker,
 it passes the file to each of the workflow's agent replicas with `--env-file`;
-the endpoint, Redis and metrics-collector containers don't get it. On Kubernetes,
-`.env` becomes a Secret; see [Kubernetes workflow group](KUBERNETES.md). The `${VAR}`s in
+the endpoint, Redis and metrics-collector containers don't get it. On Kubernetes, the
+workflow's `.env`, on top of the workflow group's, becomes a Secret for its agents; see
+[Kubernetes workflow group](KUBERNETES.md). The `${VAR}`s in
 `workflow_group.yaml` come from the `.env` beside it in the record: the first deploy
 copies the one beside the `workflow_group.yaml` it starts from, readable only by you.
 

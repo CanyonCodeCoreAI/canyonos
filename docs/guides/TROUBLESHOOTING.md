@@ -13,9 +13,9 @@ Run these from one of your workflow group's workflow folders:
 - `docker info` confirms Docker is running.
 - `canyonos doctor` checks that this machine can deploy and that every part of the
   deploy is up.
-- `canyonos status` shows whether the workflow group is running, its endpoint and dashboard
-  URLs, and any agent that couldn't start. Use these URLs rather than the default
-  ports, which change when they're already taken.
+- `canyonos status` shows whether the workflow group is running, its workflow and
+  dashboard URLs, and any agent that couldn't start. Use these URLs rather than the
+  default ports, which change when they're already taken.
 - `canyonos logs --no-follow --tail 50` shows recent errors, including some that other
   commands don't print.
 
@@ -76,11 +76,13 @@ replaces `quit --all`.
 
 `needs a terminal`
 
-**Cause:** both commands ask questions and wait for you to type answers. Without a
-terminal, nobody can answer, so they stop.
+**Cause:** both commands ask questions and wait for you to type answers. In a script,
+or with their input or output redirected, nobody can answer, so they stop.
 
 **Solution:** run them yourself in a terminal window. In scripts and CI, use
-`canyonos new-app` followed by `canyonos deploy .`, which don't ask questions.
+`canyonos new-app` followed by `canyonos deploy .`, which don't ask questions, and
+`canyonos provision aws --yes` or `canyonos provision teardown --yes` for an EC2
+machine; see [Without a terminal](EC2.md#without-a-terminal).
 
 ## Configuration
 
@@ -129,10 +131,10 @@ started.
   until it prints `✓ <workflow folder>: clean.`
 - **For `.env`:** use plain lines, with comments on their own line:
 
-  ```
-  OPENAI_API_KEY=sk-...
-  # a comment on its own line
-  ```
+```bash
+OPENAI_API_KEY=sk-...
+# a comment on its own line
+```
 
 Then run `canyonos deploy <workflow folder>...`. `sync` doesn't apply `.env` changes.
 Paths starting with `/workspace/<workflow>/` in the messages are the same files as in
@@ -158,26 +160,24 @@ new text back into `prompts.yaml`.
 Redis and metrics containers running, and `stop` doesn't remove them.
 `canyonos validate` doesn't catch a missing package.
 
-**Solution:**
+**Solution:** first, fix the original error. For a missing package, list it under the
+agent in the record's `config/workflow_config.yaml`:
 
-1. Fix the original error. For a missing package, list it under the agent in
-   the record's `config/workflow_config.yaml`:
+```yaml
+- name: MyAgent
+  entrypoint: agents/my_agent.py
+  requirements:
+    - numpy
+```
 
-   ```yaml
-   - name: MyAgent
-     entrypoint: agents/my_agent.py
-     requirements:
-       - numpy
-   ```
+Then remove the leftover containers, and deploy:
 
-2. Remove the leftover containers, then deploy:
-
-   ```bash
-   docker ps -a --filter name=canyonos-<folder name>-
-   docker rm -f canyonos-<folder>-<id>-redis-localhost canyonos-<folder>-<id>-metrics-localhost
-   canyonos stop
-   canyonos deploy <workflow folder>...
-   ```
+```bash
+docker ps -a --filter name=canyonos-<folder name>-
+docker rm -f canyonos-<folder>-<id>-redis-localhost canyonos-<folder>-<id>-metrics-localhost
+canyonos stop
+canyonos deploy <workflow folder>...
+```
 
 If no other workflow group runs, `canyonos stop --all` removes the leftovers in one step.
 
@@ -214,13 +214,13 @@ anyway, without the dashboard.
 - **Redeploy with changes:** `canyonos deploy` removes the old deploy first, so nothing
   is left over.
 
-### The endpoint or dashboard is on a different port
+### The CanyonOS API or dashboard is on a different port
 
-`Port 8080 is taken, so the endpoint is on 8081.`
+`Port 8080 is taken, so the CanyonOS API is on 8082.`
 
 **Cause:** another workflow group or program is using a default port, so CanyonOS picks the
-next free one: Redis 6379 → 6380, endpoint 8080 → 8081, dashboard 8081 → 8082,
-dashboard API 3000 → 3001. This is expected.
+next free one: Redis 6379 → 6380, the CanyonOS API 8080 → 8082 (8081 is the
+dashboard's), dashboard 8081 → the next free one. This is expected.
 
 **Solution:** nothing to fix. Use the URLs that `deploy` prints, or run
 `canyonos status`.
@@ -263,7 +263,7 @@ How the key works is in [API key](AUTHORIZATION.md).
 
 ### `deploy` warns that the workflow group has no API key
 
-`This workflow group has no API key: its endpoint and its dashboard routes answer anyone who reaches them. Set one with --api-key <key>.`
+`This workflow group has no API key: anyone who reaches the CanyonOS API can call its workflows and its dashboard routes. Set one with --api-key <key>.`
 
 **Cause:** the workflow group's record has no `api_key` and `CANYONOS_API_KEY` is not
 set, or the run passed `--no-api-key`. Nothing is checked for this workflow group.
@@ -274,7 +274,7 @@ set, or the run passed `--no-api-key`. Nothing is checked for this workflow grou
 canyonos deploy <workflow folder>... --api-key <your api key>
 ```
 
-### The endpoint answers `401`
+### A workflow call answers `401`
 
 `auth.missing_key` or `auth.invalid_key`, in the `error_name` of the reply
 
@@ -289,20 +289,19 @@ you want it to take:
 canyonos deploy <workflow folder>... --api-key <your api key>
 ```
 
-### The endpoint answers `503` with `auth.not_ready`
+### A workflow call answers `502` with `registry.controller_unreachable`
 
-`The endpoint is starting; the Global Controller has not published the API key yet`
-
-**Cause:** the endpoint reads the key's hash from the workflow's Redis on every request.
-The Global Controller has not written it yet, or Redis doesn't answer.
+**Cause:** the CanyonOS API can't reach the workflow group's Redis, so it can't hand
+the call to the workflow group.
 
 **Solution:** right after a deploy, wait a few seconds and send it again. If it lasts,
 run `canyonos doctor`, and `canyonos logs` for the Global Controller's error.
 
 ## Agents and model calls
 
-Agents call model providers with API keys from the workflow's `.env`. CanyonOS passes each
-call through its gateway and records usage, but doesn't add keys of its own.
+Agents call model providers with API keys from the workflow's `.env`. CanyonOS passes
+each call through its gateway and records usage, but doesn't add keys of its own. To use
+CanyonOS's own model access instead, see [CanyonOS model access](MODEL_ACCESS.md).
 
 ### Model calls fail with HTTP 401
 
@@ -388,8 +387,8 @@ container, `localhost` is the container itself, not Redis.
 **Cause:** `--timeout` only limits how long the CLI waits. The request keeps running and
 still uses model tokens, and it can't be cancelled.
 
-**Solution:** to follow a slow request, send it to the endpoint yourself; the reply
-includes its ID:
+**Solution:** to follow a slow request, send it through the CanyonOS API yourself; the
+reply includes its ID:
 
 ```bash
 curl -s -X POST http://127.0.0.1:8080/<workflow_id> \
@@ -491,11 +490,11 @@ gets a new ID and shows up as its own workflow group.
 
 ### The dashboard sends you back to the sign-in screen
 
-**Cause:** the dashboard API refused the key the browser holds (`auth.invalid_key`,
-`401`), usually because the machine's key was replaced.
+**Cause:** the CanyonOS API refused the key the browser holds (`auth.invalid_key`,
+`401`), usually because the workflow group was deployed again with another key.
 
-**Solution:** sign in with the current key, or run `canyonos dashboard` on the machine
-that holds it.
+**Solution:** sign in with the workflow group's current key, or run `canyonos dashboard`
+from one of its workflow folders on the machine that holds it.
 
 ### The dashboard shows `registry.redis_auth_failed` for a workflow group
 

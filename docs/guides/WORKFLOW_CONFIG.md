@@ -88,8 +88,8 @@ endpoint:
 
 CanyonOS runs two replicas of `PriceAgent`, the class of that name in
 `agents/price_agent.py`, each with one CPU core and 256 MB of memory, and installs
-`yfinance` into its image. Other agents call it through `get_price`. The endpoint, on
-port `8080`, runs `Workflow.main` for each `POST /<workflow_id>`, where
+`yfinance` into its image. Other agents call it through `get_price`. The CanyonOS API,
+on port `8080`, runs `Workflow.main` for each `POST /<workflow_id>`, where
 `<workflow_id>` is the ID the workflow group gave this folder; `canyonos deploy`
 prints it.
 
@@ -234,7 +234,8 @@ that agent, so if it fails at import, the workflow cannot answer any request.
 
 ## Endpoint
 
-`endpoint` is required. Its `routes` name the agent methods CanyonOS serves over HTTP:
+`endpoint` is required. Its `routes` name the agent method the CanyonOS API serves over
+HTTP:
 
 ```yaml
 endpoint:
@@ -249,17 +250,17 @@ endpoint:
 | `routes[].method` | required | One of that agent's `functions`, served at `POST /<workflow_id>` |
 
 A folder is one workflow, so `routes` lists one route. It is served at
-`POST /<workflow_id>`, and also at `POST /<name>/<agent>/<method>`, where `<name>` is
-the workflow's name in the group (see below). The endpoint's port, `endpoint.api_port`, is set in
-`workflow_group.yaml`; see [Top-level keys](#top-level-keys).
+`POST /<workflow_id>` on the CanyonOS API, on its port (`8080` by default; see
+[Ports a deploy opens](#ports-a-deploy-opens)).
 
 What a request looks like and what it returns is in
 [Runtime contract](RUNTIME_CONTRACT.md#endpoint).
 
 ### Webhooks
 
-`webhooks` lets an outside service start the workflow by sending its webhook to
-`POST /<workflow_id>/webhooks/<provider>`:
+`webhooks` lets an outside service start the workflow by sending its webhook to the
+CanyonOS API, at
+`POST /v1/workflow-groups/<workflow_group_id>/workflows/<workflow_id>/webhooks/<provider>`:
 
 ```yaml
 endpoint:
@@ -275,8 +276,8 @@ Each key is a provider: `attio`, `calendly`, `clerk`, `discord`, `elevenlabs`,
 the `<agent>.<method>` the webhook calls: a method of a `type: agent` entry, with one
 argument, `event`. Left empty, as for `stripe` above, the webhook calls the route's
 method, which then must take `event`. The service's signing secret (see
-[Providers](#providers)) goes in the workflow's `.env` as `<PROVIDER>_WEBHOOK_SECRET`, such
-as `GITHUB_WEBHOOK_SECRET`.
+[Providers](#providers)) goes in the workflow's `.env`, or the workflow group's, as
+`<PROVIDER>_WEBHOOK_SECRET`, such as `GITHUB_WEBHOOK_SECRET`.
 
 For more settings, give a mapping instead:
 
@@ -291,19 +292,21 @@ For more settings, give a mapping instead:
 | `method` | the route's                     | The `<agent>.<method>` the webhook calls                                                         |
 | `secret` | `${<PROVIDER>_WEBHOOK_SECRET}`  | The signing secret                                                                               |
 | `events` | all                             | Event types to pass on, such as `pull_request.labeled`; others get a 200 and are dropped         |
-| `url`    | optional                        | The URL you gave the service, when it differs from what the endpoint sees (behind a tunnel or load balancer); Square signs it |
+| `url`    | optional                        | The URL you gave the service, when it differs from the one `canyonos deploy` prints (behind a tunnel or load balancer); Square signs it |
 
 Webhook paths need no API key: the signature is checked instead, and a bad one gets a
-401. An event the service sends again is queued only once. The method gets one argument,
-`event`, where `data` is the service's JSON body:
+401. An event the service sends again within 7 days is queued only once, and a body over
+25 MiB gets a 413. The method gets one argument, `event`, where `data` is the service's
+JSON body:
 
 ```python
 {"provider": "github", "type": "pull_request.labeled", "id": "<delivery id>", "data": {...}}
 ```
 
 `canyonos deploy` prints each webhook's URL; paste it into the service's webhook
-settings. On `target: kubernetes`, the secret must be in the `.env` beside
-`workflow_group.yaml`, and `canyonos deploy` does not print the URLs yet.
+settings. The URL starts with the CanyonOS API's address, so the service must be able to
+reach it. On Kubernetes with `kubernetes.env_secret`, the upload can't read your Secret,
+so the check that the secret is set runs in the cluster's build instead.
 
 #### Providers
 
@@ -331,11 +334,53 @@ is what `events` matches:
 | `tailscale`  | The webhook's secret, shown when you create it                 | `nodeCreated`                                    |
 | `vercel`     | The webhook's secret, shown when you create it                 | `deployment.succeeded`                           |
 
+## Router
+
+`router` names a service that picks the model and provider of each model call the
+workflow's agents make. Leave it out and every call goes out as your code wrote it.
+
+```yaml
+router:
+  url: http://router.internal:9000
+  picks: [provider]
+```
+
+| Key     | Default             | What it does                                       |
+| ------- | ------------------- | -------------------------------------------------- |
+| `url`   | required            | The router's base URL                              |
+| `picks` | `[provider, model]` | What the router may pick: `provider`, `model`, or both |
+
+Before each model call, the [LLM Gateway](LLM_GATEWAY.md) in the calling replica sends
+`POST <url>/route` with the workflow group's `workflow_group_id`, `picks`, the calling
+function as `<workflow>.<agent>.<function>`, the call's `model` and JSON `body`, and its
+`request_id` and `future_id`. The router answers with a JSON object of `model`,
+`provider`, or neither, and the gateway applies only the `picks` you listed:
+
+- `model` sends the call to that model, as a
+  [`switch_model` rule](LLM_GATEWAY.md#switching-model-on-spend) does: same provider and
+  keys, and checked against `llms.yaml`. A model the request's max cost or a spend rule
+  switched it to wins over the router's. A call the router's model refuses with a `4xx`
+  is sent again on its own model.
+- `provider` replaces the `provider` field of a call to OpenRouter.
+
+A router that doesn't answer within 5 seconds, or answers with an error, leaves the call
+as written. Every replica must reach `url`.
+
+`canyonos deploy` registers the workflow group with each router its workflows name:
+`POST <url>/register` with its `workflow_group_id`, its API key and `api_url`, where the
+router reaches the CanyonOS API. With them, the router can read the workflow's finished
+calls at
+`GET /v1/workflow-groups/<workflow_group_id>/workflows/<workflow_id>/futures?finished_after=<epoch ms>`:
+each call's function, parent, times, model, tokens, cached input tokens, the provider
+that answered and its cost in US dollars. `canyonos stop` and `canyonos clean` send
+`POST <url>/unregister` first. A router that doesn't answer either one only gets a
+warning.
+
 ## Top-level keys
 
-Every key at the top of either file. The workflow config takes only `agents` and
-`endpoint`; the rest go in `workflow_group.yaml`, and in the workflow config they are
-rejected. Any other key is rejected.
+Every key at the top of either file. The workflow config takes only `agents`,
+`endpoint` and `router`; the rest go in `workflow_group.yaml`, and in the workflow
+config they are rejected. Any other key is rejected.
 
 Where it runs, in `workflow_group.yaml`:
 
@@ -355,13 +400,13 @@ What it runs, in the workflow config:
 | ---------- | -------- | ------------------------------------------------------- |
 | `agents`   | required | The [agent entries](#agent-entries)                     |
 | `endpoint` | required | The methods served over HTTP; see [Endpoint](#endpoint) |
+| `router`   | none     | Picks each model call's model and provider; see [Router](#router) |
 
 The rest, in `workflow_group.yaml`, have defaults that suit most workflow groups, so the file
 `canyonos deploy` writes and the examples leave them out:
 
 | Key                 | Default                        | What it does                                                                                                                                                                                                        |
 | ------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `endpoint.api_port` | `8080`, else the next free one | The endpoint's port; see [Ports a deploy opens](#ports-a-deploy-opens)                                                                                                                                              |
 | `otel.destinations` | none                           | Other places telemetry is also sent; see [`otel.destinations`](#oteldestinations)                                                                                                                                   |
 | `logs`              | `true`                         | Capture each agent's log lines with the call that wrote them. `false` keeps only errors.                                                                                                                            |
 | `dashboard_port`    | `8081`, else the next free one | The local dashboard's port                                                                                                                                                                                          |
@@ -373,8 +418,7 @@ The rest, in `workflow_group.yaml`, have defaults that suit most workflow groups
 | `cleanup_interval`  | `10`                           | Most seconds between passes that clear finished requests                                                                                                                                                            |
 | `workflow_group_id`     | written by the first deploy    | Identifies the workflow group in its telemetry and its Docker names. Leave it out of a new workflow group, and don't change it.                                                                                            |
 
-Leave `api_port`, `redis.port` and `dashboard_port` unset unless something needs a
-fixed port: a port you set is never moved, so a taken one stops the deploy.
+Leave `redis.port` and `dashboard_port` unset unless something needs a fixed port: a port you set is never moved, so a taken one stops the deploy.
 
 ### `otel.destinations`
 
@@ -408,7 +452,7 @@ reachable from it: on Docker, from the machine that runs `canyonos deploy`. It r
 OpenTelemetry Collector for the destinations, and sends each request's traces and logs
 when the request completes.
 
-A destination on the local dashboard (`http://canyonos-dashboard-api:3000`) is ignored,
+A destination on the local dashboard (`http://canyonos-dashboard-api:8080`) is ignored,
 since the dashboard already gets everything. On Kubernetes, a destination on
 `host.docker.internal` is skipped, and telemetry also goes to the
 cluster's dashboard when it has one.
@@ -435,39 +479,39 @@ ec2-pool:
 With `target: docker`, a deploy opens these ports on the machine that runs
 `canyonos deploy`, and no others:
 
-| What                                | Setting             | Default                                                   | Open on         |
-| ----------------------------------- | ------------------- | --------------------------------------------------------- | --------------- |
-| Endpoint                            | `endpoint.api_port` | `8080`, else the next free one that isn't the dashboard's | every interface |
-| Redis                               | `redis.port`        | `6379`, else the next free one                            | `127.0.0.1`     |
-| Each database                       | its `db_port`       | `5432`                                                    | every interface |
-| Dashboard, shared by every workflow | `dashboard_port`    | `8081`, else the next free one                            | every interface |
-| The dashboard's API                 | none                | `3000`, else the next free one                            | every interface |
+| What                                                        | Setting          | Default                        | Open on         |
+| ----------------------------------------------------------- | ---------------- | ------------------------------ | --------------- |
+| The CanyonOS API, which serves every workflow's calls       | none             | `8080`, else the next free one | every interface |
+| Redis                                                       | `redis.port`     | `6379`, else the next free one | `127.0.0.1`     |
+| Each database                                               | its `db_port`    | `5432`                         | every interface |
+| Dashboard, shared by every workflow                         | `dashboard_port` | `8081`, else the next free one | every interface |
 
+The CanyonOS API and the dashboard are shared by every workflow group on the machine.
 Agents open no port: the Global Controller reaches them over the workflow group's private
-Docker network. Nor does the Global Controller: the CLI reaches it through the
-dashboard's API, which every Docker deploy starts. The dashboard's own database opens
-none either: workflows reach it by name on their Docker network, so a database of yours
-can keep `5432`.
+Docker network. Nor does the Global Controller, or the endpoint: the CLI and every
+workflow call reach them through the CanyonOS API, which every Docker deploy starts. The
+dashboard's own database opens none either: workflows reach it by name on their Docker
+network, so a database of yours can keep `5432`.
 
 With `provider: ec2-pool` or `ec2-assign`, each machine also opens `50051` and up for
 its agents, on its private IP only; see [EC2 workflow group](EC2.md).
 
 Every port is picked by these rules:
 
-- **A port you set is never moved.** A taken `db_port`, `api_port` or `redis.port`
-  stops the deploy with a message that names the setting; a taken `dashboard_port`
-  stops only the dashboard. A `redis.port` held by this workflow group's own Redis, left by a
+- **A port you set is never moved.** A taken `db_port` or `redis.port` stops the
+  deploy with a message that names the setting; a taken `dashboard_port` stops only the
+  dashboard. A `redis.port` held by this workflow group's own Redis, left by a
   deploy that crashed, is reused.
 - **A port you didn't set** starts at the one it had last deploy, or its default. It
   moves to the next one that is free and that nothing else of CanyonOS on this machine
-  holds or has picked: another workflow group's Global Controller, Redis or endpoint, a
-  Kubernetes port-forward, or the dashboard's ports. `canyonos deploy` says when the
-  Global Controller, the endpoint, Redis or the dashboard's API moved.
+  holds or has picked: another workflow group's Redis, a Kubernetes port-forward, or the
+  ports of the dashboard and the CanyonOS API. `canyonos deploy` says when Redis or the
+  CanyonOS API moved.
 - **Deploys started at the same moment** pick their ports one at a time, so each gets
   its own.
-- **A port taken after it was picked**, by something outside CanyonOS, moves the Global
-  Controller, the endpoint or the dashboard on to the next one by the same rules. Redis
-  stops the deploy instead; deploying again picks another.
+- **A port taken after it was picked**, by something outside CanyonOS, moves the
+  dashboard or the CanyonOS API on to the next one by the same rules. Redis stops the
+  deploy instead; deploying again picks another.
 - **A dashboard already running** is reused on its own port. `canyonos deploy` warns
   when that isn't this workflow group's `dashboard_port`.
 
@@ -489,6 +533,8 @@ Some keys are retired, and the error says what to do instead:
 | --------------------------------------------------------- | ------------------------------------------------------------- |
 | `database`                                                | Remove it; telemetry is set under `otel:`                     |
 | `project_id`                                              | Remove it; the workflow group's id is `workflow_group_id`             |
+| `deployment_id`                                           | Rename it to `workflow_group_id`                              |
+| `endpoint.api_port`                                       | Remove it; each workflow is called through the CanyonOS API at `/<workflow_id>` |
 | `env_file`                                                | Remove it; the workflow's `.env` reaches the agents by itself |
 | `ec2`                                                     | Rename it to `ec2-pool`                                       |
 | `provider: EC2`                                           | Use `provider: ec2-pool`                                      |

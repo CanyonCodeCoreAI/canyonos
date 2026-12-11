@@ -8,24 +8,6 @@ opens, and how to check, change and stop it.
 You need CanyonOS [installed](../INSTALLATION.md) and Docker running; `canyonos doctor`
 checks Docker.
 
-## Where a workflow deploys
-
-Two settings in the workflow group's `workflow_group.yaml`, in its record
-`~/.canyonos/workflows/<workflow group>/`, decide where a workflow runs:
-
-- `target` picks what runs it: `docker`, CanyonOS on the machine that runs
-  `canyonos deploy` (the default), or `kubernetes`, the CanyonOS operator on a cluster.
-- `provider` picks where the agents run, and only applies to the `docker` target:
-  `local` (the default), or EC2 with `ec2-pool` or `ec2-assign`.
-
-| Deploy to                   | `target`     | `provider`                 | Set it with                       |
-| --------------------------- | ------------ | -------------------------- | --------------------------------- |
-| Locally, with Docker        | `docker`     | `local`                    | Nothing; it's the default         |
-| [EC2](EC2.md)               | `docker`     | `ec2-pool` or `ec2-assign` | `provider` in `workflow_group.yaml`   |
-| [Kubernetes](KUBERNETES.md) | `kubernetes` | not used                   | `target` in `workflow_group.yaml`     |
-
-Kubernetes deploys don't support multi-folder workflow groups yet.
-
 ## Deploy
 
 From the workflow folder (for a converted workflow, the folder that holds `.canyon`), or
@@ -41,23 +23,26 @@ from when there is one, and a copy of each workflow's `config/`. Run the other c
 folder: `canyonos deploy .`. From any folder, `canyonos deploy --workflow-group
 <workflow group>` redeploys it.
 
-`--api-key` sets the key every request to this workflow group's endpoint and its
-dashboard routes must carry. The CLI saves it in the workflow group's record and later
+`--api-key` sets the key every request to this workflow group and its dashboard
+routes must carry. The CLI saves it in the workflow group's record and later
 deploys of it reuse it, so pass it once.
-Without a key, the deploy warns and anyone who reaches the endpoint can use it. See
+Without a key, the deploy warns and anyone who reaches the API can call it. See
 [API key](AUTHORIZATION.md).
+
+The deploy then goes through four steps:
 
 1. It checks each workflow: it warns about keys in `.env.example` that `.env` leaves
    missing or empty, and stops on any problem `canyonos validate` finds.
 2. It shows each agent's CPU, memory, GPU and replicas. Choose **1. Deploy**, or
    **2. Configure an agent** to change them first.
-3. It builds an image per agent and starts the Global Controller, Redis, the agents'
-   replicas, the endpoint and, if it isn't running yet, the [dashboard](DASHBOARD.md).
+3. It starts the CanyonOS API if it isn't running yet, builds an image per agent, and
+   starts the Global Controller, Redis, the agents' replicas, the endpoint and, if it
+   isn't running yet, the [dashboard](DASHBOARD.md).
    With `deploy_mode: toy`, each workflow's agents run in one replica with no image
    build, and the dashboard doesn't start: run `canyonos serve` for it.
 4. At **Deploy is live** it prints the dashboard address, `curl` commands to send a
-   request and get its result, with the `<your api key>` placeholder where the key
-   goes. [Endpoint](RUNTIME_CONTRACT.md#endpoint) covers the
+   request, answer its questions and get its result, with the `<your api key>`
+   placeholder where the key goes. [Endpoint](RUNTIME_CONTRACT.md#endpoint) covers the
    requests it takes.
 
 | If                                                  | What happens                                                                                                 |
@@ -69,13 +54,15 @@ Without a key, the deploy warns and anyone who reaches the endpoint can use it. 
 
 ## Ports
 
-| What      | Port   | When it's taken                                                  |
-| --------- | ------ | ---------------------------------------------------------------- |
-| Endpoint  | `8080` | The next free port                                               |
-| Redis     | `6379` | The next free port, on `127.0.0.1` only                          |
-| Dashboard | `8081` | The next free port                                               |
-| Its API   | `3000` | The next free one; the CLI runs every workflow group through it  |
-| Agents    | none   | The Global Controller reaches them over a private Docker network |
+| What         | Port   | When it's taken                                                  |
+| ------------ | ------ | ---------------------------------------------------------------- |
+| CanyonOS API | `8080` | The next free port                                               |
+| Dashboard    | `8081` | The next free port                                               |
+| Redis        | `6379` | The next free port, on `127.0.0.1` only                          |
+| Agents       | none   | The Global Controller reaches them over a private Docker network |
+
+One CanyonOS API serves every workflow group on the machine: requests to each workflow,
+their results, and the dashboard's data. The CLI runs every workflow group through it.
 
 A port you set in `workflow_group.yaml` is never moved: if it's taken, the deploy stops,
 or for `dashboard_port`, only the dashboard doesn't start. The deploy says when a port
@@ -86,8 +73,9 @@ setting that fixes it.
 ## Run several workflows
 
 `canyonos deploy a b` runs both workflow folders in one workflow group, with one Global
-Controller, Redis and endpoint, which serves each route at `POST /<workflow_id>`. Each
-workflow group deploys on its own, so several can run at once and share one dashboard.
+Controller, Redis and endpoint, and the API serves each route at
+`POST /<workflow_id>`. Each workflow group deploys on its own, so several can run at
+once and share one dashboard.
 Their containers and images are named `canyonos-<folder>-<id>-...`, such as
 `canyonos-a-1a2b3c4d-global-controller`, where `<folder>` is the folder that held the
 `workflow_group.yaml` the workflow group started from, else its first workflow folder,
@@ -96,10 +84,10 @@ and `<id>` is the start of its `workflow_group_id`.
 ## Check it
 
 ```bash
-canyonos status          # is it running, and the endpoint to send requests to
+canyonos status          # is it running, and where to send requests
 canyonos logs            # follow the Global Controller's logs
 canyonos logs <agent>    # the last lines of one agent's replicas
-canyonos doctor          # check the Global Controller, Redis, agents, endpoint and dashboard
+canyonos doctor          # check the Global Controller, Redis, agents, endpoint, API and dashboard
 ```
 
 The [dashboard](DASHBOARD.md) shows each request, its traces, logs, errors and cost.
@@ -129,3 +117,21 @@ a workflow folder.
 `--all` for every workflow group on the machine.
 
 If something goes wrong, see [Troubleshooting](TROUBLESHOOTING.md).
+
+## Where a workflow deploys
+
+Two settings in the workflow group's `workflow_group.yaml`, in its record
+`~/.canyonos/workflows/<workflow group>/`, decide where a workflow runs:
+
+- `target` picks what runs it: `docker`, CanyonOS on the machine that runs
+  `canyonos deploy` (the default), or `kubernetes`, the CanyonOS operator on a cluster.
+- `provider` picks where the agents run, and only applies to the `docker` target:
+  `local` (the default), or EC2 with `ec2-pool` or `ec2-assign`.
+
+| Deploy to                   | `target`     | `provider`                 | Set it with                       |
+| --------------------------- | ------------ | -------------------------- | --------------------------------- |
+| Locally, with Docker        | `docker`     | `local`                    | Nothing; it's the default         |
+| [EC2](EC2.md)               | `docker`     | `ec2-pool` or `ec2-assign` | `provider` in `workflow_group.yaml`   |
+| [Kubernetes](KUBERNETES.md) | `kubernetes` | not used                   | `target` in `workflow_group.yaml`     |
+
+Kubernetes deploys don't support multi-folder workflow groups yet.

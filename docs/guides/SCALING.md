@@ -76,13 +76,13 @@ stored policy is invalid, the page says why.
 
 ## Change the policy through the API
 
-The dashboard's **Scaling** page uses the dashboard API, and a script can call it too.
-On a Docker deploy it listens on port `3000` and takes the [API key](AUTHORIZATION.md).
+The dashboard's **Scaling** page uses the CanyonOS API, and a script can call it too.
+On a Docker deploy it listens on port `8080` and takes the [API key](AUTHORIZATION.md).
 `<workflow_group_id>` and `<workflow_id>` are in the record's `workflow_group.yaml`.
 
 ```bash
 curl -X PUT \
-  http://127.0.0.1:3000/v1/workflow-groups/<workflow_group_id>/workflows/<workflow_id>/scaling \
+  http://127.0.0.1:8080/v1/workflow-groups/<workflow_group_id>/workflows/<workflow_id>/scaling \
   -H "Authorization: Bearer <your api key>" \
   -H "Content-Type: application/json" \
   -d '{"min_replicas": 1, "max_replicas": 6, "metric": "queue_length_total",

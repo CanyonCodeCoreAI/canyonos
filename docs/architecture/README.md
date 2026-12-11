@@ -18,7 +18,8 @@ flowchart LR
     cli["CLI"] -->|"deploy"| gc["Global Controller"]
     gc -->|"desired replicas"| orch["Reconciler or Operator"]
     orch -->|"runs"| rep["Agent replicas"]
-    caller(["Caller"]) -->|"HTTP"| ep["Endpoint"]
+    caller(["Caller"]) -->|"HTTP"| api["CanyonOS API"]
+    api -->|"gRPC"| ep["Endpoint"]
     ep -->|"gRPC"| rep
     rep -->|"telemetry"| gc
     gc -->|"telemetry"| dash(["Dashboard"])
@@ -29,10 +30,10 @@ One workflow group runs one Global Controller for all its workflows. Every part 
 | Component | What it does | Code |
 | --- | --- | --- |
 | [CLI](CLI.md) | The `canyonos` command, a thin client of the CanyonOS API | `packages/cli/` |
-| [CanyonOS API](CONTROLLER.md#global-controller) | Takes each workflow group's uploads and runs them: on Docker it starts, reloads and stops the Global Controller container; on Kubernetes it creates the CanyonBuild and reads the CanyonProject. Also the dashboard's backend | `packages/api/` |
+| [CanyonOS API](CONTROLLER.md#global-controller) | Takes each workflow group's uploads and runs them: on Docker it starts, reloads and stops the Global Controller container; on Kubernetes it creates the CanyonBuild and reads the CanyonProject. Serves every workflow's calls, status, answers and webhooks, on `8080`. Also the dashboard's backend | `packages/api/` |
 | [Global Controller](CONTROLLER.md#global-controller) | Publishes the config, polls the replicas, cleans up requests | `packages/core/canyonos_core/controller/`, `cli.py`, `deploy_runner.py` |
 | [Local Controller](CONTROLLER.md#local-controller) | Serves one replica over gRPC and routes its calls | `packages/core/canyonos_core/controller/` |
-| [Endpoint](ENDPOINT.md) | The workflow's HTTP API: queues a call, reports its result | `packages/core/canyonos_core/endpoint/` |
+| [Endpoint](ENDPOINT.md) | The workflow group's door: a Local Controller with no agent that the CanyonOS API hands each workflow call to | `packages/core/canyonos_core/endpoint/`, `packages/api/src/modules/runtime/` |
 | [LLM Gateway](LLM_GATEWAY.md) | Carries each replica's model calls: prompts, limits, tokens | `packages/core/canyonos_core/llm_gateway/` |
 | [Reconciler](RECONCILER.md) | Docker and EC2: keeps each agent at its desired count | `packages/core/canyonos_core/reconciler/` |
 | [Operator](OPERATOR.md) | Kubernetes: runs a workflow group's Redis, Global Controller, endpoint and agents | `packages/operator/` (Go), `packages/core/canyonos_core/kubernetes/` |
@@ -55,10 +56,10 @@ On Kubernetes, `canyonos deploy --target kubernetes` uploads the workflow to a b
 
 ## How a request flows
 
-1. A client sends `POST /<workflow_id>` to the endpoint. It creates the root `Future`, hands the call to its own Local Controller, and answers `202` with a request ID.
-2. That Local Controller checks governance, picks a replica of the route's agent from the routing table, and forwards the call over gRPC.
+1. A client sends `POST /<workflow_id>` to the CanyonOS API. It creates the root `Future`, hands the call to the endpoint's Local Controller over gRPC, and answers `202` with a request ID.
+2. The endpoint's Local Controller checks governance, picks a replica of the route's agent from the routing table, and forwards the call over gRPC.
 3. The replica's Local Controller runs the method. Each call to another agent is a `Future` that takes the same path. Each model call goes through the replica's LLM Gateway.
-4. Results go back over gRPC to whoever made each call. The root result lands in Redis, where `GET /status/<request_id>` reads it.
+4. Results go back over gRPC to whoever made each call. The root result lands in Redis, where the API's `GET /status/<request_id>` reads it.
 5. The Global Controller stores the request's telemetry in the dashboard's Postgres and hands it to the OTel Collector, then has every replica expire the request's keys.
 
 [Request lifecycle](CONTROLLER.md#request-lifecycle) follows one call hop by hop.

@@ -14,7 +14,7 @@ flowchart LR
     GC --> PG[("Dashboard's Postgres")]
     GC -->|OTLP on 127.0.0.1:4318| C["OTel Collector"]
     C --> U["Your OTLP endpoints"]
-    C -->|Kubernetes| D["Dashboard API"]
+    C -->|Kubernetes| D["CanyonOS API"]
 ```
 
 The collector is the `otelcol-otlp` binary in the Global Controller's image, started and
@@ -44,7 +44,7 @@ Metrics and the Global Controller's own logs go as they are read.
 - If the collector does not take a batch after three tries, the Global Controller logs
   it. A request's spans and logs stay in Redis and go again on the next cycle. Metrics
   and the Global Controller's own logs are not sent again.
-- A request can reach a destination twice. The dashboard API stores a span or log it
+- A request can reach a destination twice. The CanyonOS API stores a span or log it
   already has only once.
 - The collector retries a destination that fails, with its own defaults.
 - A collector that exits is restarted by the `ProcessSupervisor`.

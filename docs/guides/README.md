@@ -13,7 +13,9 @@
 - [Configure your workflow](CONFIGURE.md): every file in `config`, how a change applies,
   and the common changes.
 - [Convert an existing workflow](CONVERT_WORKFLOW.md): for an app built with another
-  framework; convert it with `canyonos convert`, then test, deploy and send requests.
+  framework; convert it with `canyonos convert`, then deploy, test and send requests.
+- [CanyonOS model access](MODEL_ACCESS.md): call models with CanyonOS's model keys,
+  through the OpenAI SDK and three variables in `.env`.
 
 ## Deploy
 
@@ -23,8 +25,8 @@
   CanyonOS operator.
 - [Dashboard](DASHBOARD.md): how to open the local dashboard, find a run, and read each
   page.
-- [API key](AUTHORIZATION.md): the one key per machine that the endpoint and the
-  dashboard API take, and how to set, send and replace it.
+- [API key](AUTHORIZATION.md): each workflow group's own key, which its requests and
+  the dashboard take, and how to set, send and replace it.
 
 ## Reference
 

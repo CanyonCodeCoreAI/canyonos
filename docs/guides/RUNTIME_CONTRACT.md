@@ -22,6 +22,7 @@ behaves differently from your app.
 | Model limits     | `config/llms.yaml`; see [LLM Gateway](LLM_GATEWAY.md)           |
 | Prompts          | `config/prompts.yaml`; see [Prompt management](PROMPTS.md)      |
 | Scaling policy   | `config/scaling.yaml`; see [Autoscaling](SCALING.md)            |
+| Model router     | The `router:` block; see [Router](WORKFLOW_CONFIG.md#router)    |
 
 An agent entry's `name` must equal the name of a module-level class in its
 `entrypoint` file. `canyonos deploy` runs the [`canyonos validate`
@@ -145,10 +146,10 @@ or `await` it, for the result as its declared type; `.value()` gives the stored 
 
 ## Endpoint
 
-The endpoint serves agent methods over HTTP, each a route in the `endpoint:` block of
-its workflow's config, at `POST /<workflow_id>`. CanyonOS runs it
-in its own container; you write no server code. A typical target is an agent that takes
-the request and calls the others:
+The endpoint serves an agent method over HTTP, the route in the `endpoint:` block of
+its workflow's config. The CanyonOS API serves it at `POST /<workflow_id>`, on the API's
+port (`8080` by default); you write no server code. A typical target is an agent that
+takes the request and calls the others:
 
 ```python
 from pkg.agent import Agent
@@ -168,19 +169,23 @@ endpoint:
       method: main
 ```
 
-List `main` in `Workflow`'s `functions`, with its arguments. The port and the other
+List `main` in `Workflow`'s `functions`, with its arguments. Webhooks and the other
 endpoint settings are in [Workflow config](WORKFLOW_CONFIG.md#endpoint).
 [Endpoint internals](../architecture/ENDPOINT.md) shows how a request travels.
 
 ### Requests
 
-| Request                            | Body                                       | Answer                                                                                   |
-| ---------------------------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------- |
-| `POST /<workflow_id>` | A JSON object with every declared argument | `202` with `{"request_id"}`; `403` if [policy](#policy) refuses it; `400` for a bad body |
-| `GET /status/<request_id>`         | None                                       | `200` with the status below; `404` for an unknown request                                |
-| `POST /answer/<request_id>`        | A JSON object with the answer's keys       | `202` once passed on; `409` when nothing is waiting; `400` for a bad body                |
+| Request                    | Body                                       | Answer                                                                                                                           |
+| -------------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /<workflow_id>`      | A JSON object with every declared argument | `202` with `{"request_id"}`; `403` if [policy](#policy) refuses it; `400` for a bad body; `503` while the workflow group is down |
+| `GET /status/<request_id>` | None                                       | `200` with the status below; `404` for an unknown request                                                                       |
+| `POST <answers>`           | A JSON object with the answer's keys       | `202` once passed on; `409` when nothing is waiting; `400` for a bad body                                                       |
 
-When the machine has an API key, every request needs it, sent as
+`<answers>` is
+`/v1/workflow-groups/<workflow_group_id>/workflows/<workflow_id>/requests/<request_id>/answers`,
+on the same API.
+
+When the workflow group has an API key, every request needs it, sent as
 `Authorization: Bearer <your api key>`. Without it the request is refused before its
 body is read; see [API key](AUTHORIZATION.md#refusals).
 
@@ -245,16 +250,19 @@ While an agent waits, `GET /status/<request_id>` answers `input_required`, with
 `{"question": ..., "input_schema": ...}` in its `question` field: the oldest question,
 and each key the answer takes with its type. For an Agents SDK approval, the question is
 `{"agent", "tool", "arguments"}`. The person answers with a JSON object of those keys at
-`POST /answer/<request_id>`, such as `{"input": "1042"}`, and the request carries on.
+`POST <answers>` (see [Requests](#requests)), such as `{"input": "1042"}`, and the
+request carries on.
 When the oldest question asks to go past the request's max cost or a spend cap, the status is `waiting_for_approval` instead, with the same fields and answer.
 
 A request can wait on several questions at once, such as two agents asking in
 parallel. `questions` in the same `/status` lists every one, oldest first, as
 `{"id", "question", "input_schema", "asked_at", "expires_at", "agent"}` (`agent`: the
 agent that asked, when known), times in epoch
-milliseconds. `POST /answer/<request_id>?question=<id>` answers that one, and answers
-`409` when it isn't waiting. `GET /questions` lists the waiting questions of every
-request in the workflow group, each with its `request_id`, for a tool that answers them.
+milliseconds. `POST <answers>?question=<id>` answers that one, and answers `409` when
+it isn't waiting.
+`GET /v1/workflow-groups/<workflow_group_id>/workflows/<workflow_id>/questions` lists
+the waiting questions of every request of the workflow, each with its `request_id`, for
+a tool that answers them.
 
 | Rule                | Detail                                                                                                                                                 |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -318,8 +326,8 @@ before the method runs, asks the person who sent the request, like `ask_human`:
 On Docker, each agent replica gets its workflow's `.env` with `--env-file`; the
 endpoint's container does not. An unreadable `.env` fails the deploy.
 [What `.env` is for](BUILD_ARTIFACT.md#what-env-is-for) says where the file lives and
-what else reads it. On Kubernetes, `.env` becomes a Secret; see
-[Kubernetes workflow group](KUBERNETES.md).
+what else reads it. On Kubernetes, the workflow's `.env`, on top of the workflow group's,
+becomes a Secret; see [Kubernetes workflow group](KUBERNETES.md).
 
 CanyonOS also sets these on each replica with `-e`, and they win over `.env`:
 

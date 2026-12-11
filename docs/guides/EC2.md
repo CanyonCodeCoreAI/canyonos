@@ -5,7 +5,7 @@ the workflow stays on the machine that runs `canyonos deploy`. You need an AWS a
 
 | Machine               | What runs on it                                                                             | Lifetime                                                                     |
 | --------------------- | ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| The deploying machine | `canyonos deploy`, the Global Controller, the endpoint and the dashboard                    | Keep it running while the workflow is live. `canyonos provision` creates one |
+| The deploying machine | `canyonos deploy`, the CanyonOS API, the Global Controller, the endpoint and the dashboard  | Keep it running while the workflow is live. `canyonos provision` creates one |
 | Agent machines        | Your agents' replicas, and a Redis of their own that requires the workflow group's password | Launched by `canyonos deploy`, terminated by `canyonos stop`                 |
 
 The top-level `provider` in `workflow_group.yaml` decides how agents get machines:
@@ -29,7 +29,7 @@ sections below explain each step.
 On your own computer, from the root of the CanyonOS repository:
 
 ```bash
-canyonos provision                    # choose Provision AWS, then Launch the machine
+canyonos provision aws                # then Launch the machine on the summary
 scp -i ~/.ssh/<key>.pem -r examples/helloworld-ec2-assign ubuntu@<address>:~/
 ssh -i ~/.ssh/<key>.pem ubuntu@<address>
 ```
@@ -50,7 +50,7 @@ canyonos stop                         # terminate the agent machines
 Back on your own computer:
 
 ```bash
-canyonos provision                    # choose Tear down AWS
+canyonos provision teardown           # pick the machine
 ```
 
 ## Estimated time
@@ -72,7 +72,8 @@ it creates anything, and stops with the fix if one is missing.
 ## Create the deploying machine
 
 On your own computer, with CanyonOS [installed](../INSTALLATION.md), run
-`canyonos provision` and choose **1. Provision AWS**:
+`canyonos provision` and choose **1. Provision**, then **1. AWS EC2 machine**, or run
+`canyonos provision aws`:
 
 1. **Sign in** with your default AWS credentials (environment variables, `AWS_PROFILE`,
    `~/.aws`, SSO), through `aws login` in your browser when the AWS CLI is installed,
@@ -82,8 +83,9 @@ On your own computer, with CanyonOS [installed](../INSTALLATION.md), run
    the machine needs internet access to install.
 3. **Choose a security group.** A new group lets its machines reach each other on every
    TCP port, lets anyone reach [HTTPS](#call-it-from-a-public-site) (`443`), and lets
-   your public IP reach SSH (`22`), the endpoint and the dashboard (`8080`-`8082`). For
-   an existing group, provisioning lists the rules it lacks and asks before adding them.
+   your public IP reach SSH (`22`), the CanyonOS API and the dashboard (`8080`-`8082`).
+   For an existing group, provisioning lists the rules it lacks and asks before adding
+   them.
 4. **Choose a machine type.** It builds the agents' images and runs the Global
    Controller. `t3.micro` is the cheapest but tight for building images; `t3.large`
    suits most workflows. Only x86 types work.
@@ -216,8 +218,8 @@ canyonos deploy helloworld --api-key <your api key>    # choose 1. Deploy
 on the deploying machine; see
 [API key](AUTHORIZATION.md). The deploy shows each agent's CPU, memory, GPU and replicas, with its machine type or
 the pool. It then launches the agent machines, copies the images to them, starts Redis
-on each and places the replicas. **Deploy is live** prints the endpoint and dashboard
-addresses on the machine's public IP; `canyonos status` shows them again.
+on each and places the replicas. **Deploy is live** prints the workflow's and the
+dashboard's addresses on the machine's public IP; `canyonos status` shows them again.
 
 The deploy checks the workflow and the local Docker first, but not AWS: problems with
 credentials, SSH, the subnet or security groups show up while the agent machines start.
@@ -226,10 +228,10 @@ included. Ctrl+C behaves as in a [local deploy](LOCAL.md#deploy).
 
 ### 4. Send a request
 
-The endpoint is served over HTTPS; put a key on it with `--api-key` ([API key](AUTHORIZATION.md)).
+Workflow calls are served over HTTPS; require a key on them with `--api-key` ([API key](AUTHORIZATION.md)).
 
-On the deploying machine, with the port the deploy printed (`8080` unless it was taken)
-and the API key you deployed with:
+On the deploying machine, with the CanyonOS API's port the deploy printed (`8080` unless
+it was taken) and the API key you deployed with:
 
 ```bash
 curl -X POST http://127.0.0.1:8080/<workflow_id> \
@@ -300,10 +302,10 @@ confirming they are yours.
 ## Tear down the deploying machine
 
 Run `canyonos stop` on the deploying machine first, so its agent machines drain and
-terminate cleanly. Then, on your own computer, run `canyonos provision`, choose
-**2. Tear down AWS**, sign in, pick the region and pick the Global Controller machine
-(the deploying machine). Each machine is listed with how many agent machines it runs,
-since those go with it.
+terminate cleanly. Then, on your own computer, run `canyonos provision teardown` (or
+`canyonos provision`, then **2. Tear down** and **1. AWS EC2 machine**), sign in, pick
+the region and pick the Global Controller machine (the deploying machine). Each machine
+is listed with how many agent machines it runs, since those go with it.
 
 Teardown lists what it will delete before deleting anything:
 
@@ -418,14 +420,14 @@ The EC2 provider README has the
 Allow these inbound TCP connections in the security groups. Host firewalls and network
 ACLs must allow the same traffic and its responses.
 
-| To                | Port                                          | From                                 |
-| ----------------- | --------------------------------------------- | ------------------------------------ |
-| Agent machines    | `22` (SSH)                                    | Deploying machine                    |
-| Agent machines    | `50051`-`50150` (gRPC), `6379` (Redis)        | Deploying machine and agent machines |
-| Deploying machine | The endpoint's gRPC port (see below)          | Agent machines                       |
-| Deploying machine | Endpoint port: `8080`, else the next free one | Whoever sends requests without HTTPS |
-| Deploying machine | `443` (HTTPS)                                 | Anyone                               |
-| Deploying machine | Dashboard port: `8081` by default             | Whoever opens the dashboard          |
+| To                | Port                                              | From                                 |
+| ----------------- | ------------------------------------------------- | ------------------------------------ |
+| Agent machines    | `22` (SSH)                                        | Deploying machine                    |
+| Agent machines    | `50051`-`50150` (gRPC), `6379` (Redis)            | Deploying machine and agent machines |
+| Deploying machine | The endpoint's gRPC port (see below)              | Agent machines                       |
+| Deploying machine | CanyonOS API port: `8080`, else the next free one | Whoever sends requests without HTTPS |
+| Deploying machine | `443` (HTTPS)                                     | Anyone                               |
+| Deploying machine | Dashboard port: `8081` by default                 | Whoever opens the dashboard          |
 
 If every machine shares one security group, the internal rules can name that group as
 their source. Replicas sharing a machine publish gRPC on `50051`, `50052` and up, on the

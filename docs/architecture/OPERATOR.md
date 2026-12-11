@@ -33,7 +33,7 @@ All three are in `canyonos.canyoncode.ai/v1alpha1`.
 
 | Resource      | Short name | One per                               | Becomes                                                                   |
 | ------------- | ---------- | ------------------------------------- | ------------------------------------------------------------------------- |
-| CanyonProject | `cproj`    | workflow group; several per namespace | Redis, Global Controller, endpoint, and a Service for callers             |
+| CanyonProject | `cproj`    | workflow group; several per namespace | Redis, Global Controller and endpoint                                     |
 | CanyonAgent   | `cagent`   | agent of a workflow group             | a StatefulSet and headless Service (a database agent keeps one disk)      |
 | CanyonBuild   | `cbuild`   | in-cluster build of a workflow group  | a Job that receives the upload, builds images, applies the workflow group |
 
@@ -55,15 +55,14 @@ Several projects share a namespace, so every object a project gets is named afte
 cases in `internal/builders/testdata/object_names.json` are checked by the operator's
 Go tests and, for both Python copies, by `bun run kubernetes-names:check`.
 
-| Object                                                           | Name                          | `app.kubernetes.io/name` |
-| ---------------------------------------------------------------- | ----------------------------- | ------------------------ |
-| The endpoint's Service, the one callers use, and its Ingress     | `<project>-canyonos-endpoint` | `canyonos-endpoint`      |
-| The endpoint's StatefulSet and headless Service                  | `<project>-endpoint`          | `endpoint`               |
-| Redis: StatefulSet, Service, NetworkPolicy, password Secret      | `<project>-canyonos-redis`    | `canyonos-redis`         |
-| The Global Controller: Deployment, ServiceAccount, Role, binding | `<project>-canyonos-gc`       | `canyonos-gc`            |
-| The API key hash's Secret                                        | `<project>-canyonos-api-key`  | `canyonos-api-key`       |
-| The NetworkPolicy for the project's pods                         | `<project>-canyonos-pods`     | `canyonos-pods`          |
-| An agent's CanyonAgent, StatefulSet and headless Service         | `<project>-<agent>`           | the CanyonAgent's name   |
+| Object                                                           | Name                         | `app.kubernetes.io/name` |
+| ---------------------------------------------------------------- | ---------------------------- | ------------------------ |
+| The endpoint's StatefulSet and headless Service                  | `<project>-endpoint`         | `endpoint`               |
+| Redis: StatefulSet, Service, NetworkPolicy, password Secret      | `<project>-canyonos-redis`   | `canyonos-redis`         |
+| The Global Controller: Deployment, ServiceAccount, Role, binding | `<project>-canyonos-gc`      | `canyonos-gc`            |
+| The API key hash's Secret                                        | `<project>-canyonos-api-key` | `canyonos-api-key`       |
+| The NetworkPolicy for the project's pods                         | `<project>-canyonos-pods`    | `canyonos-pods`          |
+| An agent's CanyonAgent, StatefulSet and headless Service         | `<project>-<agent>`          | the CanyonAgent's name   |
 
 A name longer than 52 characters (a StatefulSet's pods carry
 `controller-revision-hash: <name>-<10 characters>`, at most 63), or one that is not a
@@ -75,9 +74,11 @@ keep is shortened with the rest, `<project>-<suffix>` cut, then `-<hash>`. Examp
 `acme-canyonos-endpoint`; `checkout-workflows-for-th-4860afd5-canyonos-endpoint` for
 `checkout-workflows-for-the-production-org`; `x1st-b107436b-endpoint` for `1st`.
 
-The endpoint's in-cluster URL, `status.endpointURL` while the project has no Ingress or
-`spec.endpoint.url`, is `http://<project>-canyonos-endpoint.<namespace>.svc:8080`. Read
-it from the status rather than building it.
+Callers never reach the endpoint: they call each workflow through the CanyonOS API, at
+`/<workflow_id>`, and the API hands the call to the endpoint's pod over gRPC, at
+`<project>-endpoint-0.<project>-endpoint.<namespace>.svc`. The operator deletes the
+endpoint's HTTP Service and Ingress, `<project>-canyonos-endpoint`, that an earlier
+release made.
 
 Every object carries `canyonos.canyoncode.ai/project: <project>`, and every selector
 (Services, StatefulSets, the Deployment, NetworkPolicies) includes it, so no selector
@@ -99,23 +100,15 @@ Each project gets two NetworkPolicies, for ingress only:
 - `<project>-canyonos-pods` admits, on any port, the same three to every pod of the
   project: `podSelector` `canyonos.canyoncode.ai/project: <project>`.
 
-NetworkPolicies add up: a pod any of them selects takes what any of them admits, and a
-pod none selects takes anything. So the endpoint's pod (`app.kubernetes.io/name:
-endpoint`) is left out of `<project>-canyonos-pods` (`app.kubernetes.io/name NotIn
-[endpoint]`) while no other NetworkPolicy in the namespace selects it for ingress, and
-callers reach it as before, from an ingress controller or anywhere. Once another policy
-does select it, `<project>-canyonos-pods` selects it too, so the project's replicas
-still reach it (they send each call's result to its gRPC port, 50051), and callers reach
-it as that other policy allows. The operator looks again whenever a NetworkPolicy in the
-namespace changes.
+The endpoint's pod is selected like every other: it takes calls from the CanyonOS API
+and each call's result from its own project's replicas, both on its gRPC port, 50051.
 
-The contract for a namespace several projects share: whoever owns the namespace
-(the CanyonOS platform, say) adds a policy admitting its own callers (its Guard, the
-dashboard's API), selecting all pods or `app.kubernetes.io/name: endpoint`, and no
-policy admitting every pod of the namespace (`podSelector: {}` in `from`). Then each
-project's pods take traffic only from their own project, the operator, the dashboard's
-API, and what that policy admits. The kubelet's probes are not subject to
-NetworkPolicy.
+NetworkPolicies add up: a pod any of them selects takes what any of them admits. The
+contract for a namespace several projects share: whoever owns the namespace (the
+CanyonOS platform, say) adds no policy admitting every pod of the namespace
+(`podSelector: {}` in `from`). Then each project's pods take traffic only from their
+own project, the operator, the CanyonOS API, and what another policy admits. The
+kubelet's probes are not subject to NetworkPolicy.
 
 ## Moving a project to its own names
 
@@ -156,8 +149,8 @@ operator of this release; its pods restart once.
    force-deleted so the StatefulSet can replace it. A database pod never is, since the
    node may still be writing its disk.
 
-`spec.auth.apiKeyHash` says who may call the endpoint: the sha256 of the workflow
-group's API key, as 64 lowercase hex characters (see [Endpoint](ENDPOINT.md#api-key)).
+`spec.auth.apiKeyHash` says who may call the workflow group's workflows: the sha256 of
+its API key, as 64 lowercase hex characters (see [API key](../guides/AUTHORIZATION.md)).
 The flow:
 
 1. The CLI sends the API key's hash to the CanyonOS API, which writes
@@ -171,7 +164,7 @@ The flow:
    (`canyonos.canyoncode.ai/api-key`) restarts the Global Controller on a new key.
 
 The key itself never reaches the cluster. A CanyonProject without `spec.auth` gets an
-empty hash, so its endpoint answers anyone who reaches it.
+empty hash, so the CanyonOS API lets anyone who reaches it call its workflows.
 
 The operator never adopts an object it did not create. Pods that sign in to Redis carry
 the login Secret's version, so a rotated password restarts them.

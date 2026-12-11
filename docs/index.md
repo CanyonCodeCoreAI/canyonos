@@ -46,10 +46,15 @@ rest stay at one. A few well-chosen agents are easier to run than many small one
 With CanyonOS [installed](INSTALLATION.md), run these:
 
 ```bash
-mkdir my-app && cd my-app
+mkdir my-workflow && cd my-workflow
 canyonos new-app                                # writes a starter workflow with two small agents
 canyonos deploy . --api-key <your api key>      # runs it
+canyonos test "hello"                           # sends it one request
 ```
+
+`<your api key>` is any string you choose; every request must then carry it. The deploy
+shows each agent's resources first: choose **1. Deploy**. It ends with **Deploy is
+live**, and the test with **Test passed** and the workflow's answer.
 
 **Estimated time:** a few minutes with Docker running. The deploy is live in under a
 minute for a small workflow once the CanyonOS images are on the machine; the first
@@ -72,6 +77,8 @@ the tests and how pull requests are reviewed. CanyonOS is maintained by
   [Configure your workflow](guides/CONFIGURE.md) covers what to change next. Have an
   app built with another framework?
   [Convert an existing workflow](guides/CONVERT_WORKFLOW.md).
+- [CanyonOS model access](guides/MODEL_ACCESS.md) lets your agents call models with
+  CanyonOS's model keys instead of your own.
 - [EC2](guides/EC2.md) and [Kubernetes](guides/KUBERNETES.md) cover deploying beyond
   this machine.
 - [Troubleshooting](guides/TROUBLESHOOTING.md) covers common problems and how to fix

@@ -90,7 +90,7 @@ on Kubernetes checks its config with `_validate_or_exit` (`kubernetes/commands.p
 
 `load_deployment` parses `workflow_group.yaml` and every workflow's config into frozen
 dataclasses (`Manifest`, `CodeAgent`, `DatabaseAgent`, `Resources`, `RedisSpec`,
-`OtelSpec`, `EndpointSpec`, `RouteSpec`) and collects every violation before raising one
+`OtelSpec`, `EndpointSpec`, `RouteSpec`, `WebhookSpec`) and collects every violation before raising one
 `SchemaError`. Function names become Python source in the stub, so argument types are
 limited to builtins.
 
@@ -102,14 +102,19 @@ that no longer does anything goes in `_RETIRED_KEYS`, with the message to show. 
 provider's own section (`ec2-pool:`, `ec2-assign:`) is declared in its schema module
 instead; see `packages/core/canyonos_core/reconciler/providers/README.md`.
 
-Cross-field rules live in `_agent`, `_agents`, `_routes` and
+Cross-field rules live in `_agent`, `_agents`, `_routes`, `_webhooks`, `_router` and
 `_check_provider_sections`:
 
 - A database always has one replica.
 - Two agent names that Docker writes the same way collide, since image and container
   names are lowercased and the `.` of `<workflow>.<agent>` is written `--`.
-- Each of a workflow's `endpoint.routes` names an agent of type `agent` in that workflow
-  and one of its `functions`.
+- A workflow's `endpoint.routes` holds exactly one route, which names an agent of type
+  `agent` in that workflow and one of its `functions`.
+- Each of its `endpoint.webhooks` names a known provider and a function that takes only
+  `event`, and has a secret: its `secret`, or `<PROVIDER>_WEBHOOK_SECRET` in the `.env`.
+  An upload to a Kubernetes workflow group whose keys are in `kubernetes.env_secret`
+  skips the secret check, since it can't read that Secret.
+- `router.url` is set, and each of `router.picks` is `provider` or `model`.
 - The section of the workflow group's `provider` must set its required keys:
   `machine_type` for both EC2 providers. In `ec2-pool:` it maps each machine type to a
   count; in `ec2-assign:` it maps each agent to a machine type.
@@ -127,12 +132,14 @@ deploy, so it stays the same across reloads and redeploys.
 | Desired replicas                                                             | `agent:{name}:desired_replicas`      | `_apply_configured_replicas` |
 | Policy rules, most specific first, on every machine's Redis                  | `policy:rules`                       | `_write_policies`            |
 | Every other YAML file in each workflow's `config/`, on every machine's Redis  | `<file>:config`, `prompts:yaml`      | `_write_policies`            |
+| Each workflow's `router:`, with the workflow group's id, on every machine's Redis | `router:urls`                     | `_write_policies`            |
+| Each workflow's `max_cost_per_request` and `on_max_cost` from `llms.yaml`, where the dashboard has none | `budget:max_cost_per_request`, `budget:on_max_cost` | `_write_policies` |
 | Governance rules from `governance.yaml`, for agents the dashboard hasn't set | `governance:config`                  | `_seed_governance`           |
 | The workflow group's id, and each workflow's name by its id                  | `controller:identity`                | `_write_identity`            |
-| Where callers reach the endpoint                                             | `endpoint:address`                   | `_apply_config`              |
+| The routes the CanyonOS API serves, and every webhook with its secret        | `endpoint:address`, `endpoint:webhooks` | `_apply_config`           |
 
 Each governed agent's USD spend since its `spend.since` (`governance:spend`) is not
-config: the dashboard API writes it, every minute by default. Every key is listed in
+config: the CanyonOS API writes it, every minute by default. Every key is listed in
 [Redis keys](CONTROLLER.md#redis-keys).
 
 On Docker and EC2, the YAML always wins: every load overwrites replica counts changed at

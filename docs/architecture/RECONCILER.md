@@ -66,7 +66,7 @@ half-started replica is removed on the next pass, never left running and forgott
 | `machine_record:{launch_id}`                        | Reconciler, before the machine starts; `private_host` after   | Reconciler                                    |
 | `routing_table:agents` / `:addresses` / `:stateful` | Reconciler, on every machine's Redis, draining ones left out  | routing clients                               |
 | `routing_table:replicas`                            | Reconciler, every replica with a record, draining included    | Local Controller                              |
-| `routing_table:up`                                  | Reconciler, every pass, on every machine's Redis              | governance, dashboard API                     |
+| `routing_table:up`                                  | Reconciler, every pass, on every machine's Redis              | governance, CanyonOS API                      |
 | `controller:{address}:metrics`                      | the replica's Local Controller (the heartbeat)                | Global Controller, Reconciler                 |
 | `controller:{address}:status`                       | the replica's Local Controller; the Reconciler for a database | Global Controller, Reconciler (`up` only)     |
 | `controller:{address}:draining`                     | Reconciler, the removal time                                  | the replica's Local Controller                |
@@ -74,8 +74,10 @@ half-started replica is removed on the next pass, never left running and forgott
 The full list of Reconciler keys is in `reconciler/state.py` and `reconciler/routing.py`.
 
 Desired state and records live on the primary Redis. `controller:*` and `routing_table:*`
-live on each machine's own Redis. The key formats are pinned by a fixture shared with the
-operator, see [The Redis contract](OPERATOR.md#the-redis-contract). The controllers' own
+live on each machine's own Redis. The records, and the env each replica starts with,
+follow core's replica contract, `controller/replica_contract.json`, which
+`tests/e2e/replica_contract.py` checks on Docker and Kubernetes; see
+[The Redis contract](OPERATOR.md#the-redis-contract). The controllers' own
 keys are in [Controller](CONTROLLER.md#redis-keys).
 
 ## Process layout
@@ -175,6 +177,8 @@ adopts them every pass, so a reload needs no signal handler there.
 
 ## Code
 
+| Path                                        | What it holds                                              |
+| ------------------------------------------- | ---------------------------------------------------------- |
 | `reconciler/reconciler.py`                  | The loop, one pass, removal, drain steps, health           |
 | `reconciler/replica_provisioner.py`         | Launching replicas, the drain, unfinished launches         |
 | `reconciler/machine_provisioner.py`         | Machine records: start missing, find dead and surplus      |
@@ -182,6 +186,7 @@ adopts them every pass, so a reload needs no signal handler there.
 
 ## Changing it
 
-A change to the Redis records must keep the operator's writer
+A change to the Redis records or a replica's env must keep
+`controller/replica_contract.json` and the operator's writer
 (`internal/redisstate/writer.go`) in step; see
 [The Redis contract](OPERATOR.md#the-redis-contract).

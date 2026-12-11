@@ -60,8 +60,9 @@ my-app/
 | `.canyon/.env.example`                | The names of the keys your code needs                     |
 
 Open the workflow config and check the agents, their `requirements`, `replicas` and
-`resources`. [From scratch](FROM_SCRATCH.md#3-list-your-agents-in-the-workflow-config)
-explains each setting.
+`resources`.
+[Start from scratch](FROM_SCRATCH.md#3-list-your-agents-in-the-workflow-config) explains
+each setting.
 
 From now on, every `canyonos` command you give `my-app/` uses `.canyon`.
 
@@ -78,10 +79,14 @@ OPENAI_API_KEY=sk-...
 Every agent gets these as environment variables. On Docker, `canyonos deploy` warns
 about any key that is missing.
 
+Your app keeps calling its own provider with your key. To call models with CanyonOS's
+model keys instead, point its OpenAI client at the three `CANYONOS_MODEL_*` variables;
+see [CanyonOS model access](MODEL_ACCESS.md).
+
 ## 4. Choose where it runs
 
-By default the workflow runs locally, on Docker on your machine. To run it somewhere
-else, set that up first:
+By default the workflow runs locally, on Docker on your machine: for that, go on to
+[step 5](#5-deploy). To run it somewhere else, set that up first:
 
 | Where                | What to do                                                                                                                               | Details                     |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
@@ -105,42 +110,52 @@ From `my-app/`, deploy it as a workflow group of its own:
 canyonos deploy . --api-key <your api key>
 ```
 
-The workflow group's `workflow_group.yaml` and the CLI's state for it go in its record,
-`~/.canyonos/workflows/my-app-<id>/`, not in `my-app/`, and so does a copy of
-`.canyon/config/`, in `<workflow>/config/`. That copy is the one deployed from now on:
-edit it there, not in `.canyon/config/`. Run the other commands from `my-app/`.
+`<your api key>` is any string you choose. `--api-key` sets it as the key every request
+to this workflow group must carry; later deploys of it reuse it (see
+[API key](AUTHORIZATION.md)).
 
 It first shows each agent's CPU, memory, GPU and replicas. Choose **1. Deploy**, or
-**2. Configure an agent** to change them first. What it deploys with, defaults included,
-is saved in the record's workflow config. `--api-key` sets the key every request to this workflow group must carry;
-later deploys of it reuse it (see [API key](AUTHORIZATION.md)). When it's up, it prints the
-endpoint and the dashboard address. Then send it the query in `test_query.txt`:
+**2. Configure an agent** to change them first. When it's up, it shows **Deploy is
+live** with the endpoint and the dashboard address. Then send it the query in
+`test_query.txt`:
 
 ```bash
 canyonos test
 ```
 
-It prints the result. To send your own query, run `canyonos test "your query"`. If it
-fails, see [Troubleshooting](TROUBLESHOOTING.md); the usual causes, such as a missing
-package in `requirements` or a missing key in `.env`, take a few minutes to fix and a
-redeploy of about 1 minute. Or send a request yourself, with the arguments your workflow
-takes and the API key:
+It ends with **Test passed** and the result. To send your own query, run
+`canyonos test "your query"`. If it fails, see [Troubleshooting](TROUBLESHOOTING.md); the usual causes, such as a
+missing package in `requirements` or a missing key in `.env`, take a few minutes to
+fix and a redeploy of about 1 minute.
+
+The workflow group's `workflow_group.yaml` and the CLI's state for it go in its record,
+`~/.canyonos/workflows/my-app-<id>/`, not in `my-app/`, and so does a copy of
+`.canyon/config/`, in `<workflow>/config/`. That copy is the one deployed from now on:
+edit it there, not in `.canyon/config/`. What it deploys with, defaults included, is
+saved in the record's workflow config. Run the other commands from `my-app/`.
+
+To send a request yourself, use the `workflow_id` the deploy prints, the arguments your
+workflow takes and the API key:
 
 ```bash
-curl -X POST http://127.0.0.1:8080/my-app/<agent>/<method> \
+curl -X POST http://127.0.0.1:8080/<workflow_id> \
   -H "Authorization: Bearer <your api key>" \
   -H "Content-Type: application/json" \
   -d '{"query": "your query"}'
 ```
 
-It answers with a `request_id`. Get the result with:
+For a workflow with several routes, add `?agent=<agent>&method=<method>` to the URL;
+without them, the call runs its first route. It answers with a `request_id`. Get the
+result with:
 
 ```bash
 curl -H "Authorization: Bearer <your api key>" http://127.0.0.1:8080/status/<request_id>
 ```
 
 The `status` is `pending` while it runs, then `done` with the result, or `error`. If an
-agent asks a question, it is `input_required` (`waiting_for_approval` for a budget question); answer at `POST /answer/<request_id>`.
+agent asks a question, it is `input_required` (`waiting_for_approval` for a budget
+question); answer it with the `curl` the deploy prints under **respond to agent**.
+`canyonos chat` sends requests and answers their questions in the terminal.
 
 ### Watch it on the dashboard
 
