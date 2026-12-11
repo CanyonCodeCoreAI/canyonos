@@ -39,6 +39,7 @@ from canyonos.auth import (
 )
 from canyonos.constants import (
     deployment_config_path,
+    https_setting,
     load_yaml,
     read_config,
     round_trip_yaml,
@@ -144,7 +145,7 @@ def run_deploy(
     check_api_key_options(api_key, no_api_key)
     # Before the key: outside a record, the workflow_group_id names the one it goes in.
     save_deployment_config(config_path)
-    key = resolve_api_key(api_key, no_api_key)
+    key = resolve_api_key(api_key, no_api_key, https=https_setting(config_path))
     deploy_target = target()
     deploy_target.ensure_ready()
 

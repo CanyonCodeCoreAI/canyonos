@@ -34,7 +34,12 @@ from canyonos.docker_cmd import (
     DOCKER_QUICK_TIMEOUT,
     mounted_docker_socket,
 )
-from canyonos.os_support import file_lock, make_private_dir, write_private_file
+from canyonos.os_support import (
+    container_user,
+    file_lock,
+    make_private_dir,
+    write_private_file,
+)
 from canyonos.port_utils import (
     DEFAULT_MAX_PORT_ATTEMPTS,
     clashed_port,
@@ -59,6 +64,12 @@ SECRET_KEYS = ("CANYONOS_REDIS_PASSWORD_ENCRYPTION_KEY",)
 # workflow group. The API gets its SHA-256 in DEPLOY_KEY_HASH_ENV.
 DEPLOY_KEY_FILE = "deploy_key"
 DEPLOY_KEY_HASH_ENV = "CANYONOS_DEPLOY_KEY_HASH"
+# In the stack's `.env`: "1" while the API serves HTTPS, which `https.compose.yml` adds.
+HTTPS_ENV = "CANYONOS_HTTPS"
+# Also there while it does: the folder Caddy keeps its certificate in, and the user and
+# group it runs as, yours, so what it writes there is yours to remove.
+HTTPS_DIR_ENV = "CANYONOS_HTTPS_DIR"
+HTTPS_USER_ENV = "CANYONOS_HTTPS_USER"
 # The services the dashboard publishes on the host, each with the port it listens on
 # in its container, the host port it starts from, and its name in a warning: the web
 # app (none, as the CLI prints its address itself) and the CanyonOS API, which the CLI
@@ -72,6 +83,8 @@ NETWORK_SERVICES = ("api", "db")
 # What a deploy needs running: the API runs and stops its Global Controller.
 API_SERVICES = ("db", "api")
 STACK_SERVICES = (*API_SERVICES, "web")
+# Caddy, in `https.compose.yml`: it serves the workflow calls on 443 while HTTPS is on.
+HTTPS_SERVICE = "https"
 
 
 @dataclass(frozen=True)
@@ -161,12 +174,17 @@ def _project_argv() -> list[str]:
 
 
 def _compose_argv(stack: DashboardStack, manifest: Path) -> list[str]:
+    """`docker compose` for the stack with its `.env`, and the HTTPS overlay beside
+    `manifest` while that `.env` turns HTTPS on. `manifest` may be the onefile binary's
+    own resource path, which has `parent` but none of `Path`'s other methods."""
+    overlay = manifest.parent / "https.compose.yml"
     return [
         *_project_argv(),
         "--env-file",
         str(stack.env_path),
         "-f",
         str(manifest),
+        *(["-f", str(overlay)] if api_https() else []),
     ]
 
 
@@ -466,6 +484,37 @@ def dashboard_deploy_key_hash() -> str | None:
     return _read_existing_secret(_state_dir() / ".env", DEPLOY_KEY_HASH_ENV)
 
 
+def api_https() -> bool:
+    """True when the CanyonOS API was last started serving HTTPS, as the stack's `.env`
+    records: what `canyonos serve`, the boot command and the commands that only read or
+    stop a deploy start it with again."""
+    return _read_existing_secret(_state_dir() / ".env", HTTPS_ENV) == "1"
+
+
+def https_on(configured: bool) -> bool:
+    """Whether the API serves HTTPS, for a workflow group whose `https` is `configured`:
+    only on a machine with a public IP, the one address Let's Encrypt certifies."""
+    return configured and public_ip() is not None
+
+
+def https_dir() -> Path:
+    """Where Caddy keeps its ACME account and certificates, so a restart reuses them."""
+    return Path.home() / ".canyonos" / "https"
+
+
+def _https_env(https: bool) -> dict[str, str]:
+    """The stack's `.env` entries for HTTPS: off, or on with Caddy's folder, made here
+    by you, and your user and group for Caddy to run as."""
+    if not https:
+        return {HTTPS_ENV: "0"}
+    https_dir().mkdir(exist_ok=True)
+    return {
+        HTTPS_ENV: "1",
+        HTTPS_DIR_ENV: str(https_dir()),
+        HTTPS_USER_ENV: container_user(),
+    }
+
+
 def deploy_key() -> str:
     """This machine's deploy key, kept in the dashboard's folder under `~/.canyonos`
     and readable only by you; made there the first time it is needed, by whichever
@@ -511,7 +560,7 @@ def _env_line(key: str, value: str) -> str:
     return f"{key}={value}\n"
 
 
-def _prepare(stack: DashboardStack) -> tuple[dict[str, str], str]:
+def _prepare(stack: DashboardStack, https: bool) -> tuple[dict[str, str], str]:
     try:
         make_private_dir(stack.state_dir)
         managed_env = {
@@ -525,6 +574,7 @@ def _prepare(stack: DashboardStack) -> tuple[dict[str, str], str]:
             # Where callers reach the API, which it reports workflow URLs under: this
             # machine's public IP on EC2, else loopback, as the dashboard's address.
             "CANYONOS_PUBLIC_HOST": public_ip() or "127.0.0.1",
+            **_https_env(https),
             DEPLOY_KEY_HASH_ENV: hash_api_key(deploy_key()),
             # The API runs each workflow group's Global Controller through the same
             # engine the CLI created that container on.
@@ -685,12 +735,14 @@ def _start(
     managed_env: dict[str, str],
     services: tuple[str, ...],
     movable: bool,
+    https: bool,
 ) -> tuple[DashboardStack, dict[str, str]]:
     """Run `docker compose up` for `services`, with what they depend on, and return the
     stack and env it started with. A port
     Docker refuses moves to the next one the rest of CanyonOS here doesn't claim, the
     web port only when `movable` (no `dashboard_port`), so only a port Docker holds
-    is chosen."""
+    is chosen. A container of a service the compose files no longer hold, as Caddy's
+    once HTTPS is off, is removed."""
     others = frozenset(ports.claimed(picking_dashboard=True))
     for _ in range(DEFAULT_MAX_PORT_ATTEMPTS):
         try:
@@ -699,6 +751,7 @@ def _start(
                     *_compose_argv(stack, manifest),
                     "up",
                     "-d",
+                    "--remove-orphans",
                     "--wait",
                     "--wait-timeout",
                     "180",
@@ -724,7 +777,7 @@ def _start(
         moved = next_port(clashed, others | set(stack.host_ports.values()))
         stack = replace(stack, host_ports={**stack.host_ports, service: moved})
         _save_service_ports(stack.host_ports)
-        managed_env, _ = _prepare(stack)
+        managed_env, _ = _prepare(stack, https)
     raise PhaseFailure(
         "start", f"no free port found after {DEFAULT_MAX_PORT_ATTEMPTS} attempts"
     )
@@ -867,6 +920,8 @@ def run_dashboard(
     configured_port: int | None,
     renewed: tuple[str, ...] = (),
     services: tuple[str, ...] = STACK_SERVICES,
+    *,
+    https: bool,
 ) -> ServeResult:
     """Start `services` of the local stack, with what they depend on, for `canyonos
     serve` and `canyonos deploy`, reporting each step; on failure, save the logs and
@@ -875,6 +930,7 @@ def run_dashboard(
     is its Global Controller's and the API's database's, never the stack's. The
     `renewed` services start in new containers even when they run, as the api does for
     `canyonos serve` and for a deploy whose API runs another image or deploy key. The result's URL is the dashboard's when `services` hold the web app.
+    With `https`, Caddy starts beside the API and serves the workflow calls on 443.
 
     The whole run holds the dashboard lock, so a concurrent serve, stop, or clean
     from another workflow folder waits for it rather than racing it.
@@ -900,7 +956,9 @@ def run_dashboard(
             stack = _validate(configured_port, services)
             report(ServeResult(True, "validate", "dashboard prerequisites validated"))
 
-            managed_env, prepare_message = _prepare(stack)
+            managed_env, prepare_message = _prepare(stack, https)
+            if https and "api" in services:
+                services = (*services, HTTPS_SERVICE)
             report(ServeResult(True, "prepare", prepare_message))
 
             manifest_resource = importlib.resources.files("canyonos").joinpath(
@@ -922,7 +980,12 @@ def run_dashboard(
                 _leave_deployment_networks()
             _remove(stack, manifest, managed_env, renewed)
             stack, managed_env = _start(
-                stack, manifest, managed_env, services, movable=not configured_port
+                stack,
+                manifest,
+                managed_env,
+                services,
+                movable=not configured_port,
+                https=https,
             )
             _join_deployment_networks()
             report(ServeResult(True, "start", "dashboard stack started"))

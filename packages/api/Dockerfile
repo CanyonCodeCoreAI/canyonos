@@ -22,6 +22,7 @@ WORKDIR /app
 ENV NODE_ENV=production \
     HOST=0.0.0.0
 
+COPY --from=caddy:2.11.9-alpine /usr/bin/caddy /usr/bin/caddy
 COPY --from=deps /app/node_modules ./node_modules
 COPY package.json bun.lock ./
 COPY packages/tsconfig ./packages/tsconfig

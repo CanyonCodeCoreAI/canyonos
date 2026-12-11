@@ -176,6 +176,18 @@ def dashboard_port(config_path):
     return read_config(config_path).get("dashboard_port")
 
 
+def https_setting(config_path):
+    """The `https` the config sets, False when unset. Raises RuntimeError unless it is
+    true or false, which the Global Controller also refuses, so a deploy stops before it
+    touches the CanyonOS API."""
+    value = read_config(config_path).get("https", False)
+    if not isinstance(value, bool):
+        raise RuntimeError(
+            f"`https` in {config_path} must be true or false, not {value!r}."
+        )
+    return value
+
+
 def container_path(relative):
     """`relative`, a path under the workflow on this machine, as a Linux container
     names it: with forward slashes, which this machine reads too, even on Windows."""

@@ -18,3 +18,6 @@ provider: local
 # Toy runs only on this machine (`provider: local`) or on Kubernetes.
 # By default it's `distributed`.
 # deploy_mode: distributed
+
+# Serve the workflow calls over HTTPS on 443 too, with a Let's Encrypt certificate for this machine's public IP.
+https: false

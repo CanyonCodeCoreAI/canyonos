@@ -67,6 +67,15 @@ def _parse_bool(value):
     raise argparse.ArgumentTypeError(f"expected true/false, got: {value!r}")
 
 
+def run_serve_command(args):
+    """`canyonos serve`, or with --at-boot the boot command, which serves no folder."""
+    if args.at_boot:
+        from canyonos.serve import run_serve_at_boot
+
+        sys.exit(run_serve_at_boot())
+    sys.exit(target().serve())
+
+
 def add_api_key_options(command):
     """Give `command` --api-key and --no-api-key, which set, replace or remove the API
     key of the workflow group it deploys."""
@@ -591,9 +600,12 @@ def _run_command(settings_at_start):
         help="Install the CanyonOS skill and exit, without launching the coding agent",
     )
     doctor = add("doctor", lambda args: sys.exit(0 if run_doctor() else 1))
-    add(
-        "serve",
-        lambda args: sys.exit(target().serve()),
+    serve = add("serve", run_serve_command)
+    serve.add_argument(
+        "--at-boot",
+        action="store_true",
+        help="What a provisioned machine runs at each boot: start only the CanyonOS "
+        "API, at this boot's public IP, and only when it last served HTTPS",
     )
     add("upgrade", lambda args: sys.exit(run_upgrade()))
     listing = add(

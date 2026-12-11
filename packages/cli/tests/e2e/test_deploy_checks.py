@@ -13,7 +13,6 @@ that. `canyonos serve`, which takes no key, stops there too."""
 from __future__ import annotations
 
 import json
-import os
 import re
 import subprocess
 import uuid
@@ -25,6 +24,7 @@ import yaml
 
 from .harness import (
     CliCase,
+    installed_cli,
     needs_a_runtime,
     runtime_environment,
     workflow_group_record,
@@ -160,12 +160,7 @@ def test_deploy_with_an_api_key_stores_it_before_the_workflow_checks(
 def test_deploy_from_inside_a_workflow_folder_names_the_workflow_group_after_it(
     cli_case: CliCase, installation: str
 ):
-    executable = cli_case.cli
-    if installation == "standalone":
-        binary = os.environ.get("CANYONOS_STANDALONE_BINARY")
-        if not binary:
-            pytest.skip("Set CANYONOS_STANDALONE_BINARY to the built CLI executable")
-        executable = Path(binary).resolve()
+    executable = installed_cli(cli_case, installation)
 
     folder = cli_case.cwd / "echo"
     _workflow(folder)

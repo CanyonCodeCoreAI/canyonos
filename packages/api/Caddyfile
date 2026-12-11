@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# The API's public HTTPS door on 443, with a Let's Encrypt certificate for the machine's
+# public IP, which lets only workflow calls through. It runs as the `https` service of
+# packages/cli/canyonos/https.compose.yml.
+{
+	# The ACME account and certificate, kept on the machine so a restart reuses them.
+	storage file_system /https
+	admin off
+	persist_config off
+	# Callers of an IP address send no SNI.
+	default_sni {$CANYONOS_PUBLIC_HOST}
+	auto_https disable_redirects
+}
+
+{$CANYONOS_PUBLIC_HOST} {
+	tls {
+		issuer acme {
+			dir {$CANYONOS_ACME_CA:https://acme-v02.api.letsencrypt.org/directory}
+			# Let's Encrypt issues an IP address only 6-day certificates, which Caddy renews.
+			profile shortlived
+			# Port 80 stays closed, so Let's Encrypt checks the machine on 443.
+			disable_http_challenge
+		}
+	}
+
+	# A call, an answer or a webhook; a request's status or the questions waiting. Matched
+	# on the URI as sent. A copy of the public routes in
+	# packages/api/src/modules/runtime/runtime.routes.ts: change both together, and
+	# test_https_against_pebble in packages/cli/tests/e2e/test_https.py, which calls each.
+	@workflow_calls `({method} == "POST" && {uri}.matches("^(/[0-9a-fA-F-]+|/v1/workflow-groups/[0-9a-fA-F-]+/workflows/[0-9a-fA-F-]+/(requests/[^/?]+/answers|webhooks/[^/?]+))([?].*)?$")) || ({method} == "GET" && {uri}.matches("^(/status/[^/?]+|/v1/workflow-groups/[0-9a-fA-F-]+/workflows/[0-9a-fA-F-]+/questions)([?].*)?$"))`
+	handle @workflow_calls {
+		reverse_proxy api:8080
+	}
+
+	handle {
+		respond 404
+	}
+}

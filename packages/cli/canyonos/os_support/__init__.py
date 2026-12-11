@@ -19,6 +19,7 @@ else:
     from canyonos.os_support import _posix as _system
 
 __all__ = [
+    "container_user",
     "file_lock",
     "is_terminal",
     "keypresses",
@@ -48,6 +49,8 @@ shell_command = _system.shell_command
 write_private_file = _system.write_private_file
 make_private_dir = _system.make_private_dir
 readable_by_others = _system.readable_by_others
+# Who a container runs as to write files you own
+container_user = _system.container_user
 
 
 @contextlib.contextmanager

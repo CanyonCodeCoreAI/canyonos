@@ -131,9 +131,12 @@ def release_tag(version):
 
 def user_data(version, dev=False):
     """The boot script for the controller machine: add a swap file if the machine has no
-    swap, install Docker, Compose and zstd if the AMI lacks them, then exactly this version of the CanyonOS CLI. With `dev`, it
-    installs uv and rsync instead, for provisioning to install this checkout's CLI after
-    boot."""
+    swap, install Docker, Compose and zstd if the AMI lacks them, then exactly this
+    version of the CanyonOS CLI. With `dev`, it installs uv and rsync instead, for
+    provisioning to install this checkout's CLI after boot. It also has every later
+    boot run `canyonos serve --at-boot`, which restarts the CanyonOS API at the new
+    public IP only when the last deploy turned HTTPS on, and otherwise does nothing:
+    the API, and any certificate Caddy got, are for the address the machine had."""
     if dev:
         cli = (
             "command -v rsync || (apt-get update && apt-get install -y rsync)\n"
@@ -150,6 +153,19 @@ def user_data(version, dev=False):
 # From `canyonos provision`: install what `canyonos deploy` needs on this machine.
 set -eux
 export DEBIAN_FRONTEND=noninteractive
+cat > /etc/systemd/system/canyonos-boot.service <<'UNIT'
+[Unit]
+Description=Restart the CanyonOS API at this boot's public IP when it serves HTTPS
+After=docker.service
+Requires=docker.service
+[Service]
+Type=oneshot
+User={SSH_USER}
+ExecStart=/bin/bash -lc 'canyonos serve --at-boot'
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl enable canyonos-boot.service
 if [ -z "$(swapon --show)" ]; then
   fallocate -l {SWAP_GIB}G /swapfile
   chmod 600 /swapfile
@@ -259,8 +275,9 @@ def caller_ip():
 
 def group_rules(group_id, ip):
     """The inbound rules a CanyonOS security group needs. Its machines reach each other
-    on every TCP port, since the endpoint's published gRPC port changes per deploy, and
-    `ip` reaches SSH, the API and the dashboard."""
+    on every TCP port, since the endpoint's published gRPC port changes per deploy,
+    anyone reaches the workflow calls over HTTPS, and `ip` reaches SSH, the API and the
+    dashboard."""
     rules = [
         {
             "IpProtocol": "tcp",
@@ -269,7 +286,13 @@ def group_rules(group_id, ip):
             "UserIdGroupPairs": [
                 {"GroupId": group_id, "Description": "CanyonOS machines"}
             ],
-        }
+        },
+        {
+            "IpProtocol": "tcp",
+            "FromPort": 443,
+            "ToPort": 443,
+            "IpRanges": [{"CidrIp": "0.0.0.0/0", "Description": "CanyonOS HTTPS"}],
+        },
     ]
     if ip:
         rules += [

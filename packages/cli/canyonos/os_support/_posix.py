@@ -121,6 +121,12 @@ def make_private_dir(path):
     os.chmod(path, PRIVATE_DIR_MODE)
 
 
+def container_user():
+    """You, as `docker run --user` takes it, so what a container writes in a folder
+    of yours stays yours to remove."""
+    return f"{os.getuid()}:{os.getgid()}"
+
+
 def readable_by_others(path):
     """True when the file at `path` grants read access to its group or to everyone."""
     return bool(os.stat(path).st_mode & 0o044)

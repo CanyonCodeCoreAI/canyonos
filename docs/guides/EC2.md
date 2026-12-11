@@ -74,9 +74,9 @@ On your own computer, with CanyonOS [installed](../INSTALLATION.md), run
    create the default one. Subnets with no route to an internet gateway are marked:
    the machine needs internet access to install.
 3. **Choose a security group.** A new group lets its machines reach each other on every
-   TCP port, and lets your public IP reach SSH (`22`), the endpoint and the dashboard
-   (`8080`-`8082`). For an existing group, provisioning lists the rules it lacks and
-   asks before adding them.
+   TCP port, lets anyone reach [HTTPS](#call-it-from-a-public-site) (`443`), and lets
+   your public IP reach SSH (`22`), the endpoint and the dashboard (`8080`-`8082`). For
+   an existing group, provisioning lists the rules it lacks and asks before adding them.
 4. **Choose a machine type.** It builds the agents' images and runs the Global
    Controller. `t3.micro` is the cheapest but tight for building images; `t3.large`
    suits most workflows. Only x86 types work.
@@ -93,7 +93,9 @@ provisioning:
   disk (more if the AMI needs it);
 - runs a boot script that adds 2 GiB of swap if there is none, installs Docker, Compose
   and `zstd`, and installs your CLI's CanyonOS release, so the machine's CLI and images
-  match yours;
+  match yours. It also has every later boot run `canyonos serve --at-boot`, which
+  restarts the CanyonOS API at the machine's new public IP when the last deploy turned
+  [HTTPS](#call-it-from-a-public-site) on, and does nothing otherwise;
 - prints the commands to copy a workflow over and sign in.
 
 If a run fails, or you back out after confirming, provisioning removes what that run
@@ -231,8 +233,44 @@ curl -H "Authorization: Bearer <your api key>" \
 When `status` is `done`, `result` is `{"greeting": "Hello, World! I'm the HelloAgent!"}`.
 From your own computer, use the deploying machine's public address instead of
 `127.0.0.1`; a security group made by `canyonos provision` already allows your IP on
-`8080`-`8082`. The same key works from anywhere; agent machines hold only its hash. See
+`8080`-`8082`. With [HTTPS](#call-it-from-a-public-site) on, the API's port answers only
+the machine itself: call `https://<public ip>` instead. The same key works from
+anywhere; agent machines hold only its hash. See
 [Who holds what](AUTHORIZATION.md#who-holds-what).
+
+### Call it from a public site
+
+Add this line to `workflow_group.yaml` and deploy:
+
+```yaml
+https: true
+```
+
+The deploying machine then runs Caddy beside its CanyonOS API, which serves the
+workflow calls over HTTPS on `443`, at its public IP, with a Let's Encrypt certificate.
+The API answers on its own port only to the machine itself, also after the machine
+boots again, until a deploy without `https: true`. A machine without a public IP stays
+on plain HTTP. Anyone can reach `443`, so a workflow group with `https: true` needs an
+API key: a deploy without one is refused.
+
+```bash
+curl -X POST https://<public ip>/<workflow_id> \
+  -H "Authorization: Bearer <your api key>" \
+  -H "Content-Type: application/json" -d '{"query": "World"}'
+```
+
+- `canyonos deploy`, `canyonos status` and the MCP server report the `https://` URLs.
+- Only `POST /<workflow_id>`, `GET /status/<request_id>`, and a workflow's answers
+  (`POST`), questions (`GET`) and webhooks (`POST`) under `/v1/workflow-groups/` pass.
+  Every other path answers `404`.
+- Let's Encrypt gives an IP address a certificate for 6 days only; the machine renews it
+  itself and keeps it in `~/.canyonos/https`.
+- On Linux, a container no longer reaches the API at `host.docker.internal:8080`, as
+  that address is not the machine's loopback. An `otel.destinations` entry pointing
+  there stops receiving telemetry; the default telemetry is not affected.
+- After a stop and start the machine gets a new public IP, and serves there with a new
+  certificate once it boots. Update the site's URL.
+- Send the key from server-side code, such as a Netlify function, never from a browser.
 
 ### 5. Stop
 
@@ -376,7 +414,8 @@ ACLs must allow the same traffic and its responses.
 | Agent machines    | `22` (SSH)                                    | Deploying machine                    |
 | Agent machines    | `50051`-`50150` (gRPC), `6379` (Redis)        | Deploying machine and agent machines |
 | Deploying machine | The endpoint's gRPC port (see below)          | Agent machines                       |
-| Deploying machine | Endpoint port: `8080`, else the next free one | Whoever sends requests               |
+| Deploying machine | Endpoint port: `8080`, else the next free one | Whoever sends requests without HTTPS |
+| Deploying machine | `443` (HTTPS)                                 | Anyone                               |
 | Deploying machine | Dashboard port: `8081` by default             | Whoever opens the dashboard          |
 
 If every machine shares one security group, the internal rules can name that group as

@@ -115,6 +115,7 @@ _DEPLOYMENT_KEYS = frozenset(
         *(schema.SECTION for schema in providers.SCHEMAS.values() if schema.SECTION),
         "endpoint",
         "dashboard_port",
+        "https",
         "kubernetes",
     }
 )
@@ -318,6 +319,7 @@ class Manifest:
     otel: OtelSpec | None = None
     endpoint: EndpointSpec | None = None
     dashboard_port: int = 8081
+    https: bool = False
     # Read only by a deploy to Kubernetes.
     kubernetes: KubernetesSpec | None = None
     path: str = ""
@@ -1116,6 +1118,7 @@ def load_deployment(workspace):
             otel=_otel(collector, document),
             endpoint=EndpointSpec(routes=tuple(routes), webhooks=tuple(webhooks)),
             dashboard_port=_port(collector, document, "dashboard_port", "", 8081),
+            https=_boolean(collector, document, "https", "", False),
             kubernetes=parse_kubernetes(collector, document),
             path=path,
         )

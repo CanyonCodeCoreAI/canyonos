@@ -77,6 +77,7 @@
         "--mode=onefile",
         "--output-dir=dist",
         "--include-data-file=canyonos/dashboard.compose.yml=canyonos/dashboard.compose.yml",
+        "--include-data-file=canyonos/https.compose.yml=canyonos/https.compose.yml",
         "--include-data-file=canyonos/workflow_group.yaml=canyonos/workflow_group.yaml",
         "--include-data-dir=canyonos/new_app_template=canyonos/new_app_template",
         "--include-data-dir=canyonos/starters=canyonos/starters",

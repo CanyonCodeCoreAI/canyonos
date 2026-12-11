@@ -32,6 +32,7 @@ from canyonos.docker_cmd import (
 )
 from canyonos.dashboard_stack import (
     COMPOSE_PROJECT,
+    api_https,
     leave_deployment_network,
     running_web_port,
     stop_dashboard,
@@ -67,8 +68,8 @@ def _container_state(container_id, env):
 
 def ensure_api_for_stop():
     """Bring up the CanyonOS API, which stops a workflow group's Global Controller;
-    raise RuntimeError when it can't start."""
-    ensure_api()
+    raise RuntimeError when it can't start. It serves HTTPS as it last did."""
+    ensure_api(api_https())
 
 
 def _status(state):

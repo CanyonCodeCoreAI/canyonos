@@ -28,6 +28,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import pytest
 import yaml
 
 from .harness import (
@@ -37,6 +38,7 @@ from .harness import (
     STARTER,
     deploy_starter,
     docker,
+    installed_cli,
     needs_a_runtime,
     run_ok,
     runtime_environment,
@@ -382,14 +384,18 @@ def test_status_names_the_deploy_key_until_stop_restarts_the_api(deployed_workfl
 
 
 @needs_a_runtime
-def test_a_missing_api_image_stops_the_deploy_naming_it(deployed_workflow):
+@pytest.mark.parametrize("installation", ["console-script", "standalone"])
+def test_a_missing_api_image_stops_the_deploy_naming_it(
+    deployed_workflow, installation: str
+):
     """An API image this machine lacks and no registry has: the deploy exits 1 before
     it creates anything, saying the API could not start, which image is missing and
-    which variable picks it, with no traceback."""
+    which variable picks it, with no traceback. The standalone binary gets there
+    through the same compose files, read from its own bundle."""
     case, folder = deployed_workflow
 
-    refused = case.run_cli(
-        ["deploy", STARTER, "--serve", "false"],
+    refused = case.run(
+        [installed_cli(case, installation), "deploy", STARTER, "--serve", "false"],
         timeout=DEPLOY_TIMEOUT,
         env={**runtime_environment(), "CANYONOS_API_IMAGE": MISSING_API_IMAGE},
         cwd=folder,

@@ -179,6 +179,12 @@ def make_private_dir(path):
     path.mkdir(parents=True, exist_ok=True)
 
 
+def container_user():
+    """None given, so the image's own user: Docker Desktop gives you what a container
+    writes in a folder of yours, whoever writes it."""
+    return ""
+
+
 def readable_by_others(path):
     """False: Windows has no mode bits, and a file under your user folder is readable
     only by you through its inherited access list."""

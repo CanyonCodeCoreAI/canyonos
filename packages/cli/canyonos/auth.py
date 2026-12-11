@@ -29,6 +29,10 @@ NO_KEY_WARNING = (
     "This workflow group has no API key: anyone who reaches the CanyonOS API can call "
     "its workflows and its dashboard routes. Set one with --api-key <key>."
 )
+HTTPS_NEEDS_KEY = (
+    "`https: true` serves this workflow group's workflows to anyone on the internet, "
+    "so it needs an API key: deploy with --api-key <key>, or set `https: false`."
+)
 KEY_SET = "This workflow group now uses an API key for secure connections."
 ONLY_THIS_GROUP = (
     "Only this workflow group changes: other workflow groups keep their own keys."
@@ -192,13 +196,18 @@ def check_api_key_options(api_key: str | None, no_api_key: bool) -> None:
         )
 
 
-def resolve_api_key(api_key: str | None, no_api_key: bool) -> str | None:
+def resolve_api_key(
+    api_key: str | None, no_api_key: bool, *, https: bool = False
+) -> str | None:
     """Apply `--api-key` (save it in the record of the workflow group this deploy acts
     on, replacing its key) or `--no-api-key` (remove its key) and return the key this
     deploy sets, warning when there is none; raise RuntimeError as
-    `check_api_key_options` does."""
+    `check_api_key_options` does, and before either change when the workflow group sets
+    `https` and would be left with no key."""
     check_api_key_options(api_key, no_api_key)
     _adopt_machine_key(deployment.deployment_name())
+    if https and (no_api_key or (api_key is None and group_api_key() is None)):
+        raise RuntimeError(HTTPS_NEEDS_KEY)
     if no_api_key:
         _remove()
         key = None

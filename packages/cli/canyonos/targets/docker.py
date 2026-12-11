@@ -10,7 +10,7 @@ import threading
 import yaml
 
 from canyonos import dashboard_stack, deployment, env, internal_ca, ui
-from canyonos.constants import dashboard_port, deployment_config_path
+from canyonos.constants import dashboard_port, deployment_config_path, https_setting
 
 # Providers whose agents run on machines other than this one.
 _REMOTE_PROVIDERS = ("ec2-pool", "ec2-assign")
@@ -51,7 +51,8 @@ def bring_up(key, banner):
     from canyonos.serve import ensure_api, register_with_dashboard
 
     # First: replacing an old Global Controller and running the new one go through it.
-    started_api = ensure_api()
+    https = dashboard_stack.https_on(https_setting(deployment_config_path()))
+    started_api = ensure_api(https)
     try:
         run_init(banner=banner, auth_env=gc_env(key), auth_disabled=key is None)
     except (Exception, KeyboardInterrupt):
@@ -85,6 +86,7 @@ def start_dashboard_in_background():
     threading.Thread(
         target=dashboard_stack.run_dashboard,
         args=(None, dashboard_port(deployment_config_path())),
+        kwargs={"https": dashboard_stack.api_https()},
         daemon=True,
     ).start()
 
@@ -141,7 +143,7 @@ def start_dashboard():
     if port is not None:
         _warn_if_dashboard_port_ignored()
         return dashboard_stack.dashboard_url(port)
-    return serve_dashboard().url
+    return serve_dashboard(https=dashboard_stack.api_https()).url
 
 
 def dashboard_url():

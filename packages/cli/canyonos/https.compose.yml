@@ -1,0 +1,45 @@
+# SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# Added while the API serves HTTPS (`https: true`, on a machine with a public IP): Caddy
+# serves the workflow calls on 443, and the API's own port answers only this machine.
+services:
+  api:
+    environment:
+      API_URL: https://${CANYONOS_PUBLIC_HOST}
+    # Containers reach the API by name on the stack's and each workflow group's network,
+    # not through this port, which `host.docker.internal` no longer reaches on Linux.
+    ports: !override
+      - "127.0.0.1:${CANYONOS_API_PORT:-8080}:8080"
+
+  # Caddy from the API's image, with its Caddyfile, beside the API rather than in it:
+  # when Caddy stops, the API and its port keep running, and Caddy restarts alone.
+  https:
+    image: ${CANYONOS_API_IMAGE}
+    container_name: canyonos-dashboard-https
+    restart: unless-stopped
+    # You, as the CLI wrote in the stack's `.env`, so `canyonos clean --all` can remove
+    # what Caddy writes in the folder below.
+    user: ${CANYONOS_HTTPS_USER}
+    command: ["caddy", "run", "--config", "/app/packages/api/Caddyfile"]
+    # Caddy listens on 443 as soon as it runs, before it has a certificate.
+    healthcheck:
+      test:
+        - CMD
+        - bun
+        - -e
+        - "require('net').connect(443,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"
+      start_period: 30s
+      start_interval: 500ms
+    environment:
+      CANYONOS_PUBLIC_HOST: ${CANYONOS_PUBLIC_HOST}
+      # Unset, Let's Encrypt; set in the shell for a test ACME server.
+      CANYONOS_ACME_CA:
+      XDG_DATA_HOME: /https
+      XDG_CONFIG_HOME: /https
+    volumes:
+      - ${CANYONOS_HTTPS_DIR}:/https
+    ports:
+      - "443:443"
+    depends_on:
+      - api

@@ -48,6 +48,7 @@ py-modules = ["cli"]
 [tool.setuptools.package-data]
 canyonos = [
     "dashboard.compose.yml",
+    "https.compose.yml",
     "workflow_group.yaml",
     "new_app_template/**/*",
     "new_app_template/**/.*",

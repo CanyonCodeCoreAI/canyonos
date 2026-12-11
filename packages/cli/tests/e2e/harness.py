@@ -550,6 +550,18 @@ needs_docker = pytest.mark.skipif(
 )
 
 
+def installed_cli(case: CliCase, installation: str) -> Path:
+    """The `canyonos` to run: the console script, or with "standalone" the onefile
+    binary `CANYONOS_STANDALONE_BINARY` names, which reads its packaged files through
+    Nuitka's own resource reader; the case is skipped when it is not set."""
+    if installation != "standalone":
+        return case.cli
+    binary = os.environ.get("CANYONOS_STANDALONE_BINARY")
+    if not binary:
+        pytest.skip("Set CANYONOS_STANDALONE_BINARY to the built CLI executable")
+    return Path(binary).resolve()
+
+
 def runtime_environment() -> dict[str, str]:
     """What the CLI needs to reach the core and API images and the daemon. The case's
     environment blanks the CANYONOS_* variables, so the ones that matter are put
