@@ -55,12 +55,19 @@ canyonos provision                    # choose Tear down AWS
 
 ## Estimated time
 
-| Step                         | Your time                                | Waiting                                                                                                   |
-| ---------------------------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| Create the deploying machine | `canyonos provision` and six choices     | The machine's boot script installs Docker and CanyonOS; `cloud-init status --wait` returns when it's done |
-| Copy the workflow and deploy | `scp`, `ssh`, then one `canyonos deploy` | The agent machines start and receive the images                                                           |
-| Stop                         | One command                              | Up to four minutes                                                                                        |
-| Tear down                    | `canyonos provision` again               | None                                                                                                      |
+| Step                         | Your time                                | Waiting                                                                                                                                       |
+| ---------------------------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Create the deploying machine | `canyonos provision` and six choices     | **About 5 minutes** in total, the machine's boot script installs Docker and CanyonOS; `cloud-init status --wait` returns when it's done       |
+| Copy the workflow and deploy | `scp`, `ssh`, then one `canyonos deploy` | **Around 2 to 5 minutes** for the first deploy, longer for more agents or larger dependencies the agent machines start and receive the images |
+| Test                         | One `curl` or `canyonos test`            | The workflow's own run time                                                                                                                   |
+| Stop                         | One command                              | Up to four minutes                                                                                                                            |
+| Tear down                    | `canyonos provision` again               | None                                                                                                                                          |
+| Load test                    | Built-in load test (Enterprise)          | Number of requests ÷ replicas × one request's run time, for example 20 requests on 4 replicas take about 5 rounds                             |
+
+For example, a measured run of an 8-agent workflow already in CanyonOS format took about
+11 minutes from `canyonos provision` to its first result, with no manual fixes.
+`canyonos provision` checks the region, the default network and your permissions before
+it creates anything, and stops with the fix if one is missing.
 
 ## Create the deploying machine
 
@@ -218,6 +225,8 @@ A deploy that fails before the workflow is up removes what it started, agent mac
 included. Ctrl+C behaves as in a [local deploy](LOCAL.md#deploy).
 
 ### 4. Send a request
+
+The endpoint is served over HTTPS; put a key on it with `--api-key` ([API key](AUTHORIZATION.md)).
 
 On the deploying machine, with the port the deploy printed (`8080` unless it was taken)
 and the API key you deployed with:

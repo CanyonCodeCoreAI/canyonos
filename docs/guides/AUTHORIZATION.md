@@ -13,7 +13,8 @@ its dashboard. Each workflow group has its own API key:
   keeps running, and every other workflow group keeps its own key.
 
 **Estimated time:** under a minute. Setting the key is one flag on a deploy; see
-[Set the key](#set-the-key).
+[Set the key](#set-the-key). HTTPS needs nothing (Builtin for Enterprise): the endpoint and dashboard are served
+over HTTPS with a certificate CanyonOS sets up.
 
 ```mermaid
 flowchart LR

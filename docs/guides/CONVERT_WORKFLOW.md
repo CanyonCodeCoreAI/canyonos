@@ -27,7 +27,10 @@ canyonos convert
 
 It asks two questions: which coding agent to use, and whether to install the CanyonOS
 skill for this folder only or for every workflow. Then the agent reads your code and
-writes the CanyonOS version. This takes 2 to 10 minutes.
+writes the CanyonOS version.
+
+**Estimated conversion time:** around 10 to 20 minutes, and longer for larger repos. For
+example, a measured run on converting the Agentless workflow (about 8,600 lines) took about 9 minutes, with no manual fixes.
 
 To skip the questions, give the answers up front:
 
@@ -50,11 +53,11 @@ my-app/
     └── ...               # your agents' code
 ```
 
-| File                                    | What it is                                                |
-| --------------------------------------- | --------------------------------------------------------- |
+| File                                  | What it is                                                |
+| ------------------------------------- | --------------------------------------------------------- |
 | `.canyon/config/workflow_config.yaml` | The workflow config: the agents it found and how they run |
-| `.canyon/config/test_query.txt`         | The query `canyonos test` sends                           |
-| `.canyon/.env.example`                  | The names of the keys your code needs                     |
+| `.canyon/config/test_query.txt`       | The query `canyonos test` sends                           |
+| `.canyon/.env.example`                | The names of the keys your code needs                     |
 
 Open the workflow config and check the agents, their `requirements`, `replicas` and
 `resources`. [From scratch](FROM_SCRATCH.md#3-list-your-agents-in-the-workflow-config)
@@ -80,11 +83,11 @@ about any key that is missing.
 By default the workflow runs locally, on Docker on your machine. To run it somewhere
 else, set that up first:
 
-| Where                | What to do                                                                                                                             | Details                     |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
-| Locally, with Docker | Nothing; it's the default. If you switched to Kubernetes, set `target: docker` in `workflow_group.yaml`                                | [Local](LOCAL.md)           |
-| EC2                  | Run `canyonos provision` to create a machine on AWS to deploy from, copy the workflow there, and set `provider` in `workflow_group.yaml`   | [EC2](EC2.md)               |
-| Kubernetes           | Set `target: kubernetes` in `workflow_group.yaml` for your cluster; `canyonos cluster up` makes a local one to try it                  | [Kubernetes](KUBERNETES.md) |
+| Where                | What to do                                                                                                                               | Details                     |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
+| Locally, with Docker | Nothing; it's the default. If you switched to Kubernetes, set `target: docker` in `workflow_group.yaml`                                  | [Local](LOCAL.md)           |
+| EC2                  | Run `canyonos provision` to create a machine on AWS to deploy from, copy the workflow there, and set `provider` in `workflow_group.yaml` | [EC2](EC2.md)               |
+| Kubernetes           | Set `target: kubernetes` in `workflow_group.yaml` for your cluster; `canyonos cluster up` makes a local one to try it                    | [Kubernetes](KUBERNETES.md) |
 
 [Where a workflow deploys](LOCAL.md#where-a-workflow-deploys) explains the `target` and
 `provider` settings behind these.
@@ -118,8 +121,10 @@ canyonos test
 ```
 
 It prints the result. To send your own query, run `canyonos test "your query"`. If it
-fails, see [Troubleshooting](TROUBLESHOOTING.md). Or send a request yourself, with the
-arguments your workflow takes and the API key:
+fails, see [Troubleshooting](TROUBLESHOOTING.md); the usual causes, such as a missing
+package in `requirements` or a missing key in `.env`, take a few minutes to fix and a
+redeploy of about 1 minute. Or send a request yourself, with the arguments your workflow
+takes and the API key:
 
 ```bash
 curl -X POST http://127.0.0.1:8080/my-app/<agent>/<method> \
@@ -159,13 +164,12 @@ that line and commit `.canyon` if you want to keep it.
 
 ## Estimated time
 
-| Step                    | Your time                          | Waiting                                                       |
-| ----------------------- | ---------------------------------- | ------------------------------------------------------------- |
-| 1. Convert              | Two answers                        | 2 to 10 minutes while your coding agent works                 |
-| 2. Check what it wrote  | A few minutes of reading           | None                                                          |
-| 3. Add your keys        | About a minute                     | None                                                          |
-| 4. Choose where it runs | Nothing for Docker on this machine | None                                                          |
-| 5. Deploy               | One command, then `canyonos test`  | The image builds, which grow with each agent's `requirements` |
+| Step                    | Your time                          | Waiting                                                                                                                                       |
+| ----------------------- | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1. Convert              | Two answers                        | Around 10 to 20 minutes while your coding agent works, longer for larger repos                                                                |
+| 2. Add your keys        | About a minute                     | None                                                                                                                                          |
+| 3. Choose where it runs | Nothing for Docker on this machine | None                                                                                                                                          |
+| 4. Deploy               | One command, then `canyonos test`  | Around 2 to 5 minutes for the first deploy while the images build, about 1 minute for a redeploy; longer for agents with large `requirements` |
 
 ## Next
 

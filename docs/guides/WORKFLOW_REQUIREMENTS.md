@@ -5,6 +5,11 @@ Check an existing app against these six requirements before you
 credentials, outside services, and whether its answers are correct. CanyonOS owns
 running it, connecting its containers, and routing its model calls.
 
+**Estimating time:** checking an app against these takes a few minutes of reading.
+Fitting the app to them, including giving a command-line app a function to call, is part
+of the [conversion time](CONVERT_WORKFLOW.md#estimated-time), not a separate refactor.
+Estimate the app as it is; changing what it accepts is separate work.
+
 | Requirement                                                                                        | Check                                                                                          |
 | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | [1. A way to call it](#1-a-way-to-call-it)                                                         | A function or method takes a request and returns a result, with no UI or interactive loop      |

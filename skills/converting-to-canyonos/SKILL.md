@@ -16,6 +16,16 @@ description: Port a Python agent workflow to CanyonOS by preparing and validatin
 - In unattended builds, use and report defaults. Stop with a blocker when a
   required choice has no safe default or needs approval.
 
+## Estimating the conversion (only when asked)
+
+- Skip this for a folder that already has `config/workflow_config.yaml`,
+  `config/global_controller.yaml` or `.canyon`: it needs no conversion.
+- Otherwise, steps 1 to 4 take around 10 to 20 minutes, longer for larger repos. For
+  example, a measured run for the Agentless workflow (about 8,600 lines) took about 9 minutes.
+- This includes giving the app a function to call; it is not a separate refactor.
+  Estimate the app as it is.
+- For deploy and test times, see [EC2](https://raw.githubusercontent.com/CanyonCodeCoreAI/canyonos/main/docs/guides/EC2.md#estimated-time).
+
 ## 1. Prepare
 
 Choose the import root using [Workflow layout](https://raw.githubusercontent.com/CanyonCodeCoreAI/canyonos/main/docs/guides/BUILD_ARTIFACT.md)
