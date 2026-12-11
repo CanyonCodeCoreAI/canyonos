@@ -30,7 +30,8 @@ SELF_STOP_SECONDS = 30
 WRITE_INTERVAL_SECONDS = 0.5
 # How long the output of the deploy's own children is still read after it exited.
 DRAIN_SECONDS = 5
-# Signals passed on to the deploy: SIGTERM and SIGINT stop it, SIGHUP reloads its config.
+# Signals passed on to the deploy: SIGTERM and SIGINT stop it, SIGHUP reloads its config,
+# SIGUSR1 also rebuilds its images.
 _STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT)
 
 
@@ -58,7 +59,7 @@ class _Runner:
     def run(self):
         """Run the deploy to its end and return the exit code for this process."""
         os.makedirs(os.path.dirname(self.progress_file), exist_ok=True)
-        for sig in (*_STOP_SIGNALS, signal.SIGHUP):
+        for sig in (*_STOP_SIGNALS, signal.SIGHUP, signal.SIGUSR1):
             signal.signal(sig, self._forward)
         self._write()
         # Build then launch the Global Controller, with cwd as the workspace so build

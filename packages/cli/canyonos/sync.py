@@ -14,6 +14,7 @@ the files the last upload had and this one lacks, and keeps the ones it made.
 
 import contextlib
 import os
+import shutil
 import tarfile
 import tempfile
 import time
@@ -28,6 +29,7 @@ from canyonos.api import (
     put_workflow,
     put_workflow_group,
     require_state,
+    uploaded_workflows,
     workflow_group_status,
 )
 from canyonos.auth import group_api_key
@@ -118,13 +120,15 @@ def _wait_for_apply(state, generation):
     raise ApiError("Could not reach the CanyonOS API.")
 
 
-def run_sync(workflows, keep_other_workflows=False, api_key_hash=None):
+def run_sync(workflows, keep_other_workflows=False, api_key_hash=None, only=None):
     """Upload the workflow group through the CanyonOS API: `workflow_group.yaml` and the
     `.env` beside it, `api_key_hash` when a deploy gives it, and each of `workflows`
     (name to folder) with the `.env` in its folder, printing the API's warnings about
     them; then wait until it has applied them. A workflow the API holds but
-    `workflows` leaves out is removed, unless `keep_other_workflows`. Returns its
-    status then, or False when a file could not be read."""
+    `workflows` leaves out is removed, unless `keep_other_workflows`. With `only`, it
+    uploads only those of `workflows` and the ones it does not hold yet, so the others
+    run on as they are. Returns its status then, or False when a file could not be
+    read."""
     state = require_state()
     label = f"Syncing {', '.join(workflows)}"
     ids = {
@@ -158,6 +162,13 @@ def run_sync(workflows, keep_other_workflows=False, api_key_hash=None):
             )
             warnings += answer["warnings"]
             warnings += target().upload_warnings(config)
+            if only is not None:
+                held = {w["workflow_id"] for w in uploaded_workflows(state)}
+                tars = {
+                    name: tar
+                    for name, tar in tars.items()
+                    if name in only or ids[name] not in held
+                }
             for name, tar in tars.items():
                 answer = put_workflow(state, ids[name], tar)
                 warnings += answer["warnings"]
@@ -181,18 +192,16 @@ def run_sync(workflows, keep_other_workflows=False, api_key_hash=None):
     return status
 
 
-def run_sync_and_reload(folders):
-    """Run `canyonos sync`: upload the workflow group's config and the workflows in
-    `folders`, leaving its other workflows as they are, then have the Global Controller
-    apply them: start, reload or restart the deploy. Returns True once applied, or when no
-    Global Controller container runs; raises ApiError when applying fails."""
+def _running_state():
+    """The state of the workflow group's deploy, its CanyonOS API started; None, saying
+    so, when it has none. Raises NoDeployError when nothing runs for it."""
     try:
         state = load_state()
     except FileNotFoundError:
         ui.say(
             "No workflow group running; changes apply on the next `canyonos deploy`."
         )
-        return True
+        return None
     if "api_url" not in state:
         # Imported here: serve imports the stack, which this module has no need of.
         from canyonos.dashboard_stack import api_https
@@ -203,14 +212,12 @@ def run_sync_and_reload(folders):
         raise NoDeployError(
             "Nothing is running for this workflow group. Run `canyonos stop` to clean up."
         )
-    workflows = deployment.workflow_folders(
-        folders, deployment.workflow_ids(folders, new=False)
-    )
-    records.import_workflow_configs(workflows, prune=False)
-    status = run_sync(workflows, keep_other_workflows=True)
-    if not status:
-        return False
-    records.mark_deployed(workflows)
+    return state
+
+
+def _report_apply(state, status):
+    """Say what the Global Controller did with a sync's upload, by its `status`,
+    following a start or restart until it is up."""
     action = ui.json_result["action"] = status["last_apply"]["action"]
     if action == "reload":
         ui.ok("Config reloaded.")
@@ -220,5 +227,76 @@ def run_sync_and_reload(folders):
         # Imported here, since deploy imports this module.
         from canyonos.deploy import _watch_deploy
 
-        _watch_deploy(state, serve=False, verbose=False, key=group_api_key())
+        _watch_deploy(
+            state,
+            serve=False,
+            verbose=False,
+            key=group_api_key(),
+            printed=len(status["steps"]),
+        )
+
+
+def run_sync_and_reload(folders):
+    """Run `canyonos sync`: upload the workflow group's config and the workflows in
+    `folders`, leaving its other workflows as they are, then have the Global Controller
+    apply them: start, reload or restart the deploy. Returns True once applied, or when no
+    Global Controller container runs; raises ApiError when applying fails."""
+    state = _running_state()
+    if state is None:
+        return True
+    ids = deployment.workflow_ids(folders, new=False)
+    name = deployment.deployment_name()
+    picked = {records.pick_workflow(name, path, "sync") for path in set(ids.values())}
+    workflows = deployment.workflow_folders(
+        {workflow_id: ids[workflow_id] for workflow_id in picked}
+    )
+    records.import_workflow_configs(workflows, prune=False)
+    status = run_sync(workflows, keep_other_workflows=True)
+    if not status:
+        return False
+    records.mark_deployed(workflows)
+    _report_apply(state, status)
+    return True
+
+
+def run_remove(ref):
+    """Run `canyonos remove`: drop the workflow `ref` names, by name, workflow_id (or
+    its start) or folder, from the workflow group's record, with its `config/`, then
+    from the running workflow group, whose other workflows keep running. Returns True
+    once applied; raises when `ref` names no single workflow, or its only one."""
+    name = deployment.deployment_name()
+    entries = records.workflows(name)
+    ids = [
+        entry["workflow_id"]
+        for entry in entries
+        if ref == entry["name"] or entry["workflow_id"].startswith(ref)
+    ]
+    if not ids and any(entry["path"] == ref for entry in entries):
+        ids = [records.pick_workflow(name, ref, "remove")]
+    if len(ids) != 1:
+        raise RuntimeError(
+            f"`{ref}` names {len(ids)} workflows of {name}: name one by its name, its "
+            "ID (or its start) or its folder."
+        )
+    kept = {
+        entry["workflow_id"]: entry["path"]
+        for entry in entries
+        if entry["workflow_id"] != ids[0]
+    }
+    removed = deployment.workflow_names_by_id()[ids[0]]
+    if not kept:
+        raise RuntimeError(
+            f"{removed} is {name}'s only workflow: stop the workflow group with "
+            "`canyonos stop` instead."
+        )
+    deployment.save_workflows(DEPLOYMENT_CONFIG, kept)
+    shutil.rmtree(os.path.join(deployment.state_dir(), removed), ignore_errors=True)
+    ui.ok(f"Removed {removed} from {name}.")
+    state = _running_state()
+    if state is None:
+        return True
+    status = run_sync(deployment.workflow_folders(kept), only=set())
+    if not status:
+        return False
+    _report_apply(state, status)
     return True

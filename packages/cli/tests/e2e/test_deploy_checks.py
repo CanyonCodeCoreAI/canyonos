@@ -232,33 +232,30 @@ def test_two_workflow_folders_of_the_same_name_are_two_workflow_groups(
     assert _records(cli_case) == sorted(record.name for record in records)
 
 
-def test_deploying_other_folders_as_a_workflow_group_asks_first(cli_case: CliCase):
-    """Without a terminal and without --yes, a deploy that would replace a workflow
-    group's workflows fails, naming both, and changes nothing; --yes goes on."""
+def test_deploying_folders_into_a_workflow_group_adds_them(cli_case: CliCase):
+    """A folder the workflow group lacks is added without asking; one it has, given
+    with others, replaces its workflow, with a warning; both deploy into the same
+    record."""
     first, second = cli_case.cwd / "first" / "echo", cli_case.cwd / "second" / "echo"
     for folder in (first, second):
         _workflow(folder)
     _deployed_up_to_docker(cli_case, str(first))
     record = workflow_group_record(cli_case, first)
-    recorded = (record / "workflow_group.yaml").read_text()
 
-    refused = _deploy(
-        cli_case, "--workflow-group", record.name, str(second), docker=False
+    added = _deployed_up_to_docker(
+        cli_case, "--workflow-group", record.name, str(second)
     )
 
-    output = _said(refused)
-    assert refused.returncode == 1, output
-    assert f"This replaces the workflows of {record.name}" in output
-    assert f"{first} (stops)" in output and str(second) in output
-    assert "Add --yes" in output
-    assert (record / "workflow_group.yaml").read_text() == recorded
-    assert _records(cli_case) == [record.name]
+    assert "is already in" not in _said(added), _said(added)
 
+    # Without Docker the deploy stops before it records second, so give both again.
     workflow_group_id = _settings(record)["workflow_group_id"]
     replaced = _deployed_up_to_docker(
-        cli_case, "--workflow-group", workflow_group_id[:8], str(second), "--yes"
+        cli_case, "--workflow-group", workflow_group_id[:8], str(first), str(second)
     )
-    assert "Add --yes" not in _said(replaced), _said(replaced)
+    assert f"{first} is already in {record.name}: this replaces its workflow" in _said(
+        replaced
+    ), _said(replaced)
     assert _records(cli_case) == [record.name]
 
 
@@ -308,7 +305,7 @@ def test_a_workflow_group_is_a_name_the_first_deploy_of_it_makes(cli_case: CliCa
     )
     unknown = _deploy(cli_case, "--workflow-group", "nothing", docker=False)
 
-    assert "This replaces the workflows" not in _said(again), _said(again)
+    assert "is already in" not in _said(again), _said(again)
     assert _records(cli_case) == [record.name]
     assert unknown.returncode == 1, _said(unknown)
     assert "No workflow group is named `nothing`" in _said(unknown), _said(unknown)

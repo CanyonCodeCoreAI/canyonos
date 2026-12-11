@@ -563,13 +563,19 @@ def answers_url(route_url, workflow_group_id, request_id):
     )
 
 
+def uploaded_workflows(state, action="Read workflows"):
+    """The workflows uploaded to the workflow group; raise ApiError when the API can't
+    say."""
+    return _request(state, "GET", _group_path(state, "/workflows"), action, timeout=10)[
+        "workflows"
+    ]
+
+
 def test_queries(state):
     """Return the query each uploaded workflow ships in its `config/test_query.txt`, by
     workflow, leaving out a workflow with none; raise ApiError when the API can't
     say."""
-    workflows = _request(
-        state, "GET", _group_path(state, "/workflows"), "Read test queries", timeout=10
-    )["workflows"]
+    workflows = uploaded_workflows(state, "Read test queries")
     return {
         workflow["name"]: workflow["test_query"]
         for workflow in workflows

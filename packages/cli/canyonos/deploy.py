@@ -131,15 +131,21 @@ def run_deploy(
     detach=False,
     api_key=None,
     no_api_key=False,
+    add=(),
+    replaced=None,
 ):
     """Deploy the workflows in `folders` as one workflow group, named after the folder this
     runs from and configured by its `workflow_group.yaml`. `yes` skips the resource picker;
     `detach` returns once the deploy started, without the dashboard. The deploy hands
     the Global Controller the hash of this workflow group's API key, which `api_key`
     sets or replaces and `no_api_key` removes; with no key, the endpoint checks
-    nothing. Other workflow groups and the CanyonOS API keep running as they are."""
-    ids = deployment.workflow_ids(folders)
-    workflows = deployment.workflow_folders(folders, ids)
+    nothing. Other workflow groups and the CanyonOS API keep running as they are.
+    Each folder in `add` gets a new workflow; with `replaced`, the workflow_ids of the
+    workflows to replace, only those and the new ones are uploaded, and the workflow
+    group's other workflows run on as they are."""
+    ids = deployment.workflow_ids(folders, add=add)
+    workflows = deployment.workflow_folders(ids)
+    new = ids.keys() - deployment.workflow_names_by_id().keys()
     config_path = deployment_config_path()
     require_deployment_id(config_path)
     check_api_key_options(api_key, no_api_key)
@@ -149,11 +155,17 @@ def run_deploy(
     deploy_target = target()
     deploy_target.ensure_ready()
 
-    deployment.save_workflows(config_path, workflows, ids)
-    records.import_workflow_configs(workflows)
+    deployment.save_workflows(config_path, ids)
+    names = deployment.workflow_names_by_id()
+    records.import_workflow_configs(
+        workflows, replaced={names[i] for i in replaced or ()}
+    )
+    # The workflows this deploy uploads; None: all of them.
+    only = None if replaced is None else {names[i] for i in new | replaced}
     workflow_configs = {
         name: workflow_config_path(os.path.dirname(records.workflow_config_dir(name)))
         for name in workflows
+        if only is None or name in only
     }
     if not configure_resources(workflow_configs, config_path, ask=not yes):
         ui.say("Deploy cancelled.")
@@ -162,7 +174,8 @@ def run_deploy(
     deploy_target.bring_up(key, banner)
 
     # Upload the workflow group into the container before building/deploying.
-    if not run_sync(workflows, api_key_hash=hash_api_key(key)):
+    synced = run_sync(workflows, api_key_hash=hash_api_key(key), only=only)
+    if not synced:
         raise RuntimeError("Could not sync the workflow group into the container.")
     # After the upload, so the router's key check finds the workflow group.
     tell_routers("/register", api_url=deploy_target.router_api_url())
@@ -187,7 +200,8 @@ def run_deploy(
             serve = False
         else:
             deploy_target.start_dashboard_in_background()
-    _watch_deploy(state, serve=serve, verbose=verbose, key=key)
+    # A deploy that reloaded a running one keeps the steps its start printed.
+    _watch_deploy(state, serve, verbose, key, printed=len(synced["steps"]))
     return state
 
 
@@ -339,11 +353,12 @@ def wait_for_verdict(state, show=lambda status: None):
     return None
 
 
-def _progress_printer(spinner):
+def _progress_printer(spinner, printed=0):
     """Return what `wait_for_verdict` calls with each status of a quiet deploy: it
-    prints each newly finished step as a ✓ line and puts what the deploy does now on
-    `spinner`, or once it has printed nothing for 3 minutes, the step holding it up."""
-    printed, shown = 0, "Deploying agents..."
+    prints each newly finished step after the first `printed` as a ✓ line and puts
+    what the deploy does now on `spinner`, or once it has printed nothing for 3
+    minutes, the step holding it up."""
+    shown = "Deploying agents..."
 
     def show(status):
         nonlocal printed, shown
@@ -393,11 +408,12 @@ def _report_failure(state, status, verbose):
     raise ApiError(f"{status['error']} {log}", code=status["error_code"])
 
 
-def _watch_deploy(state, serve, verbose, key):
-    """Show the deploy's progress, or with `verbose` stream its whole log, until the
-    CanyonOS API says it is up, then start the dashboard (unless `serve=False`) and
-    print where everything lives, each `curl` with the API key's placeholder when the
-    workflow group has `key`; raise when it fails. Ctrl-C stops only this."""
+def _watch_deploy(state, serve, verbose, key, printed=0):
+    """Show the deploy's progress after its first `printed` steps, or with `verbose`
+    stream its whole log, until the CanyonOS API says it is up, then start the
+    dashboard (unless `serve=False`) and print where everything lives, each `curl`
+    with the API key's placeholder when the workflow group has `key`; raise when it
+    fails. Ctrl-C stops only this."""
     stop_log = threading.Event()
     try:
         if verbose:
@@ -407,7 +423,7 @@ def _watch_deploy(state, serve, verbose, key):
             status = wait_for_verdict(state)
         else:
             with ui.status("Deploying agents...") as spinner:
-                status = wait_for_verdict(state, _progress_printer(spinner))
+                status = wait_for_verdict(state, _progress_printer(spinner, printed))
         stop_log.set()
         if status and status["phase"] == "up":
             return _deploy_summary(state, status["endpoint"], serve, key)

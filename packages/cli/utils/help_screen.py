@@ -61,6 +61,10 @@ UTIL_COMMANDS = (
         "provision",
         "Provision or tear down a cloud machine or cluster (AWS EC2, ROSA) to deploy with",
     ),
+    (
+        "remove",
+        "Remove one workflow from the workflow group; its other workflows keep running",
+    ),
     ("serve", "Start local CanyonOS dashboard"),
     ("status", "Check whether a workflow group is running and where it answers"),
     ("stop", "Stop the workflow group and remove its containers, keeping its images"),

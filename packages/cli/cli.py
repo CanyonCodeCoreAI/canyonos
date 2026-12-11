@@ -45,7 +45,7 @@ from canyonos.os_support import prepare_console
 from canyonos.quickstart import run_quickstart
 from canyonos.provision import run_provision
 from canyonos.status import _report_status, run_status
-from canyonos.sync import run_sync_and_reload
+from canyonos.sync import run_remove, run_sync_and_reload
 from canyonos.test import DEFAULT_QUERY, REQUEST_TIMEOUT, run_test
 from canyonos.upgrade import notify_if_outdated, run_upgrade
 from canyonos.usage.delivery import (
@@ -130,8 +130,8 @@ def main():
 
 def _uses_the_selected_deployment(args):
     """True when `args` is a command that acts on one workflow group of this machine and
-    names none: `stop`, `clean`, `status`, `logs`, `test`, `sync`, `curl`, `config`,
-    `doctor`, `chat`, `serve` and `dashboard`, which signs in with its key."""
+    names none: `stop`, `clean`, `status`, `logs`, `test`, `sync`, `remove`, `curl`,
+    `config`, `doctor`, `chat`, `serve` and `dashboard`, which signs in with its key."""
     if args.command in ("stop", "clean"):
         return not args.all and not args.deployments
     return args.command in (
@@ -139,6 +139,7 @@ def _uses_the_selected_deployment(args):
         "logs",
         "test",
         "sync",
+        "remove",
         "curl",
         "config",
         "doctor",
@@ -157,6 +158,11 @@ def _enter_workflow_group(args):
         return
     if getattr(args, "folders", None):
         args.folders = [os.path.abspath(folder) for folder in args.folders]
+    if getattr(args, "workflow", None) and os.path.isdir(args.workflow):
+        args.workflow = os.path.abspath(args.workflow)
+    if getattr(args, "workflow_group", None) and args.command == "remove":
+        records.enter(records.resolve(args.workflow_group))
+        return
     here = records.matching_cwd()
     selected = context.selected_deployment() if len(here) != 1 else None
     if args.command in ("stop", "clean"):
@@ -286,12 +292,11 @@ def _run_command(settings_at_start):
                 "one with `canyonos context --set-env <name>`."
             )
             return False
-        folders = records.enter_for_deploy(
-            args.folders, args.workflow_group, yes=args.yes
+        # Before entering the record, where relative folders no longer resolve.
+        add = set(map(os.path.abspath, args.folders)) if args.add else ()
+        folders, replaced = records.enter_for_deploy(
+            args.folders, args.workflow_group, add=args.add
         )
-        if folders is False:
-            ui.say("Deploy cancelled.")
-            return False
         if args.target:
             deployment.set_target(args.target)
         deployed = run_deploy(
@@ -302,6 +307,8 @@ def _run_command(settings_at_start):
             detach=args.detach,
             api_key=args.api_key,
             no_api_key=args.no_api_key,
+            add=add,
+            replaced=replaced,
         )
         if deployed is not None and args.json:
             ui.json_result["status"] = _report_status()
@@ -315,8 +322,8 @@ def _run_command(settings_at_start):
         "--workflow-group",
         metavar="NAME",
         help="The workflow group's name: a recorded one, by name or ID, deploys its "
-        "workflows, or the folders given in their place after asking; a new one is made "
-        "with the folders given (default: the one that has exactly these folders, else "
+        "workflows, with the folders given added to them (a folder it already has "
+        "replaces that workflow); a new one is made with the folders given (default: the one that has exactly these folders, else "
         "a new one named after them)",
     )
     deploy.add_argument(
@@ -325,6 +332,12 @@ def _run_command(settings_at_start):
         metavar="folder",
         help="A workflow's folder, with its config/workflow_config.yaml; a workflow_group.yaml "
         "in the folder this runs from starts a new workflow group",
+    )
+    deploy.add_argument(
+        "--add",
+        action="store_true",
+        help="Add each folder given as a new workflow, even when the workflow group "
+        "already has one from it",
     )
     deploy.add_argument(
         "--serve",
@@ -343,8 +356,7 @@ def _run_command(settings_at_start):
         "-y",
         "--yes",
         action="store_true",
-        help="Deploy the resources the config sets, without the resource picker, and "
-        "replace a workflow group's workflows without asking",
+        help="Deploy the resources the config sets, without the resource picker",
     )
     deploy.add_argument(
         "--target",
@@ -470,6 +482,18 @@ def _run_command(settings_at_start):
         nargs="+",
         metavar="folder",
         help="A workflow folder of the running workflow group to copy in again",
+    )
+    remove = add("remove", lambda args: sys.exit(0 if run_remove(args.workflow) else 1))
+    remove.add_argument(
+        "workflow",
+        help="The workflow to remove from the workflow group: its name, its ID or the "
+        "start of it, or its folder, which asks which when it has several",
+    )
+    remove.add_argument(
+        "--workflow-group",
+        metavar="NAME",
+        help="The workflow group's name or ID (default: this folder's, else the "
+        "selected one)",
     )
 
     login = add(
@@ -642,7 +666,7 @@ def _run_command(settings_at_start):
             "of the selected one (default: CANYONOS_ENVIRONMENT, else the selected "
             "environment, else local, this machine)",
         )
-    for command in (deploy, clean, stop, sync, logs, doctor, provision):
+    for command in (deploy, clean, stop, sync, remove, logs, doctor, provision):
         command.add_argument(
             "--json",
             action="store_true",

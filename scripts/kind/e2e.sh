@@ -741,10 +741,10 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
   done
   [ "${phase}" = up ] || fail "the detached rollout ended ${phase}: $(canyonos_in "${DEPLOYER}" /alpha status 2>&1)"
 
-  log "Deploying one of the two workflows takes the other out, and nothing else"
+  log "Removing one of the two workflows takes it out, and nothing else"
   alpha_before="$(pods_of "${alpha}")"
-  # Named: without a name, a deploy of other folders than a record's makes another one.
-  multi ../alpha --workflow-group "${group}" || fail "the deploy of ${alpha} alone"
+  canyonos_in "${DEPLOYER}" /multi remove "${beta_id}" --workflow-group "${group}" \
+    || fail "the removal of ${beta}"
   [ "$(shared)" = "${shared_before}" ] || fail "taking ${beta} out replaced the CanyonProject or Redis"
   [ "$(pods_of "${alpha}")" = "${alpha_before}" ] || fail "taking ${beta} out replaced ${alpha}'s pods"
   for _ in $(seq 120); do

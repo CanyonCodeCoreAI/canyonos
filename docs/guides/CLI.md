@@ -64,6 +64,7 @@ terminals. Otherwise it fails or lists the choices, as each command below says.
 | `logs`      | Stream the Global Controller's logs until Ctrl-C                                       |
 | `config`    | View or edit `workflow_group.yaml`; `sync` applies the changes                         |
 | `sync`      | Apply changes you made by hand in the record's `config/` to the running workflow group |
+| `remove`    | Remove one workflow from the workflow group; its other workflows keep running          |
 | `serve`     | Start the local dashboard on its own                                                   |
 | `dashboard` | Open the running dashboard, signed in with the workflow group's key                    |
 
@@ -80,15 +81,17 @@ terminals. Otherwise it fails or lists the choices, as each command below says.
 - A workflow's first deploy copies its `config/` (from `.canyon/` after `convert`) into
   the record, `~/.canyonos/workflows/<workflow group>/<workflow>/config/`, and says so.
   From then on that copy is deployed, with the code and `.env` in the folder: edit it
-  there. `deploy` and `sync` warn when the folder's `config/` changed since; the
-  folder's may be deleted. `validate` and `convert` still work on the folder's.
+  there. `sync` warns when the folder's `config/` changed since, and a `deploy` of the
+  folder copies it again; the folder's may be deleted. `validate` and `convert` still
+  work on the folder's.
 - A workflow group is a name. `deploy <folder>... --workflow-group <name>` makes the
   workflow group of that name when there is none, from any folder.
   `deploy --workflow-group <name or ID>` deploys a recorded one from any folder: with no
-  folders, the ones it records; with other folders, it replaces its workflows, stopping
-  the ones left out, after asking, and deletes their `config/` from the record. `-y`
-  skips the question; without a terminal and without `-y`, it refuses. `canyonos list`
-  shows each one's name and ID, deployed or not.
+  folders, the ones it records; with folders, it adds each new one as a workflow, and a
+  folder it already has replaces that workflow, keeping its workflow_id (asking which,
+  when it has several). `--add` adds it as another workflow instead. Its other
+  workflows keep running as they are. `remove <workflow>` removes one, by name, ID or
+  folder. `canyonos list` shows each one's name and ID, deployed or not.
 - An older CLI's records, `~/.canyonos/deployments/<workflow group>/`, move into the
   workflow group's record on its first deploy.
 - `deploy --serve false` doesn't open the dashboard. On Docker, `-v` streams the full
@@ -101,8 +104,7 @@ terminals. Otherwise it fails or lists the choices, as each command below says.
   the CanyonOS API can call its workflows and its dashboard routes. `serve` takes no
   key. See [API key](AUTHORIZATION.md).
 - `test` sends the workflow group's API key with each request.
-- `deploy -y` deploys the resources the config sets, without the resource picker, and
-  replaces a workflow group's workflows without asking.
+- `deploy -y` deploys the resources the config sets, without the resource picker.
   `--detach` returns once the deploy has started, without the dashboard; `status`
   says when it is up and `logs` follows it.
 - `test "your query"` sends that query to every route. Without one, each route gets its
@@ -142,7 +144,8 @@ terminals. Otherwise it fails or lists the choices, as each command below says.
 - `sync <folder>...` copies those workflow folders with their `.env` and the record's
   `config/` for each, and `workflow_group.yaml` and the `.env` beside it, into the
   running workflow group and has it reload
-  the config; code changes need `deploy`. `sync` and `config` change a deploy on Docker
+  the config; code changes need `deploy`. A folder with several workflows in the
+  workflow group asks which one to sync. `sync` and `config` change a deploy on Docker
   only; on Kubernetes, run `deploy` again. See
   [Configure your workflow](CONFIGURE.md#apply-a-change) for which command applies what.
 - `dashboard` opens the dashboard signed in, with the workflow group's API key in the

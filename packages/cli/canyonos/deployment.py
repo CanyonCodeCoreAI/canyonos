@@ -119,49 +119,52 @@ def set_target(target, config_path=None):
     write_config(config_path, data, yaml_rt)
 
 
-def workflow_ids(folders, new=True):
-    """Map each folder to its workflow_id: the one the workflow group's `workflows:` keeps
-    for its path, else a new random one when `new` (the deploy saves it, see
-    save_workflows), so redeploying a folder keeps its id and a copy of it gets its
-    own. Without `new`, a folder the workflow group has none for raises."""
+def workflow_ids(folders, new=True, add=()):
+    """Map the workflow_id of each workflow from `folders` to its folder: those the
+    workflow group's `workflows:` keeps for its path, else a new random one when `new`,
+    as also for each folder in `add` (the deploy saves them, see save_workflows), so
+    redeploying a folder keeps its ids and each copy of it has its own. Without `new`,
+    a folder the workflow group has none for raises."""
     workflows = read_config(deployment_config_path()).get("workflows") or {}
-    saved = {
-        os.path.abspath(entry["path"]): entry["workflow_id"]
-        for entry in workflows.values()
-    }
-    taken = {workflow_id[:8] for workflow_id in saved.values()}
+    saved = {}
+    for entry in workflows.values():
+        saved.setdefault(os.path.abspath(entry["path"]), []).append(
+            entry["workflow_id"]
+        )
+    taken = {workflow_id[:8] for kept in saved.values() for workflow_id in kept}
     ids = {}
     for folder in folders:
         path = os.path.abspath(folder)
-        if path in saved:
-            ids[path] = saved[path]
-        elif not new:
+        ids.update(dict.fromkeys(saved.get(path, []), path))
+        if path in saved and path not in add:
+            continue
+        if not new:
             raise RuntimeError(
                 f"{folder} isn't in this workflow group yet: deploy it with "
                 "`canyonos deploy` first."
             )
-        else:
-            # Names carry the id's start, so no two may share one.
-            while (workflow_id := str(uuid.uuid4()))[:8] in taken:
-                pass
-            taken.add(workflow_id[:8])
-            ids[path] = workflow_id
+        # Names carry the id's start, so no two may share one.
+        while (workflow_id := str(uuid.uuid4()))[:8] in taken:
+            pass
+        taken.add(workflow_id[:8])
+        ids[workflow_id] = path
     return ids
 
 
-def workflow_folders(folders, ids):
-    """Map each workflow of the workflow group to its folder, named after the folder as
-    Docker accepts names and the start of its workflow_id in `ids` (see workflow_ids),
-    so two folders of the same name are two workflows. Raises when a folder holds
-    no `config/workflow_config.yaml` and the workflow group's record keeps no `config/`
-    for it, or when a folder is given twice."""
+def _workflow_name(folder, workflow_id):
+    """A workflow's name: its folder's, as Docker accepts names, and the start of its
+    workflow_id, so two folders of the same name, or two copies of one, are two."""
+    base = _docker_safe(os.path.basename(os.path.abspath(folder)))
+    return f"{base[:WORKFLOW_NAME_LENGTH].rstrip('-')}-{workflow_id[:8]}"
+
+
+def workflow_folders(ids):
+    """Map each workflow in `ids` (see workflow_ids) to its folder, by its name. Raises
+    when a folder holds no `config/workflow_config.yaml` and the workflow group's
+    record keeps no `config/` for it."""
     named = {}
-    for folder in folders:
-        path = os.path.abspath(folder)
-        if path in map(os.path.abspath, named.values()):
-            raise RuntimeError(f"{folder} is given twice.")
-        base = _docker_safe(os.path.basename(path))[:WORKFLOW_NAME_LENGTH].rstrip("-")
-        name = f"{base}-{ids[path][:8]}"
+    for workflow_id, folder in ids.items():
+        name = _workflow_name(folder, workflow_id)
         kept = os.path.join(state_dir(), name, "config")
         source = workflow_config_path(workflow_folder(folder))
         if not os.path.isfile(source) and not (in_record() and os.path.isdir(kept)):
@@ -170,19 +173,20 @@ def workflow_folders(folders, ids):
     return named
 
 
-def save_workflows(config_path, folders, ids):
-    """Make the workflow group's `workflows:` the workflows `folders` names, each with
-    its folder's absolute path and its workflow_id, by its name."""
+def save_workflows(config_path, ids):
+    """Make the workflow group's `workflows:` the workflows in `ids` (see
+    workflow_ids), each with its folder's absolute path and its workflow_id, by its
+    name."""
     yaml_rt = round_trip_yaml()
     data = load_yaml(config_path, yaml_rt.load)
     if not isinstance(data, dict):
         return
     data["workflows"] = {
-        name: {
+        _workflow_name(folder, workflow_id): {
             "path": os.path.abspath(folder),
-            "workflow_id": ids[os.path.abspath(folder)],
+            "workflow_id": workflow_id,
         }
-        for name, folder in folders.items()
+        for workflow_id, folder in ids.items()
     }
     write_config(config_path, data, yaml_rt)
 

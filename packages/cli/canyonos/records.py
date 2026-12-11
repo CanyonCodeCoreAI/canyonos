@@ -37,8 +37,7 @@ from canyonos.constants import (
     workflow_folder,
     write_config,
 )
-from canyonos.usage.consent import is_interactive
-from utils.tui import select_menu
+from utils.tui import can_prompt, select_menu
 
 
 def _config(name):
@@ -222,8 +221,8 @@ def _create(seed, folders, name=None):
     enter(name)
     try:
         ids = deployment.workflow_ids(folders)
-        named = deployment.workflow_folders(folders, ids)
-        deployment.save_workflows(DEPLOYMENT_CONFIG, named, ids)
+        deployment.workflow_folders(ids)
+        deployment.save_workflows(DEPLOYMENT_CONFIG, ids)
     except BaseException:
         # Out of it first: Windows refuses to remove the folder a process runs in.
         os.chdir(typed_in)
@@ -270,38 +269,39 @@ def _absolute_workflow_paths(config_path, seed_dir):
     write_config(config_path, data, yaml_rt)
 
 
-def _confirm_replace(name, old, new, yes):
-    """Ask before a deploy replaces workflow group `name`'s workflow folders `old` with
-    `new`, stopping the workflows `new` leaves out; True to go on. `yes` answers yes."""
-    dropped = sorted(old - new)
-    ui.warn(
-        f"This replaces the workflows of {name}:\n- "
-        + "\n- ".join(
-            f"{path}{' (stops)' if path in dropped else ''}" for path in sorted(old)
+def pick_workflow(name, path, action="replace"):
+    """The workflow_id of record `name`'s workflow from folder `path` that a deploy or
+    sync of it acts on, as `action` says: its only one, else the one the user picks."""
+    ids = [
+        entry["workflow_id"]
+        for entry in (_config(name).get("workflows") or {}).values()
+        if os.path.abspath(entry["path"]) == path
+    ]
+    if len(ids) == 1:
+        return ids[0]
+    listed = ", ".join(workflow_id[:8] for workflow_id in ids)
+    if not can_prompt():
+        raise RuntimeError(
+            f"{path} has {len(ids)} workflows in {name} ({listed}): run this from a "
+            f"terminal to pick the one to {action}."
         )
-        + "\nwith:\n- "
-        + "\n- ".join(sorted(new))
+    picked = select_menu(
+        [(workflow_id, workflow_id) for workflow_id in ids],
+        title=f"{action.capitalize()} which workflow from {path}?",
     )
-    if yes:
-        return True
-    if not is_interactive():
-        ui.fail(
-            "Replacing a workflow group's workflows asks first. Add --yes to run it without a terminal."
-        )
-        return False
-    answer = select_menu(
-        [(True, "Yes, replace them"), (False, "No, keep them")],
-        title=f"Replace the workflows of {name}?",
-    )
-    return answer is True
+    if picked is None:
+        raise RuntimeError("No workflow picked.")
+    return picked
 
 
-def enter_for_deploy(folders, ref=None, yes=False):
+def enter_for_deploy(folders, ref=None, add=False):
     """Enter the record `canyonos deploy` acts on, making it when there is none, and
-    return the workflow folders to deploy, absolute: `folders`, or with none, those the
-    record lists. `ref`, --workflow-group, is a workflow group's name: the recorded one
-    it names, else a new one it names. False when the user declined to replace a
-    record's workflows."""
+    return the workflow folders to deploy, absolute: those the record lists and
+    `folders`, and the workflow_ids of the workflows `folders` replace (None without
+    `folders`: all of them). A folder new to the record adds a workflow; one it has
+    replaces its workflow, keeping its workflow_id, unless `add`. `ref`,
+    --workflow-group, is a workflow group's name: the recorded one it names, else a
+    new one it names."""
     paths = {os.path.abspath(folder) for folder in folders}
     seed = _seed()
     if ref:
@@ -330,21 +330,26 @@ def enter_for_deploy(folders, ref=None, yes=False):
             f"sets it; {seed} is not read."
         )
     recorded = workflow_paths(name)
+    replaced = None
     if not folders:
         if not recorded:
             raise RuntimeError(
                 f"{name} records no workflow folder: name the ones to deploy."
             )
         folders = sorted(recorded)
-    elif (
-        recorded
-        and recorded != paths
-        and not _confirm_replace(name, recorded, paths, yes)
-    ):
-        return False
+    else:
+        replaced = set()
+        for path in sorted(set() if add else paths & recorded):
+            replaced.add(workflow_id := pick_workflow(name, path))
+            if paths != recorded:
+                ui.warn(
+                    f"{path} is already in {name}: this replaces its workflow "
+                    f"{workflow_id[:8]}."
+                )
+        folders = sorted(recorded | paths)
     folders = [os.path.abspath(folder) for folder in folders]
     enter(name)
-    return folders
+    return folders, replaced
 
 
 def pick(here, selected):
@@ -379,21 +384,25 @@ def workflow_config_dir(name):
     return os.path.join(deployment.state_dir(), name, "config")
 
 
-def import_workflow_configs(workflows, prune=True):
+def import_workflow_configs(workflows, prune=True, replaced=()):
     """Give each of `workflows` (name to folder) its `config/` in the record, copied
     from the workflow's own folder until a deploy of it has gone through
     (`mark_deployed`); from then on the record's copy is the one deployed, and a
-    folder `config/` changed since is only reported. With `prune`, remove the copies
-    of workflows the workflow group no longer has."""
+    folder `config/` changed since is only reported, unless the workflow is among
+    `replaced`, which copies it again. With `prune`, remove the copies of workflows
+    the workflow group no longer has."""
     for name, folder in workflows.items():
         source = os.path.join(workflow_folder(folder), "config")
         kept = workflow_config_dir(name)
         stamp = _stamp_path(name)
-        if not os.path.isfile(stamp) and os.path.isdir(source):
+        changed = os.path.isdir(source) and (
+            not os.path.isfile(stamp) or _read(stamp) != _fingerprint(source)
+        )
+        if changed and (name in replaced or not os.path.isfile(stamp)):
             shutil.rmtree(kept, ignore_errors=True)
             shutil.copytree(source, kept)
             ui.note(f"{name}'s config now lives in {kept}; edit it there.")
-        elif os.path.isdir(source) and _read(stamp) != _fingerprint(source):
+        elif changed:
             ui.warn(
                 f"{source} changed since {name} was first deployed, so it is not "
                 f"deployed: {kept} is. Edit that one."

@@ -475,16 +475,16 @@ docker compose -p canyonos-dashboard stop
 **Warning:** use `stop`, never `down`. `down` deletes the dashboard's data, so the next
 `serve` starts empty.
 
-### A copied folder deploys as the workflow group it was copied from
+### A copied folder deploys into the workflow group it was copied from
 
-`This replaces the workflows of <workflow group>`
+`Deploying <workflow group> as <its record's workflow_group.yaml> sets it; <copy's workflow_group.yaml> is not read.`
 
 **Cause:** the `workflow_group.yaml` in the folder you deploy from has a
 `workflow_group_id:` line, the ID of a workflow group already recorded on this machine,
 so the deploy acts on that workflow group. A copied folder, or a clone of a repo where
 that file was committed with its ID, has the same ID.
 
-**Solution:** answer no, delete the `workflow_group_id:` line from the copy's
+**Solution:** delete the `workflow_group_id:` line from the copy's
 `workflow_group.yaml`, and run `canyonos deploy <workflow folder>...` again. The copy
 gets a new ID and shows up as its own workflow group.
 

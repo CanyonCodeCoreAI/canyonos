@@ -8,7 +8,7 @@ import { with_group_lock } from './workflow-groups.lock';
 import { workflow_groups_repo } from './workflow-groups.repo';
 import { target } from './workflow-groups.target';
 import type { WorkflowGroupRow } from './workflow-groups.repo';
-import type { ApplyFailure } from './workflow-groups.target';
+import type { ApplyFailure, DeployChange } from './workflow-groups.target';
 import type { ApplyAction, ApplyFailureCode, Fingerprints } from './workflow-groups.types';
 
 // The apply loop: once a workflow group's upload stops changing, start, restart, reload or stop
@@ -180,18 +180,18 @@ function uploaded_fingerprints(row: WorkflowGroupRow): DeployedFingerprints {
 const same_auth = (a: DeployedFingerprints['auth'], b: DeployedFingerprints['auth']) =>
   (a.apiKeyHash ?? null) === (b.apiKeyHash ?? null);
 
+/** The action, and for an update of the running deploy, what it changes. */
 function choose_action(
   ready: boolean,
   running: boolean,
   uploaded: DeployedFingerprints,
   deployed: DeployedFingerprints | null
-): ApplyAction {
-  if (!ready) return running ? 'stop' : 'none';
-  if (!running) return 'start';
-  if (!deployed || uploaded.code !== deployed.code || !same_auth(uploaded.auth, deployed.auth)) {
-    return 'restart';
-  }
-  return uploaded.config !== deployed.config ? 'reload' : 'none';
+): [ApplyAction, DeployChange?] {
+  if (!ready) return [running ? 'stop' : 'none'];
+  if (!running) return ['start'];
+  if (!deployed || !same_auth(uploaded.auth, deployed.auth)) return ['restart', 'all'];
+  if (uploaded.code !== deployed.code) return ['restart', 'code'];
+  return uploaded.config !== deployed.config ? ['reload', 'config'] : ['none'];
 }
 
 const message_of = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -214,15 +214,14 @@ async function apply_once(workflow_group_id: string): Promise<void> {
     const { row } = pass;
     const { generation } = row;
     const uploaded = uploaded_fingerprints(row);
-    const action = choose_action(is_ready(row), pass.running, uploaded, row.deployed);
+    const [action, change] = choose_action(is_ready(row), pass.running, uploaded, row.deployed);
     const state = group(workflow_group_id);
     state.applying = action === 'none' ? null : action;
     let failure: ApplyFailure | null = null;
     try {
       if (action === 'start') failure = await pass.start(uploaded);
       else if (action === 'stop') failure = await pass.stop();
-      else if (action === 'reload') failure = await pass.update(uploaded, 'config');
-      else if (action === 'restart') failure = await pass.update(uploaded, 'code');
+      else if (change) failure = await pass.update(uploaded, change);
     } catch (error) {
       apply_logger.error('Applying the upload failed', { workflow_group_id, action, error });
       failure = { error: message_of(error), code: FAILURE_OF_ACTION[action] };

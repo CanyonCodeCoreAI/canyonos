@@ -4,15 +4,19 @@
 """Two `canyonos new-app` workflows deployed as one workflow group from the folder that
 holds them, each answer at their own route, `canyonos curl` with no `--route` and no
 terminal names both routes instead of waiting on a menu, `canyonos sync` of one leaves
-the other in the workflow group, and a redeploy of the workflow group with one of them,
-by `--workflow-group`, reuses the Global Controller and drops the other. Each workflow's
-`config/` is copied into the workflow group's record on its first deploy, so that
-redeploy works with the kept workflow's own `config/` deleted from its folder, and it
-removes the copy of the workflow it drops. Two folders of the same name are two
-workflows, each with its own workflow_id, kept across redeploys, and a redeploy of the
-same folders from another folder finds the same workflow group by their paths."""
+the other in the workflow group, and a redeploy of one of them into the workflow group,
+by `--workflow-group`, reuses the Global Controller, replaces that workflow and keeps
+the other. Each workflow's `config/` is copied into the workflow group's record on its
+first deploy, so that redeploy works with its own `config/` deleted from its folder.
+A folder deployed into a workflow group that lacks it, or with `--add` one it has, is
+added, restarting none of its containers; swapping one with new code replaces only
+its replicas, and removing one stops only its replicas; a folder it has twice asks
+which to replace or sync. Two folders of the same name are two workflows, each with
+its own workflow_id, kept across redeploys, and a redeploy of the same folders from
+another folder finds the same workflow group by their paths."""
 
 import shutil
+import time
 
 import pytest
 
@@ -20,6 +24,7 @@ from ..conftest import DEPLOY_TIMEOUT
 from ..harness import (
     canyonos,
     cli_value,
+    deployment_group,
     docker,
     group_settings,
     record,
@@ -32,6 +37,8 @@ WORKFLOWS = ("alpha", "beta")
 TEST_TIMEOUT = 300
 # Longer than a refusal takes: a menu waiting on a key no one can type runs out.
 CURL_TIMEOUT = 60
+# How long the replicas of a swapped workflow take to be replaced.
+SWAP_TIMEOUT = 120
 
 
 @pytest.fixture
@@ -119,30 +126,117 @@ def test_two_workflows_share_a_workflow_group_and_sync_one(recorder, deployment)
     assert _holds(recorder, controller, beta), "syncing alpha removed beta"
     assert _answered_routes(recorder, deployment) == routes
 
-    refused = canyonos(
-        recorder,
-        ["deploy", "--workflow-group", group.name, "alpha"],
-        cwd=deployment,
-        check=False,
-    )
-    assert refused.code != 0 and "Add --yes" in refused.output, refused.output
-    assert _holds(recorder, controller, beta), "a refused redeploy dropped beta"
-
     # The record's copy is what the redeploy uploads, so the folder's can go.
     shutil.rmtree(deployment / "alpha" / "config")
     redeploy = canyonos(
         recorder,
-        ["deploy", "--workflow-group", group.name, "alpha", "--yes"],
+        ["deploy", "--workflow-group", group.name, "alpha"],
         cwd=deployment,
         timeout=DEPLOY_TIMEOUT,
     )
     assert "Global Controller already running" in redeploy.output, redeploy.output
+    assert "this replaces its workflow" in redeploy.output, redeploy.output
     assert record(deployment) == group
-    assert not _holds(recorder, controller, beta), "redeploying alpha kept beta"
+    assert _holds(recorder, controller, beta), "redeploying alpha dropped beta"
     assert (alpha_config / "workflow_config.yaml").is_file(), alpha_config
-    assert not beta_config.parent.exists(), "redeploying alpha kept beta's config"
-    alpha = _workflow_ids([deployment / "alpha"])
-    assert _answered_routes(recorder, deployment) == alpha
+    assert _answered_routes(recorder, deployment) == routes
+
+
+def _containers(recorder, folder):
+    """The ID of each container the workflow group of `folder` runs, by its name."""
+    listed = docker(
+        recorder,
+        [
+            "ps",
+            "--filter",
+            f"label=com.docker.compose.project={deployment_group(recorder, folder)}",
+            "--format",
+            "{{.Names}} {{.ID}}",
+        ],
+    )
+    return dict(line.split() for line in listed.output.splitlines() if line.strip())
+
+
+def test_adding_a_workflow_restarts_none_of_the_others(recorder, deployment):
+    canyonos(recorder, ["deploy", "alpha"], cwd=deployment, timeout=DEPLOY_TIMEOUT)
+    group = record(deployment)
+    before = _containers(recorder, deployment / "alpha")
+
+    canyonos(
+        recorder,
+        ["deploy", "beta", "--workflow-group", group.name],
+        cwd=deployment,
+        timeout=DEPLOY_TIMEOUT,
+    )
+
+    canyonos(
+        recorder,
+        ["deploy", "alpha", "--workflow-group", group.name, "--add"],
+        cwd=deployment,
+        timeout=DEPLOY_TIMEOUT,
+    )
+
+    assert record(deployment) == group
+    workflows = group_settings(deployment / "alpha")["workflows"].values()
+    assert sorted(entry["path"] for entry in workflows) == [
+        str(deployment / name) for name in ("alpha", "alpha", "beta")
+    ]
+    routes = sorted(entry["workflow_id"] for entry in workflows)
+    assert _answered_routes(recorder, deployment) == routes
+    # alpha's replicas and the Global Controller are the same containers.
+    after = _containers(recorder, deployment / "alpha")
+    assert {name: after.get(name) for name in before} == before
+
+    # Swapping beta with new code replaces only beta's replicas.
+    before = after
+    agent = deployment / "beta" / "agents" / "my_agent.py"
+    agent.write_text(agent.read_text() + "\n# changed\n")
+    canyonos(
+        recorder,
+        ["deploy", "beta", "--workflow-group", group.name],
+        cwd=deployment,
+        timeout=DEPLOY_TIMEOUT,
+    )
+    beta = workflow_name(deployment / "beta").replace(".", "-")
+    deadline = time.monotonic() + SWAP_TIMEOUT
+    while True:
+        after = _containers(recorder, deployment / "alpha")
+        replaced = {name for name in before if after.get(name) != before[name]}
+        if replaced and all(beta in name for name in replaced):
+            break
+        assert time.monotonic() < deadline, (beta, replaced)
+        time.sleep(2)
+    assert _answered_routes(recorder, deployment) == routes
+
+    ambiguous = canyonos(
+        recorder,
+        ["deploy", "alpha", "--workflow-group", group.name],
+        cwd=deployment,
+        check=False,
+    )
+    assert ambiguous.code != 0, ambiguous.output
+    assert "has 2 workflows in" in ambiguous.output, ambiguous.output
+    unsynced = canyonos(recorder, ["sync", "."], cwd=deployment / "alpha", check=False)
+    assert unsynced.code != 0, unsynced.output
+    assert "pick the one to sync" in unsynced.output, unsynced.output
+
+    # Removing beta, by the start of its ID, stops only its replicas.
+    before = _containers(recorder, deployment / "alpha")
+    beta_id = next(e["workflow_id"] for e in workflows if e["path"].endswith("beta"))
+    canyonos(
+        recorder,
+        ["remove", beta_id[:8], "--workflow-group", group.name],
+        cwd=deployment,
+        timeout=DEPLOY_TIMEOUT,
+    )
+    deadline = time.monotonic() + SWAP_TIMEOUT
+    while any(beta in name for name in _containers(recorder, deployment / "alpha")):
+        assert time.monotonic() < deadline, beta
+        time.sleep(2)
+    after = _containers(recorder, deployment / "alpha")
+    assert after == {name: id for name, id in before.items() if beta not in name}
+    routes.remove(beta_id)
+    assert _answered_routes(recorder, deployment) == routes
 
 
 def test_two_folders_of_the_same_name_are_two_workflows(recorder, images, tmp_path):

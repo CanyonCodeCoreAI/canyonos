@@ -264,11 +264,15 @@ async function signal(container: Container, name: string): Promise<boolean> {
   }
 }
 
-/** Sends SIGHUP to the deploy from inside its container, since Docker takes any `docker kill` for
- * a manual stop and then never restarts the container; false when it was not running. */
-export async function send_reload(container: Container): Promise<boolean> {
+/** Sends SIGHUP, or `signal`, to the deploy from inside its container, since Docker takes any
+ * `docker kill` for a manual stop and then never restarts the container; false when it was not
+ * running. */
+export async function send_reload(
+  container: Container,
+  signal: 'HUP' | 'USR1' = 'HUP'
+): Promise<boolean> {
   try {
-    await docker.exec(container.id, ['sh', '-c', 'kill -HUP 1'], {
+    await docker.exec(container.id, ['sh', '-c', `kill -${signal} 1`], {
       working_dir: '/',
       timeout_ms: EXEC_TIMEOUT_MS,
     });

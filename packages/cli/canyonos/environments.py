@@ -54,6 +54,7 @@ DEVELOPMENT_ONLY_COMMANDS = (
     "chat",
     "logs",
     "sync",
+    "remove",
     "serve",
     "doctor",
     "clean",

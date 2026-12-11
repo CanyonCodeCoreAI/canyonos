@@ -32,6 +32,7 @@ import type { RuntimeStatus } from './workflow-groups.runtime';
 import type {
   ApplyFailure,
   ApplyPass,
+  DeployChange,
   DeployReport,
   WorkflowGroupTarget,
 } from './workflow-groups.target';
@@ -52,6 +53,8 @@ const UNKNOWN_AGENT_EXIT_CODE = 3;
 const AGENT_LOGS_TIMEOUT_MS = 190_000;
 const RUNTIME_STATUS_CACHE_MS = 2_000;
 const RELOAD_TIMEOUT_SECONDS = 60;
+// A reload of new code builds its images first.
+const BUILDING_RELOAD_TIMEOUT_SECONDS = 30 * 60;
 const RELOAD_POLL_MS = 500;
 
 const OkSchema = z.object({ ok: z.literal(true) });
@@ -143,24 +146,56 @@ async function start(
 
 const CheckedSchema = z.object({ ok: z.literal(true) });
 
+const STOPPED_RELOADING: ApplyFailure = {
+  error: 'The deploy stopped while reloading.',
+  code: 'reload_failed',
+};
+
+// Each workflow group whose Global Controller rebuilds its images in place: running, or how it
+// failed, until the next apply.
+const rebuilds = new Map<string, 'running' | ApplyFailure>();
+
 /** Has the running deploy reload the config in /workspace, without restarting the agents that
- * stay, and waits for its answer in the progress file. */
+ * stay, and waits for its answer in the progress file. For a `code` change it builds the images
+ * first and replaces the agents whose code changed, which takes minutes: that answer is waited
+ * for in the background, out of the workflow group's lock, and `starting` holds the next change
+ * back until then. */
 async function reload(
   row: WorkflowGroupRow,
   controller: Container,
-  uploaded: DeployedFingerprints
+  uploaded: DeployedFingerprints,
+  change: DeployChange
 ): Promise<ApplyFailure | null> {
   const reply = await run_in_controller(controller, ['check']);
   const violations = core_error(reply, EXPLAINED_FAILURE_EXIT_CODE);
   if (violations !== null) return { error: violations, code: 'config_invalid' };
   core_answer(reply, CheckedSchema);
   const asked_seq = (await read_progress(controller)).reload?.seq ?? 0;
-  const stopped: ApplyFailure = {
-    error: 'The deploy stopped while reloading.',
-    code: 'reload_failed',
-  };
-  if (!(await send_reload(controller))) return stopped;
-  const deadline = Date.now() + RELOAD_TIMEOUT_SECONDS * 1000;
+  const signal = change === 'code' ? 'USR1' : 'HUP';
+  if (!(await send_reload(controller, signal))) return STOPPED_RELOADING;
+  if (change !== 'code') return reload_answer(row, controller, uploaded, change, asked_seq);
+  rebuilds.set(row.id, 'running');
+  void reload_answer(row, controller, uploaded, change, asked_seq)
+    .catch((error): ApplyFailure => ({ error: message_of(error), code: 'reload_failed' }))
+    .then((failure) => {
+      if (rebuilds.get(row.id) !== 'running') return;
+      if (failure) rebuilds.set(row.id, failure);
+      else rebuilds.delete(row.id);
+      docker_logger.info('Rebuild finished', { workflow_group_id: row.id, failure });
+    });
+  return null;
+}
+
+/** Waits for the Global Controller's answer to the reload asked after `asked_seq`. */
+async function reload_answer(
+  row: WorkflowGroupRow,
+  controller: Container,
+  uploaded: DeployedFingerprints,
+  change: DeployChange,
+  asked_seq: number
+): Promise<ApplyFailure | null> {
+  const timeout = change === 'code' ? BUILDING_RELOAD_TIMEOUT_SECONDS : RELOAD_TIMEOUT_SECONDS;
+  const deadline = Date.now() + timeout * 1000;
   while (Date.now() < deadline) {
     await Bun.sleep(RELOAD_POLL_MS);
     const current = await docker.inspect(controller.id);
@@ -173,15 +208,15 @@ async function reload(
       }
       await workflow_groups_repo.save_deployed(
         row.id,
-        { ...(row.deployed ?? uploaded), config: uploaded.config },
+        change === 'code' ? uploaded : { ...(row.deployed ?? uploaded), config: uploaded.config },
         controller.id
       );
       return null;
     }
-    if (!current.running || progress.finished) return stopped;
+    if (!current.running || progress.finished) return STOPPED_RELOADING;
   }
   return {
-    error: `The Global Controller did not finish reloading within ${RELOAD_TIMEOUT_SECONDS} seconds.`,
+    error: `The Global Controller did not finish reloading within ${timeout} seconds.`,
     code: 'reload_timeout',
   };
 }
@@ -249,6 +284,7 @@ export const docker_target: WorkflowGroupTarget = {
   async restore() {},
 
   async begin_apply(found): Promise<ApplyPass> {
+    if (rebuilds.get(found.id) !== 'running') rebuilds.delete(found.id);
     const controller = await find_controller(found.id);
     // An upload that went into another container's volume is not in this one's.
     const row =
@@ -259,9 +295,13 @@ export const docker_target: WorkflowGroupTarget = {
       row,
       running: controller?.running ?? false,
       start: (uploaded) => start(row, controller, uploaded),
-      stop: async () => (controller ? stop_controller(controller) : null),
+      stop: async () => {
+        rebuilds.delete(row.id);
+        return controller ? stop_controller(controller) : null;
+      },
       update: async (uploaded, change) => {
-        if (change === 'config') return controller ? reload(row, controller, uploaded) : null;
+        if (controller && change !== 'all') return reload(row, controller, uploaded, change);
+        if (change === 'config') return null;
         // The Global Controller builds the new images as it starts again.
         const stopped = controller ? await stop_controller(controller) : null;
         return stopped ?? start(row, controller, uploaded);
@@ -270,6 +310,7 @@ export const docker_target: WorkflowGroupTarget = {
   },
 
   async starting(workflow_group_id) {
+    if (rebuilds.get(workflow_group_id) === 'running') return true;
     const controller = await find_controller(workflow_group_id);
     if (!controller?.running) return false;
     return (await read_progress(controller)).phase === 'starting';
@@ -279,7 +320,10 @@ export const docker_target: WorkflowGroupTarget = {
     const controller = await locate(workflow_group_id, row);
     const progress = controller ? await read_progress(controller) : null;
     const running = controller?.running ?? false;
-    const phase = progress?.phase ?? null;
+    const rebuild = rebuilds.get(workflow_group_id);
+    const failed = rebuild === 'running' ? null : rebuild;
+    const phase =
+      rebuild === 'running' ? 'starting' : failed ? 'failed' : (progress?.phase ?? null);
     const runtime =
       controller && running && (phase === 'up' || phase === 'failed')
         ? await runtime_status(workflow_group_id, controller)
@@ -288,12 +332,12 @@ export const docker_target: WorkflowGroupTarget = {
       version: progress?.version ?? null,
       running,
       phase: phase && (DEPLOY_PHASES as readonly string[]).includes(phase) ? phase : null,
-      message: progress?.message ?? null,
+      message: rebuild === 'running' ? 'Building the new images...' : (progress?.message ?? null),
       steps: progress?.steps ?? [],
       slowest_step: progress?.slowest_step ?? null,
       idle_seconds: progress?.idle_seconds ?? null,
-      error: progress?.error ?? null,
-      error_code: progress?.error_code ?? null,
+      error: failed?.error ?? progress?.error ?? null,
+      error_code: failed ? 'deploy_failed' : (progress?.error_code ?? null),
       root_cause: progress?.root_cause ?? null,
       endpoint: runtime?.endpoint ?? null,
       agents: runtime?.agents ?? null,

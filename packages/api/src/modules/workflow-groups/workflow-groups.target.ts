@@ -38,14 +38,14 @@ export interface ApplyPass {
   start(uploaded: DeployedFingerprints): Promise<ApplyFailure | null>;
   stop(): Promise<ApplyFailure | null>;
   /** Brings the running deploy in line with the upload. A `config` change keeps its agents
-   * running; a `code` change needs new images, which Docker gets by stopping the deploy and
-   * starting it again, and Kubernetes by rolling them out while the deploy keeps serving. */
+   * running; a `code` change needs new images, which the deploy builds as it keeps serving,
+   * replacing only the agents whose image changed; `all` restarts it on Docker. */
   update(uploaded: DeployedFingerprints, change: DeployChange): Promise<ApplyFailure | null>;
 }
 
 /** What changed since the deploy was applied: `config`, its workflow_group.yaml, `.env` files or
- * workflows' `config/` files; `code`, any other file, or its API key. */
-export type DeployChange = 'config' | 'code';
+ * workflows' `config/` files; `code`, any other file; `all`, its API key, or it is unknown. */
+export type DeployChange = 'config' | 'code' | 'all';
 
 /** The deploy's part of a workflow group's status. */
 export type DeployReport = Pick<

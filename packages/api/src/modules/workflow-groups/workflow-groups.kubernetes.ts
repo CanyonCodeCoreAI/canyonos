@@ -1180,8 +1180,10 @@ export const kubernetes_target: WorkflowGroupTarget = {
       start: (uploaded) => start(row, uploaded),
       stop: async () => (is_running(deploy) ? stop(deploy) : null),
       update: async (uploaded, change) => {
-        if (!is_running(deploy)) return change === 'code' ? start(row, uploaded) : null;
-        return change === 'code' ? roll_out(row, deploy, uploaded) : reload(row, deploy, uploaded);
+        if (!is_running(deploy)) return change === 'config' ? null : start(row, uploaded);
+        return change === 'config'
+          ? reload(row, deploy, uploaded)
+          : roll_out(row, deploy, uploaded);
       },
     };
   },

@@ -43,6 +43,8 @@ APPLIED = {
     "generation": 1,
     "applied_generation": 1,
     "last_apply": {"ok": True, "action": "reload", "error": None, "code": None},
+    # The stand-in answers each GET with this, the uploaded workflows' too: none held.
+    "workflows": [],
 }
 UPLOADED = {"generation": 1, "warnings": []}
 MANIFEST = "agents:\n  - name: Echo\n    entrypoint: agents/echo.py\n"
@@ -485,9 +487,10 @@ def test_a_deploy_uploads_the_config_the_workflow_group_s_record_keeps(
     as written. From then on a deploy or sync uploads the record's copy with the
     folder's code and `.env`: a change made in the record is uploaded, one made only
     in the folder is warned of and left out (an untouched folder is not, though the
-    picker filled in the record's copy), and once the folder's `config/` is gone a
-    redeploy still uploads the record's. Replacing the workflow group's workflows
-    removes the copy of the one it drops."""
+    picker filled in the record's copy), until a deploy of the folder replaces the
+    workflow, which copies it again; once the folder's `config/` is gone a redeploy
+    still uploads the record's. Adding a workflow to the workflow group keeps
+    the copy of the one it has."""
     environment, records = _kubernetes_group(
         cli_case, {"GET": [200, APPLIED], "PUT": [200, UPLOADED]}
     )
@@ -531,17 +534,23 @@ def test_a_deploy_uploads_the_config_the_workflow_group_s_record_keeps(
     assert "config/llms.yaml" not in uploaded, uploaded
     assert not (config / "llms.yaml").exists()
 
+    run("deploy", "alpha", "--yes", "--detach")
+
+    uploaded = _uploaded(records, config)
+    assert uploaded["config/test_query.txt"] == "edited in the folder\n", uploaded
+    assert uploaded["config/llms.yaml"] == "models: {}\n", uploaded
+
     shutil.rmtree(alpha / "config")
     run("deploy", "alpha", "--yes", "--detach")
 
     uploaded = _uploaded(records, config)
-    assert uploaded["config/test_query.txt"] == "from the record\n", uploaded
+    assert uploaded["config/test_query.txt"] == "edited in the folder\n", uploaded
     assert uploaded["agents/echo.py"] == CODE, uploaded
 
     record = config.parent.parent
     run("deploy", "--workflow-group", record.name, "beta", "--yes", "--detach")
 
-    assert not config.parent.exists(), list(record.iterdir())
+    assert config.is_dir(), list(record.iterdir())
     kept = workflow_config_dir(cli_case, beta)
     assert kept.parent.parent == record, kept
     assert (
