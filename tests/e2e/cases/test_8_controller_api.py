@@ -42,6 +42,7 @@ ROUTES = {
     (f"{WORKFLOW}/requests", "get"),
     (f"{WORKFLOW}/requests/{{request_id}}", "get"),
     (f"{WORKFLOW}/requests/{{request_id}}/answers", "post"),
+    (f"{WORKFLOW}/futures", "get"),
     (f"{WORKFLOW}/questions", "get"),
     (f"{WORKFLOW}/metrics/kpis", "get"),
     (f"{WORKFLOW}/metrics/distribution", "get"),

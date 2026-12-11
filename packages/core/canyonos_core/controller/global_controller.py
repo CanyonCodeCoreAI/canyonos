@@ -759,7 +759,11 @@ class GlobalController(ControllerContext):
             ]
             try:
                 with internal_ca.certificate_env_file_args(
-                    [container_name, connect_host]
+                    [
+                        container_name,
+                        connect_host,
+                        *([private_ip] if private_ip else []),
+                    ]
                 ) as certificate_args:
                     result = self._run_cmd(
                         [

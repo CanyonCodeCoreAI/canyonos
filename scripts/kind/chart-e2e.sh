@@ -20,7 +20,8 @@
 # The project is a CanyonProject alone, with no config or agents: the operator still
 # runs its Redis, whose pod shows whether the project kept running. The upgrade renames
 # that pod (`<project>-canyonos-redis-0`, from `canyonos-redis-0`) on the same disk: a key
-# written before it is read after it.
+# written before it is read after it, and it moves Redis to mutual TLS: a plaintext client
+# is refused after it.
 # It leaves this checkout's CanyonOS installed, as scripts/kind/operator.sh does, so
 # scripts/kind/e2e.sh can run next.
 #
@@ -81,10 +82,13 @@ REDIS_POD="chart-e2e-canyonos-redis-0"
 redis_pod() {  # [pod]: the project's Redis pod's UID and whether it is ready
   k -n "${NS}" get pod "${1:-${REDIS_POD}}" -o jsonpath='{.metadata.uid} {.status.containerStatuses[0].ready}' 2>/dev/null || true
 }
-redis_cli() {  # pod, args...: redis-cli in the project's Redis, with its password
-  local pod="$1"
+redis_cli() {  # pod, args...: redis-cli in the project's Redis, with its password; this
+  # checkout's Redis takes only mutual TLS, so it presents Redis's own certificate there
+  local pod="$1" tls=()
   shift
-  k -n "${NS}" exec "${pod}" -c redis -- redis-cli "$@"
+  [ "${pod}" = "${REDIS_POD}" ] \
+    && tls=(--tls --cacert /etc/redis-tls/ca.crt --cert /etc/redis-tls/tls.crt --key /etc/redis-tls/tls.key)
+  k -n "${NS}" exec "${pod}" -c redis -- redis-cli ${tls[@]+"${tls[@]}"} "$@"
 }
 until_redis_ready() {  # pod, what for: the pod's UID once ready, and the project says so
   for _ in $(seq 150); do
@@ -148,6 +152,8 @@ done
 pod="$(until_redis_ready "${REDIS_POD}" "after the upgrade")"
 [ "$(redis_cli "${REDIS_POD}" GET chart-e2e-kept)" = before-the-upgrade ] \
   || fail "the project's Redis lost its data in the upgrade: $(redis_cli "${REDIS_POD}" GET chart-e2e-kept)"
+[ "$(k -n "${NS}" exec "${REDIS_POD}" -c redis -- redis-cli PING 2>&1)" != PONG ] \
+  || fail "the upgrade left the project's Redis taking plaintext clients"
 # --reset-then-reuse-values keeps only the settings the release was given: a default
 # this chart changed, such as the builder's image, replaces the earlier release's.
 want="$(awk '/^builder:/{b=1} b&&/^  image:/{print $2; exit}' "${REPO}/packages/operator/charts/canyonos-operator/values.yaml")"

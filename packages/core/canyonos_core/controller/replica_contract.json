@@ -30,8 +30,15 @@
         "AWS_CA_BUNDLE"
       ],
       "image": ["CANYONOS_AGENT_NAME", "CANYONOS_AGENTS"],
-      "optional": ["CANYONOS_REDIS_PASSWORD", "CANYONOS_REDIS_USERNAME", "CANYONOS_REDIS_TLS"],
-      "docker": ["CANYONOS_TLS_CA_CERT", "CANYONOS_TLS_CERT", "CANYONOS_TLS_KEY"],
+      "optional": [
+        "CANYONOS_REDIS_PASSWORD",
+        "CANYONOS_REDIS_USERNAME",
+        "CANYONOS_REDIS_TLS",
+        "CANYONOS_TLS_CA_CERT",
+        "CANYONOS_TLS_CERT",
+        "CANYONOS_TLS_KEY"
+      ],
+      "docker": [],
       "kubernetes": ["CANYONOS_HEALTH_PORT", "POD_NAME", "HOME"]
     },
     "endpoint": {
@@ -47,11 +54,15 @@
         "CANYONOS_SHUTDOWN_GRACE_SECONDS"
       ],
       "image": [],
-      "optional": ["CANYONOS_REDIS_PASSWORD", "CANYONOS_REDIS_USERNAME", "CANYONOS_REDIS_TLS"],
-      "docker": [
+      "optional": [
+        "CANYONOS_REDIS_PASSWORD",
+        "CANYONOS_REDIS_USERNAME",
+        "CANYONOS_REDIS_TLS",
         "CANYONOS_TLS_CA_CERT",
         "CANYONOS_TLS_CERT",
-        "CANYONOS_TLS_KEY",
+        "CANYONOS_TLS_KEY"
+      ],
+      "docker": [
         "AWS_ENDPOINT_URL_BEDROCK_RUNTIME",
         "HTTP_PROXY",
         "HTTPS_PROXY",
@@ -134,7 +145,7 @@
   },
   "known_differences": [
     "Docker hands the endpoint and database containers the same CANYONOS_* and LLM gateway variables as an agent's, from the one `docker run` every replica gets. Kubernetes gives the endpoint no LLM gateway variables (it runs no agent) and a database only its own env (it runs a stock image).",
-    "Internal mutual TLS (CANYONOS_TLS_*) exists only on Docker, and only on this machine; EC2 and Kubernetes traffic stays plaintext inside the network.",
+    "Internal mutual TLS (CANYONOS_TLS_*) is on wherever CanyonOS runs the workflow group's Redis: on Docker and EC2 always, on Kubernetes unless the project uses an external Redis. A database gets it on Docker, with the env every replica gets, and none on Kubernetes, where it runs a stock image.",
     "Kubernetes adds CANYONOS_HEALTH_PORT for its probes, POD_NAME for the replica's address and HOME for a writable home on a read-only root.",
     "Docker records carry where the reconciler placed the replica (machine, cpu, memory), the SSH user of a remote machine, and draining_at while it drains; on Kubernetes the scheduler places pods and a draining pod is one that is terminating.",
     "Docker also writes agent:<replica_id>:hourly_cost, which prices each replica's compute."

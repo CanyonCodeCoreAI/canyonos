@@ -46,7 +46,7 @@ const (
 	// typeDatabase is a CanyonAgent running a database rather than an agent.
 	typeDatabase = builders.TypeDatabase
 	// redisExternal is a project using a Redis the cluster already has.
-	redisExternal = "external"
+	redisExternal = builders.RedisModeExternal
 )
 
 // CanyonProjectReconciler keeps each project's own pieces as its CanyonProject says.
@@ -126,7 +126,11 @@ func (r *CanyonProjectReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	if err := r.reconcilePodsPolicy(ctx, project); err != nil {
 		return retryOnConflict(err)
 	}
-	redisReady, err := r.reconcileRedis(ctx, project)
+	certificates, err := r.reconcileTLS(ctx, project)
+	if err != nil {
+		return retryOnConflict(err)
+	}
+	redisReady, err := r.reconcileRedis(ctx, project, certificates.redis)
 	if err != nil {
 		return retryOnConflict(err)
 	}
@@ -134,11 +138,11 @@ func (r *CanyonProjectReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	gc, err := r.reconcileGC(ctx, project, redisReady, login)
+	gc, err := r.reconcileGC(ctx, project, redisReady, login, certificates.gc)
 	if err != nil {
 		return retryOnConflict(err)
 	}
-	endpoint, err := r.reconcileEndpoint(ctx, project, redisReady, login)
+	endpoint, err := r.reconcileEndpoint(ctx, project, redisReady, login, certificates.endpoint)
 	if err != nil {
 		return retryOnConflict(err)
 	}
@@ -201,7 +205,7 @@ func (r *CanyonProjectReconciler) redisLogin(
 }
 
 func (r *CanyonProjectReconciler) reconcileGC(
-	ctx context.Context, project *canyonosv1alpha1.CanyonProject, redisReady bool, login string,
+	ctx context.Context, project *canyonosv1alpha1.CanyonProject, redisReady bool, login, certificate string,
 ) (partState, error) {
 	if !redisReady {
 		return partState{reason: "WaitingForRedis", message: "starts once Redis is ready"}, nil
@@ -242,6 +246,7 @@ func (r *CanyonProjectReconciler) reconcileGC(
 
 	want := builders.GCDeployment(project, r.controllerImage(project), r.DashboardNamespace)
 	builders.StampRedisLogin(&want.Spec.Template, login)
+	builders.StampTLS(&want.Spec.Template, certificate)
 	builders.StampAPIKey(&want.Spec.Template, builders.SecretVersion(key))
 	if r.PlatformUsers {
 		builders.UsePlatformUsers(&want.Spec.Template)
@@ -278,7 +283,7 @@ func (r *CanyonProjectReconciler) reconcileGC(
 // reconcileEndpoint runs the endpoint once Redis is ready, and writes its replica
 // and routing entry there, as for an agent.
 func (r *CanyonProjectReconciler) reconcileEndpoint(
-	ctx context.Context, project *canyonosv1alpha1.CanyonProject, redisReady bool, login string,
+	ctx context.Context, project *canyonosv1alpha1.CanyonProject, redisReady bool, login, certificate string,
 ) (partState, error) {
 	if !redisReady {
 		return partState{reason: "WaitingForRedis", message: "starts once Redis is ready"}, nil
@@ -310,6 +315,7 @@ func (r *CanyonProjectReconciler) reconcileEndpoint(
 	}
 	want := builders.EndpointStatefulSet(project, r.controllerImage(project))
 	builders.StampRedisLogin(&want.Spec.Template, login)
+	builders.StampTLS(&want.Spec.Template, certificate)
 	if r.PlatformUsers {
 		builders.UsePlatformUsers(&want.Spec.Template)
 	}
@@ -398,9 +404,10 @@ func (r *CanyonProjectReconciler) endpointOfPod(_ context.Context, obj client.Ob
 	}}}
 }
 
-// reconcileRedis returns whether the project's Redis is ready to use.
+// reconcileRedis returns whether the project's Redis is ready to use. certificate is
+// the SecretVersion of its certificate.
 func (r *CanyonProjectReconciler) reconcileRedis(
-	ctx context.Context, project *canyonosv1alpha1.CanyonProject,
+	ctx context.Context, project *canyonosv1alpha1.CanyonProject, certificate string,
 ) (bool, error) {
 	if project.Spec.Redis.Mode == redisExternal {
 		// Nothing to run: the customer's Redis, reached at the address they gave.
@@ -422,6 +429,7 @@ func (r *CanyonProjectReconciler) reconcileRedis(
 	}
 	want := builders.RedisStatefulSet(project, r.RedisImage, builders.SecretVersion(secret))
 	builders.UseClaim(want, claim)
+	builders.StampTLS(&want.Spec.Template, certificate)
 	if r.PlatformUsers {
 		builders.UsePlatformUsers(&want.Spec.Template)
 	}
@@ -481,7 +489,9 @@ func (r *CanyonProjectReconciler) reconcilePodsPolicy(
 
 // ensureRedisSecret returns the project's Redis Secret, creating it with a new
 // random password the first time. An existing password is never replaced; deleting
-// the Secret rotates it, and the config hash then rolls Redis.
+// the Secret rotates it, and the config hash then rolls Redis. A config an earlier
+// release wrote (before Redis took only TLS) is brought up to date, its password kept,
+// which rolls Redis the same way.
 func (r *CanyonProjectReconciler) ensureRedisSecret(
 	ctx context.Context, project *canyonosv1alpha1.CanyonProject,
 ) (*corev1.Secret, error) {
@@ -489,6 +499,17 @@ func (r *CanyonProjectReconciler) ensureRedisSecret(
 	key := client.ObjectKey{Namespace: project.Namespace, Name: builders.RedisName(project.Name)}
 	err := r.APIReader.Get(ctx, key, secret)
 	if err == nil {
+		config := builders.RedisConfig(string(secret.Data[builders.RedisPasswordKey]))
+		if string(secret.Data[builders.RedisConfigKey]) == config {
+			return secret, nil
+		}
+		if !metav1.IsControlledBy(secret, project) {
+			return nil, notOurs("Secret", key.Name)
+		}
+		secret.Data[builders.RedisConfigKey] = []byte(config)
+		if err := r.Update(ctx, secret); err != nil {
+			return nil, err
+		}
 		return secret, nil
 	}
 	if !apierrors.IsNotFound(err) {

@@ -8,6 +8,8 @@ package controller
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
+	"errors"
 	"fmt"
 	"sync"
 
@@ -28,10 +30,11 @@ type RedisFor func(ctx context.Context, project *canyonosv1alpha1.CanyonProject)
 // for builders.StampRedisLogin.
 type RedisLogin func(ctx context.Context, project *canyonosv1alpha1.CanyonProject) (string, error)
 
-// ProjectRedis keeps one client per project's Redis, opened again when its address
-// or password changes (a rotated password, a project switched to an external Redis).
+// ProjectRedis keeps one client per project's Redis, opened again when its address,
+// password or client certificate changes (a rotated password, a renewed certificate, a
+// project switched to an external Redis).
 type ProjectRedis struct {
-	// Reader reads the password Secret straight from the API server.
+	// Reader reads the password and certificate Secrets straight from the API server.
 	Reader  client.Reader
 	mu      sync.Mutex
 	clients map[string]cachedRedis
@@ -44,12 +47,16 @@ type cachedRedis struct {
 
 // For is a RedisFor.
 func (p *ProjectRedis) For(ctx context.Context, project *canyonosv1alpha1.CanyonProject) (redis.Cmdable, error) {
-	options, err := p.options(ctx, project)
+	options, certificate, err := p.options(ctx, project)
 	if err != nil {
 		return nil, err
 	}
-	fingerprint := fmt.Sprintf("%s\x00%s\x00%s\x00%t", options.Addr, options.Username, options.Password,
-		options.TLSConfig != nil)
+	version := ""
+	if certificate != nil {
+		version = builders.SecretVersion(certificate)
+	}
+	fingerprint := fmt.Sprintf("%s\x00%s\x00%s\x00%t\x00%s", options.Addr, options.Username, options.Password,
+		options.TLSConfig != nil, version)
 	key := project.Namespace + "/" + project.Name
 
 	p.mu.Lock()
@@ -79,23 +86,54 @@ func (p *ProjectRedis) Login(ctx context.Context, project *canyonosv1alpha1.Cany
 	return builders.SecretVersion(secret), nil
 }
 
-// options says how to reach and log in to a project's Redis, as its pods do.
-func (p *ProjectRedis) options(ctx context.Context, project *canyonosv1alpha1.CanyonProject) (*redis.Options, error) {
+// options says how to reach and log in to a project's Redis, as its pods do, and the
+// Secret with the client certificate it presents (builders.ClientTLSName), nil when
+// the project's traffic is not mutual TLS.
+func (p *ProjectRedis) options(
+	ctx context.Context, project *canyonosv1alpha1.CanyonProject,
+) (*redis.Options, *corev1.Secret, error) {
 	host, port := builders.RedisHostPort(project)
 	options := &redis.Options{Addr: fmt.Sprintf("%s:%d", host, port)}
 	redisSpec := project.Spec.Redis
 	if redisSpec.Mode == redisExternal && redisSpec.TLS {
 		options.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, ServerName: redisSpec.Host}
 	}
+	var certificate *corev1.Secret
+	if builders.InternalTLS(project) {
+		secret, err := p.secret(ctx, project.Namespace, builders.ClientTLSName(project.Name))
+		if err != nil {
+			return nil, nil, err
+		}
+		if options.TLSConfig, err = clientTLS(secret, host); err != nil {
+			return nil, nil, err
+		}
+		certificate = secret
+	}
 	secret, err := p.loginSecret(ctx, project)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if secret != nil {
 		options.Password = string(secret.Data[builders.RedisPasswordKey])
 		options.Username = string(secret.Data["username"])
 	}
-	return options, nil
+	return options, certificate, nil
+}
+
+// clientTLS presents the certificate in `secret` and trusts only a server at `host`
+// whose certificate the project's CA signed.
+func clientTLS(secret *corev1.Secret, host string) (*tls.Config, error) {
+	pair, err := tls.X509KeyPair(secret.Data[builders.TLSCertKey], secret.Data[builders.TLSKeyKey])
+	if err != nil {
+		return nil, fmt.Errorf("the certificate in Secret %s/%s: %w", secret.Namespace, secret.Name, err)
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(secret.Data[builders.TLSCAKey]) {
+		return nil, errors.New("the CA certificate in Secret " + secret.Namespace + "/" + secret.Name + " is not PEM")
+	}
+	return &tls.Config{
+		MinVersion: tls.VersionTLS12, ServerName: host, RootCAs: roots, Certificates: []tls.Certificate{pair},
+	}, nil
 }
 
 // loginSecret is the Secret with the password (and optional username) the project's
@@ -116,7 +154,7 @@ func (p *ProjectRedis) secret(ctx context.Context, namespace, name string) (*cor
 	secret := &corev1.Secret{}
 	err := p.Reader.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, secret)
 	if apierrors.IsNotFound(err) {
-		return nil, fmt.Errorf("the Redis password Secret %s/%s does not exist", namespace, name)
+		return nil, fmt.Errorf("the Redis Secret %s/%s does not exist", namespace, name)
 	}
 	return secret, err
 }

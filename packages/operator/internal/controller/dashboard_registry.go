@@ -56,11 +56,21 @@ type DashboardRegistryReconciler struct {
 }
 
 type registeredRedis struct {
-	Host     string `json:"host"`
-	Port     int32  `json:"port"`
-	TLS      bool   `json:"tls"`
+	Host string `json:"host"`
+	Port int32  `json:"port"`
+	// TLS is false, true (a customer's Redis, with a certificate public CAs signed), or
+	// a registeredTLS (the operator's Redis, which takes only mutual TLS).
+	TLS      any    `json:"tls"`
 	Username string `json:"username"`
 	Password string `json:"password"`
+}
+
+// registeredTLS is the project's CA certificate and the client certificate and key the
+// dashboard presents to its Redis (builders.ClientTLSName), as PEM.
+type registeredTLS struct {
+	CA   string `json:"ca"`
+	Cert string `json:"cert"`
+	Key  string `json:"key"`
 }
 
 type registeredProject struct {
@@ -116,9 +126,17 @@ func listable(project *canyonosv1alpha1.CanyonProject) bool {
 func (r *DashboardRegistryReconciler) entry(
 	ctx context.Context, project *canyonosv1alpha1.CanyonProject,
 ) (registeredProject, error) {
-	options, err := r.Redis.options(ctx, project)
+	options, certificate, err := r.Redis.options(ctx, project)
 	if err != nil {
 		return registeredProject{}, err
+	}
+	var tls any = options.TLSConfig != nil
+	if certificate != nil {
+		tls = registeredTLS{
+			CA:   string(certificate.Data[builders.TLSCAKey]),
+			Cert: string(certificate.Data[builders.TLSCertKey]),
+			Key:  string(certificate.Data[builders.TLSKeyKey]),
+		}
 	}
 	host, port := builders.RedisHostPort(project)
 	name := project.Spec.DisplayName
@@ -129,7 +147,7 @@ func (r *DashboardRegistryReconciler) entry(
 		ProjectID: project.Spec.ProjectID,
 		Name:      name,
 		Redis: registeredRedis{
-			Host: host, Port: port, TLS: options.TLSConfig != nil,
+			Host: host, Port: port, TLS: tls,
 			Username: options.Username, Password: options.Password,
 		},
 	}, nil

@@ -36,7 +36,10 @@ type rollout struct {
 // OnDelete strategy the operator runs one extra replica (created from the new revision),
 // replaces the old pods one at a time once every new pod is ready, and drops the
 // extra replica when none is left. A new revision that never gets ready stalls the
-// update with the old pods still serving.
+// update with the old pods still serving. An old pod that does not serve has no calls
+// to keep, so it is replaced first, without waiting: one crash-looping on a spec it
+// cannot run (an earlier image handed what it cannot read) would otherwise hold the
+// update for good, even once a later spec fixes it.
 //
 // It is decided from the pods alone, each time: nothing is stored between passes.
 func planRollout(desired int32, updateRevision, workload string, pods []corev1.Pod) rollout {
@@ -82,8 +85,7 @@ func planRollout(desired int32, updateRevision, workload string, pods []corev1.P
 		return rollout{replicas: desired}
 	}
 	plan := rollout{replicas: desired + 1, pending: len(old)}
-	// One at a time, and only once the replicas on the new revision serve.
-	if stopping || newTotal == 0 || newReady < newTotal || len(old)+newTotal < int(plan.replicas) {
+	if stopping {
 		return plan
 	}
 	slices.SortFunc(old, func(a, b *corev1.Pod) int {
@@ -91,6 +93,16 @@ func planRollout(desired int32, updateRevision, workload string, pods []corev1.P
 		bi, _ := podIndex(workload, b)
 		return bi - ai // the highest first, as a StatefulSet would
 	})
+	for _, pod := range old {
+		if !podServing(pod) {
+			plan.replace = pod
+			return plan
+		}
+	}
+	// One at a time, and only once the replicas on the new revision serve.
+	if newTotal == 0 || newReady < newTotal || len(old)+newTotal < int(plan.replicas) {
+		return plan
+	}
 	plan.replace = old[0]
 	return plan
 }

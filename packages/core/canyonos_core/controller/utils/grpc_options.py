@@ -40,8 +40,8 @@ GRPC_SERVER_OPTIONS = [
 
 
 def open_channel(address):
-    """A channel to the controller at `address`. With this container's certificate
-    (Docker), mutual TLS: it presents the certificate and accepts only a server whose
+    """A channel to the controller at `address`. With this container's
+    certificate, mutual TLS: it presents the certificate and accepts only a server whose
     certificate the workflow group's CA signed for `address`'s host. Without one, plaintext."""
     if not internal_tls.enabled():
         return grpc.insecure_channel(address, options=GRPC_CHANNEL_OPTIONS)
@@ -53,8 +53,8 @@ def open_channel(address):
 
 
 def add_server_port(server, port):
-    """Serve `server` on `port` on every interface. With this container's certificate
-    (Docker), mutual TLS: a caller without a certificate the workflow group's CA signed is
+    """Serve `server` on `port` on every interface. With this container's
+    certificate, mutual TLS: a caller without a certificate the workflow group's CA signed is
     refused before any call. Without one, plaintext."""
     address = f"[::]:{port}"
     if not internal_tls.enabled():

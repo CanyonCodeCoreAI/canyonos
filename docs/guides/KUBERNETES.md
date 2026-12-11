@@ -148,8 +148,9 @@ The CanyonOS API's and the dashboard's own settings are under [Dashboard setting
 
 What CanyonOS asks of your cluster:
 
-- The operator reads only the Secrets it needs, the Redis passwords, by name. It never
-  lists Secrets.
+- The operator reads only the Secrets it needs, by name: the Redis passwords and each
+  project's CA and certificates, which it makes itself (see
+  [Internal TLS](../architecture/CONTROLLER.md#on-kubernetes)). It never lists Secrets.
 - It never changes an object it did not create.
 - Every pod it creates meets the `restricted` Pod Security profile. Agents get no
   Kubernetes API token.
@@ -500,6 +501,14 @@ had them. An install from 0.2.x, where both were off unless set, keeps them off:
 them on, add `--set builder.enabled=true --set dashboard.enabled=true`. A `helm upgrade`
 without `--reuse-values` takes the new defaults instead, and turns both on, the builder's
 privileged `canyonos-build` namespace included.
+
+An upgrade from a release without internal TLS on Kubernetes turns it on for every
+running workflow group (see [Internal TLS](../architecture/CONTROLLER.md#on-kubernetes)).
+Redis takes only TLS from the moment it restarts, and the CanyonOS API reaches it again
+once its mounted copy of `canyonos-dashboard-projects` has the client certificate, so
+requests fail for about a minute. Don't roll the operator back past this release: the
+older operator keeps the TLS-only `redis.conf` but doesn't mount Redis's certificate,
+so Redis can't start.
 
 Never delete a CRD: Kubernetes then deletes every resource of that kind in the cluster.
 Deleting the CanyonProject CRD takes down every workflow on it.

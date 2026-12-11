@@ -468,7 +468,9 @@ var _ = Describe("CanyonProject controller: Redis", func() {
 		get(project, testProjectName)
 		Expect(project.Finalizers).To(ContainElement(Finalizer))
 
-		agents := &CanyonAgentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), RedisFor: reconciler().RedisFor}
+		agents := &CanyonAgentReconciler{
+			Client: k8sClient, Scheme: k8sClient.Scheme(), APIReader: k8sClient, RedisFor: reconciler().RedisFor,
+		}
 		agent := validAgent(testAgentName)
 		agent.Namespace = namespace
 		Expect(k8sClient.Create(ctx, agent)).To(Succeed())
@@ -759,7 +761,7 @@ var _ = Describe("CanyonProject controller: Redis", func() {
 		markRedisReady()
 		reconcileOn()
 		agents := &CanyonAgentReconciler{
-			Client: k8sClient, Scheme: k8sClient.Scheme(), PlatformUsers: true,
+			Client: k8sClient, Scheme: k8sClient.Scheme(), APIReader: k8sClient, PlatformUsers: true,
 			RedisFor: func(context.Context, *canyonosv1alpha1.CanyonProject) (redis.Cmdable, error) { return rdb, nil },
 		}
 		agent := validAgent(testAgentName)

@@ -188,6 +188,7 @@ func AgentEnv(p *canyonosv1alpha1.CanyonProject, agent *canyonosv1alpha1.CanyonA
 		corev1.EnvVar{Name: envHome, Value: tmpDir},
 	)
 	env = append(env, replicaIDEnv(agent.Spec.AgentName)...)
+	env = append(env, TLSEnv(p, AgentTLSName(agent))...)
 	env = append(env, RedisEnv(p)...)
 	for _, name := range sortedKeys(gatewayEnv) {
 		env = append(env, corev1.EnvVar{Name: name, Value: gatewayEnv[name]})

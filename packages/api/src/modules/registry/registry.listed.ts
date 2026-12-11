@@ -6,6 +6,8 @@ import { z } from 'zod';
 import { config } from '@core/env';
 import { LOG_DOMAINS, logger } from '@core/logger';
 
+import { RedisClientTlsSchema } from './registry.types';
+
 // On Kubernetes one dashboard serves every workflow group, each with its own Redis. The
 // CanyonOS operator lists them, one entry per CanyonProject, with how to reach and sign in to
 // each Redis, in a Secret the dashboard mounts as a file (CANYONOS_PROJECTS_FILE); nothing posts
@@ -15,7 +17,9 @@ import { LOG_DOMAINS, logger } from '@core/logger';
 const ListedRedisSchema = z.object({
   host: z.string().min(1),
   port: z.number().int().min(1).max(65535),
-  tls: z.boolean().default(false),
+  // true for a customer's Redis over TLS; the client certificate to present to the operator's
+  // own Redis, which takes only mutual TLS.
+  tls: z.union([z.boolean(), RedisClientTlsSchema]).default(false),
   username: z.string().default(''),
   password: z.string().default(''),
 });

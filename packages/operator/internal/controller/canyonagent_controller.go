@@ -34,6 +34,9 @@ import (
 type CanyonAgentReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
+	// APIReader reads Secrets (the project's CA, the agent's certificate) straight from
+	// the API server: the operator never caches them.
+	APIReader client.Reader
 	// RedisFor opens a project's Redis, where its replicas and routing are written.
 	RedisFor RedisFor
 	// RedisLogin fingerprints the login of a project's Redis, so the agent's pods
@@ -48,6 +51,7 @@ type CanyonAgentReconciler struct {
 // +kubebuilder:rbac:groups=canyonos.canyoncode.ai,resources=canyonagents,verbs=get;list;watch;update;patch
 // +kubebuilder:rbac:groups=canyonos.canyoncode.ai,resources=canyonagents/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=canyonos.canyoncode.ai,resources=canyonagents/finalizers,verbs=update
+// +kubebuilder:rbac:groups="",resources=secrets,verbs=get;create;update
 // Delete: a surge update replaces the agent's old pods one at a time.
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;delete
 // Read only, to report an HPA that would fight the global controller.
@@ -176,12 +180,8 @@ func (r *CanyonAgentReconciler) reconcileAgent(
 	} else if r.PlatformUsers {
 		builders.UsePlatformUsers(&want.Spec.Template)
 	}
-	if r.RedisLogin != nil {
-		login, err := r.RedisLogin(ctx, project)
-		if err != nil {
-			return false, "", "", err
-		}
-		builders.StampRedisLogin(&want.Spec.Template, login)
+	if err := r.stamp(ctx, project, agent, &want.Spec.Template, database); err != nil {
+		return false, "", "", err
 	}
 	statefulSet := &appsv1.StatefulSet{}
 	err = r.Get(ctx, client.ObjectKeyFromObject(want), statefulSet)
@@ -434,4 +434,50 @@ func (r *CanyonAgentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&autoscalingv2.HorizontalPodAutoscaler{}, handler.EnqueueRequestsFromMapFunc(r.agentOfHPA)).
 		Named("canyonagent").
 		Complete(r)
+}
+
+// stamp marks the agent's pod template with the versions of the Redis login and the
+// certificate its pods use, so a rotated password or a renewed certificate replaces them.
+func (r *CanyonAgentReconciler) stamp(
+	ctx context.Context, project *canyonosv1alpha1.CanyonProject, agent *canyonosv1alpha1.CanyonAgent,
+	template *corev1.PodTemplateSpec, database bool,
+) error {
+	if r.RedisLogin != nil {
+		login, err := r.RedisLogin(ctx, project)
+		if err != nil {
+			return err
+		}
+		builders.StampRedisLogin(template, login)
+	}
+	if database {
+		return nil
+	}
+	certificate, err := r.reconcileTLS(ctx, project, agent)
+	if err != nil {
+		return err
+	}
+	builders.StampTLS(template, certificate)
+	return nil
+}
+
+// reconcileTLS keeps the certificate of the agent's pods, signed by the project's CA
+// for every pod's name (builders.AgentTLSNames), and returns its SecretVersion; empty
+// for a project whose traffic is not TLS. The Secret goes with the agent. A database
+// gets none: it is not CanyonOS's and speaks its own protocol.
+func (r *CanyonAgentReconciler) reconcileTLS(
+	ctx context.Context, project *canyonosv1alpha1.CanyonProject, agent *canyonosv1alpha1.CanyonAgent,
+) (string, error) {
+	if !builders.InternalTLS(project) {
+		return "", nil
+	}
+	ca, err := ensureCA(ctx, r.Client, r.APIReader, r.Scheme, project)
+	if err != nil {
+		return "", err
+	}
+	secret, err := ensureLeaf(ctx, r.Client, r.APIReader, r.Scheme, project, agent, ca,
+		builders.AgentTLSName(agent), builders.AgentTLSNames(agent))
+	if err != nil {
+		return "", err
+	}
+	return builders.SecretVersion(secret), nil
 }

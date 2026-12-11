@@ -176,6 +176,10 @@ empty hash, so its endpoint answers anyone who reaches it.
 The operator never adopts an object it did not create. Pods that sign in to Redis carry
 the login Secret's version, so a rotated password restarts them.
 
+The operator also keeps each project's CA and signs every part's certificate, so Redis,
+gRPC between replicas and the dashboard's reads are mutual TLS; a project on an external
+Redis gets none. See [Internal TLS](CONTROLLER.md#on-kubernetes).
+
 ## The Redis contract
 
 On Kubernetes there is no Reconciler, so the operator writes the keys the Reconciler
@@ -203,7 +207,8 @@ Redis lost it. For the full schema, see
 
 - **Dashboard:** with `--dashboard-namespace`, which the chart always passes, the
   operator keeps one Secret there, `canyonos-dashboard-projects`, listing each workflow
-  whose Redis is ready and how to sign in to it. Each workflow's Redis admits the
+  whose Redis is ready and how to sign in to it, the project's client certificate
+  included when the operator runs that Redis. Each workflow's Redis admits the
   CanyonOS API's pod from that namespace, and each Global Controller sends it telemetry.
 - **The CanyonOS API:** the chart, not the operator, installs it in the dashboard's
   namespace, whether or not `dashboard.enabled` adds the web front end. The CLI reaches

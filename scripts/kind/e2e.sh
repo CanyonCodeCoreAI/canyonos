@@ -44,6 +44,9 @@
 #     carries, also after the API restarts, refuse a request with no key or another
 #     one, and read and change with it; /v1/workflows with no key leaves the workflow
 #     out; its /v1/readyz reports the database ok and Docker disabled;
+#   - the project's Redis and a replica's gRPC refuse a plaintext client, a TLS client
+#     with no certificate and one another CA signed, and take the project's client
+#     certificate, so the requests and the dashboard above went over mutual TLS;
 #   - a rotated Redis password restarts every pod that uses it, and requests still work;
 #   - `canyonos stop <name>`, from another folder, stops it on the cluster and closes both
 #     forwards, and `canyonos clean` removes the project and
@@ -382,12 +385,20 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
   log "Replicas keep the replica contract, as on Docker: records, env, and the IDs calls carry"
   # As an admin: the check reads each pod's env with kubectl exec, and the Redis password.
   redis_password="$(as_admin kubectl -n "${NS}" get secret "${project}-canyonos-redis" -o jsonpath='{.data.password}' | base64 -d)"
+  # Its Redis takes only mutual TLS: the check presents the project's client certificate.
+  client_tls=/tmp/client-tls
+  mkdir -p "${client_tls}"
+  for file in ca.crt tls.crt tls.key; do
+    as_admin kubectl -n "${NS}" get secret "${project}-canyonos-tls-client" \
+      -o jsonpath="{.data.${file//./\\.}}" | base64 -d > "${client_tls}/${file}"
+  done
   KUBECONFIG="${ADMIN}" kubectl -n "${NS}" port-forward "svc/${project}-canyonos-redis" 16379:6379 >/dev/null 2>&1 &
   redis_forward=$!
   for _ in $(seq 40); do (echo >/dev/tcp/127.0.0.1/16379) 2>/dev/null && break; sleep 0.5; done
   rc=0
   KUBECONFIG="${ADMIN}" /w/.venv/bin/python /w/tests/e2e/replica_contract.py --namespace "${NS}" \
-    --redis-port 16379 --redis-password "${redis_password}" --request-id "${id}" || rc=$?
+    --redis-port 16379 --redis-password "${redis_password}" --certificate-dir "${client_tls}" \
+    --request-id "${id}" || rc=$?
   kill "${redis_forward}" 2>/dev/null || true
   [ "${rc}" = 0 ] || fail "the replicas break the replica contract (lines above)"
 
@@ -522,6 +533,18 @@ EOF
     "the dashboard could not read the project's Redis"
   until_found "/v1/workflow-groups/${project_id}/workflows/${workflow_id}/monitoring/replicas" '"replica":' "no telemetry reached the dashboard"
   echo "listed, Redis read, telemetry in"
+
+  log "The project's Redis and its replicas' gRPC take only mutual TLS with its own CA"
+  agent_pod="$(as_admin kubectl -n "${NS}" get pods -l "canyonos.canyoncode.ai/project=${project}" \
+    -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' | grep -- '-helloagent-' | head -1)"
+  [ -n "${agent_pod}" ] || fail "no HelloAgent pod of ${project}"
+  agent_target="$(as_admin kubectl -n "${NS}" exec "${agent_pod}" -- printenv CANYONOS_AGENT_HOST):50051"
+  # From the Global Controller's pod, inside the project: a port-forward ends at the
+  # first connection the pod resets, which every refused client is.
+  as_admin kubectl -n "${NS}" exec -i "deploy/${project}-canyonos-gc" -- \
+    python - --grpc-target "${agent_target}" < /w/tests/e2e/internal_tls_check.py \
+    || fail "the project's internal traffic is not mutual TLS (lines above)"
+  echo "plaintext, certificate-less and foreign-CA clients refused by Redis and by a replica's gRPC"
 
   log "A rotated Redis password restarts every pod that uses it"
   login() {

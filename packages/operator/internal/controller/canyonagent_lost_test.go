@@ -73,7 +73,7 @@ func reconcileWithStuckPod(t *testing.T, mutate func(*canyonosv1alpha1.CanyonAge
 		Build()
 	rdb := redis.NewClient(&redis.Options{Addr: miniredis.RunT(t).Addr()})
 	reconciler := &CanyonAgentReconciler{
-		Client: c, Scheme: scheme,
+		Client: c, Scheme: scheme, APIReader: c,
 		RedisFor: func(context.Context, *canyonosv1alpha1.CanyonProject) (redis.Cmdable, error) { return rdb, nil },
 	}
 	if _, err := reconciler.Reconcile(context.Background(), reconcile.Request{

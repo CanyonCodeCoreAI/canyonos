@@ -27,6 +27,8 @@ const (
 	RedisImage       = "redis:7.4-alpine"
 	RedisPasswordKey = "password"
 	RedisConfigKey   = "redis.conf"
+	// RedisModeExternal is a project on a Redis the cluster already has, not the operator's.
+	RedisModeExternal = "external"
 	// ConfigHashAnnotation on Redis's pod template is the SecretVersion of its config's
 	// Secret, so a new password (the Secret deleted to rotate it) rolls the pod.
 	ConfigHashAnnotation = "canyonos.canyoncode.ai/config-hash"
@@ -54,7 +56,7 @@ func RedisAddress(p *canyonosv1alpha1.CanyonProject) string {
 
 // RedisHostPort is the Redis the project's pods use, internal or external.
 func RedisHostPort(p *canyonosv1alpha1.CanyonProject) (string, int32) {
-	if p.Spec.Redis.Mode == "external" {
+	if p.Spec.Redis.Mode == RedisModeExternal {
 		return p.Spec.Redis.Host, p.Spec.Redis.Port
 	}
 	return fmt.Sprintf("%s.%s.svc", RedisName(p.Name), p.Namespace), RedisPort
@@ -66,12 +68,16 @@ func RedisSelector(p *canyonosv1alpha1.CanyonProject) map[string]string {
 }
 
 // RedisConfig is redis.conf: the password comes from this file, never a command
-// line; AOF on its disk; and noeviction, since futures and routing must never be
-// dropped to make room.
+// line; AOF on its disk; noeviction, since futures and routing must never be dropped
+// to make room; and TLS alone on its port, taking only clients with a certificate the
+// project's CA signed (RedisTLSName's, mounted at redisTLSPath).
 func RedisConfig(password string) string {
 	return fmt.Sprintf(
-		"requirepass %s\nappendonly yes\ndir %s\nmaxmemory-policy noeviction\n",
-		password, redisDataPath,
+		"requirepass %s\nappendonly yes\ndir %s\nmaxmemory-policy noeviction\n"+
+			"port 0\ntls-port %d\ntls-cert-file %s\ntls-key-file %s\ntls-ca-cert-file %s\n"+
+			"tls-auth-clients yes\n",
+		password, redisDataPath, RedisPort,
+		redisTLSPath+"/"+TLSCertKey, redisTLSPath+"/"+TLSKeyKey, redisTLSPath+"/"+TLSCAKey,
 	)
 }
 
@@ -116,7 +122,14 @@ func RedisSecret(p *canyonosv1alpha1.CanyonProject, password string) *corev1.Sec
 // the restricted Pod Security profile.
 func RedisStatefulSet(p *canyonosv1alpha1.CanyonProject, image, secretVersion string) *appsv1.StatefulSet {
 	labels := ProjectLabels(p, RedisComponent)
-	ping := &corev1.ExecAction{Command: []string{"redis-cli", "ping"}}
+	// Redis takes only TLS with a client certificate: the probes present its own.
+	ping := &corev1.ExecAction{Command: []string{
+		"redis-cli", "--tls",
+		"--cacert", redisTLSPath + "/" + TLSCAKey,
+		"--cert", redisTLSPath + "/" + TLSCertKey,
+		"--key", redisTLSPath + "/" + TLSKeyKey,
+		"ping",
+	}}
 
 	volumeClaim := corev1.PersistentVolumeClaim{
 		ObjectMeta: metav1.ObjectMeta{Name: volumeData, Labels: labels},
@@ -156,6 +169,7 @@ func RedisStatefulSet(p *canyonosv1alpha1.CanyonProject, image, secretVersion st
 			VolumeMounts: []corev1.VolumeMount{
 				{Name: volumeData, MountPath: redisDataPath},
 				{Name: volumeConfig, MountPath: redisConfPath, ReadOnly: true},
+				{Name: volumeTLS, MountPath: redisTLSPath, ReadOnly: true},
 			},
 			ReadinessProbe: &corev1.Probe{ProbeHandler: corev1.ProbeHandler{Exec: ping}, PeriodSeconds: 5},
 			LivenessProbe: &corev1.Probe{
@@ -170,13 +184,16 @@ func RedisStatefulSet(p *canyonosv1alpha1.CanyonProject, image, secretVersion st
 			},
 			SecurityContext: restrictedContainer(),
 		}},
-		Volumes: []corev1.Volume{{
-			Name: volumeConfig,
-			VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
+		Volumes: []corev1.Volume{
+			{Name: volumeConfig, VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
 				SecretName: RedisName(p.Name),
 				Items:      []corev1.KeyToPath{{Key: RedisConfigKey, Path: RedisConfigKey}},
-			}},
-		}},
+			}}},
+			// Readable by Redis's group (the pod's fsGroup), not by everyone.
+			{Name: volumeTLS, VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
+				SecretName: RedisTLSName(p.Name), DefaultMode: new(int32(0o440)),
+			}}},
+		},
 	}
 	applyPlacement(&pod, p.Spec.Placement)
 

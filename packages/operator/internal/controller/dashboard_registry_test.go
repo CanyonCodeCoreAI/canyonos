@@ -7,6 +7,7 @@ package controller
 
 import (
 	"encoding/json"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -29,6 +30,8 @@ var _ = Describe("Dashboard registry", func() {
 		lockedID  = "00000000-0000-4000-8000-000000000003"
 	)
 	registry := &DashboardRegistryReconciler{}
+	// clientTLS is the certificate each namespace's project lists for the dashboard.
+	clientTLS := map[string]any{}
 
 	listed := func() []registeredProject {
 		secret := &corev1.Secret{}
@@ -60,6 +63,15 @@ var _ = Describe("Dashboard registry", func() {
 				ObjectMeta: metav1.ObjectMeta{Name: builders.RedisName(testProjectName), Namespace: namespace},
 				Data:       map[string][]byte{builders.RedisPasswordKey: []byte("s3cret")},
 			})).To(Succeed())
+			// The client certificate the project's controller signs for the operator and
+			// the dashboard.
+			caCert, caKey, err := builders.NewCA("test", time.Now())
+			Expect(err).NotTo(HaveOccurred())
+			cert, key, err := builders.SignLeaf(caCert, caKey, builders.ClientTLSNames(p), time.Now())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(k8sClient.Create(ctx, builders.LeafSecret(p, builders.ClientTLSName(p.Name), caCert, cert, key))).
+				To(Succeed())
+			clientTLS[namespace] = map[string]any{"ca": string(caCert), "cert": string(cert), "key": string(key)}
 		}
 		return p
 	}
@@ -78,7 +90,12 @@ var _ = Describe("Dashboard registry", func() {
 
 		Expect(listed()).To(ConsistOf(registeredProject{
 			ProjectID: readyID, Name: testProjectName,
-			Redis: registeredRedis{Host: "acme-canyonos-redis.registry-a.svc", Port: 6379, Password: "s3cret"},
+			Redis: registeredRedis{
+				Host: "acme-canyonos-redis.registry-a.svc", Port: 6379, Password: "s3cret",
+				// The operator's Redis takes only mutual TLS: the dashboard gets the
+				// project's CA and the client certificate.
+				TLS: clientTLS["registry-a"],
+			},
 		}))
 
 		By("a project whose password cannot be read is left out and tried again, the others stay")

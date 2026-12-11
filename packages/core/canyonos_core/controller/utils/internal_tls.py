@@ -5,8 +5,10 @@
 
 On Docker, the Global Controller gives every container it starts the workflow group CA's
 certificate and a certificate of the container's own, signed by that CA, in the
-variables below (base64 of the PEM). With them, Redis and the gRPC calls between
-controllers use mutual TLS; without them (EC2, Kubernetes) both stay plaintext.
+variables below (base64 of the PEM). On Kubernetes, the operator gives every pod the
+same from a Secret, in the same form. With them, Redis and the gRPC calls between
+controllers use mutual TLS; without them (a project on an external Redis) both stay
+plaintext.
 
 Stdlib only: the LLM gateway's own venv and agent images import it flat, as
 `canyonos_internal_tls`, and they have no `cryptography`.

@@ -7,6 +7,7 @@ containers the same way: this one directly, any other over SSH."""
 import logging
 import os
 import socket
+import ssl
 import time
 from contextlib import contextmanager
 from functools import partial
@@ -249,8 +250,9 @@ def launch(controller, machine, agent_spec, host_port, replica_id, replica_uid):
         )
 
         with (
+            # Named for the address its callers dial too: another machine's private IP.
             internal_ca.certificate_env_file_args(
-                [network_name, container]
+                [network_name, container, agent_host], _remote(controller, host, user)
             ) as certificate_args,
             _image_args(controller, agent_spec, image, host, user) as image_args,
         ):
@@ -309,37 +311,70 @@ def launch(controller, machine, agent_spec, host_port, replica_id, replica_uid):
     return replica
 
 
+def _refused_tls(error):
+    """True when Redis took the connection but not this workflow group's TLS: a
+    plaintext Redis lets the handshake time out, one of another CA fails it. A
+    connection that never opened (a security group, a stopped machine) is not."""
+    while error is not None:
+        if isinstance(error, ssl.SSLError) or "handshake" in str(error):
+            return True
+        error = error.__cause__ or error.__context__
+    return False
+
+
 def start_redis(controller, host, user):
     """Start a machine's Redis container, unless it is already running, and wait until it
     answers. This machine's Redis is the Global Controller's, so only another machine gets
-    one here."""
-    if _is_local_host(host) or container_running(
-        controller, redis_container_name(host), host, user
-    ):
+    one here.
+
+    With the workflow group's CA, Redis takes only TLS clients with a certificate it
+    signed, as this machine's does: its own certificate names the machine's private IP,
+    which the Global Controller dials, and host.docker.internal, which its replicas do."""
+    if _is_local_host(host):
         return
+    name = redis_container_name(host)
     redis_port = controller.redis_ports.get(host, 6379)
     machine_redis = controller.machine_redis_for_replica(
         {"private_host": host, "redis_port": redis_port}
     )
+    if container_running(controller, name, host, user):
+        try:
+            _wait_for_redis(machine_redis, host, redis_port)
+        except TimeoutError as error:
+            if not _refused_tls(error):
+                raise
+            # Started before its workflow group's traffic was TLS, or by another CA.
+            raise RuntimeError(
+                f"Redis container {name} on {host} is running but does not answer "
+                "this workflow group's Global Controller. Run `canyonos stop` for this "
+                f"workflow group (or `docker rm -f -v {name}` on {host}), then deploy again."
+            ) from error
+        return
     # No -f: a Redis the inspect only failed to see running is never removed.
-    controller._run_cmd(["docker", "rm", "-v", redis_container_name(host)], host, user)
-    result = controller._run_cmd(
-        [
-            "docker",
-            "run",
-            "-d",
-            *docker_group_label_args(),
-            "--name",
-            redis_container_name(host),
-            *resource_limit_args(),
-            "-p",
-            f"{redis_port}:{redis_port}",
-            "redis:alpine",
-            *redis_server_command(redis_port, local=False),
-        ],
-        host,
-        user,
-    )
+    controller._run_cmd(["docker", "rm", "-v", name], host, user)
+    with internal_ca.certificate_env_file_args(
+        [name, HOST_GATEWAY, host], _remote(controller, host, user)
+    ) as certificate_args:
+        result = controller._run_cmd(
+            [
+                "docker",
+                "run",
+                "-d",
+                *docker_group_label_args(),
+                "--name",
+                name,
+                *resource_limit_args(),
+                "-p",
+                f"{redis_port}:{redis_port}",
+                *certificate_args,
+                "redis:alpine",
+                *redis_server_command(
+                    redis_port, local=False, tls=internal_ca.available()
+                ),
+            ],
+            host,
+            user,
+        )
     if result.returncode != 0:
         raise RuntimeError(
             f"Failed to start Redis on {host}: {(result.stderr or result.stdout or '').strip()}"
@@ -416,7 +451,9 @@ def start_metrics_collector(controller, host, user, image, redis_port, wants_gpu
             "-e",
             f"CANYONOS_POLL_INTERVAL={controller.config.get('poll_interval', 5)}",
         ]
-        with internal_ca.certificate_env_file_args([name]) as certificate_args:
+        with internal_ca.certificate_env_file_args(
+            [name], _remote(controller, host, user)
+        ) as certificate_args:
             cmd += [
                 *certificate_args,
                 # The controller image's entrypoint launches the GC; override it to
@@ -459,6 +496,12 @@ def _wait_until_reachable(address, timeout):
         except OSError:
             time.sleep(0.5)
     raise TimeoutError(f"Replica address never became reachable at {address}.")
+
+
+def _remote(controller, host, user):
+    """`internal_ca.certificate_env_file_args`'s `remote` for a container on `host`:
+    None on this machine."""
+    return None if _is_local_host(host) else (controller, host, user)
 
 
 def _publish_args(bind_ip, host_port, container_port):

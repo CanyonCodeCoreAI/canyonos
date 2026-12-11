@@ -225,16 +225,28 @@ dashboard API 3000 → 3001. This is expected.
 **Solution:** nothing to fix. Use the URLs that `deploy` prints, or run
 `canyonos status`.
 
-### Deploy stops because the workflow group's CA is gone
+### Deploy stops because the workflow group's CA is missing
 
-`<workflow group>'s Redis is still running, but its certificate authority ... is gone`
+`<workflow group>'s Redis is still running, but its certificate authority ... is missing`
 
 **Cause:** on Docker, a workflow group's internal traffic is mutual TLS, signed by a CA kept
 in `~/.canyonos/workflows/<workflow group>/ca/`. That folder was deleted while the
-workflow group's Redis kept running, and Redis would refuse every certificate a new CA signs.
+workflow group's Redis kept running, or Redis was started before the workflow group's
+traffic was TLS (an EC2 workflow group deployed with an earlier CanyonOS). Redis would
+refuse every certificate a new CA signs.
 
 **Solution:** remove the old Redis as the message says, with
 `canyonos stop <workflow group>` or `docker rm -f -v <container>`, then deploy again.
+
+### Replicas don't start on an EC2 machine whose Redis doesn't answer
+
+`Redis container <name> on <host> is running but does not answer this workflow group's Global Controller`, in `canyonos logs`
+
+**Cause:** the EC2 machine kept a Redis that takes no client certificate from this
+workflow group's CA, most often one started before internal traffic on EC2 was TLS.
+
+**Solution:** run `canyonos stop <workflow group>`, which terminates its machines, then
+deploy again. Or remove that Redis on the machine with `docker rm -f -v <name>`.
 
 ### Deploy fails because Redis refuses the workflow group's password
 

@@ -85,6 +85,7 @@ var _ = Describe("CanyonAgent controller", func() {
 	BeforeEach(func() {
 		reconciler.Client = k8sClient
 		reconciler.Scheme = k8sClient.Scheme()
+		reconciler.APIReader = k8sClient
 		rdb = redis.NewClient(&redis.Options{Addr: miniredis.RunT(GinkgoT()).Addr()})
 		reconciler.RedisFor = func(context.Context, *canyonosv1alpha1.CanyonProject) (redis.Cmdable, error) {
 			return rdb, nil
@@ -228,6 +229,53 @@ var _ = Describe("CanyonAgent controller", func() {
 		Expect(updated.Status).To(Equal(metav1.ConditionFalse))
 		Expect(updated.Reason).To(Equal("RollingOut"))
 		Expect(updated.ObservedGeneration).To(Equal(agent.Generation))
+	})
+
+	It("replaces old pods that do not serve without waiting for the new spec's, one at a time", func() {
+		// An operator upgrade gave the pods a spec their image could not run (a project
+		// deployed before internal TLS): they crash-loop, the surge replica too. A later
+		// spec must still reach every one of them, with no pod deleted by hand.
+		createProject(true)
+		createAgent(nil)
+		reconcileAgent(testAgentName)
+		statefulSet := &appsv1.StatefulSet{}
+		takeSpec := func(revision string) {
+			Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: testAgentName}, statefulSet)).
+				To(Succeed())
+			statefulSet.Status.ObservedGeneration = statefulSet.Generation
+			statefulSet.Status.Replicas = 2
+			statefulSet.Status.UpdateRevision = revision
+			Expect(k8sClient.Status().Update(ctx, statefulSet)).To(Succeed())
+		}
+		crashLooping := func(index int) *corev1.Pod {
+			pod := &corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: fmt.Sprintf("%s-%d", testAgentName, index), Namespace: namespace,
+					Labels: map[string]string{
+						builders.LabelAgent: testAgentName, builders.LabelProject: testProjectName,
+						appsv1.ControllerRevisionHashLabelKey: "unreadable-certificate",
+					},
+				},
+				Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: testContainer, Image: testAgentImage}}},
+			}
+			Expect(k8sClient.Create(ctx, pod)).To(Succeed())
+			setPodReady(pod, false)
+			return pod
+		}
+		gone := func(pod *corev1.Pod) bool {
+			return apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(pod), &corev1.Pod{}))
+		}
+		first, surge := crashLooping(0), crashLooping(1)
+
+		takeSpec("fixed")
+		reconcileAgent(testAgentName)
+		Expect(gone(surge)).To(BeTrue(), "the highest crash-looping pod is replaced first")
+		Expect(gone(first)).To(BeFalse(), "one at a time")
+
+		takeSpec("fixed")
+		agent := reconcileAgent(testAgentName)
+		Expect(gone(first)).To(BeTrue(), "then the next, with no pod of the new spec serving yet")
+		Expect(meta.FindStatusCondition(agent.Status.Conditions, ConditionUpdated).Reason).To(Equal("RollingOut"))
 	})
 
 	It("follows a new replica count, as /scale sets it", func() {

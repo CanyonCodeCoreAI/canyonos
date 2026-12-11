@@ -10,7 +10,7 @@ cases/test_8_replica_contract.py runs it on Docker. On Kubernetes, scripts/kind/
 runs this file, which reads each pod's env with `kubectl exec`:
 
     python tests/e2e/replica_contract.py --namespace <ns> --redis-port <forwarded port> \\
-        --redis-password <password> [--request-id <id>]
+        --redis-password <password> [--certificate-dir <dir>] [--request-id <id>]
 """
 
 from __future__ import annotations
@@ -206,13 +206,28 @@ def main() -> int:
     parser.add_argument("--namespace", required=True)
     parser.add_argument("--redis-port", type=int, required=True)
     parser.add_argument("--redis-password")
+    parser.add_argument(
+        "--certificate-dir",
+        help="ca.crt, tls.crt and tls.key of a client certificate, for a Redis that "
+        "takes only mutual TLS",
+    )
     parser.add_argument("--request-id")
     args = parser.parse_args()
+    tls = {}
+    if args.certificate_dir:
+        folder = Path(args.certificate_dir)
+        tls = {
+            "ssl": True,
+            "ssl_ca_certs": str(folder / "ca.crt"),
+            "ssl_certfile": str(folder / "tls.crt"),
+            "ssl_keyfile": str(folder / "tls.key"),
+        }
     redis_client = redis.Redis(
         host="127.0.0.1",
         port=args.redis_port,
         password=args.redis_password,
         decode_responses=True,
+        **tls,
     )
     found = list(
         problems(

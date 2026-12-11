@@ -7,9 +7,10 @@
 `~/.canyonos/deployments/<workflow group>/ca/` and hands it to the Global Controller
 container in `CANYONOS_TLS_CA_CERT` and `CANYONOS_TLS_CA_KEY`. The Global Controller and
 the reconciler sign a certificate for every container they start (Redis, the metrics
-collector, each replica) and hand it over as an env file, so the CA's key never leaves
-this container. No CA in the environment (EC2, Kubernetes) means no certificates, and
-internal traffic stays plaintext.
+collector, each replica), on this machine or another one, and hand it over as an env
+file, so the CA's key never leaves this container. On Kubernetes the operator holds
+the CA instead and signs every pod's certificate itself, so no CA is in the
+environment there.
 """
 
 import base64
@@ -25,6 +26,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from canyonos_core.controller.utils import internal_tls
+from canyonos_core.controller.utils.env_file import env_file_args
 
 CA_KEY_ENV = "CANYONOS_TLS_CA_KEY"
 # Every certificate also names this container's loopback, which a container's own
@@ -33,6 +35,7 @@ LOOPBACK_NAMES = ("localhost",)
 LOOPBACK_IPS = ("127.0.0.1", "::1")
 # Long enough that a Redis kept across redeploys outlives no certificate of its own.
 CERTIFICATE_DAYS = 825
+COMMON_NAME_MAX = 64
 
 
 def available(environ=None):
@@ -56,19 +59,32 @@ def _ca():
     return ca_cert, ca_key
 
 
+def _subject_names(names):
+    """`names` and this container's loopback, as DNS names and IP addresses: a container
+    on another machine is dialled at that machine's private IP."""
+    dns_names, ips = [], list(LOOPBACK_IPS)
+    for name in dict.fromkeys([*names, *LOOPBACK_NAMES]):
+        try:
+            ips.append(str(ipaddress.ip_address(name)))
+        except ValueError:
+            dns_names.append(name)
+    return dns_names, list(dict.fromkeys(ips))
+
+
 def sign(names):
     """A new key and a certificate for it, signed by the workflow group's CA, valid as a
-    server and as a client for the DNS `names` and this container's loopback. Returns
-    both as PEM bytes."""
+    server and as a client for `names` (DNS names or IP addresses) and this container's
+    loopback. Returns both as PEM bytes."""
     ca_cert, ca_key = _ca()
     key = ec.generate_private_key(ec.SECP256R1())
-    dns_names = list(dict.fromkeys([*names, *LOOPBACK_NAMES]))
+    dns_names, ips = _subject_names(names)
+    # A common name holds at most 64 characters, and a container's name can be longer;
+    # clients check the subject alternative names, so the cut loses nothing.
+    common_name = dns_names[0][:COMMON_NAME_MAX]
     now = datetime.datetime.now(datetime.timezone.utc)
     certificate = (
         x509.CertificateBuilder()
-        .subject_name(
-            x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, dns_names[0])])
-        )
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)]))
         .issuer_name(ca_cert.subject)
         .public_key(key.public_key())
         .serial_number(x509.random_serial_number())
@@ -78,7 +94,7 @@ def sign(names):
         .add_extension(
             x509.SubjectAlternativeName(
                 [x509.DNSName(name) for name in dns_names]
-                + [x509.IPAddress(ipaddress.ip_address(ip)) for ip in LOOPBACK_IPS]
+                + [x509.IPAddress(ipaddress.ip_address(ip)) for ip in ips]
             ),
             critical=False,
         )
@@ -129,11 +145,12 @@ def certificate_env(names):
 
 
 @contextmanager
-def certificate_env_file_args(names):
-    """Yield the `docker run` flags that hand a container on this machine its
-    certificate for `names` in a private env file, deleted once the `with` body ends,
-    by when `docker run` has read it; no flags without a CA. Keep the body tight
-    around `docker run`. The values stay off the command line."""
+def certificate_env_file_args(names, remote=None):
+    """Yield the `docker run` flags that hand a container its certificate for `names`
+    in a private env file, deleted once the `with` body ends, by when `docker run` has
+    read it; no flags without a CA. A container on another machine, `remote` as
+    `(controller, host, user)`, gets a copy there, as its `.env` does. Keep the body
+    tight around `docker run`. The values stay off the command line."""
     if not available():
         yield []
         return
@@ -142,6 +159,8 @@ def certificate_env_file_args(names):
         with os.fdopen(descriptor, "w", encoding="utf-8") as output:
             for name, value in certificate_env(names).items():
                 output.write(f"{name}={value}\n")
-        yield ["--env-file", path]
+        controller, host, user = remote or (None, None, None)
+        with env_file_args(controller, path, host, user, remote is None) as args:
+            yield args
     finally:
         os.remove(path)

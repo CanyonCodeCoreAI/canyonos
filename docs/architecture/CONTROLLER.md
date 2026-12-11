@@ -63,8 +63,24 @@ On Kubernetes, the operator runs the Global Controller as a pod
 
 ## Internal TLS
 
-On Docker with `provider: local`, every connection inside the workflow group is mutual TLS,
-signed by a CA the workflow group has to itself:
+Every connection inside a workflow group is mutual TLS, signed by a CA the workflow group
+has to itself. This holds on Docker, whether every agent runs on this machine or some run
+on EC2 machines, and on Kubernetes. The one exception is a Kubernetes project on your own
+external Redis: its traffic stays as you configured it.
+
+| Channel | What it takes |
+| --- | --- |
+| Redis | TLS only (`--port 0 --tls-port <redis_port>`), a client certificate the CA signed, and the password |
+| gRPC between controllers | Mutual TLS: the server requires a client certificate, the client checks the server's name |
+| Dashboard API to Redis | TLS with a client certificate the CA signed |
+
+A container reads its certificate in `controller/utils/internal_tls.py` (flat as
+`canyonos_internal_tls.py` in agent images), which writes it to files and sets
+`CANYONOS_REDIS_TLS`, `CANYONOS_REDIS_CA_FILE`, `CANYONOS_REDIS_CERT_FILE` and
+`CANYONOS_REDIS_KEY_FILE` before agent code loads. The endpoint's public port and the
+dashboard, its API included, stay as they are.
+
+### On Docker
 
 1. The first `canyonos deploy` makes the CA (EC P-256, ten years) in
    `~/.canyonos/workflows/<workflow group>/ca/`, readable only by you. Later deploys
@@ -75,21 +91,47 @@ signed by a CA the workflow group has to itself:
    command line.
 3. The Global Controller signs a certificate for Redis and the metrics collector, and the
    Reconciler for each replica. Each goes to its container in an env file deleted right
-   after `docker run`. A certificate names the container, its name on the workflow group's
-   network and `localhost`, and serves as both server and client. Only the Global
-   Controller's container holds the CA's key.
+   after `docker run`; a container on an EC2 machine gets a copy there over SSH, as its
+   `.env` does. Only the Global Controller's container holds the CA's key.
+4. A certificate serves as both server and client. It names the container, its name on
+   the workflow group's network, the address its callers dial (on an EC2 machine, the
+   machine's private IP) and `localhost`. An EC2 machine's Redis also names
+   `host.docker.internal`, where that machine's replicas reach it.
+5. The CLI signs the dashboard API's client certificate when it registers the workflow
+   group, and the API stores it encrypted like the password.
 
-| Channel | On Docker (`local`) | EC2, Kubernetes |
-| --- | --- | --- |
-| Redis | TLS only (`--port 0 --tls-port <redis_port>`), a client certificate the CA signed, and the password | Plaintext with the password (Kubernetes: TLS when the operator sets it) |
-| gRPC between controllers | Mutual TLS: the server requires a client certificate, the client checks the server's name | Plaintext |
-| Dashboard API to Redis | TLS with a client certificate the CLI signs with the CA when it registers the workflow group, stored encrypted like the password | Plaintext with the password |
+An EC2 machine's Redis that is running but refuses the Global Controller, such as one
+started before its workflow group's traffic was TLS, stops the launch with a message
+saying to stop the workflow group and deploy again.
 
-A container reads its certificate in `controller/utils/internal_tls.py` (flat as
-`canyonos_internal_tls.py` in agent images), which writes it to files and sets
-`CANYONOS_REDIS_TLS`, `CANYONOS_REDIS_CA_FILE`, `CANYONOS_REDIS_CERT_FILE` and
-`CANYONOS_REDIS_KEY_FILE` before agent code loads. The endpoint's public port and the
-dashboard, its API included, stay as they are.
+### On Kubernetes
+
+The operator makes and keeps each project's CA, so no CA reaches a pod or your machine.
+
+1. The CA is in the project's Secret `<project>-canyonos-tls-ca`, which no pod mounts.
+   It is made once and never replaced. Deleting it rotates the CA: every certificate is
+   signed again and every pod restarts. Old and new certificates don't trust each
+   other, so requests fail until every pod has restarted.
+2. Each part gets its certificate, its key and the CA's certificate in a Secret of its
+   own: `<project>-canyonos-tls-redis`, `<project>-canyonos-tls-gc`,
+   `<project>-canyonos-tls-endpoint`, and `canyonos-tls-agent-<CanyonAgent>` for each
+   agent, which goes with the agent. A database agent gets none.
+3. A certificate names the Service names its callers dial (an agent's covers
+   `*.<agent>.<namespace>.svc`, every pod of it) and `localhost`. It is valid for a year
+   and signed again 30 days before it ends, or when its names or the CA change.
+4. Pods read their certificate from their Secret in the same `CANYONOS_TLS_*` variables,
+   base64 PEM as on Docker. Redis mounts its Secret. The Secret's version on each pod
+   template (`canyonos.canyoncode.ai/tls`) restarts the pods when the certificate
+   changes.
+5. `<project>-canyonos-tls-client` is the certificate of the project's clients from
+   outside it: the operator, which writes replicas and routing to Redis, and the
+   dashboard API, which gets it with the project's entry in `canyonos-dashboard-projects`.
+
+An operator upgrade turns it on for running projects: it adds the TLS settings to the
+`redis.conf` in the Secret `<project>-canyonos-redis`, keeping the password, and Redis
+and every pod restart with their certificates. Requests fail for about a minute, until
+the dashboard API has the client certificate; see
+[Upgrading the operator](../guides/KUBERNETES.md#upgrading-the-operator).
 
 ## Global Controller
 

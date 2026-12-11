@@ -8,8 +8,8 @@ The first deploy makes it under `~/.canyonos/workflows/<workflow group>/ca/`, re
 only by you, and every later deploy reuses it. The deploy hands it to the Global
 Controller container, which signs a certificate for every container it starts:
 Redis takes only TLS clients whose certificate this CA signed, and the controllers'
-gRPC calls work the same way. Only a workflow group whose `provider` is `local` gets one;
-EC2 and Kubernetes keep their plaintext, password-protected Redis for now.
+gRPC calls work the same way, on this machine and on EC2 machines alike. On Kubernetes
+the operator makes and holds each project's CA instead.
 
 `packages/core/canyonos_core/controller/utils/internal_ca.py` signs the containers'
 certificates and `internal_tls.py` reads them; the CLI cannot import canyonos_core,
@@ -28,7 +28,6 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from canyonos import deployment
-from canyonos.constants import deployment_config_path, read_config
 from canyonos.docker_cmd import DOCKER_QUICK_TIMEOUT, run_docker
 from canyonos.os_support import make_private_dir, write_private_file
 
@@ -38,7 +37,6 @@ CERT_ENV = "CANYONOS_TLS_CERT"
 KEY_ENV = "CANYONOS_TLS_KEY"
 CA_DAYS = 3650
 CLIENT_DAYS = 825
-TLS_PROVIDER = "local"
 
 
 def ca_dir(name=None):
@@ -53,19 +51,10 @@ def ca_paths(name=None):
     return os.path.join(folder, "ca.crt"), os.path.join(folder, "ca.key")
 
 
-def uses_internal_tls():
-    """True when every agent of this folder's workflow group runs on this machine, the
-    only workflow groups on Docker whose internal traffic is TLS for now. Only the Docker
-    target (`canyonos.targets.docker`) asks: no other gives its workflow group a CA."""
-    config = read_config(deployment_config_path())
-    provider = config.get("provider") if isinstance(config, dict) else None
-    return str(provider or TLS_PROVIDER).casefold() == TLS_PROVIDER
-
-
 def refuse_redis_that_outlived_its_ca():
     """Raise when this workflow group's Redis container still runs on the active Docker
-    engine but its CA is gone: Redis would refuse every certificate a new CA signs."""
-    if not uses_internal_tls() or all(map(os.path.isfile, ca_paths())):
+    engine but its CA is missing: Redis would refuse every certificate a new CA signs."""
+    if all(map(os.path.isfile, ca_paths())):
         return
     inspect = run_docker(
         [
@@ -83,7 +72,8 @@ def refuse_redis_that_outlived_its_ca():
     name = deployment.deployment_name()
     raise RuntimeError(
         f"{name}'s Redis is still running, but its certificate authority {ca_dir()} "
-        "is gone, so Redis would refuse the certificates a new one signs. Run "
+        "is missing: it was deleted, or Redis started before its internal traffic was "
+        "TLS. Redis would refuse the certificates a new one signs. Run "
         f"`canyonos stop {name}` (or `docker rm -f -v "
         f"{deployment.redis_container_name()}`), then deploy again."
     )
@@ -146,11 +136,9 @@ def ensure_ca(name=None):
 
 def gc_env():
     """The variables that hand the Global Controller container this workflow group's CA,
-    made on the first deploy, and its own client certificate, for its Redis clients;
-    none when its internal traffic is not TLS. The docker command copies them from its
-    environment, so they stay off the command line."""
-    if not uses_internal_tls():
-        return {}
+    made on the first deploy, and its own client certificate, for its Redis clients.
+    The docker command copies them from its environment, so they stay off the command
+    line."""
     ca_cert, ca_key = ensure_ca()
     own = client_certificate("global-controller")
     return {
@@ -164,10 +152,10 @@ def gc_env():
 def client_certificate(common_name, name=None):
     """A client certificate the CA of workflow group `name` signs, for a process outside
     the workflow group that reads its Redis, such as the dashboard: `{ca, cert, key}` as
-    PEM text, or None when the workflow group's internal traffic is not TLS or it has no
-    CA yet. It also names 127.0.0.1 and localhost, the Redis a host process reaches."""
+    PEM text, or None when it has no CA yet. It also names 127.0.0.1 and localhost, the
+    Redis a host process reaches."""
     cert_path, key_path = ca_paths(name)
-    if not (uses_internal_tls() and os.path.isfile(cert_path)):
+    if not os.path.isfile(cert_path):
         return None
     with open(cert_path, "rb") as cert_file, open(key_path, "rb") as key_file:
         ca_cert = x509.load_pem_x509_certificate(cert_file.read())

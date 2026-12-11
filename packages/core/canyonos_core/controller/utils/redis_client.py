@@ -4,6 +4,7 @@
 """Redis client used across the runtime: wraps redis-py and returns decoded strings."""
 
 import os
+import shlex
 import socket
 
 import redis
@@ -28,10 +29,10 @@ _SERVER_TLS_FILES = (
 
 def connection_options(environ=None):
     """Password, username and TLS for a Redis that requires them, from the
-    CANYONOS_REDIS_* variables. On Docker the container's own certificate
-    (`internal_tls`) sets them: TLS with the workflow group's CA and a client certificate.
-    The Kubernetes operator or a managed Redis can set them directly; EC2 sets only the
-    password. None set means a plain connection. Timeouts and retries stay redis-py's
+    CANYONOS_REDIS_* variables. On Docker, EC2 included, and on Kubernetes the container's
+    own certificate (`internal_tls`) sets them: TLS with the workflow group's CA and a
+    client certificate. A managed Redis can set them directly. None set means a plain
+    connection. Timeouts and retries stay redis-py's
     defaults unless `RedisClient` is given a `timeout`. The LLM gateway
     (llm_gateway/hooks.py) uses the same rules.
     """
@@ -70,8 +71,8 @@ def redis_server_command(port, local=True, tls=False):
     local one reads it from the environment `password_env_args` gives the container, and
     goes through the image's entrypoint, which starts Redis as its own user, not root.
 
-    With `tls` (local only), Redis serves `port` over TLS alone and takes only clients
-    with a certificate the workflow group's CA signed. The container first writes the
+    With `tls`, Redis serves `port` over TLS alone and takes only clients with a
+    certificate the workflow group's CA signed. The container first writes the
     certificate it was given (`internal_ca.certificate_env_file_args`) to files Redis's
     user reads."""
     password = os.environ.get(PASSWORD_ENV)
@@ -95,7 +96,7 @@ def redis_server_command(port, local=True, tls=False):
         command = ["redis-server", "--port", str(port)]
     if not password and not tls:
         return command
-    if not local:
+    if not local and not tls:
         return [*command, "--requirepass", password]
     setup = ""
     if tls:
@@ -107,7 +108,12 @@ def redis_server_command(port, local=True, tls=False):
             f"umask 077 && mkdir -p {SERVER_TLS_DIR} && {writes} "
             f"&& chown -R redis {SERVER_TLS_DIR} && "
         )
-    requirepass = f' --requirepass "${PASSWORD_ENV}"' if password else ""
+    if not password:
+        requirepass = ""
+    elif local:
+        requirepass = f' --requirepass "${PASSWORD_ENV}"'
+    else:
+        requirepass = f" --requirepass {shlex.quote(password)}"
     return [
         "sh",
         "-c",

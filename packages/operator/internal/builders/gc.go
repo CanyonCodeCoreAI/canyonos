@@ -172,6 +172,7 @@ func gcEnv(p *canyonosv1alpha1.CanyonProject, dashboardNamespace string) []corev
 		})
 	}
 	env = append(env, secretEnv(EnvAPIKeyHash, APIKeyName(p.Name), APIKeyHashKey, false))
+	env = append(env, TLSEnv(p, GCTLSName(p.Name))...)
 	return append(env, RedisEnv(p)...)
 }
 
@@ -184,7 +185,7 @@ func RedisEnv(p *canyonosv1alpha1.CanyonProject) []corev1.EnvVar {
 		{Name: "CANYONOS_REDIS_HOST", Value: host},
 		{Name: "CANYONOS_REDIS_PORT", Value: strconv.Itoa(int(port))},
 	}
-	if p.Spec.Redis.Mode == "external" {
+	if p.Spec.Redis.Mode == RedisModeExternal {
 		if p.Spec.Redis.TLS {
 			env = append(env, corev1.EnvVar{Name: "CANYONOS_REDIS_TLS", Value: "true"})
 		}

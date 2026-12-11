@@ -287,8 +287,12 @@ const listed_source: RegistrySource = {
   async runs(workflow_id: string) {
     return (await listed_workflow_group(workflow_id)) !== null;
   },
-  async internal_tls() {
-    return null;
+  async internal_tls(workflow_id: string) {
+    // The operator's own Redis takes only mutual TLS, and the client certificate it lists for
+    // it is signed by the project's CA, which the runtime's gRPC takes too; `true` is a
+    // customer's Redis over TLS, whose project's traffic is plaintext.
+    const tls = (await listed_workflow_group(workflow_id))?.redis.tls;
+    return typeof tls === 'object' ? tls : null;
   },
 };
 

@@ -6,6 +6,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 package builders
 
 import (
+	"slices"
 	"strconv"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -149,5 +150,5 @@ func endpointEnv(p *canyonosv1alpha1.CanyonProject) []corev1.EnvVar {
 		// As for an agent: the drain counts from the SIGTERM that follows the preStop pause.
 		{Name: "CANYONOS_SHUTDOWN_GRACE_SECONDS", Value: strconv.Itoa(endpointGrace - endpointPreStop)},
 		{Name: envHome, Value: tmpDir},
-	}, append(replicaIDEnv(EndpointAgentName), RedisEnv(p)...)...)
+	}, slices.Concat(replicaIDEnv(EndpointAgentName), TLSEnv(p, EndpointTLSName(p.Name)), RedisEnv(p))...)
 }

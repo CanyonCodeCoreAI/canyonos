@@ -20,6 +20,7 @@ hands it to the machine and replica provisioners.
 import logging
 import os
 import re
+import shlex
 import subprocess
 
 from canyonos_core.controller.utils.config_env import load_dotenv, resolve_env_file
@@ -79,7 +80,9 @@ def run_on_machine(config, cmd, host, user=None):
         if _is_local_host(host):
             return subprocess.run(cmd, capture_output=True, text=True, timeout=180)
 
-        remote_cmd = " ".join(cmd)
+        # Quoted, so the remote shell hands `cmd` over word for word, as subprocess
+        # does here: a `sh -c` script or an argument with a space stays one argument.
+        remote_cmd = shlex.join(cmd)
         if cmd and cmd[0] == "docker":
             remote_cmd = f"sudo {remote_cmd}"
         return subprocess.run(

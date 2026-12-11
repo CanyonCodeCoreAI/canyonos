@@ -167,6 +167,7 @@ func main() {
 	if err := (&controller.CanyonAgentReconciler{
 		Client:        mgr.GetClient(),
 		Scheme:        mgr.GetScheme(),
+		APIReader:     mgr.GetAPIReader(),
 		RedisFor:      projectRedis.For,
 		RedisLogin:    projectRedis.Login,
 		PlatformUsers: !fixedUsers,
