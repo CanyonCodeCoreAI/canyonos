@@ -1,6 +1,6 @@
 {
   "name": "@canyonos/api",
-  "version": "0.2.4-dev8",
+  "version": "0.2.4-dev9",
   "license": "AGPL-3.0-only",
   "type": "module",
   "private": true,
