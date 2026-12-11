@@ -62,7 +62,7 @@ canyonos provision teardown           # pick the machine
 | Test                         | One `curl` or `canyonos test`            | The workflow's own run time                                                                                                                   |
 | Stop                         | One command                              | Up to four minutes                                                                                                                            |
 | Tear down                    | `canyonos provision` again               | None                                                                                                                                          |
-| Load test                    | Built-in load test (Enterprise)          | Number of requests ÷ replicas × one request's run time, for example 20 requests on 4 replicas take about 5 rounds                             |
+| Handle load                  | Nothing: CanyonOS is load tested         | None                                                                                                                                          |
 
 For example, a measured run of an 8-agent workflow already in CanyonOS format took about
 11 minutes from `canyonos provision` to its first result, with no manual fixes.

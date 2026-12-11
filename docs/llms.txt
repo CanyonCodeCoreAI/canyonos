@@ -27,7 +27,7 @@ for the CanyonOS part only, not for writing or fixing the application itself.
 | Deploy on EC2                             | `canyonos provision`, copy the folder, `canyonos deploy`     | A few commands  | About 5 minutes to provision, then around 2 to 5 minutes for the first deploy and about 1 minute to redeploy                                                |
 | Local Kubernetes cluster                  | `canyonos cluster up`                                        | One command     | About 10 minutes the first time                                                                                                                             |
 | Serve over HTTPS (Enterprise)             | Nothing: built in                                            | None            | None                                                                                                                                                        |
-| Load test (Enterprise)                    | Built-in load test, watch the dashboard                      | None            | Requests ÷ replicas × one request's run time                                                                                                                |
+| Handle load                               | Nothing: CanyonOS is load tested                             | None            | None                                                                                                                                                        |
 
 ## Docs
 
