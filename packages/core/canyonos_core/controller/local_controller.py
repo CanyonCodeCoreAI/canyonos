@@ -686,6 +686,7 @@ class LocalController(object):
             # First and on its own, so a failure later in the tick never leaves stale rules.
             self._refresh_rules()
             llms.refresh_llms(self.redis.client)
+            pricing.load_published_prices(self.redis.client)
             try:
                 self._watch_llm_gateway()
                 # Read before collecting, so a heartbeat saying draining comes after refusals began.

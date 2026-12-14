@@ -8,7 +8,8 @@ Runs a stand-in for the CanyonOS model passthrough over HTTPS at MODEL_HOST and 
 OpenRouter, starts the gateway as the Local Controller does, and calls both with the
 OpenAI SDK through the proxy, setting the headers the agent's process would. With
 CANYONOS_MODEL_URL set, the passthrough call is caught, its tokens are recorded and
-priced under `baseten`, and it carries the workflow attribution headers, which neither
+priced under `baseten` by the prices the Global Controller publishes, even after the
+gateway started, and it carries the workflow attribution headers, which neither
 a call to the same host outside the URL's path nor the OpenRouter call gets. With it
 unset, the passthrough call goes out still encrypted, as before.
 
@@ -58,6 +59,8 @@ ATTRIBUTION = (
     "x-canyonos-request-id",
 )
 BASE_ENV = dict(os.environ)
+# The gateway's config refresh (routing.REFRESH_SECONDS), with a margin.
+PRICES_PICKED_UP_SECONDS = 7
 
 REDIS = redis.Redis(host=os.environ["REDIS_HOST"], port=6379, decode_responses=True)
 
@@ -227,10 +230,22 @@ def main():
             "workflows": json.dumps({WORKFLOW_ID: "model_access"}),
         },
     )
-    REDIS.set("llm_prices:models", json.dumps({f"baseten/{MODEL_ID}": PRICE}))
 
     gateway = start_gateway(MODEL_URL)
     try:
+        # On Kubernetes a replica can start before the Global Controller publishes
+        # the prices, so they arrive after the gateway started.
+        request_id = uuid.uuid4().hex
+        ask(MODEL_URL, uuid.uuid4().hex, request_id)
+        check(
+            "before the prices are published, the call has no price",
+            float(REDIS.get(f"request:{request_id}:cost") or 0) == 0,
+            REDIS.get(f"request:{request_id}:cost"),
+        )
+        model_calls.clear()
+        REDIS.set("llm_prices:models", json.dumps({f"baseten/{MODEL_ID}": PRICE}))
+        time.sleep(PRICES_PICKED_UP_SECONDS)
+
         future_id, request_id = uuid.uuid4().hex, uuid.uuid4().hex
         reply = ask(MODEL_URL, future_id, request_id)
         check(
@@ -262,7 +277,8 @@ def main():
         )
         cost = float(REDIS.get(f"request:{request_id}:cost") or 0)
         check(
-            "the request's cost is the baseten price of its tokens",
+            "the prices published after the gateway started price the call under "
+            "baseten",
             abs(cost - (3 * 2.0 + 5 * 8.0) / 1_000_000) < 1e-12,
             cost,
         )

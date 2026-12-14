@@ -64,9 +64,10 @@ def _validate_priced_entry(name: str, llm: dict) -> None:
     caps = agents.items()
     if all(cap is None for _, cap in caps):
         return
-    if not _is_number(llm.get("max_tokens")):
+    if not _is_number(llm.get("max_tokens")) or llm["max_tokens"] <= 0:
         raise ValueError(
-            f"llms.yaml entry {name}: max_tokens must be a number to enforce a cap"
+            f"llms.yaml entry {name}: max_tokens must be a positive number to enforce "
+            "a cap"
         )
     for agent, cap in caps:
         if cap is not None and not _is_number(cap):

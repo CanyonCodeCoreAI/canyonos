@@ -247,6 +247,23 @@ def test_invalid_yaml_names_the_file_and_line(recorder, starter):
     assert expected in call.output, call.output
 
 
+def test_a_capped_llm_without_output_tokens_fails_the_deploy(recorder, starter):
+    """With max_tokens 0 a cap could not be checked, and the gateway would fail every
+    capped call."""
+    llms = workflow_dir(starter) / "config" / "llms.yaml"
+    llms.write_text(
+        llms.read_text()
+        + "capped:\n  model_id: gpt-4o-mini\n  max_tokens: 0\n"
+        + "  agents:\n    MyAgent: 0.01\n"
+    )
+    call = _deploy(recorder, starter, check=False)
+    assert call.code != 0, call.output
+    expected = (
+        "llms.yaml entry capped: max_tokens must be a positive number to enforce a cap"
+    )
+    assert expected in call.output, call.output
+
+
 @pytest.mark.parametrize(
     ("version", "encoding"), [("3.9", "utf-8"), ("3.99", "utf-8-sig")]
 )

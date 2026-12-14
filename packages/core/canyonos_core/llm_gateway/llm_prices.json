@@ -428,6 +428,11 @@
       "input_cost_per_million_tokens": 0.62,
       "output_cost_per_million_tokens": 1.85
     },
+    "deepseek-ai/DeepSeek-V4-Pro-0813": {
+      "input_cost_per_million_tokens": 1.32,
+      "output_cost_per_million_tokens": 3.96,
+      "cache_read_cost_per_million_tokens": 0.132
+    },
     "eu.amazon.nova-2-lite-v1:0": {
       "input_cost_per_million_tokens": 0.33,
       "output_cost_per_million_tokens": 2.75

@@ -49,7 +49,7 @@ like) or an ARN around it, so `us.anthropic.claude-haiku-4-5-20251001-v1:0` also
 calls to `anthropic.claude-haiku-4-5-20251001-v1:0`.
 
 `canyonos deploy` fails when `llms.yaml` isn't valid YAML, when `agents` isn't a
-mapping, when an entry with a cap has no numeric `max_tokens` or a cap that isn't a
+mapping, when an entry with a cap has no positive `max_tokens` or a cap that isn't a
 number, or when `max_cost_per_request` isn't a positive number. It also fails when two workflows of a workflow group set an entry of the same name
 differently, or give one model two entry names. A typo in a `model_id` is not caught:
 real calls don't match the entry, so they run with no cap.
@@ -96,10 +96,10 @@ capped call to it is refused.
 When the Global Controller starts, it downloads LiteLLM's current prices once, and
 OpenRouter's price for each model and for each provider OpenRouter sends it to (waiting
 at most 15 seconds for the provider lists). It adds them to its copy of the list; where
-both list a model, LiteLLM's price wins. It
-publishes them to each machine's Redis before any replica starts, and each gateway adds
-them to its copy when it starts. If the download fails, everything uses CanyonOS's list
-alone.
+both list a model, LiteLLM's price wins. It publishes them to each machine's Redis, and
+each replica adds them to its copy as soon as they are there, within a few seconds when
+it started first, as it can on Kubernetes. If the download fails, everything uses
+CanyonOS's list alone.
 
 Hosted models that several providers serve, such as Llama or GLM, have a different price
 at each provider. A call to a known provider host uses that provider's price; a call to

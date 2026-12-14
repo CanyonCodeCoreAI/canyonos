@@ -54,23 +54,23 @@ workflow_ids: dict = {}
 
 
 def start_refresh(redis) -> None:
-    """Load LLM prices once, and llms.yaml, prompts.yaml, the governance rules, the
-    router URLs and the workflow ids now and then in the background, from Redis."""
+    """Load the published LLM prices, llms.yaml, prompts.yaml, the governance rules,
+    the router URLs and the workflow ids now and then in the background, from Redis."""
 
     def loop():
         while True:
             time.sleep(REFRESH_SECONDS)
             refresh(redis)
 
-    pricing.load_published_prices(redis)
     refresh(redis)
     threading.Thread(target=loop, name="llms-config-refresh", daemon=True).start()
 
 
 def refresh(redis) -> None:
     """Reload llms.yaml, prompts.yaml, the governance rules, the router URLs and the
-    workflow ids from Redis."""
+    workflow ids from Redis, and load the published LLM prices until they are there."""
     global rules, router_urls, workflow_group_id, workflow_ids
+    pricing.load_published_prices(redis)
     llms.refresh_llms(redis)
     prompts.refresh_prompts(redis)
     try:
@@ -189,6 +189,12 @@ def route(
         return (
             f"canyonos denied: {agent_name} has a per-request cap on {llm['name']}, "
             "so the request body must be a JSON object"
+        )
+    if cost is None:
+        return (
+            f"canyonos denied: {agent_name} has a per-request cap on {llm['name']}, "
+            "but neither the call nor llms.yaml sets max_tokens, so the cap can't be "
+            "checked"
         )
     if cost > cap:
         return (

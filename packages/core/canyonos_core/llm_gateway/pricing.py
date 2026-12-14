@@ -73,6 +73,7 @@ def llm_host(host):
 _token_cost_by_model_id = None
 _hourly_cost_by_machine_type = None
 _unpriced_model_ids = set()
+_published_prices_loaded = False
 
 
 def _load_pricing_data(prices_path=DEFAULT_PRICES_PATH):
@@ -120,12 +121,19 @@ def add_prices(models):
 
 
 def load_published_prices(redis):
-    """Add the LiteLLM prices the global controller published to Redis, keeping only
-    llm_prices.json's if there are none or they can't be read."""
+    """Add the LiteLLM and OpenRouter prices the global controller published to Redis,
+    the first time it finds some; until then llm_prices.json's alone apply. Called on
+    every refresh: on Kubernetes a replica can start before the global controller has
+    published them."""
+    global _published_prices_loaded
+    if _published_prices_loaded:
+        return
     try:
-        raw = redis.get(LLM_PRICES_KEY)
-        if raw:
-            add_prices(json.loads(raw))
+        published = json.loads(redis.get(LLM_PRICES_KEY) or "{}")
+        if published:
+            add_prices(published)
+            _published_prices_loaded = True
+            logger.info("Loaded %d published LLM prices", len(published))
     except Exception as e:
         logger.warning(
             "Failed to load %s; using llm_prices.json alone: %s", LLM_PRICES_KEY, e
