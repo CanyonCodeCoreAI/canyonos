@@ -32,6 +32,8 @@ for the CanyonOS part only, not for writing or fixing the application itself.
 ## Docs
 
 - [Installation](https://canyonos.readthedocs.io/en/latest/INSTALLATION/): requirements, install and `canyonos doctor`
+- [MCP server](https://canyonos.readthedocs.io/en/latest/guides/MCP/): install the MCP server for Claude Code, Codex, Cursor and VS Code
+- [Desktop app](https://canyonos.readthedocs.io/en/latest/guides/DESKTOP_APP/): install CanyonOS Desktop
 - [Start from scratch](https://canyonos.readthedocs.io/en/latest/guides/FROM_SCRATCH/): build and deploy a workflow step by step
 - [Convert an existing workflow](https://canyonos.readthedocs.io/en/latest/guides/CONVERT_WORKFLOW/): `canyonos convert` with a coding agent
 - [What a workflow needs](https://canyonos.readthedocs.io/en/latest/guides/WORKFLOW_REQUIREMENTS/): what an app must meet before converting

@@ -30,6 +30,8 @@ nav:
   - Home: index.md
   - Getting started:
       - Installation: INSTALLATION.md
+      - MCP server: guides/MCP.md
+      - Desktop app: guides/DESKTOP_APP.md
       - How it works: HOW_IT_WORKS.md
       - What CanyonOS offers: guides/COMPARISONS.md
       - All guides: guides/README.md
