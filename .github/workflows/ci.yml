@@ -64,6 +64,9 @@ jobs:
       - name: Check that every manifest carries the same version
         run: bun run version:check
 
+      - name: Test release note predecessor selection
+        run: bun test scripts/release-notes.test.ts
+
       # Untracked files count too: a new generated file must be committed.
       - name: Check that the API spec and the SDKs match the API (bun run sdk:generate)
         run: |
