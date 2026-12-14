@@ -465,6 +465,49 @@ describe('the workflow groups API drives the Global Controller container', () =>
     APPLY_TIMEOUT_MS + DEPLOY_TIMEOUT_MS + 30_000
   );
 
+  test(
+    'a redeploy whose new workflow is refused leaves the running deploy as it runs',
+    async () => {
+      // As `canyonos deploy` of a folder that replaces the workflow: the PUT drops helloworld,
+      // and the new workflow's upload is refused, so the API holds none of the workflows.
+      const replacing_id = crypto.randomUUID();
+      const replacing_config = config_text.replace(
+        /workflows:[\s\S]*$/,
+        `workflows:\n  replacing:\n    path: replacing\n    workflow_id: ${replacing_id}\n`
+      );
+      const put = await group().put(
+        { name, config: replacing_config, env: 'GREETING=hello\n', workflows: [replacing_id] },
+        { headers: authorized }
+      );
+      expect(put.error).toBeNull();
+      const refused = await put_workflow(
+        replacing_id,
+        await gzip_tar({ 'config/workflow_config.yaml': 'agents: 5\n' })
+      );
+      expect(refused.status).toBe(400);
+
+      const applied = await status_when(
+        ({ applied_generation, generation }) => applied_generation >= generation,
+        APPLY_TIMEOUT_MS
+      );
+      expect(applied.last_apply).toMatchObject({ action: 'none', ok: true });
+
+      // helloworld back, for the cases below.
+      const back = await group().put(
+        { name, config: config_text, env: 'GREETING=hello\n', workflows: [helloworld_id] },
+        { headers: authorized }
+      );
+      expect(back.error).toBeNull();
+      const uploaded = await put_workflow(helloworld_id, await gzip_tar(await helloworld_files()));
+      expect(uploaded.status).toBe(200);
+      await status_when(
+        ({ applied_generation, generation }) => applied_generation >= generation,
+        APPLY_TIMEOUT_MS
+      );
+    },
+    APPLY_TIMEOUT_MS * 2 + 30_000
+  );
+
   const settings = (api_key_hash?: string) => ({
     name,
     config: config_text,

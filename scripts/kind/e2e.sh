@@ -487,6 +487,33 @@ EOF
     sleep 2
   done
   [ -n "${restored}" ] || fail "the restarted CanyonOS API lost the running workflow group: ${said}"
+  log "A redeploy the restarted API refuses leaves the running workflow group as it was"
+  # The restarted API holds none of the workflows' files. The group's PUT goes through,
+  # its workflow's PUT is refused: what the API then holds is no deploy to act on.
+  project_uid="$(as_deployer kubectl -n "${NS}" get "canyonproject/${project}" -o jsonpath='{.metadata.uid}')"
+  mv /hw/helloworld/agents/hello_agent.py /tmp/hello_agent.py
+  rc=0
+  said="$(canyonos_in "${DEPLOYER}" /hw deploy helloworld --serve false --yes 2>&1)" || rc=$?
+  mv /tmp/hello_agent.py /hw/helloworld/agents/hello_agent.py
+  [ "${rc}" != 0 ] || fail "a deploy of a workflow with a schema error passed: ${said}"
+  echo "${said}" | grep -q "CANYON-SCHEMA" || fail "the refusal named no schema error: ${said}"
+  applied_upload() {  # the apply loop's last action once it applied the latest upload
+    # The workflow group's routes take the deployer's Kubernetes login on this target.
+    api_call GET "/v1/workflow-groups/${project_id}" "${token}" >/dev/null
+    python -c '
+import json, sys
+status = json.load(open("/tmp/api.json"))
+if status["applied_generation"] < status["generation"]:
+    sys.exit(1)
+print((status["last_apply"] or {}).get("action"))'
+  }
+  action=""
+  for _ in $(seq 30); do action="$(applied_upload 2>/dev/null)" && break; sleep 2; done
+  [ -n "${action}" ] || fail "the apply loop did not apply the refused upload: $(cat /tmp/api.json)"
+  [ "${action}" = none ] || fail "the refused upload made the API ${action} the workflow group"
+  [ "$(as_deployer kubectl -n "${NS}" get "canyonproject/${project}" -o jsonpath='{.metadata.uid}' 2>/dev/null)" = "${project_uid}" ] \
+    || fail "the refused redeploy replaced or deleted the CanyonProject"
+  requests || fail "requests after the refused redeploy"
   log "The dashboard's API verifies the workflow group's key"
   code="$(api_call GET /v1/auth/status "")"
   [ "${code}" = 200 ] && python -c 'import json, sys; sys.exit(json.load(open("/tmp/api.json")) != {"api_key_required": True})' \

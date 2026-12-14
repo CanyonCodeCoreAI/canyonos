@@ -4,6 +4,7 @@
 import type { DeployedFingerprints, StoredLastApply } from '@api/db/schema';
 import { LOG_DOMAINS, logger } from '@core/logger';
 
+import { workflow_ids } from './workflow-groups.kubernetes';
 import { with_group_lock } from './workflow-groups.lock';
 import { workflow_groups_repo } from './workflow-groups.repo';
 import { target } from './workflow-groups.target';
@@ -131,7 +132,7 @@ export async function applied(
 /** Starts the apply loop of each workflow group whose last change was not applied, as before
  * this API restarted, once the target rebuilt what it keeps in memory. A target that rebuilds
  * its deploys from where they run (Kubernetes) resumes none: its restored rows hold no
- * workflows, and a loop would stop every deploy until the next upload. */
+ * workflows, so a loop would have nothing to apply. */
 export async function resume_apply_loops(): Promise<void> {
   await target.restore();
   if (!target.resumes_apply_loops) return;
@@ -161,9 +162,16 @@ export function fingerprints(digests: Record<string, string>): Fingerprints {
 
 export const env_digest = (env: string | null) => (env === null ? null : sha256(env));
 
-/** Whether the upload can be deployed: workflow_group.yaml and at least one workflow. */
-const is_ready = (row: WorkflowGroupRow) =>
-  row.config !== null && Object.keys(row.workflows).length > 0;
+/** Whether the upload can be deployed: workflow_group.yaml and every workflow it names. A
+ * refused workflow upload leaves one missing when the API never held it, a new workflow or any
+ * after a Kubernetes API restart: the deploy then runs on as it is. */
+function is_ready(row: WorkflowGroupRow): boolean {
+  const named = Object.values(workflow_ids(row.config));
+  return named.length > 0 && named.every((workflow_id) => workflow_id in row.workflows);
+}
+
+/** Whether a DELETE forgot the upload, the one change that stops the deploy. */
+const is_cleared = (row: WorkflowGroupRow) => row.config === null;
 
 /** The fingerprints the uploaded files have, and the API key hash its endpoint checks. */
 function uploaded_fingerprints(row: WorkflowGroupRow): DeployedFingerprints {
@@ -183,11 +191,12 @@ const same_auth = (a: DeployedFingerprints['auth'], b: DeployedFingerprints['aut
 /** The action, and for an update of the running deploy, what it changes. */
 function choose_action(
   ready: boolean,
+  cleared: boolean,
   running: boolean,
   uploaded: DeployedFingerprints,
   deployed: DeployedFingerprints | null
 ): [ApplyAction, DeployChange?] {
-  if (!ready) return [running ? 'stop' : 'none'];
+  if (!ready) return [cleared && running ? 'stop' : 'none'];
   if (!running) return ['start'];
   if (!deployed || !same_auth(uploaded.auth, deployed.auth)) return ['restart', 'all'];
   if (uploaded.code !== deployed.code) return ['restart', 'code'];
@@ -214,7 +223,13 @@ async function apply_once(workflow_group_id: string): Promise<void> {
     const { row } = pass;
     const { generation } = row;
     const uploaded = uploaded_fingerprints(row);
-    const [action, change] = choose_action(is_ready(row), pass.running, uploaded, row.deployed);
+    const [action, change] = choose_action(
+      is_ready(row),
+      is_cleared(row),
+      pass.running,
+      uploaded,
+      row.deployed
+    );
     const state = group(workflow_group_id);
     state.applying = action === 'none' ? null : action;
     let failure: ApplyFailure | null = null;
