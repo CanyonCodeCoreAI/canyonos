@@ -772,9 +772,9 @@ def _remove(
         )
 
 
-def _project_has_running_containers(stack: DashboardStack, manifest: Path) -> bool:
+def _project_has_containers(stack: DashboardStack, manifest: Path) -> bool:
     try:
-        result = _run([*_compose_argv(stack, manifest), "ps", "-q"])
+        result = _run([*_compose_argv(stack, manifest), "ps", "-aq"])
     except OSError:
         return False
     return result.returncode == 0 and bool(result.stdout.strip())
@@ -1021,7 +1021,7 @@ def run_dashboard(
             manifest = resources.enter_context(
                 importlib.resources.as_file(manifest_resource)
             )
-            had_containers = _project_has_running_containers(stack, manifest)
+            had_containers = _project_has_containers(stack, manifest)
 
             report(
                 ServeResult(True, "pull", _pull(stack, manifest, managed_env, services))
