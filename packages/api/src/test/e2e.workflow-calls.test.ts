@@ -279,6 +279,7 @@ describe('POST .../requests/<request_id>/answers', () => {
     expect(runtime.written).toEqual([
       {
         future_id: 'b1b1b1b1b1b1b1b1',
+        request_id,
         result: '{"approve":true}',
         finished_at: expect.stringMatching(/^\d+$/),
       },

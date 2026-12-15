@@ -313,6 +313,7 @@ export async function answer_question(
   try {
     await write_result(target, {
       future_id: taken.future_id,
+      request_id,
       result: JSON.stringify(answer),
       finished_at: epoch_ns(),
     });

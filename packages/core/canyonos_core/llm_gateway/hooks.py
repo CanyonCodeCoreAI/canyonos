@@ -24,9 +24,12 @@ from canyonos_core.llm_gateway import pricing
 from canyonos_core.llm_gateway.budget import RESERVATION_HEADER, Budget
 
 try:
-    from canyonos_core.controller.utils.redis_client import connection_options
+    from canyonos_core.controller.utils.redis_client import (
+        connection_options,
+        write_unless_locked,
+    )
 except ImportError:
-    from redis_client import connection_options
+    from redis_client import connection_options, write_unless_locked
 
 log = logging.getLogger("llm_gateway")
 
@@ -218,15 +221,22 @@ class Hooks:
                 ):
                     # Priced at what the provider OpenRouter sent the call to charges.
                     ctx.price_prefix = f"{ctx.price_prefix}/{served_by}"
-                self._redis.hset(key, "gen_ai.request.model", model_id)
-                self._redis.hset(key, "price_prefix", ctx.price_prefix or "")
+                fields = {
+                    "gen_ai.request.model": model_id,
+                    "price_prefix": ctx.price_prefix or "",
+                }
                 if served_by:
-                    self._redis.hset(key, "gen_ai.provider.name", served_by)
+                    fields["gen_ai.provider.name"] = served_by
                 if ctx.prompt_version:
-                    self._redis.hset(key, "prompt_name", ctx.prompt_name)
-                    self._redis.hset(key, "prompt_version", ctx.prompt_version)
-                for field, count in counts.items():
-                    self._redis.hincrby(key, field, count)
+                    fields["prompt_name"] = ctx.prompt_name
+                    fields["prompt_version"] = ctx.prompt_version
+                commands = [
+                    ("HSET", key, fields),
+                    *(
+                        ("HINCRBY", key, field, count)
+                        for field, count in counts.items()
+                    ),
+                ]
                 request_id = ctx.headers.get(REQUEST_ID_HEADER)
                 cost = (
                     pricing.compute_token_cost(
@@ -245,7 +255,9 @@ class Hooks:
                         request_id, ctx.headers[RESERVATION_HEADER], cost
                     )
                 elif request_id and usage:
-                    self._redis.incrbyfloat(f"request:{request_id}:cost", cost)
+                    commands.append(("INCRBYFLOAT", f"request:{request_id}:cost", cost))
+                # A call that ends after cleanup locked its request records nothing.
+                write_unless_locked(self._redis, request_id, *commands)
                 log.info("Added telemetry to %s: model=%s %s", key, model_id, counts)
             except Exception as e:
                 log.error("Failed to write telemetry: %s", e)

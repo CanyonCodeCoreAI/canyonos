@@ -419,6 +419,7 @@ The keys another component or a contributor needs. The Reconciler's are in
 | `request:<request_id>:futures`, `:context`, `:future`, `:waiting` | a request's futures, context, root future and open questions; each `:waiting` entry is `{"future_id", "question", "asked_at", "expires_at", "agent"}`, times in epoch ms ([ENDPOINT](ENDPOINT.md#answering-a-question)) | same expiry as its futures                         |
 | `request:<request_id>:max_cost`, `:cost`, `:reserved`, `:switched_to`, `:spend_approved` | the request's budget, in the main machine's Redis, which other machines reach at `CANYONOS_BUDGET_REDIS`: its max cost, LLM cost, the most each of its calls in flight can cost (a hash by call), the model on_max_cost switched it to, and the answer to going past a pausing spend rule | same expiry as its futures |
 | `request:<request_id>:result`                                     | the root future's outcome, read by the CanyonOS API's `GET /status` | 1 day                                          |
+| `request:<request_id>:locked`                                     | set on every machine by cleanup; while it exists, writes to the request's keys are skipped | 1 day                                   |
 | `request:completed`                                               | requests whose root call finished                               | removed once no machine holds a future of the request |
 | `reconciler:wake`, `:replace`, `:stopping`, `:images_ready`       | signals from the Global Controller to the Reconciler            | `:stopping` expires after 60 s; the rest cleared at startup |
 
@@ -441,7 +442,7 @@ It does two things:
 | ------------- | ---------------------------------------------------------- | -------------------------------------------------------- |
 | `Execute`     | the caller's `Future` (local), a Local Controller (remote), the CanyonOS API (a workflow call, to the endpoint) | admits the call and puts it on the request queue |
 | `WriteResult` | a Local Controller (to origin or consumer), the CanyonOS API (an answer, to the endpoint) | `HSET future:<future_id>`, then fans out to its consumers |
-| `Cleanup`     | the Global Controller, to every replica                    | expires a delivered request's keys                       |
+| `Cleanup`     | the Global Controller, to every replica                    | expires a delivered request's keys and locks them a day  |
 
 Every method takes and returns a `JsonResponse`, a single `string response`. The service is
 defined in `controller/proto/local_controller.proto`.

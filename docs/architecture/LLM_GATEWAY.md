@@ -153,6 +153,7 @@ The gateway ties each call to the future that made it:
 - It records `gen_ai.provider.name`, the provider that answered, when an LLM marketplace such as OpenRouter names one in its reply or stream chunks.
 - It counts `error_count`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `token_count`, and the cache read and write tokens. Input counts include cache tokens.
 - A call without a future id is not recorded. A caller that disconnects mid-stream records no usage.
+- A call that ends after cleanup has locked its request (`request:<request_id>:locked`, kept a day) records nothing, its cost included.
 - On each poll, the Global Controller scans `future:*` and sends the rows to the dashboard; `otel_writer.py` prices them. See [Controller](CONTROLLER.md).
 
 ## Changing it

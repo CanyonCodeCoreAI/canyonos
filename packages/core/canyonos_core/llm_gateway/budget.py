@@ -14,9 +14,12 @@ import redis
 from canyonos_core.llm_gateway import pricing, routing
 
 try:
-    from canyonos_core.controller.utils.redis_client import connection_options
+    from canyonos_core.controller.utils.redis_client import (
+        connection_options,
+        write_unless_locked,
+    )
 except ImportError:
-    from redis_client import connection_options
+    from redis_client import connection_options, write_unless_locked
 
 # Each workflow's default max cost of a request, in USD, by workflow name.
 MAX_COST_PER_REQUEST_KEY = "budget:max_cost_per_request"
@@ -31,11 +34,15 @@ REQUEST_KEYS = ("max_cost", "cost", "reserved", "switched_to", "spend_approved")
 # The output tokens a call's worst case counts when nothing else bounds them.
 MAX_OUTPUT_TOKENS = 100_000
 # The keys the reserve script reads, in its KEYS order.
-_SCRIPT_KEYS = ("max_cost", "cost", "reserved", "switched_to")
+_SCRIPT_KEYS = ("max_cost", "cost", "reserved", "switched_to", "locked")
 # Reserves a call's worst case under its id when it fits, or, given a raise, after raising the max cost to fit it.
 _RESERVE_SCRIPT = """
-local max_cost, cost, reserved, switched_to = KEYS[1], KEYS[2], KEYS[3], KEYS[4]
+local max_cost, cost, reserved, switched_to, locked = KEYS[1], KEYS[2], KEYS[3], KEYS[4], KEYS[5]
 local worst_case, call_id, raise = tonumber(ARGV[1]), ARGV[2], tonumber(ARGV[3])
+-- A request cleanup locked has finished: write nothing.
+if redis.call('EXISTS', locked) == 1 then
+    return {}
+end
 local spent = tonumber(redis.call('GET', cost) or '0')
 for _, amount in ipairs(redis.call('HVALS', reserved)) do
     spent = spent + tonumber(amount)
@@ -131,8 +138,15 @@ class Budget:
         self._reserve(keys=keys, args=[worst_case, call_id, raise_by])
 
     def switch_model(self, request_id, model) -> bool:
-        """Send the request's calls on `model` from now on; False when it already was."""
-        return bool(self.redis.setnx(f"request:{request_id}:switched_to", model))
+        """Send the request's calls on `model` from now on; False when it already was or
+        the request finished."""
+        return bool(
+            write_unless_locked(
+                self.redis,
+                request_id,
+                ("SETNX", f"request:{request_id}:switched_to", model),
+            )
+        )
 
     def spend_approved(self, request_id) -> Optional[bool]:
         """The person's answer to the request going past a pausing spend rule; None
@@ -142,15 +156,22 @@ class Budget:
 
     def set_spend_approved(self, request_id, approve):
         """Record the person's answer to the request going past a pausing spend rule."""
-        self.redis.set(f"request:{request_id}:spend_approved", json.dumps(approve))
+        write_unless_locked(
+            self.redis,
+            request_id,
+            ("SET", f"request:{request_id}:spend_approved", json.dumps(approve)),
+        )
 
     def free(self, request_id, call_id):
         """Free what `call_id` reserved of the request's budget; nothing when it already was."""
         self.redis.hdel(f"request:{request_id}:reserved", call_id)
 
     def settle(self, request_id, call_id, cost):
-        """Add a call's `cost` to its request's and free what it reserved, together."""
-        pipe = self.redis.pipeline()
-        pipe.incrbyfloat(f"request:{request_id}:cost", cost)
-        pipe.hdel(f"request:{request_id}:reserved", call_id)
-        pipe.execute()
+        """Add a call's `cost` to its request's and free what it reserved, together;
+        nothing once cleanup has locked the request."""
+        write_unless_locked(
+            self.redis,
+            request_id,
+            ("INCRBYFLOAT", f"request:{request_id}:cost", cost),
+            ("HDEL", f"request:{request_id}:reserved", call_id),
+        )

@@ -6,8 +6,9 @@
 Runs a fake OpenAI-compatible server in the container, reached by the container's
 hostname so calls go through the proxy, and checks that LLM calls reach the gateway
 (their tokens land on the future in Redis), that streams arrive chunk by chunk, that a
-child process is caught too, that other calls pass through, that the prices the global
-controller published load, that the model and provider the workflow's router picks for
+child process is caught too, that other calls pass through, that a call or log line that
+ends after its future expired leaves no key behind, that the prices the global controller
+published load, that the model and provider the workflow's router picks for
 an agent function replace the ones its calls ask for, and that a killed gateway comes
 back. The futures it records tokens on are deleted from Redis when it ends, whether it
 passed or not.
@@ -16,6 +17,7 @@ Usage (inside the replica): python gateway_check.py
 """
 
 import json
+import logging
 import os
 import signal
 import socket
@@ -23,6 +25,7 @@ import subprocess
 import sys
 import threading
 import time
+import types
 import urllib.error
 import urllib.request
 import uuid
@@ -114,20 +117,25 @@ class FakeProvider(BaseHTTPRequestHandler):
 
 
 def new_future():
-    """A future id for one check, noted so it is deleted at the end."""
+    """A future for one check, created in Redis as the Local Controller creates a call's
+    future before it runs, and noted so it is deleted at the end."""
     created.append(uuid.uuid4().hex)
+    REDIS.hset(f"future:{created[-1]}", "id", created[-1])
     return created[-1]
 
 
-def post(path, body, future_id, function=None, request_id=None):
+def post(path, body, future_id, function=None, request_id=None, reservation=None):
     """POST through the container's proxy, as any agent code would: to a path of the
     fake provider, or to a full address. `function` names the agent function calling,
-    and `request_id` the request it serves."""
+    `request_id` the request it serves, and `reservation` the call's reservation of
+    that request's budget."""
     headers = {"Content-Type": "application/json", "x-canyonos-future-id": future_id}
     if function:
         headers["x-canyonos-function"] = function
     if request_id:
         headers["x-canyonos-request-id"] = request_id
+    if reservation:
+        headers["x-canyonos-reservation"] = reservation
     request = urllib.request.Request(
         path if path.startswith("https://") else FAKE_URL + path,
         data=json.dumps(body).encode(),
@@ -445,6 +453,100 @@ def check_model_router():
             REDIS.set(ROUTER_URLS_KEY, saved)
 
 
+def check_late_writes():
+    """Prove a call and a log line record tokens, cost and a log while their request
+    runs, change nothing once the request's real cleanup has run, and recreate none of
+    its keys once they are gone; and that a reserved call, a budget change, a result, a
+    new call and a waiter on the finished request change nothing or fail at once."""
+    request_id, future = uuid.uuid4().hex, new_future()
+    future_key, cost_key = f"future:{future}", f"request:{request_id}:cost"
+    reserved_key = f"request:{request_id}:reserved"
+    REDIS.sadd(f"request:{request_id}:futures", future)
+    client = RedisClient(
+        os.environ["CANYONOS_REDIS_HOST"], int(os.environ["CANYONOS_REDIS_PORT"])
+    )
+    late = logging.getLogger("late")
+    late.setLevel(logging.INFO)
+    late.addHandler(LogHandler(client))
+    canyonos_context.set_request_id(request_id)
+    canyonos_context.set_current_future_id(future)
+    body = {"model": "fake-model", "messages": []}
+
+    def write_late(line):
+        post("/v1/chat/completions", body, future, request_id=request_id).read()
+        late.info(line)
+
+    write_late("a line while the request runs")
+    check("a call records its request's cost", REDIS.exists(cost_key))
+    check("a log line reaches its running future", REDIS.hexists(future_key, "logs"))
+    # A call still in flight when the request finishes.
+    REDIS.hset(reserved_key, "late-call", 1)
+    REDIS.set(f"telemetry:delivered:{request_id}", "1")
+    servicer = LocalControllerServicer(my_address="gateway-check")
+    servicer._cleanup_request(request_id)
+    left = (REDIS.hgetall(future_key), REDIS.get(cost_key))
+    write_late("a line after cleanup")
+    check(
+        "a call and a log line after cleanup change nothing",
+        (REDIS.hgetall(future_key), REDIS.get(cost_key)) == left,
+    )
+    post("/v1/chat/completions", body, future, None, request_id, "late-call").read()
+    check(
+        "a reserved call after cleanup changes no budget key",
+        (REDIS.hgetall(reserved_key), REDIS.get(cost_key))
+        == ({"late-call": "1"}, left[1]),
+    )
+    budget = Budget(
+        os.environ["CANYONOS_REDIS_HOST"], os.environ["CANYONOS_REDIS_PORT"]
+    )
+    budget.raise_and_reserve(request_id, "late-reserve", 1.0, 1.0)
+    budget.switch_model(request_id, "other-model")
+    budget.set_spend_approved(request_id, True)
+    check(
+        "a reservation, model switch or spend answer after cleanup writes nothing",
+        REDIS.hgetall(reserved_key) == {"late-call": "1"}
+        and not REDIS.exists(
+            *(
+                f"request:{request_id}:{key}"
+                for key in ("max_cost", "switched_to", "spend_approved")
+            )
+        ),
+    )
+    try:
+        Future(None, "agent", "method")
+        refused = ""
+    except AgentCallError as error:
+        refused = str(error)
+    check("a new call on a finished request is refused", "already finished" in refused)
+    waited = []
+
+    def wait():
+        try:
+            wait_for_result(client, future, request_id)
+        except AgentCallError as error:
+            waited.append(error)
+
+    waiter = threading.Thread(target=wait, daemon=True)
+    waiter.start()
+    waiter.join(5)
+    check("a waiter on a finished request fails at once", waited)
+    # As the end of cleanup's grace period, or a cleanup that deletes, leaves them.
+    REDIS.delete(future_key, cost_key)
+    write_late("a line after the keys are gone")
+    check(
+        "a call and a log line after cleanup recreate no key",
+        not REDIS.exists(future_key, cost_key),
+    )
+    peer = types.SimpleNamespace(peer=lambda: "gateway-check")
+    for note in ({"result": "late"}, {"failed": 1, "error": "late"}):
+        note.update(future_id=future, request_id=request_id)
+        servicer.WriteResult(JsonResponse(response=json.dumps(note)), peer)
+    check(
+        "a result or failure after cleanup recreates no key",
+        not REDIS.exists(future_key, cost_key),
+    )
+
+
 def gateway_pids():
     pids = []
     for pid in filter(str.isdigit, os.listdir("/proc")):
@@ -460,7 +562,13 @@ def gateway_pids():
 # The image's own Redis rules: the password and, on Docker, TLS with this replica's
 # certificate, which it also exports for the gateway check below.
 sys.path.insert(0, "/app")
-from redis_client import connection_options  # noqa: E402
+import canyonos_context  # noqa: E402
+from canyonos_core.llm_gateway.budget import Budget  # noqa: E402
+from future import AgentCallError, Future, wait_for_result  # noqa: E402
+from local_controller_frontend import LocalControllerServicer  # noqa: E402
+from local_controller_pb2 import JsonResponse  # noqa: E402
+from log_handler import LogHandler  # noqa: E402
+from redis_client import RedisClient, connection_options  # noqa: E402
 
 REDIS = redis.Redis(
     host=os.environ["CANYONOS_REDIS_HOST"],
@@ -542,8 +650,9 @@ def main():
     )
     check(
         "a non-LLM POST skips the gateway",
-        tokens(future) is None and not REDIS.exists(f"future:{future}"),
+        tokens(future) is None and REDIS.hkeys(f"future:{future}") == ["id"],
     )
+    check_late_writes()
 
     prices = subprocess.run(
         [

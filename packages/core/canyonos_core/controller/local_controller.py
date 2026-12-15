@@ -41,7 +41,10 @@ try:
     from canyonos_core.controller.health import start_health_server, stop_health_server
     from canyonos_core.controller.local_controller_frontend import start_server
     from canyonos_core.controller.utils.gpu_metrics import read_gpu_percent
-    from canyonos_core.controller.utils.redis_client import RedisClient
+    from canyonos_core.controller.utils.redis_client import (
+        RedisClient,
+        write_unless_locked,
+    )
     from canyonos_core.controller.utils import replica_identity
     from canyonos_core.controller.utils.grpc_options import (
         call_with_retry,
@@ -60,7 +63,7 @@ except ImportError:
     from gpu_metrics import read_gpu_percent
     from local_controller_frontend import start_server
     from log_handler import LogHandler
-    from redis_client import RedisClient
+    from redis_client import RedisClient, write_unless_locked
     import canyonos_replica_identity as replica_identity
     from grpc_options import call_with_retry, open_channel
     from log_entry import build_failure_entry, logs_with_entry
@@ -980,6 +983,7 @@ class LocalController(object):
         logger.warning(refusal.message)
         self._mark_future_failed(
             future_id,
+            data.get("request_id"),
             refusal.message,
             data.get("origin"),
             error_name=refusal.error_name,
@@ -1082,7 +1086,10 @@ class LocalController(object):
                     logger.error("Error processing request: %s", e)
                     if isinstance(data, dict):
                         self._mark_future_failed(
-                            data.get("future_id"), e, data.get("origin")
+                            data.get("future_id"),
+                            data.get("request_id"),
+                            e,
+                            data.get("origin"),
                         )
                 finally:
                     # Pending from its put until here, so a drain never sees a request
@@ -1095,6 +1102,7 @@ class LocalController(object):
     def _mark_future_failed(
         self,
         future_id,
+        request_id,
         error,
         origin=None,
         error_name=None,
@@ -1136,7 +1144,9 @@ class LocalController(object):
                 )
                 failure["logs"] = logs_with_entry(record.get("logs"), entry)
             # One write, so a reader never sees the failure without its log.
-            self.redis.hset_multiple(f"future:{future_id}", failure)
+            write_unless_locked(
+                self.redis.client, request_id, ("HSET", f"future:{future_id}", failure)
+            )
 
             # A root call, one with no parent, rejected before it started still
             # needs its request cleaned up.
@@ -1144,12 +1154,15 @@ class LocalController(object):
                 self.redis.sadd("request:completed", record["request_id"])
 
             # Unblock any consumers waiting on this future so a failed dependency surfaces as an error.
-            self._fan_out_to_consumers(future_id, failed=1, error_message=message)
+            self._fan_out_to_consumers(
+                future_id, request_id, failed=1, error_message=message
+            )
 
             if origin and origin != self._my_address:
                 self._send_result_callback(
                     origin,
                     future_id,
+                    request_id,
                     failed=1,
                     error_message=message,
                 )
@@ -1164,6 +1177,7 @@ class LocalController(object):
             future_id = json.loads(waiting)["future_id"]
             self._mark_future_failed(
                 future_id,
+                request_id,
                 "Request finished before the question was answered",
                 error_name=REQUEST_FINISHED,
             )
@@ -1211,7 +1225,11 @@ class LocalController(object):
         context = self._request_context(data)
         if request_id and baggage.get("context") is not None:
             # Cache received context locally for downstream stubs
-            self.redis.set(f"request:{request_id}:context", json.dumps(context))
+            write_unless_locked(
+                self.redis.client,
+                request_id,
+                ("SET", f"request:{request_id}:context", json.dumps(context)),
+            )
 
         # 2. Unpack affinities from baggage into local Redis Hash
         affinities = baggage.get("affinities", {})
@@ -1222,6 +1240,7 @@ class LocalController(object):
             logger.error("Malformed request, missing required fields: %s", data)
             self._mark_future_failed(
                 future_id,
+                request_id,
                 "Malformed request: missing service, function, or future_id",
                 origin,
                 error_name=MALFORMED_REQUEST,
@@ -1241,6 +1260,7 @@ class LocalController(object):
                 )
                 self._mark_future_failed(
                     future_id,
+                    request_id,
                     f"No running replica of {agent_name} right now; all are starting, "
                     "restarting or being removed.",
                     origin,
@@ -1261,6 +1281,7 @@ class LocalController(object):
                 ):
                     self._mark_future_failed(
                         future_id,
+                        request_id,
                         f"Argument '{key}' of {agent_name}.{function} comes from a different request.",
                         origin,
                         error_name=INVALID_ARGUMENT,
@@ -1271,23 +1292,30 @@ class LocalController(object):
             # The endpoint runs no agent code: a call to it is a question for the human.
             if agent_name == ENDPOINT_AGENT_NAME:
                 # The asker's own record, so telemetry ties the answer written here to its request.
-                self.redis.hset_multiple(
-                    f"future:{future_id}",
-                    {
-                        "id": future_id,
-                        "request_id": request_id,
-                        "parent": parent,
-                        "service": agent_name,
-                        "method": function,
-                        "args": json.dumps(args),
-                        "created_at": created_at,
-                    },
-                )
-                self.redis.sadd(f"request:{request_id}:futures", future_id)
-                # Before listing the question, so its answer or failure always reaches the asker.
-                self.redis.sadd(f"future:{future_id}:consumers", origin)
+                record = {
+                    "id": future_id,
+                    "request_id": request_id,
+                    "parent": parent,
+                    "service": agent_name,
+                    "method": function,
+                    "args": json.dumps(args),
+                    "created_at": created_at,
+                }
                 waiting = self._waiting_question(future_id, args, parent)
-                self.redis.lpush(f"request:{request_id}:waiting", json.dumps(waiting))
+                # The consumer goes in before the question is listed, so its answer or
+                # failure always reaches the asker. A finished request takes no question.
+                if (
+                    write_unless_locked(
+                        self.redis.client,
+                        request_id,
+                        ("HSET", f"future:{future_id}", record),
+                        ("SADD", f"request:{request_id}:futures", future_id),
+                        ("SADD", f"future:{future_id}:consumers", origin),
+                        ("LPUSH", f"request:{request_id}:waiting", json.dumps(waiting)),
+                    )
+                    is None
+                ):
+                    return
                 if human_input.is_budget_question(waiting):
                     event = {
                         "request_id": request_id,
@@ -1321,7 +1349,7 @@ class LocalController(object):
             )
             with self._executor_futures_lock:
                 self._agent_queue.append(
-                    ((future_id, origin, agent_name, function), call_args)
+                    ((future_id, origin, agent_name, function, request_id), call_args)
                 )
             self._drain()
         else:
@@ -1329,7 +1357,11 @@ class LocalController(object):
             # so results get pushed to its Redis via WriteResult.
             for key, value in future_args.items():
                 future_key = f"future:{value}"
-                self.redis.sadd(f"{future_key}:consumers", address)
+                write_unless_locked(
+                    self.redis.client,
+                    request_id,
+                    ("SADD", f"{future_key}:consumers", address),
+                )
                 logger.info(
                     "Registered %s as consumer of future %s (arg '%s')",
                     address,
@@ -1348,7 +1380,9 @@ class LocalController(object):
                         existing_result,
                         address,
                     )
-                    self._send_result_callback(address, value, existing_result)
+                    self._send_result_callback(
+                        address, value, request_id, existing_result
+                    )
 
             # Build comprehensive outward baggage so the receiver gets all context and routing descisions
             outbound_baggage = {"context": context} if context else {}
@@ -1402,7 +1436,7 @@ class LocalController(object):
         self._drain()
 
     def _resolve_future_args(
-        self, args, future_args, timeout=FUTURE_RESULT_TIMEOUT_SECONDS
+        self, args, future_args, request_id, timeout=FUTURE_RESULT_TIMEOUT_SECONDS
     ):
         """
         Replace each Future in the args with its result, waiting for it
@@ -1426,7 +1460,7 @@ class LocalController(object):
                 "Arg '%s' is Future %s, waiting for result...", label, future_id
             )
             try:
-                text = wait_for_result(self.redis, future_id, timeout)
+                text = wait_for_result(self.redis, future_id, request_id, timeout)
             except TimeoutError:
                 # Another machine's Redis has no record of a producer that ran elsewhere.
                 producer = self.redis.hgetall(f"future:{future_id}")
@@ -1484,9 +1518,19 @@ class LocalController(object):
             initial_fields["uses"] = json.dumps(
                 [_at_path(args, ref["path"]) for ref in future_args]
             )
-        self.redis.hset_multiple(f"future:{future_id}", initial_fields)
+        commands = [("HSET", f"future:{future_id}", initial_fields)]
         if request_id:
-            self.redis.sadd(f"request:{request_id}:futures", future_id)
+            commands.append(("SADD", f"request:{request_id}:futures", future_id))
+        if write_unless_locked(self.redis.client, request_id, *commands) is None:
+            logger.warning(
+                "Not running %s.%s (future=%s): request %s already finished",
+                agent_name,
+                function,
+                future_id,
+                request_id,
+            )
+            return
+        if request_id:
             canyonos_context.set_request_id(request_id)
         canyonos_context.set_current_future_id(future_id)
         canyonos_context.set_current_function(function)
@@ -1498,6 +1542,7 @@ class LocalController(object):
             logger.error("No agent loaded, cannot execute %s.%s", agent_name, function)
             self._mark_future_failed(
                 future_id,
+                request_id,
                 "No agent loaded",
                 origin,
                 error_name=NO_AGENT_LOADED,
@@ -1509,6 +1554,7 @@ class LocalController(object):
             logger.error("Agent %s has no method '%s'", agent_name, function)
             self._mark_future_failed(
                 future_id,
+                request_id,
                 f"Agent {agent_name} has no method '{function}'",
                 origin,
                 error_name=UNKNOWN_METHOD,
@@ -1523,7 +1569,7 @@ class LocalController(object):
         failure = None
         try:
             # Resolve any Future IDs in the args before executing
-            args = self._resolve_future_args(args, future_args)
+            args = self._resolve_future_args(args, future_args, request_id)
             # Once its arguments resolved, so the reviewer sees what the call runs with.
             gate = governance.review_for(self._rules, agent_name)
             if request_id and gate is not None:
@@ -1580,12 +1626,15 @@ class LocalController(object):
             if future_id in self._cut_off:
                 return
             # Write result to local Redis
-            self.redis.hset(f"future:{future_id}", "result", serialized)
-            self.redis.hset(f"future:{future_id}", "failed", 0)
+            write_unless_locked(
+                self.redis.client,
+                request_id,
+                ("HSET", f"future:{future_id}", "result", serialized, "failed", 0),
+            )
             succeeded = True
 
             # Push the result to any consumers registered on this machine.
-            self._fan_out_to_consumers(future_id, result=serialized)
+            self._fan_out_to_consumers(future_id, request_id, result=serialized)
 
             logger.info(
                 "Completed %s.%s (future=%s) -> %s",
@@ -1629,11 +1678,16 @@ class LocalController(object):
                 **({"queue_time": queue_time} if queue_time is not None else {}),
             }
             if failure is None:
-                self.redis.hset_multiple(f"future:{future_id}", final)
+                write_unless_locked(
+                    self.redis.client,
+                    request_id,
+                    ("HSET", f"future:{future_id}", final),
+                )
             elif isinstance(failure, human_input.ReviewRefused):
                 # The reviewer's decision, not the agent's failure: the call never ran.
                 self._mark_future_failed(
                     future_id,
+                    request_id,
                     failure.message,
                     error_name=failure.error_name,
                     final=final,
@@ -1643,7 +1697,7 @@ class LocalController(object):
                 own_failure = started and not isinstance(failure, AgentCallError)
                 # One write, so telemetry never reads a failed call without its final numbers.
                 self._mark_future_failed(
-                    future_id, failure, log_entry=own_failure, final=final
+                    future_id, request_id, failure, log_entry=own_failure, final=final
                 )
                 if own_failure:
                     self.redis.hincrby(self._metrics_key, "canyonos.agent.failures", 1)
@@ -1663,12 +1717,21 @@ class LocalController(object):
             if origin and origin != self._my_address and future_id not in self._cut_off:
                 if succeeded:
                     self._send_result_callback(
-                        origin, future_id, result=serialized, failed=0, error_message=""
+                        origin,
+                        future_id,
+                        request_id,
+                        result=serialized,
+                        failed=0,
+                        error_message="",
                     )
                 else:
                     error_message = self.redis.hget(f"future:{future_id}", "error")
                     self._send_result_callback(
-                        origin, future_id, failed=1, error_message=error_message or ""
+                        origin,
+                        future_id,
+                        request_id,
+                        failed=1,
+                        error_message=error_message or "",
                     )
 
             if is_root:
@@ -1750,6 +1813,7 @@ class LocalController(object):
                 reason = f"it didn't answer in time ({retries} tries across its {replicas} replica(s))"
             self._mark_future_failed(
                 data.get("future_id"),
+                data.get("request_id"),
                 f"Could not send the call to {data.get('service')}.{data.get('function')}: {reason}",
                 error_name=SEND_FAILED,
             )
@@ -1786,9 +1850,10 @@ class LocalController(object):
         retry.start()
 
     def _send_result_callback(
-        self, origin, future_id, result=None, failed=0, error_message=""
+        self, origin, future_id, request_id, result=None, failed=0, error_message=""
     ):
-        """Send the future's full Redis hash to the originating controller."""
+        """Send the future's full Redis hash, with its request id, to the originating
+        controller."""
         if not result:
             logger.warning(
                 "Agent '%s' is sending an empty/None result for future %s to origin %s, result: %s",
@@ -1803,6 +1868,7 @@ class LocalController(object):
         snapshot.update(
             {
                 "future_id": future_id,
+                "request_id": request_id or "",
                 "failed": int(bool(failed)),
                 "error": str(error_message or ""),
             }
@@ -1834,11 +1900,19 @@ class LocalController(object):
                     f"{snapshot.get('method')} back to its caller: {reason}"
                 )
                 self._mark_future_failed(
-                    future_id, error_message, error_name=RESULT_NOT_DELIVERED
+                    future_id,
+                    request_id,
+                    error_message,
+                    error_name=RESULT_NOT_DELIVERED,
                 )
             # One plain try with a small note, since the full hash may be over gRPC's size limit.
             note = json.dumps(
-                {"future_id": future_id, "failed": 1, "error": error_message}
+                {
+                    "future_id": future_id,
+                    "request_id": request_id or "",
+                    "failed": 1,
+                    "error": error_message,
+                }
             )
             try:
                 stub.WriteResult(local_controller_pb2.JsonResponse(response=note))
@@ -1873,13 +1947,14 @@ class LocalController(object):
                 call = self.redis.hgetall(f"future:{future_id}")
                 self._mark_future_failed(
                     future_id,
+                    call.get("request_id"),
                     f"{call.get('service')}.{call.get('method')} stopped before it "
                     "finished: its replica is gone (its machine may have stopped).",
                     error_name=REPLICA_REMOVED_ERROR,
                 )
 
     def _fan_out_to_consumers(
-        self, future_id, result=None, failed=0, error_message="", relay=True
+        self, future_id, request_id, result=None, failed=0, error_message="", relay=True
     ):
         """Push a completed future (result or failure) to every address registered
         as a consumer on THIS machine's Redis.
@@ -1909,6 +1984,7 @@ class LocalController(object):
                 self._send_result_callback(
                     address,
                     future_id,
+                    request_id,
                     result=result,
                     failed=failed,
                     error_message=error_message,
@@ -1941,13 +2017,15 @@ class LocalController(object):
                     data.get("origin"),
                     data.get("service"),
                     data.get("function"),
+                    data.get("request_id"),
                 )
             )
         self._cut_off.update(future_id for future_id, *_ in unfinished)
-        for future_id, origin, agent_name, function in unfinished:
+        for future_id, origin, agent_name, function, request_id in unfinished:
             logger.warning("Failing %s: its replica's drain timed out.", future_id)
             self._mark_future_failed(
                 future_id,
+                request_id,
                 f"{agent_name}.{function} stopped before it finished: its replica "
                 "was removed (scaled down or replaced).",
                 origin,

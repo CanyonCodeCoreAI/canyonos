@@ -26,6 +26,11 @@ import local_controller_pb2_grpc
 
 from canyonos_core.llm_gateway.budget import REQUEST_KEYS as BUDGET_KEYS
 
+try:
+    from canyonos_core.controller.utils.redis_client import write_unless_locked
+except ImportError:
+    from redis_client import write_unless_locked
+
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
@@ -68,7 +73,7 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
             from redis_client import RedisClient
         self.redis = RedisClient(host=redis_host, port=redis_port)
         # Set by LocalController: fans a just-arrived result out to this machine's
-        # consumers. Signature: on_result(future_id, result, failed, error_message).
+        # consumers. Signature: on_result(future_id, request_id, result, failed, error_message).
         self.on_result = None
         # Set by LocalController: called with the request id when a root call's result arrives.
         self.on_request_done = None
@@ -161,8 +166,11 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
                 # this Redis already holds has been sent to all of them. Relaying it
                 # again would bounce it between two consumers of the same future.
                 repeat = _already_holds(self.redis, future_id, result, failed)
-                if data:
-                    self.redis.hset_multiple(f"future:{future_id}", data)
+                write_unless_locked(
+                    self.redis.client,
+                    data.get("request_id"),
+                    ("HSET", f"future:{future_id}", data),
+                )
                 if failed:
                     logger.info("WriteResult: wrote error for future %s", future_id)
                 elif result is not None:
@@ -177,12 +185,14 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
                 if self.on_result:
                     self.on_result(
                         future_id,
+                        data.get("request_id"),
                         result=result,
                         failed=failed,
                         error_message=error_message,
                         **({"relay": False} if repeat else {}),
                     )
-                if not data.get("parent") and data.get("request_id"):
+                # Only a root call's own record has an empty parent; a failure note has none.
+                if data.get("parent") == "" and data.get("request_id"):
                     # On its own thread, so the sender never waits on the request's end.
                     Thread(
                         target=self.on_request_done,
@@ -221,8 +231,9 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
         return local_controller_pb2.JsonResponse(response="Cleanup triggered")
 
     def _cleanup_request(self, request_id):
-        """Expire a request's consolidated future hashes and bookkeeping, once the GC
-        has marked its telemetry delivered, and keep its outcome a day for /status."""
+        """Expire a request's consolidated future hashes and bookkeeping and lock its keys
+        against later writes for a day, once the GC has marked its telemetry delivered,
+        and keep its outcome a day for /status."""
         delivered_key = f"telemetry:delivered:{request_id}"
         # The GC sends Cleanup for a request on every cycle until its keys are gone,
         # to every replica. Its marker gets a TTL last, after every key it vouches for:
@@ -248,13 +259,6 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
         try:
             futures_key = f"request:{request_id}:futures"
             future_ids = self.redis.smembers(futures_key)
-            if not future_ids:
-                # Nothing of this request lives on this machine; only its marker does.
-                self.redis.expire(delivered_key, FUTURE_CLEANUP_GRACE_SECONDS, nx=True)
-                logger.info(
-                    "No futures found for request %s on this machine.", request_id
-                )
-                return
 
             # Keep the request's outcome for /status after its futures expire.
             root_id = self.redis.get(f"request:{request_id}:future")
@@ -286,8 +290,12 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
             # The marker goes last so it never expires before the futures it vouches
             # for -- the GC would otherwise re-mark them delivered with no expiry.
             keys_to_expire.append(delivered_key)
+            # In the same step, lock the request so no late write recreates its keys.
+            pipe = self.redis.client.pipeline(transaction=True)
             for key in keys_to_expire:
-                self.redis.expire(key, FUTURE_CLEANUP_GRACE_SECONDS, nx=True)
+                pipe.expire(key, FUTURE_CLEANUP_GRACE_SECONDS, nx=True)
+            pipe.set(f"request:{request_id}:locked", 1, ex=RESULT_TTL_SECONDS)
+            pipe.execute()
             logger.info(
                 "Scheduled %d future(s) for request %s to expire in %ds",
                 len(future_ids),

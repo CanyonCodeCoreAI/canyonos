@@ -38,7 +38,7 @@ Fields currently written into `future:{future_id}`, and where:
 | `error_count`               | `llm_gateway/hooks.py` (Bedrock call error flag) |
 | `gen_ai.usage.cache_read.input_tokens` | `llm_gateway/hooks.py` |
 | `input_cache_write_tokens`  | `llm_gateway/hooks.py` |
-| `logs`                      | `future.py`, `local_controller.py` (`_mark_future_failed`), `log_handler.py` (`LogHandler`) -- JSON-encoded array of OTel Log Data Model entries; see below |
+| `logs`                      | `future.py`, `local_controller.py` (`_mark_future_failed`), `log_handler.py` (`LogHandler`) -- JSON-encoded array of OTel Log Data Model entries; see below. A log line written after cleanup has locked the request adds nothing |
 
 ## The `logs` field
 

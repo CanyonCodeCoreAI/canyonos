@@ -16,6 +16,11 @@ import logging
 import time
 import traceback
 
+try:
+    from canyonos_core.controller.utils.redis_client import write_unless_locked
+except ImportError:
+    from redis_client import write_unless_locked
+
 # Base OTel SeverityNumber per stdlib level's range: https://opentelemetry.io/docs/specs/otel/logs/data-model/
 _SEVERITY_NUMBER = {
     logging.DEBUG: 5,
@@ -119,7 +124,10 @@ def logs_with_entry(existing, entry):
     return json.dumps(logs)
 
 
-def append_log_entry(redis_client, future_key, entry):
-    """Append entry to the future's `logs` hash field, preserving prior entries."""
-    existing = redis_client.hget(future_key, "logs")
-    redis_client.hset(future_key, "logs", logs_with_entry(existing, entry))
+def append_log_entry(redis_client, request_id, future_key, entry):
+    """Append entry to the future's `logs` hash field, preserving prior entries; nothing
+    once cleanup has locked its request."""
+    logs = logs_with_entry(redis_client.hget(future_key, "logs"), entry)
+    write_unless_locked(
+        redis_client.client, request_id, ("HSET", future_key, "logs", logs)
+    )

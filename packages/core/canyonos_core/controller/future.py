@@ -133,10 +133,11 @@ def convert_result(text, declared):
     return text
 
 
-def wait_for_result(redis_client, future_id, timeout=None):
+def wait_for_result(redis_client, future_id, request_id, timeout=None):
     """Wait for a future's result in Redis and return it. Raises AgentCallError with the
-    future's error once it failed, and TimeoutError after `timeout` seconds (None: no
-    limit). Reads Redis when woken and once every RESULT_RECHECK_SECONDS otherwise."""
+    future's error once it failed, or once cleanup has locked `request_id` with no result
+    written, and TimeoutError after `timeout` seconds (None: no limit). Reads Redis when
+    woken and once every RESULT_RECHECK_SECONDS otherwise."""
     key = f"future:{future_id}"
     # Registered before the first read, so a value written in between still wakes it.
     arrived = threading.Event()
@@ -153,6 +154,11 @@ def wait_for_result(redis_client, future_id, timeout=None):
             result = redis_client.hget(key, "result")
             if result is not None:
                 return result
+            if redis_client.client.exists(f"request:{request_id}:locked"):
+                raise AgentCallError(
+                    f"Request {request_id} already finished, so future {future_id} "
+                    "will get no result."
+                )
             wait = RESULT_RECHECK_SECONDS
             if deadline is not None:
                 wait = min(wait, deadline - time.monotonic())
@@ -176,9 +182,12 @@ sys.path.insert(0, "/app")
 sys.path.insert(0, os.path.abspath("grpc_stubs"))
 
 try:
-    from canyonos_core.controller.utils.redis_client import RedisClient
+    from canyonos_core.controller.utils.redis_client import (
+        RedisClient,
+        write_unless_locked,
+    )
 except ImportError:
-    from redis_client import RedisClient
+    from redis_client import RedisClient, write_unless_locked
 import local_controller_pb2
 import local_controller_pb2_grpc
 
@@ -308,21 +317,24 @@ class Future(object):
         self.children = []
         self.consumers = []
         # For simplicity I am making a decision here, the future value only be sent back to the parent
-        # Store scalar fields in a Redis Hash: future:<id>
-        self.redis.hset_multiple(
-            self._key(),
-            {
-                "id": self.id,
-                "request_id": self.request_id or "",
-                "parent": self.parent,
-                "service": self.agent_name,
-                "method": self.method,
-                "args": args_json,
-            },
-        )
-        # Register this future under its request so local controllers can clean it up
+        # Store scalar fields in a Redis Hash: future:<id>, and register it under its
+        # request so local controllers can clean it up.
+        fields = {
+            "id": self.id,
+            "request_id": self.request_id or "",
+            "parent": self.parent,
+            "service": self.agent_name,
+            "method": self.method,
+            "args": args_json,
+        }
+        commands = [("HSET", self._key(), fields)]
         if self.request_id:
-            self.redis.sadd(f"request:{self.request_id}:futures", self.id)
+            commands.append(("SADD", f"request:{self.request_id}:futures", self.id))
+        if write_unless_locked(self.redis.client, self.request_id, *commands) is None:
+            raise AgentCallError(
+                f"Request {self.request_id} already finished, so "
+                f"{agent_name}.{method} was not called."
+            )
         # If a future is calculated, this flag will be true
         self.calculated = False
         # Why the local controller refused the call instead of queueing it, if it did.
@@ -333,7 +345,11 @@ class Future(object):
     def _submit_request(self):
         """Send the gRPC request to the local controller."""
         stub = self._get_stub()
-        self.redis.hset(self._key(), "created_at", time.time_ns())
+        write_unless_locked(
+            self.redis.client,
+            self.request_id,
+            ("HSET", self._key(), "created_at", time.time_ns()),
+        )
 
         # Send the whole future hash as the request payload -- args and the id/method fields
         # are overridden below since the hash stores args are JSON-encoded (the executor needs the real dict)
@@ -367,18 +383,20 @@ class Future(object):
                 f"Could not send the call to {self.agent_name}.{self.method}: {reason}"
             )
             try:
-                self.redis.hset_multiple(
-                    f"future:{self.id}",
-                    {
-                        "error": message,
-                        "failed": 1,
-                        "error_name": SEND_FAILED,
-                        "finished_at": time.time_ns(),
-                        # The future is new, so this is its only log.
-                        "logs": json.dumps(
-                            [build_failure_entry(message, error_name=SEND_FAILED)]
-                        ),
-                    },
+                failure = {
+                    "error": message,
+                    "failed": 1,
+                    "error_name": SEND_FAILED,
+                    "finished_at": time.time_ns(),
+                    # The future is new, so this is its only log.
+                    "logs": json.dumps(
+                        [build_failure_entry(message, error_name=SEND_FAILED)]
+                    ),
+                }
+                write_unless_locked(
+                    self.redis.client,
+                    self.request_id,
+                    ("HSET", f"future:{self.id}", failure),
                 )
                 # A root call that was never sent still needs its request cleaned up.
                 if self.request_id and not self.parent:
@@ -430,8 +448,10 @@ class Future(object):
         """
         if self.parent and self.waited_at is None:
             self.waited_at = time.time_ns()
-            self.redis.hset(
-                f"future:{self.parent}", f"waited:{self.id}", self.waited_at
+            write_unless_locked(
+                self.redis.client,
+                self.request_id,
+                ("HSET", f"future:{self.parent}", f"waited:{self.id}", self.waited_at),
             )
         failed = self.redis.hget(self._key(), "failed")
         if str(failed) == "1":
@@ -443,7 +463,7 @@ class Future(object):
             return self.result
 
         try:
-            self.result = wait_for_result(self.redis, self.id, timeout)
+            self.result = wait_for_result(self.redis, self.id, self.request_id, timeout)
         except TimeoutError:
             raise TimeoutError(
                 f"{self.agent_name}.{self.method} did not finish within {timeout} seconds"

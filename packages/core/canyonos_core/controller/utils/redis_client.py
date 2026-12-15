@@ -6,6 +6,7 @@
 import os
 import shlex
 import socket
+from itertools import chain
 
 import redis
 from redis.backoff import NoBackoff
@@ -25,6 +26,21 @@ _SERVER_TLS_FILES = (
     (internal_tls.CERT_ENV, "tls.crt"),
     (internal_tls.KEY_ENV, "tls.key"),
 )
+# Runs the commands in ARGV, each after its argument count, unless the request lock KEYS[1] exists; the last one's reply.
+_WRITE_UNLESS_LOCKED_SCRIPT = """
+if redis.call('EXISTS', KEYS[1]) == 1 then
+    return false
+end
+local i, reply = 1, false
+while i <= #ARGV do
+    local count = tonumber(ARGV[i])
+    reply = redis.call(unpack(ARGV, i + 1, i + count))
+    i = i + count + 1
+end
+return reply
+"""
+# Registered once on an unconnected client, so each call sends EVALSHA on its own client.
+_write_unless_locked = redis.Redis().register_script(_WRITE_UNLESS_LOCKED_SCRIPT)
 
 
 def connection_options(environ=None):
@@ -125,6 +141,20 @@ def hide_password(text):
     """Return `text` with the workflow group's Redis password masked."""
     password = os.environ.get(PASSWORD_ENV)
     return text.replace(password, "***") if password else text
+
+
+def write_unless_locked(client, request_id, *commands):
+    """Run `commands`, each a tuple of name, key and arguments (a dict for HSET's fields),
+    as one step on the redis-py `client` unless cleanup has locked `request_id`. None
+    when it has, so nothing was written; otherwise the last command's reply."""
+    args = []
+    for name, key, *rest in commands:
+        if rest and isinstance(rest[0], dict):
+            rest = list(chain.from_iterable(rest[0].items()))
+        args += [len(rest) + 2, name, key, *rest]
+    return _write_unless_locked(
+        keys=[f"request:{request_id}:locked"], args=args, client=client
+    )
 
 
 class RedisClient(object):

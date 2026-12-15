@@ -50,6 +50,11 @@ class LogHandler(logging.Handler):
                 agent_name=self._agent_name,
                 address=self._address,
             )
-            append_log_entry(self._redis, f"future:{future_id}", entry)
+            append_log_entry(
+                self._redis,
+                canyonos_context.get_request_id(),
+                f"future:{future_id}",
+                entry,
+            )
         except Exception:
             self.handleError(record)
