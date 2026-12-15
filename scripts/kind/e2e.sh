@@ -47,6 +47,10 @@
 #   - the project's Redis and a replica's gRPC refuse a plaintext client, a TLS client
 #     with no certificate and one another CA signed, and take the project's client
 #     certificate, so the requests and the dashboard above went over mutual TLS;
+#   - a call fails with an error within a minute when the agent replica running it
+#     crashes and restarts in its pod, when its pod is deleted at once and recreated
+#     under the same name, and, with the operator's maxDrainSeconds, when its pod is
+#     deleted and drains; requests work again once the replica is back;
 #   - a rotated Redis password restarts every pod that uses it, and requests still work;
 #   - `canyonos stop <name>`, from another folder, stops it on the cluster and closes both
 #     forwards, and `canyonos clean` removes the project and
@@ -69,6 +73,8 @@ CLUSTER_NAME="${CANYONOS_KIND_CLUSTER:-canyonos}"
 REGISTRY="localhost:5001"
 NS="canyonos-e2e"
 KUBECTL_VERSION="v1.36.0"
+# The operator's maxDrainSeconds (operator.sh), which the replica-loss checks time.
+MAX_DRAIN_SECONDS=45
 
 log() { printf '\n== %s\n' "$*"; }
 
@@ -133,6 +139,28 @@ EOF
   log "canyonos deploy (as the deployer)"
   cp -r /w/examples/helloworld /hw
   printf 'EXAMPLE=1\n' > /hw/helloworld/.env
+  # For the replica-loss checks: "crash" ends the replica's process in the middle of
+  # the call, with no cleanup, as an OOM kill does; "sleep" keeps the call running.
+  cat >> /hw/helloworld/agents/hello_agent.py <<'PY'
+
+
+import os as _os
+import time as _time
+
+_hello = HelloAgent.hello
+
+
+def _hello_or_stop(self, name: str) -> str:
+    if name == "crash":
+        _time.sleep(3)
+        _os._exit(1)
+    if name == "sleep":
+        _time.sleep(600)
+    return _hello(self, name)
+
+
+HelloAgent.hello = _hello_or_stop
+PY
   # Development mode (no usage events, no upgrade check) naming the release image,
   # so the build runs the canyonos-core image the operator was installed with.
   export CANYONOS_ENV=development CANYONOS_USAGE_URL=""
@@ -401,6 +429,85 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
     --request-id "${id}" || rc=$?
   kill "${redis_forward}" 2>/dev/null || true
   [ "${rc}" = 0 ] || fail "the replicas break the replica contract (lines above)"
+
+  log "A call fails within a minute when the replica running it crashes, is deleted, or drains"
+  # The project's poll interval (the operator's default): each replica's heartbeat.
+  poll_seconds=5
+  # LocalController's HEARTBEAT_MISSED_LIMIT: missed heartbeats before its calls fail.
+  heartbeat_missed_limit=6
+  # The operator's preStop pause: a poll interval and a second (agentPreStop).
+  prestop_seconds=$((poll_seconds + 1))
+  # The minute the checks promise: twice the time a killed replica takes to go stale.
+  lost_within=$((2 * heartbeat_missed_limit * poll_seconds))
+  # How long the "crash" call runs before it exits (hello_agent.py above).
+  crash_seconds=3
+  crashed_within=$((lost_within + crash_seconds))
+  # What maxDrainSeconds leaves the replica after its preStop pause (AgentEnv).
+  drain_seconds=$((MAX_DRAIN_SECONDS - prestop_seconds))
+  # The cap from the pod's deletion, and a heartbeat for the caller's replica to notice.
+  drained_within=$((MAX_DRAIN_SECONDS + poll_seconds))
+  helloagent_pod() {  # the name and UID of the project's HelloAgent pod
+    as_admin kubectl -n "${NS}" get pods -l "canyonos.canyoncode.ai/project=${project}" \
+      -o jsonpath='{range .items[*]}{.metadata.name} {.metadata.uid}{"\n"}{end}' | grep -- '-helloagent-' | head -1
+  }
+  call_hello() {  # name: the request_id of a workflow call that has HelloAgent greet it
+    curl -s -m 10 -X POST "${api}/${workflow_id}" -H "Authorization: Bearer ${api_key}" \
+      -H 'Content-Type: application/json' -d "{\"query\": \"$1\"}" \
+      | python -c 'import sys, json; print(json.load(sys.stdin)["request_id"])'
+  }
+  fails_within() {  # request_id, seconds: the call ends within them, with the error a lost replica gives
+    local deadline=$((SECONDS + $2)) answer=""
+    while [ "${SECONDS}" -lt "${deadline}" ]; do
+      answer="$(curl -s -m 5 -H "Authorization: Bearer ${api_key}" "${api}/status/$1" || true)"
+      case "${answer}" in *'"status":"pending"'* | *'"status": "pending"'* | "") sleep 1 ;; *) break ;; esac
+    done
+    echo "${answer}" | grep -q "stopped before it finished" || { echo "after $2 s: ${answer}"; return 1; }
+  }
+  replaced() {  # old pod UID: wait until a new HelloAgent pod is ready
+    local pod uid
+    for _ in $(seq 150); do
+      read -r pod uid <<< "$(helloagent_pod)"
+      if [ -n "${uid}" ] && [ "${uid}" != "$1" ] && as_admin kubectl -n "${NS}" wait "pod/${pod}" \
+          --for=condition=Ready --timeout=2s >/dev/null 2>&1; then
+        return 0
+      fi
+      sleep 2
+    done
+    return 1
+  }
+  read -r pod uid <<< "$(helloagent_pod)"
+  [ -n "${pod}" ] || fail "no HelloAgent pod of ${project}"
+  # One replica, so the calls below run on the pod the checks stop.
+  count="$(as_admin kubectl -n "${NS}" get pods -l "canyonos.canyoncode.ai/project=${project}" \
+    -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' | grep -c -- '-helloagent-')"
+  [ "${count}" = 1 ] || fail "HelloAgent runs ${count} replicas; the replica-loss checks need 1"
+  # The process exits on its own, as when the kernel kills it for memory: the pod and its
+  # address stay, and Kubernetes restarts the container in it.
+  id="$(call_hello crash)" || fail "the crash call was not taken"
+  fails_within "${id}" "${crashed_within}" || fail "a call to a replica that crashed did not fail within a minute"
+  as_admin kubectl -n "${NS}" wait "pod/${pod}" --for=condition=Ready --timeout=5m >/dev/null \
+    || fail "the crashed HelloAgent replica did not come back"
+  requests || fail "requests after a HelloAgent replica crashed"
+  # Deleted at once: the StatefulSet recreates the pod under the same name and address.
+  id="$(call_hello sleep)" || fail "the sleep call was not taken"
+  sleep 5
+  as_admin kubectl -n "${NS}" delete pod "${pod}" --grace-period=0 --force >/dev/null 2>&1 \
+    || fail "could not delete ${pod}"
+  fails_within "${id}" "${lost_within}" || fail "a call to a replica whose pod was deleted did not fail within a minute"
+  replaced "${uid}" || fail "the deleted HelloAgent pod was not recreated"
+  read -r pod uid <<< "$(helloagent_pod)"
+  requests || fail "requests after a HelloAgent pod was recreated"
+  # Deleted as a spot machine's reclaim deletes it: the replica drains for what the
+  # operator's maxDrainSeconds leaves it and fails the call it still runs before then.
+  drain="$(as_admin kubectl -n "${NS}" exec "${pod}" -- printenv CANYONOS_SHUTDOWN_GRACE_SECONDS)"
+  [ "${drain}" = "${drain_seconds}" ] \
+    || fail "maxDrainSeconds ${MAX_DRAIN_SECONDS} left the replica a drain of ${drain} s, not ${drain_seconds}"
+  id="$(call_hello sleep)" || fail "the sleep call was not taken"
+  sleep 5
+  as_admin kubectl -n "${NS}" delete pod "${pod}" --wait=false >/dev/null || fail "could not delete ${pod}"
+  fails_within "${id}" "${drained_within}" || fail "a call to a draining replica did not fail within maxDrainSeconds"
+  replaced "${uid}" || fail "the drained HelloAgent pod was not recreated"
+  requests || fail "requests after a HelloAgent pod drained"
 
   log "Two workflow groups share a namespace: the second runs beside the first, which keeps running"
   first() {  # the first workflow group's CanyonProject and Redis pod, and its config's version
@@ -846,7 +953,9 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && { pwd -W 2>/dev/null || pwd
 
 log "CanyonOS's images from this checkout (bun run canyonos:dev --images-only)"
 (cd "${REPO}" && bun run canyonos:dev --images-only)
-CANYONOS_KIND_CLUSTER="${CLUSTER_NAME}" "$(dirname "${BASH_SOURCE[0]}")/operator.sh"
+# A drain shorter than the grace period, as on spot machines: the replica-loss checks time it.
+CANYONOS_KIND_CLUSTER="${CLUSTER_NAME}" CANYONOS_KIND_MAX_DRAIN_SECONDS="${MAX_DRAIN_SECONDS}" \
+  "$(dirname "${BASH_SOURCE[0]}")/operator.sh"
 
 kube="$(mktemp -d)"
 trap 'rm -rf "${kube}"' EXIT

@@ -150,6 +150,14 @@ involved. Docker sends it on `docker stop`, Kubernetes when it rolls or scales d
 starts containers with a matching `--stop-timeout` of 180 s, and the operator sets it
 from the pod's grace period. The replica drains until idle or until that time, then exits.
 
+On spot machines, set the operator's `maxDrainSeconds` below the cloud's notice before it
+takes a machine back (for example 90 on AWS, which gives 120). The operator then gives
+each agent replica a shorter drain, counted from the pod's deletion. The replica fails
+its unfinished calls and exits before the machine stops. The pod's grace period does
+not change. The cap counts from the pod's deletion, which on a spot notice something on
+the cluster, such as a node termination handler or the autoscaler's drain, must issue:
+CanyonOS does not delete the pod itself.
+
 ## Teardown
 
 A stop is a drain of everything, converged through the loop, so the Reconciler is never

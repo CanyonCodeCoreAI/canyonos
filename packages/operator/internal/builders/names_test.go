@@ -103,7 +103,7 @@ func TestTwoProjectsShareNoNameOrPod(t *testing.T) {
 			"Role/gc":              GCRole(p).Name,
 			"RoleBinding/gc":       GCRoleBinding(p).Name,
 			"Secret/api-key":       APIKeySecret(p).Name,
-			"StatefulSet/agent":    AgentStatefulSet(p, agent).Name,
+			"StatefulSet/agent":    AgentStatefulSet(p, agent, 0).Name,
 			"Service/agent":        AgentService(p, agent).Name,
 		}
 	}
@@ -132,7 +132,7 @@ func TestTwoProjectsShareNoNameOrPod(t *testing.T) {
 		EndpointStatefulSet(b, "core").Spec.Template.Labels,
 		RedisStatefulSet(b, RedisImage, "v1").Spec.Template.Labels,
 		GCDeployment(b, "core", "").Spec.Template.Labels,
-		AgentStatefulSet(b, agentB).Spec.Template.Labels,
+		AgentStatefulSet(b, agentB, 0).Spec.Template.Labels,
 	}
 	agentA := &canyonosv1alpha1.CanyonAgent{
 		ObjectMeta: metav1.ObjectMeta{Name: AgentName(a.Name, testAgent)},

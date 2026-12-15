@@ -50,6 +50,7 @@ func main() {
 	var canyonosVersion string
 	registryAliases := aliasFlag{}
 	var enableLeaderElection, secureMetrics, enableHTTP2, fixedUsers bool
+	var maxDrainSeconds int64
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0", "The address the metrics endpoint binds to. "+
 		"Use :8443 for HTTPS or :8080 for HTTP, or leave as 0 to disable the metrics service.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
@@ -84,6 +85,10 @@ func main() {
 			"e.g. OpenShift, which assigns each namespace its own range.")
 	// Production logging by default; --zap-devel switches to development logs.
 	opts := zap.Options{}
+	flag.Int64Var(&maxDrainSeconds, "max-drain-seconds", 0,
+		"The longest an agent's stopping replica may take from its pod's deletion before it fails "+
+			"the calls it still runs and stops; 0: its grace period. On spot machines, set it below "+
+			"the cloud's notice before it takes a machine back (e.g. 90 on AWS, which gives 120).")
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
 
@@ -165,12 +170,13 @@ func main() {
 		os.Exit(1)
 	}
 	if err := (&controller.CanyonAgentReconciler{
-		Client:        mgr.GetClient(),
-		Scheme:        mgr.GetScheme(),
-		APIReader:     mgr.GetAPIReader(),
-		RedisFor:      projectRedis.For,
-		RedisLogin:    projectRedis.Login,
-		PlatformUsers: !fixedUsers,
+		Client:          mgr.GetClient(),
+		Scheme:          mgr.GetScheme(),
+		APIReader:       mgr.GetAPIReader(),
+		RedisFor:        projectRedis.For,
+		RedisLogin:      projectRedis.Login,
+		PlatformUsers:   !fixedUsers,
+		MaxDrainSeconds: maxDrainSeconds,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "canyonagent")
 		os.Exit(1)

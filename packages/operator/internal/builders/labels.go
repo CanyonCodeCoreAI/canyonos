@@ -30,6 +30,8 @@ const (
 	volumeTmp     = "tmp"
 	envHealthPort = "CANYONOS_HEALTH_PORT"
 	envHome       = "HOME"
+	// envShutdownGrace is how long a replica drains after its SIGTERM.
+	envShutdownGrace = "CANYONOS_SHUTDOWN_GRACE_SECONDS"
 	// dropAll drops every Linux capability (the restricted profile).
 	dropAll = "ALL"
 	// pythonCommand runs core's entry points in the canyonos-core image.

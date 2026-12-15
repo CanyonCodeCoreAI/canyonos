@@ -39,7 +39,10 @@ from canyonos_core.llm_gateway.hooks import (
 try:
     from canyonos_core.controller import gateway_headers, governance
     from canyonos_core.controller.health import start_health_server, stop_health_server
-    from canyonos_core.controller.local_controller_frontend import start_server
+    from canyonos_core.controller.local_controller_frontend import (
+        STARTED_AT_METADATA,
+        start_server,
+    )
     from canyonos_core.controller.utils.gpu_metrics import read_gpu_percent
     from canyonos_core.controller.utils.redis_client import (
         RedisClient,
@@ -61,7 +64,7 @@ except ImportError:
     import gateway_headers
     from canyonos_health import start_health_server, stop_health_server
     from gpu_metrics import read_gpu_percent
-    from local_controller_frontend import start_server
+    from local_controller_frontend import STARTED_AT_METADATA, start_server
     from log_handler import LogHandler
     from redis_client import RedisClient, write_unless_locked
     import canyonos_replica_identity as replica_identity
@@ -152,6 +155,11 @@ FORWARD_TIMEOUT_SECONDS = 2
 # reconciler replaces it meanwhile.
 REPLICA_DOWN_SECONDS = 30
 FORWARD_RETRIES = 8
+# Heartbeats a replica may miss before the calls it took are failed: it was killed and
+# nothing has replaced it yet.
+HEARTBEAT_MISSED_LIMIT = 6
+# How long a channel to a restarted replica stays open for the calls still on it.
+RETIRED_CHANNEL_CLOSE_SECONDS = 60
 # One question's wait plus 5 minutes; a call that asks several can still outrun it.
 FUTURE_RESULT_TIMEOUT_SECONDS = human_input.QUESTION_TIMEOUT_SECONDS + 300
 ENDPOINT_LOG_SOURCE = "Endpoint"
@@ -279,8 +287,11 @@ class LocalController(object):
         self.replica_id = None
         # self._forwarded is how a replica remembers which replica is running each call it handed off, so it can fail those calls if that replica disappears.
         self._forwarded = {}
-        # The calls in _forwarded whose replica took them; the rest are still being sent.
-        self._taken = set()
+        # The start time of the process that took each call in _forwarded, by future_id
+        # (None from a replica too old to send it); a call not here is still being sent.
+        self._taken_started_at = {}
+        # The start time of the process last seen at each address, to tell a restart.
+        self._started_at_seen = {}
         # Addresses of forwards whose replica left routing_table:replicas, as of the last tick.
         self._gone = set()
         # Cache for gRPC stubs to remote controllers
@@ -289,7 +300,12 @@ class LocalController(object):
         # Result callbacks on executor and gRPC threads create stubs too, not just
         # the loop that forwards requests.
         self._remote_stubs_lock = threading.Lock()
-        self.server, self.servicer = start_server(port, my_address=self._my_address)
+        # This process's start time, in its heartbeat and in its answer to every
+        # forward. Set before the server serves, so even the first forward carries it.
+        self._started_at = str(time.time())
+        self.server, self.servicer = start_server(
+            port, my_address=self._my_address, started_at=self._started_at
+        )
         self.request_queue = self.servicer.request_queue
         # Let the gRPC servicer fan a result out to this machine's consumers as
         # soon as it arrives via WriteResult (see _fan_out_to_consumers).
@@ -362,7 +378,7 @@ class LocalController(object):
             self._status,
             self._metrics_key,
             {
-                "started_at": now,
+                "started_at": self._started_at,
                 "observed_at": now,
                 "canyonos.agent.requests": 0,
                 "canyonos.agent.failures": 0,
@@ -713,7 +729,7 @@ class LocalController(object):
                     if self._status == "healthy":
                         self.redis.set(self._status_key, "healthy")
                 self._load_routing()
-                self._fail_calls_to_gone_replicas()
+                self._fail_calls_to_lost_replicas()
                 if self._worker_limit is not None:
                     # After the memory read: what glibc still holds for other threads belongs in the peak.
                     self._malloc_trim(0)
@@ -1768,7 +1784,7 @@ class LocalController(object):
         # ping-pong between replicas).
         data["route_to"] = address
         self._forwarded[data.get("future_id")] = address
-        self._taken.discard(data.get("future_id"))
+        self._taken_started_at.pop(data.get("future_id"), None)
         request = local_controller_pb2.JsonResponse(response=json.dumps(data))
         call = self._get_remote_stub(address).Execute.future(
             request, timeout=FORWARD_TIMEOUT_SECONDS
@@ -1796,8 +1812,11 @@ class LocalController(object):
         of retries, fails the request."""
         error = call.exception()
         if error is None:
+            started_at = dict(call.trailing_metadata() or ()).get(STARTED_AT_METADATA)
+            if started_at:
+                self._note_started_at(address, started_at)
             if self._forwarded.get(data.get("future_id")) == address:
-                self._taken.add(data.get("future_id"))
+                self._taken_started_at[data.get("future_id")] = started_at
             self._count_unsent(-1)
             return
         retries = data.get("retries", 0) + 1
@@ -1924,11 +1943,10 @@ class LocalController(object):
                     note_error,
                 )
 
-    def _fail_calls_to_gone_replicas(self):
-        """Fail every call a replica took and then left the routing table without
-        draining, such as one on a machine that died, so its caller gets an error
-        instead of waiting. A call that replica never took is left to _on_forwarded,
-        which routes it again."""
+    def _fail_calls_to_lost_replicas(self):
+        """Fail every call a replica took and can no longer finish (_why_lost), so its
+        caller gets an error instead of waiting. A call that replica never took is left
+        to _on_forwarded, which routes it again."""
         # Not routing_table:addresses, which drops a draining replica whose calls still finish.
         published = self.redis.hgetall("routing_table:replicas")
         if not published:
@@ -1942,16 +1960,93 @@ class LocalController(object):
         }
         forwarded = list(self._forwarded.items())
         self._gone = {address for _, address in forwarded if address not in known}
+        with self._remote_stubs_lock:
+            connected = set(self._remote_stubs)
+        heartbeats = self._heartbeats(
+            {address for _, address in forwarded if address in known} | connected
+        )
+        for address, (started_at, _) in heartbeats.items():
+            self._note_started_at(address, started_at)
+        stale_before = time.time() - HEARTBEAT_MISSED_LIMIT * self._metrics_interval
         for future_id, address in forwarded:
-            if address in self._gone and future_id in self._taken:
-                call = self.redis.hgetall(f"future:{future_id}")
-                self._mark_future_failed(
-                    future_id,
-                    call.get("request_id"),
-                    f"{call.get('service')}.{call.get('method')} stopped before it "
-                    "finished: its replica is gone (its machine may have stopped).",
-                    error_name=REPLICA_REMOVED_ERROR,
-                )
+            why = self._why_lost(
+                future_id, address, heartbeats.get(address, (None, None)), stale_before
+            )
+            if why is None:
+                continue
+            call = self.redis.hgetall(f"future:{future_id}")
+            logger.warning("Failing %s: %s at %s.", future_id, why, address)
+            self._mark_future_failed(
+                future_id,
+                call.get("request_id"),
+                f"{call.get('service')}.{call.get('method')} stopped before it "
+                f"finished: {why}.",
+                error_name=REPLICA_REMOVED_ERROR,
+            )
+
+    def _why_lost(self, future_id, address, heartbeat, stale_before):
+        """Why the replica at `address` can no longer finish the call `future_id` it
+        took, or None when it still can or never took it. `heartbeat` is that
+        address's (started_at, observed_at), both None without one here. Lost when
+        the replica:
+        - left the routing table without draining, such as one on a machine that died;
+        - restarted: another process runs at its address, as when Kubernetes restarts
+          an OOM-killed container or recreates a pod under the same name;
+        - last reported before `stale_before` (HEARTBEAT_MISSED_LIMIT missed
+          heartbeats): it was killed and nothing has replaced it yet."""
+        if future_id not in self._taken_started_at:
+            return None
+        taken_by = self._taken_started_at.get(future_id)
+        started_at, observed_at = heartbeat
+        if address in self._gone:
+            return "its replica is gone (its machine may have stopped)"
+        if taken_by and started_at and started_at != taken_by:
+            return "its replica restarted"
+        if observed_at is not None and observed_at < stale_before:
+            return "its replica stopped responding"
+        return None
+
+    def _heartbeats(self, addresses):
+        """The heartbeat each of `addresses` has in this machine's Redis, as
+        (started_at, observed_at): the start time of the process at that address and
+        when it last reported. An address with none here, such as a replica on another
+        machine, is left out."""
+        addresses = sorted(addresses)
+        if not addresses:
+            return {}
+        pipe = self.redis.client.pipeline(transaction=False)
+        for address in addresses:
+            pipe.hmget(f"controller:{address}:metrics", "started_at", "observed_at")
+        heartbeats = {}
+        for address, (started_at, observed_at) in zip(addresses, pipe.execute()):
+            if started_at is None or observed_at is None:
+                continue
+            if isinstance(started_at, bytes):
+                started_at = started_at.decode()
+            heartbeats[address] = (started_at, float(observed_at))
+        return heartbeats
+
+    def _note_started_at(self, address, started_at):
+        """Record the start time of the process at `address`, retiring the channel to
+        it when that changed: the replica restarted."""
+        previous = self._started_at_seen.get(address)
+        self._started_at_seen[address] = started_at
+        if previous is None or previous == started_at:
+            return
+        logger.info("The replica at %s restarted; reconnecting to it.", address)
+        self._retire_channel(address)
+
+    def _retire_channel(self, address):
+        """Drop the cached channel to `address`, so the next call opens a new one, which
+        looks up the address again (a recreated pod has a new IP)."""
+        with self._remote_stubs_lock:
+            self._remote_stubs.pop(address, None)
+            channel = self._remote_channels.pop(address, None)
+        if channel is not None:
+            # Not at once: calls still on the old channel finish first.
+            closer = threading.Timer(RETIRED_CHANNEL_CLOSE_SECONDS, channel.close)
+            closer.daemon = True
+            closer.start()
 
     def _fan_out_to_consumers(
         self, future_id, request_id, result=None, failed=0, error_message="", relay=True
@@ -1976,7 +2071,7 @@ class LocalController(object):
         # Code in this process waiting on the value (wait_for_result) wakes at once.
         notify_result(future_id)
         self._forwarded.pop(future_id, None)
-        self._taken.discard(future_id)
+        self._taken_started_at.pop(future_id, None)
         if not relay:
             return
         for address in self.redis.smembers(f"future:{future_id}:consumers"):

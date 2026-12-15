@@ -18,6 +18,8 @@
 #   CANYONOS_KIND_REUSE_VALUES  1: upgrade with --reset-then-reuse-values, as the
 #                               Kubernetes guide upgrades: the settings the installed
 #                               release was given, on this chart's own defaults.
+#   CANYONOS_KIND_MAX_DRAIN_SECONDS  The chart's maxDrainSeconds, for this checkout's
+#                               install (default: the chart's, 0).
 #   CANYONOS_KIND_DATABASE_URL  A Postgres the CanyonOS API keeps its data in
 #                               (databaseUrl), instead of the chart's own.
 # Needs docker, kind and kubectl; helm runs in a container.
@@ -146,5 +148,6 @@ helm upgrade --install canyonos /charts/canyonos-operator \
   --set controllerImage="${core}" \
   --set dashboard.apiImage="${api}" \
   --set dashboard.webImage="${web}" \
+  --set maxDrainSeconds="${CANYONOS_KIND_MAX_DRAIN_SECONDS:-0}" \
   --wait --timeout 10m >/dev/null
 echo "operator, builder, CanyonOS API and dashboard installed; the dashboard takes each workflow group's own API key"

@@ -48,6 +48,13 @@ openshift: null
 # false still counts.
 fixedUsers: null
 
+# The longest an agent's stopping replica may take, in seconds from its pod's deletion:
+# it fails the calls it still runs and stops before then. 0: its grace period (180 s by
+# default). On spot machines, set it below the notice the cloud gives before it takes a
+# machine back, e.g. 90 on AWS, which gives 120: callers then get an error before the
+# machine is gone, instead of waiting for a reply that never comes.
+maxDrainSeconds: 0
+
 # One operator serves the whole cluster (a second install is refused), one project per
 # namespace. Empty: it runs projects in any namespace (cluster-wide permissions).
 # A list: only in these namespaces, with its permissions granted in them alone; add a

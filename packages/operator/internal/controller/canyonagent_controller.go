@@ -45,6 +45,9 @@ type CanyonAgentReconciler struct {
 	// PlatformUsers runs agents under the user IDs the platform assigns (OpenShift)
 	// instead of the one their images expect (builders.UsePlatformUsers).
 	PlatformUsers bool
+	// MaxDrainSeconds caps how long a stopping replica may take from its pod's
+	// deletion (builders.AgentEnv); 0: its grace period.
+	MaxDrainSeconds int64
 }
 
 // +kubebuilder:rbac:groups=canyonos.canyoncode.ai,resources=canyonagents,verbs=get;list;watch;update;patch
@@ -157,7 +160,7 @@ func (r *CanyonAgentReconciler) reconcileAgent(
 	if err := releaseLost(ctx, r.Client, agent.Namespace, replicas.selector); err != nil {
 		return false, "", "", err
 	}
-	want := builders.AgentStatefulSet(project, agent)
+	want := builders.AgentStatefulSet(project, agent, r.MaxDrainSeconds)
 	if r.PlatformUsers {
 		builders.UsePlatformUsers(&want.Spec.Template)
 	}

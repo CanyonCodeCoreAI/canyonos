@@ -58,12 +58,20 @@ def _already_holds(redis, future_id, result, failed):
     return result is not None and record.get("result") == result
 
 
+# Every Execute answer carries the replica's process start time in this trailing
+# metadata, so the sender can tell when another process later runs at that address.
+STARTED_AT_METADATA = "canyonos-started-at"
+
+
 class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer):
     """gRPC servicer that accepts requests and pushes them into a queue."""
 
-    def __init__(self, my_address="unknown"):
+    def __init__(self, my_address="unknown", started_at=None):
         self.request_queue = queue.Queue()
         self.my_address = my_address
+        # This process's start time, sent back with every Execute answer so the sender
+        # can tell when this replica later restarts (LocalController._note_started_at).
+        self.started_at = started_at
         # Redis client for writing results back to local Redis
         redis_host = os.environ.get("CANYONOS_REDIS_HOST", "localhost")
         redis_port = int(os.environ.get("CANYONOS_REDIS_PORT", 6379))
@@ -88,6 +96,8 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
     def Execute(self, request, context):
         """Accept an Execute request and push it into the queue."""
         logger.info(f"Received request: {request.response}")
+        if self.started_at:
+            context.set_trailing_metadata(((STARTED_AT_METADATA, self.started_at),))
         try:
             payload = json.loads(request.response)
         except ValueError:
@@ -311,7 +321,7 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
             self.redis.delete(lock_key)
 
 
-def start_server(port=50051, my_address="unknown"):
+def start_server(port=50051, my_address="unknown", started_at=None):
     """Start the gRPC server."""
     try:
         from canyonos_core.controller.utils.grpc_options import (
@@ -321,7 +331,7 @@ def start_server(port=50051, my_address="unknown"):
     except ImportError:
         from grpc_options import GRPC_SERVER_OPTIONS, add_server_port
 
-    servicer = LocalControllerServicer(my_address=my_address)
+    servicer = LocalControllerServicer(my_address=my_address, started_at=started_at)
 
     # Several, so incoming calls and returning results do not wait on each other.
     server = grpc.server(

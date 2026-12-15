@@ -55,6 +55,9 @@ spec:
             - --registry-alias={{ $pull }}={{ $push }}
             {{- end }}
             {{- end }}
+            {{- with .Values.maxDrainSeconds }}
+            - --max-drain-seconds={{ . }}
+            {{- end }}
             {{- with .Values.watchNamespaces }}
             - --watch-namespaces={{ join "," . }}
             {{- end }}

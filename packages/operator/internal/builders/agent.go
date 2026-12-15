@@ -96,7 +96,10 @@ func AgentService(p *canyonosv1alpha1.CanyonProject, agent *canyonosv1alpha1.Can
 // AgentStatefulSet runs one pod per replica, each with a LocalController and the
 // agent's code. StatefulSet: each replica keeps its name and address across
 // restarts, and the highest number goes first on scale-down, as CanyonOS expects.
-func AgentStatefulSet(p *canyonosv1alpha1.CanyonProject, agent *canyonosv1alpha1.CanyonAgent) *appsv1.StatefulSet {
+// maxDrainSeconds caps the replica's drain (AgentEnv).
+func AgentStatefulSet(
+	p *canyonosv1alpha1.CanyonProject, agent *canyonosv1alpha1.CanyonAgent, maxDrainSeconds int64,
+) *appsv1.StatefulSet {
 	labels := agentLabels(p, agent)
 	probe := func(path string, period, failures int32) *corev1.Probe {
 		return &corev1.Probe{
@@ -121,7 +124,7 @@ func AgentStatefulSet(p *canyonosv1alpha1.CanyonProject, agent *canyonosv1alpha1
 		Containers: []corev1.Container{{
 			Name:    "agent",
 			Image:   agent.Spec.Image,
-			Env:     AgentEnv(p, agent),
+			Env:     AgentEnv(p, agent, maxDrainSeconds),
 			EnvFrom: appEnv(agent.Spec.EnvSecretRef),
 			Ports: []corev1.ContainerPort{
 				{Name: portGRPC, ContainerPort: AgentPort},
@@ -165,7 +168,11 @@ func AgentStatefulSet(p *canyonosv1alpha1.CanyonProject, agent *canyonosv1alpha1
 // address, its Redis, the project's settings, the LLM gateway, and the opt-ins for
 // health checks and the SIGTERM drain. The agent's own env comes first, so it
 // cannot override the platform's, as `-e` beats `--env-file` on Docker.
-func AgentEnv(p *canyonosv1alpha1.CanyonProject, agent *canyonosv1alpha1.CanyonAgent) []corev1.EnvVar {
+// maxDrainSeconds (0: none) caps the drain from the pod's deletion, so on a spot
+// machine the replica fails its calls before the cloud takes the machine back.
+func AgentEnv(
+	p *canyonosv1alpha1.CanyonProject, agent *canyonosv1alpha1.CanyonAgent, maxDrainSeconds int64,
+) []corev1.EnvVar {
 	grace := int64(180)
 	if agent.Spec.TerminationGracePeriodSeconds != nil {
 		grace = *agent.Spec.TerminationGracePeriodSeconds
@@ -173,6 +180,9 @@ func AgentEnv(p *canyonosv1alpha1.CanyonProject, agent *canyonosv1alpha1.CanyonA
 	// Kubernetes counts the grace period from the deletion, the preStop pause included;
 	// the replica counts its drain from the SIGTERM that follows the pause.
 	drain := max(grace-agentPreStop(p), 1)
+	if maxDrainSeconds > 0 {
+		drain = min(drain, max(maxDrainSeconds-agentPreStop(p), 1))
+	}
 
 	env := append([]corev1.EnvVar{}, agent.Spec.Env...)
 	env = append(env,
@@ -184,7 +194,7 @@ func AgentEnv(p *canyonosv1alpha1.CanyonProject, agent *canyonosv1alpha1.CanyonA
 		pollIntervalEnv(p),
 		logsEnabledEnv(p),
 		corev1.EnvVar{Name: envHealthPort, Value: strconv.Itoa(HealthPort)},
-		corev1.EnvVar{Name: "CANYONOS_SHUTDOWN_GRACE_SECONDS", Value: strconv.FormatInt(drain, 10)},
+		corev1.EnvVar{Name: envShutdownGrace, Value: strconv.FormatInt(drain, 10)},
 		corev1.EnvVar{Name: envHome, Value: tmpDir},
 	)
 	env = append(env, replicaIDEnv(agent.Spec.AgentName)...)

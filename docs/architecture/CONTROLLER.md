@@ -369,8 +369,19 @@ Forwarding failures:
 - A forward to an unreachable replica (`UNAVAILABLE`) or one that doesn't accept it within
   2 seconds is retried with backoff, up to 8 times. That replica is skipped for 30 seconds.
   After that the call fails with `SendFailed`.
-- A call that a replica took fails with `ReplicaRemovedError` when that replica leaves
-  `routing_table:replicas` without draining.
+- A call that a replica took fails with `ReplicaRemovedError` when the caller's replica
+  sees one of these at its next heartbeat:
+  - The replica left `routing_table:replicas` without draining.
+  - The replica restarted. Each replica sends its process start time with every
+    `Execute` answer (`canyonos-started-at` trailing metadata) and in its heartbeat
+    (`started_at`). A different start time at the same address means a new process.
+    This happens on Kubernetes, where a restarted container or a recreated pod keeps
+    its address.
+  - The replica missed 6 heartbeats (30 s by default).
+
+  The caller also drops its cached channel to a restarted replica, so the next call
+  looks up its address again. A replica whose heartbeat is in another machine's Redis
+  is checked by its routing entry only.
 - The `error_name` values are constants in `controller/local_controller.py`,
   `controller/future.py`, `controller/governance.py` and `controller/utils/human_input.py`.
   The CanyonOS API's `FAILURE_CODES` (`modules/requests/requests.types.ts`) lists them
