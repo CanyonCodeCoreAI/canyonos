@@ -50,7 +50,6 @@ var _ = Describe("CanyonAgent API", func() {
 		Expect(k8sClient.Create(ctx, validAgent(name))).To(Succeed())
 		created := &canyonosv1alpha1.CanyonAgent{}
 		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name, Namespace: testNamespace}, created)).To(Succeed())
-		Expect(created.Spec.Type).To(Equal("agent"))
 		Expect(*created.Spec.Replicas).To(Equal(int32(1)))
 		Expect(*created.Spec.TerminationGracePeriodSeconds).To(Equal(int64(180)))
 	})
@@ -69,20 +68,7 @@ var _ = Describe("CanyonAgent API", func() {
 		Expect(*updated.Spec.Replicas).To(Equal(int32(3)))
 	})
 
-	It("needs database settings for, and only for, a database", func() {
-		database := validAgent(name)
-		database.Spec.Type = "database"
-		Expect(k8sClient.Create(ctx, database)).To(MatchError(ContainSubstring("only for, type database")))
-
-		database.Spec.Database = &canyonosv1alpha1.DatabaseSpec{Port: 5432, MountPath: testDatabaseMount}
-		Expect(k8sClient.Create(ctx, database)).To(Succeed())
-
-		agent := validAgent(name + "-x")
-		agent.Spec.Database = &canyonosv1alpha1.DatabaseSpec{Port: 5432, MountPath: "/data"}
-		Expect(k8sClient.Create(ctx, agent)).NotTo(Succeed())
-	})
-
-	It("keeps the agent name, project and type from changing", func() {
+	It("keeps the agent name and project from changing", func() {
 		Expect(k8sClient.Create(ctx, validAgent(name))).To(Succeed())
 		for field, mutate := range map[string]func(*canyonosv1alpha1.CanyonAgent){
 			"agentName":  func(a *canyonosv1alpha1.CanyonAgent) { a.Spec.AgentName = "Other" },

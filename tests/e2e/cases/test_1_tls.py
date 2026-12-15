@@ -21,9 +21,7 @@ from ..harness import (
     cli_value,
     docker,
     grpc_answers,
-    manifest,
     workflow_group_containers,
-    qualified,
     redis_port,
     redis_tls_context,
 )
@@ -91,14 +89,7 @@ def test_redis_refuses_plaintext_and_tls_without_a_client_certificate(
 
 
 def test_a_grpc_call_without_a_client_certificate_is_refused(recorder, deployed):
-    config = manifest(deployed.workflow_dir)
-    databases = {
-        qualified(deployed.workflow_dir, agent["name"])
-        for agent in config.get("agents", [])
-        if agent.get("type") == "database"
-    }
-    # Any agent replica serves gRPC; a database's address is its database port.
-    agent = next(name for name in deployed.agents if name not in databases)
+    agent = deployed.agents[0]
     routed = routed_replicas(store(recorder, deployed), agent)
     assert routed, f"{agent} has no routed replica"
     endpoint = next(

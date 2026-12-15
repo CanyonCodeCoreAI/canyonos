@@ -78,6 +78,12 @@ podAnnotations: {}
 metrics:
   enabled: true
 
+# The CanyonOS API's database, a Postgres of yours: its URL
+# (postgresql://user:password@host:5432/dbname), which the chart keeps in a Secret and the
+# API reads as DATABASE_URL. Set, the chart runs no Postgres: no pod, Service or disk.
+# Empty: the chart runs one, under dashboard (dbImage, storage, storageClassName).
+databaseUrl: ""
+
 # The CanyonOS API, which `canyonos deploy` runs every project through, with its Postgres,
 # in its own namespace; and, with enabled, the cluster's dashboard (the web front end on
 # that API), one for every project. The operator lists the projects for it, and the API

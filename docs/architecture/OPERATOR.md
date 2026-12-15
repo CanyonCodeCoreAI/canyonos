@@ -34,7 +34,7 @@ All three are in `canyonos.canyoncode.ai/v1alpha1`.
 | Resource      | Short name | One per                               | Becomes                                                                   |
 | ------------- | ---------- | ------------------------------------- | ------------------------------------------------------------------------- |
 | CanyonProject | `cproj`    | workflow group; several per namespace | Redis, Global Controller and endpoint                                     |
-| CanyonAgent   | `cagent`   | agent of a workflow group             | a StatefulSet and headless Service (a database agent keeps one disk)      |
+| CanyonAgent   | `cagent`   | agent of a workflow group             | a StatefulSet and headless Service                                        |
 | CanyonBuild   | `cbuild`   | in-cluster build of a workflow group  | a Job that receives the upload, builds images, applies the workflow group |
 
 A CanyonAgent's `metadata.name` must be its project's name, a hyphen, and the agent's
@@ -127,10 +127,6 @@ operator of this release; its pods restart once.
   group is deployed again: `apply-project` then applies CanyonAgents of the new names
   and deletes the old ones, carrying over an autoscaled count. The old one unroutes
   nothing the new one has taken over.
-- A database agent's StatefulSet of the new name waits (`WaitingForOldDatabase`) until
-  the old one's pod has stopped, then mounts its disk, `data-<agent>-0`, instead of
-  making its own: two database servers never write one disk, and the data carries
-  over.
 - The Global Controller scales `<project>-<agent>`, falling back to the agent's old name.
 
 ## How it works
@@ -146,8 +142,7 @@ operator of this release; its pods restart once.
 5. Updates are a surge update the operator runs itself: one extra replica from the new
    revision, then old pods replaced one at a time once the new ones are ready.
 6. A pod still stopping a minute after its grace period ends counts as lost and is
-   force-deleted so the StatefulSet can replace it. A database pod never is, since the
-   node may still be writing its disk.
+   force-deleted so the StatefulSet can replace it.
 
 `spec.auth.apiKeyHash` says who may call the workflow group's workflows: the sha256 of
 its API key, as 64 lowercase hex characters (see [API key](../guides/AUTHORIZATION.md)).

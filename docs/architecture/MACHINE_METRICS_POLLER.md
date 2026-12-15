@@ -22,14 +22,14 @@ It is a container that looks at the host, not at itself. Docker and EC2 deploys 
 └───────────────┼────────────────────────────────────────┘
                 │ HGETALL, once per poll tick
                 ▼
-        Global Controller ──► dashboard's Postgres
+        Global Controller ──► the CanyonOS API's database
 ```
 
 The poller sees the host because it shares the host's PID and network namespaces and mounts the host root read-only. Without that it would measure its own container.
 
 - It samples every `poll_interval` seconds from `workflow_group.yaml` (default 5).
 - If one source fails (no GPU, no `/proc/pressure`), it logs the failure and still writes the rest of the sample.
-- Each sample overwrites one hash in the machine's Redis. The Global Controller reads it on its poll tick, stores it in the dashboard's Postgres and hands it to the [OTel Collector](OTEL_COLLECTOR.md).
+- Each sample overwrites one hash in the machine's Redis. The Global Controller reads it on its poll tick, stores it in the CanyonOS API's database and hands it to the [OTel Collector](OTEL_COLLECTOR.md).
 
 Each field is stored under its OTel metric name and becomes a gauge on the resource `canyonos-machine-<host>`. `MACHINE_GAUGES` in `schema/otel_metrics.py` is the list.
 

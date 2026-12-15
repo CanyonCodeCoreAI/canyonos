@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Shapes spans, metric samples and logs into records of the dashboard's Postgres tables
+"""Shapes spans, metric samples and logs into records of the CanyonOS API's database tables
 and writes them there.
 
 The dashboard is optional, so a write never raises: a database that cannot be reached
@@ -25,11 +25,8 @@ from canyonos_core.schema.otel_metrics import (
 
 logger = logging.getLogger(__name__)
 
-# The local dashboard's Postgres, by its container name on the workflow group's network.
-DASHBOARD_DATABASE_URL = os.environ.get(
-    "CANYONOS_DASHBOARD_DATABASE_URL",
-    "postgresql://canyonos:canyonos@canyonos-dashboard-db:5432/canyonos",
-)
+# The CanyonOS API's database, which the CLI or the operator always sets: empty for none.
+API_DATABASE_URL = os.environ.get("DATABASE_URL")
 # How long a database that did not answer is left alone before the next attempt.
 RETRY_SECONDS = 30
 ROLLUP_NANOS = 300 * 1_000_000_000
@@ -159,9 +156,9 @@ def _write(records, *statements):
     in one transaction on the shared connection, for one caller at a time. A database
     that does not answer is tried three times before the records are dropped."""
     global _connection, _reachable, _retry_at
-    # An empty address means no dashboard database to write to: the operator sets it so on
+    # No address means no CanyonOS API database to write to: the operator sets it empty on
     # Kubernetes, whose dashboard gets telemetry from the collector over OTLP.
-    if not DASHBOARD_DATABASE_URL:
+    if not API_DATABASE_URL:
         return
     with _lock:
         if time.monotonic() < _retry_at:
@@ -169,9 +166,7 @@ def _write(records, *statements):
         for attempts_left in (2, 1, 0):
             try:
                 if _connection is None or _connection.closed:
-                    _connection = psycopg.connect(
-                        DASHBOARD_DATABASE_URL, connect_timeout=2
-                    )
+                    _connection = psycopg.connect(API_DATABASE_URL, connect_timeout=2)
                 with _connection.transaction():
                     for sql in statements:
                         _connection.execute(sql, [Jsonb(records)])
@@ -181,19 +176,19 @@ def _write(records, *statements):
                 _retry_at = time.monotonic() + RETRY_SECONDS
                 if _reachable:
                     logger.warning(
-                        "The dashboard's database is not answering, so telemetry is "
+                        "The CanyonOS API's database is not answering, so telemetry is "
                         "dropped until it does: %s",
                         error,
                     )
                 _reachable = False
             except psycopg.Error as error:
                 logger.warning(
-                    "The dashboard's database refused telemetry, so it is dropped: %s",
+                    "The CanyonOS API's database refused telemetry, so it is dropped: %s",
                     error,
                 )
             else:
                 if not _reachable:
-                    logger.info("The dashboard's database is answering again.")
+                    logger.info("The CanyonOS API's database is answering again.")
                 _reachable = True
             break
 

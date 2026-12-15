@@ -5,15 +5,16 @@
 and answers as it is, with no LLM, through `canyonos test`, with the binary files
 macOS hides in config/ next to it, and keeps the workflow group's id out of the
 workflow's manifest, in the workflow_group.yaml of the workflow group's record, and
-writes none in the folder it deploys from. Its
-agent writes to and reads from a database agent, whose stock image never reports
-its own health, with the dashboard running as a deploy starts it. Deployed with
+writes none in the folder it deploys from. With no `.env`, neither its agent nor
+its endpoint gets a `DATABASE_URL`: CanyonOS gives agents no database. Deployed with
 `--no-api-key` and no CANYONOS_API_KEY, it warns that it is open, publishes an
 empty key hash, prints its curl without an Authorization header, answers without a
 key, and `canyonos list` marks it `(unauthenticated)`. A deploy that cannot come up
 names the reason: an agent whose replica cannot launch, a config
 file that is not valid YAML, with its line, or a `.python-version` outside 3.10
 to 3.15 or not saved as UTF-8."""
+
+import re
 
 import pytest
 
@@ -23,10 +24,12 @@ from ..harness import (
     canyonos,
     cli_value,
     deployed_endpoint,
+    deployment_group,
     docker,
     http,
     record,
     workflow_dir,
+    workflow_group_containers,
     workflow_group_redis,
     qualified,
     stop_workflow_group,
@@ -34,72 +37,12 @@ from ..harness import (
 )
 
 TEST_TIMEOUT = 900
-DASHBOARD_GROUP = "canyonos-dashboard"
 API_KEY_HASH_KEY = "auth:api_key_hash"
 BEARER = '-H "Authorization: Bearer <your api key>"'
 OPEN_WARNING = (
     "This workflow group has no API key: anyone who reaches the CanyonOS API can call "
     "its workflows and its dashboard routes. Set one with --api-key <key>."
 )
-PSYCOPG = "psycopg[binary]==3.3.6"
-DATABASE_AGENT = """
-  - name: StateDB
-    type: database
-    image: postgres:16-alpine
-    env:
-      POSTGRES_PASSWORD: password
-"""
-# Test-owned: the starter ships no code that reaches a database agent. It finds the
-# database the way the docs say, in the routing table on the replica's Redis, under
-# its name in the workflow group, `<workflow>.<agent>`, and retries while Postgres
-# finishes its first start, which nothing reports.
-DATABASE_CLIENT = """
-import json
-import os
-import time
-
-import psycopg
-import redis
-
-
-class MyAgent:
-    def run(self, query: str) -> str:
-        routes = redis.Redis(
-            host=os.environ["CANYONOS_REDIS_HOST"],
-            port=int(os.environ["CANYONOS_REDIS_PORT"]),
-            password=os.environ.get("CANYONOS_REDIS_PASSWORD"),
-            decode_responses=True,
-            ssl=os.environ.get("CANYONOS_REDIS_TLS") == "true",
-            ssl_ca_certs=os.environ.get("CANYONOS_REDIS_CA_FILE"),
-            ssl_certfile=os.environ.get("CANYONOS_REDIS_CERT_FILE"),
-            ssl_keyfile=os.environ.get("CANYONOS_REDIS_KEY_FILE"),
-        )
-        # The deployment names it `starter-<id>.StateDB`.
-        name = next(n for n in routes.hkeys("routing_table:addresses") if n.endswith(".StateDB"))
-        address = json.loads(routes.hget("routing_table:addresses", name))[0]
-        host, port = address.rsplit(":", 1)
-        deadline = time.monotonic() + 60
-        while True:
-            try:
-                with psycopg.connect(
-                    host=host,
-                    port=int(port),
-                    user="postgres",
-                    password="password",
-                    connect_timeout=5,
-                    autocommit=True,
-                ) as db:
-                    db.execute("create table if not exists notes (text text)")
-                    db.execute("insert into notes values (%s)", (query,))
-                    (stored,) = db.execute(
-                        "select string_agg(text, ',') from notes"
-                    ).fetchone()
-                return f"MyAgent stored: {stored}"
-            except psycopg.OperationalError:
-                if time.monotonic() > deadline:
-                    raise
-                time.sleep(1)
-"""
 
 
 @pytest.fixture
@@ -196,28 +139,29 @@ def test_a_deploy_without_an_api_key_answers_anyone(recorder, starter):
     assert "(unauthenticated)" in line, listed.output
 
 
-def test_new_app_agent_uses_its_database_agent(recorder, request, starter):
-    config = _manifest(starter)
-    text = config.read_text()
-    anchor = "\n# `POST /"
-    entrypoint = "    entrypoint: agents/my_agent.py\n"
-    assert anchor in text and entrypoint in text, text
-    text = text.replace(entrypoint, f'{entrypoint}    requirements: ["{PSYCOPG}"]\n')
-    config.write_text(text.replace(anchor, DATABASE_AGENT + anchor))
-    (workflow_dir(starter) / "agents" / "my_agent.py").write_text(DATABASE_CLIENT)
-    request.addfinalizer(
-        lambda: docker(
-            recorder,
-            ["compose", "-p", DASHBOARD_GROUP, "down", "--remove-orphans"],
-            check=False,
-        )
+def _replica_env(recorder, directory, replica):
+    """The environment of the one running replica of `replica`, an agent's name as
+    Docker writes it, or `endpoint`."""
+    group = deployment_group(recorder, directory)
+    pattern = re.compile(
+        rf"{re.escape(group)}-(.+--)?{re.escape(replica)}-[0-9a-f]{{8}}"
     )
-    canyonos(recorder, ["serve"], cwd=starter, timeout=600)
+    replicas = [
+        name
+        for name in workflow_group_containers(recorder, group)
+        if pattern.fullmatch(name)
+    ]
+    assert len(replicas) == 1, f"{replica} replicas: {replicas}"
+    return docker(recorder, ["exec", replicas[0], "env"]).stdout.splitlines()
+
+
+def test_new_app_agent_gets_no_database_url(recorder, starter):
+    assert not (workflow_dir(starter) / ".env").exists(), "the starter ships a .env"
     _deploy(recorder, starter)
-    call = _test(recorder, starter)
-    assert call.code == 0, call.output
-    result = call.json()["results"][0]["result"]
-    assert result == {"answer": "MyAgent stored: hello"}, call.stdout
+    for replica in ("myagent", "endpoint"):
+        env = _replica_env(recorder, starter, replica)
+        urls = [line for line in env if line.startswith("DATABASE_URL=")]
+        assert urls == [], f"{replica}'s DATABASE_URL: {urls}"
 
 
 def test_unlaunchable_replica_names_its_agent(recorder, starter):

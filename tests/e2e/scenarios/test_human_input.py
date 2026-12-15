@@ -182,7 +182,7 @@ def _hello_failure(store, request_id):
 
 
 def _dashboard_failure(recorder, request_id):
-    """The root span's status, as the dashboard database holds it."""
+    """The root span's status, as the CanyonOS API's database holds it."""
     for span in spans_of(recorder, request_id):
         if span["parent_span_id"] is None:
             return span["status_code"], span["status_message"]

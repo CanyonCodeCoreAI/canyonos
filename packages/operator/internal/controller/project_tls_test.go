@@ -250,18 +250,13 @@ var _ = Describe("CanyonProject controller: internal TLS", func() {
 			"the new config rolls Redis")
 	})
 
-	It("gives each agent a certificate of its own, gone with the agent, and a database none", func() {
+	It("gives each agent a certificate of its own, gone with the agent", func() {
 		running(nil)
 		agent := validAgent(testAgentName)
-		db := validAgent("acme-statedb")
-		db.Spec.AgentName, db.Spec.Image, db.Spec.Type = testDatabaseAgent, testDatabaseImage, builders.TypeDatabase
-		db.Spec.Database = &canyonosv1alpha1.DatabaseSpec{Port: 5432, MountPath: testDatabaseMount}
-		for _, a := range []*canyonosv1alpha1.CanyonAgent{agent, db} {
-			a.Namespace = namespace
-			Expect(k8sClient.Create(ctx, a)).To(Succeed())
-			_, err := agents().Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(a)})
-			Expect(err).NotTo(HaveOccurred())
-		}
+		agent.Namespace = namespace
+		Expect(k8sClient.Create(ctx, agent)).To(Succeed())
+		_, err := agents().Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(agent)})
+		Expect(err).NotTo(HaveOccurred())
 
 		name := builders.AgentTLSName(agent)
 		cert := certificate(name)
@@ -274,13 +269,6 @@ var _ = Describe("CanyonProject controller: internal TLS", func() {
 		get(agentSet, agent.Name)
 		Expect(secretEnvOf(agentSet.Spec.Template.Spec.Containers[0])).To(haveEntries(tlsEnv(name)))
 		Expect(agentSet.Spec.Template.Annotations).To(HaveKeyWithValue(builders.TLSAnnotation, version(name)))
-
-		dbSet := &appsv1.StatefulSet{}
-		get(dbSet, db.Name)
-		Expect(dbSet.Spec.Template.Annotations).NotTo(HaveKey(builders.TLSAnnotation))
-		err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: builders.AgentTLSName(db)},
-			&corev1.Secret{})
-		Expect(apierrors.IsNotFound(err)).To(BeTrue())
 	})
 
 	It("gives each of two projects in one namespace a CA and certificates of its own", func() {

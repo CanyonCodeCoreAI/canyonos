@@ -455,8 +455,8 @@ and allow the host port mapped to the endpoint container's `50051`: for
   drops; their replicas start again on the machines that are kept, and any calls they
   were running fail.
 - **Routing:** agents find each other by each replica's private IP and port. A database
-  or other system your code connects to must be reachable from every agent machine that
-  calls it.
+  or other system your code connects to, by the address in the workflow's `.env`, must
+  be reachable from every agent machine that calls it.
 - **`host.docker.internal`:** inside a replica, this is the agent machine it runs on,
   not the deploying machine.
 - **`.env`:** each replica gets its workflow's `.env`, as it does locally. It is copied

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Reads telemetry from a machine's Redis, stores it in the dashboard's Postgres and
+"""Reads telemetry from a machine's Redis, stores it in the CanyonOS API's database and
 forwards it to the collector for the external destinations.
 
 Runs inside the Global Controller. ``send_telemetry`` stores what each poll reads, so the
@@ -245,7 +245,7 @@ class ProcessLogHandler(logging.Handler):
             self.handleError(record)
 
     def store(self):
-        """Store the collected rows in the dashboard's Postgres and forward them to the
+        """Store the collected rows in the CanyonOS API's database and forward them to the
         external destinations."""
         records = [
             postgres_writer.log_record(self._rows.popleft())
@@ -316,7 +316,7 @@ def _records(rows, redis_client, workflow_group_id, workflow_ids):
 
 def store_metrics(samples):
     """Store machine and replica samples, as the Global Controller reads them from Redis,
-    in the dashboard's Postgres and forward them to the external destinations."""
+    in the CanyonOS API's database and forward them to the external destinations."""
     records = postgres_writer.metric_records(samples)
     postgres_writer.write_metrics(records)
     otel_collector.send_metrics(records)

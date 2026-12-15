@@ -274,7 +274,7 @@ test('an API that cannot answer the key check keeps the key and offers a retry',
             route,
             {
               error: 'database.unavailable',
-              message: "The dashboard's database is not ready yet; try again shortly.",
+              message: "The CanyonOS API's database is not ready yet; try again shortly.",
             } satisfies ApiErrorBody,
             503
           )

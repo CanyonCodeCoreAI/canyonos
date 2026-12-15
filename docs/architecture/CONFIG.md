@@ -89,14 +89,14 @@ on Kubernetes checks its config with `_validate_or_exit` (`kubernetes/commands.p
 | `__init__.py`          | `check_workflow` and `check_deployment`, which also check every `entrypoint`     |
 
 `load_deployment` parses `workflow_group.yaml` and every workflow's config into frozen
-dataclasses (`Manifest`, `CodeAgent`, `DatabaseAgent`, `Resources`, `RedisSpec`,
-`OtelSpec`, `EndpointSpec`, `RouteSpec`, `WebhookSpec`) and collects every violation before raising one
-`SchemaError`. Function names become Python source in the stub, so argument types are
+dataclasses (`Manifest`, `AgentSpec`, `Resources`, `RedisSpec`, `OtelSpec`,
+`EndpointSpec`, `RouteSpec`, `WebhookSpec`) and collects every violation before raising
+one `SchemaError`. Function names become Python source in the stub, so argument types are
 limited to builtins.
 
 The allowed keys are declared once, at the top of `manifest.py`: a workflow's top-level
-keys in `_WORKFLOW_KEYS`, `workflow_group.yaml`'s in `_DEPLOYMENT_KEYS`, and entry keys per
-type in `_AGENT_KEYS_BY_TYPE`. Anything else is rejected, and a workflow group key in a
+keys in `_WORKFLOW_KEYS`, `workflow_group.yaml`'s in `_DEPLOYMENT_KEYS`, and entry keys
+in `_AGENT_KEYS`. Anything else is rejected, and a workflow group key in a
 workflow's config is refused with a message that sends it to `workflow_group.yaml`. A key
 that no longer does anything goes in `_RETIRED_KEYS`, with the message to show. A
 provider's own section (`ec2-pool:`, `ec2-assign:`) is declared in its schema module
@@ -105,11 +105,10 @@ instead; see `packages/core/canyonos_core/reconciler/providers/README.md`.
 Cross-field rules live in `_agent`, `_agents`, `_routes`, `_webhooks`, `_router` and
 `_check_provider_sections`:
 
-- A database always has one replica.
 - Two agent names that Docker writes the same way collide, since image and container
   names are lowercased and the `.` of `<workflow>.<agent>` is written `--`.
-- A workflow's `endpoint.routes` holds exactly one route, which names an agent of type
-  `agent` in that workflow and one of its `functions`.
+- A workflow's `endpoint.routes` holds exactly one route, which names an agent in that
+  workflow and one of its `functions`.
 - Each of its `endpoint.webhooks` names a known provider and a function that takes only
   `event`, and has a secret: its `secret`, or `<PROVIDER>_WEBHOOK_SECRET` in the `.env`.
   An upload to a Kubernetes workflow group whose keys are in `kubernetes.env_secret`
@@ -174,8 +173,8 @@ ConfigMap change, which `canyonos deploy` updates. See
 
 ## Adding a setting
 
-1. Add the key to `_DEPLOYMENT_KEYS` or the right agent key set in `manifest.py`, and a
-   field with its default to the matching dataclass.
+1. Add the key to `_DEPLOYMENT_KEYS` or `_AGENT_KEYS` in `manifest.py`, and a field
+   with its default to the matching dataclass.
 2. Parse it in `load_deployment` or `_agent` with the helpers in `schema/_checks.py`.
 3. Read it where it's used, and publish it in `_apply_config` if other processes need
    it. On Kubernetes, the Global Controller reads the same file from the ConfigMap; a

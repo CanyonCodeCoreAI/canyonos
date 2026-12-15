@@ -460,11 +460,7 @@ class GlobalController(ControllerContext):
                     "picks": workflow["router"].get("picks", list(ROUTER_PICKS)),
                     "workflow_group_id": str(self.config.get("workflow_group_id")),
                 }
-            agents = [
-                spec["name"]
-                for spec in workflow.get("agents") or []
-                if spec.get("type", "agent") == "agent"
-            ]
+            agents = [spec["name"] for spec in workflow.get("agents") or []]
             for name, entry in (entries or {}).items():
                 _merge_llm_entry(llm_entries, name, entry, qualify, path, agents)
             document, path = _read_config_file(config_dir, "prompts")

@@ -40,7 +40,7 @@ export interface SeededAgent {
   readonly name: string;
   /** Its workflow, TEST_WORKFLOW unless given. */
   readonly workflow?: string;
-  readonly type?: 'agent' | 'database';
+  readonly type?: 'agent' | 'endpoint';
   readonly replicas?: number;
   readonly desired?: number;
   /** Written as-is instead of the spec, to stand in for a controller that wrote junk. */

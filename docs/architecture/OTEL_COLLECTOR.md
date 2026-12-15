@@ -11,7 +11,7 @@ runs only when there is at least one.
 flowchart LR
     MP["Machine metrics poller"] --> R["Redis (replicas, machines)"]
     R --> GC["Global Controller"]
-    GC --> PG[("Dashboard's Postgres")]
+    GC --> PG[("CanyonOS API's database")]
     GC -->|OTLP on 127.0.0.1:4318| C["OTel Collector"]
     C --> U["Your OTLP endpoints"]
     C -->|Kubernetes| D["CanyonOS API"]
@@ -63,7 +63,7 @@ The Global Controller builds the collector's config from the list in three steps
    telemetry reaches the dashboard, whose API ingests the three signals at `POST
    /v1/workflow-groups/<workflow_group_id>/traces`, `/metrics` and `/logs`, with no key,
    and stores only what carries that workflow group's ID. The Global Controller writes
-   to the dashboard's Postgres itself only when `CANYONOS_DASHBOARD_DATABASE_URL` names
+   to the CanyonOS API's database itself only when `DATABASE_URL` names
    one; the operator sets it empty, so on Kubernetes telemetry reaches the dashboard
    only this way.
 

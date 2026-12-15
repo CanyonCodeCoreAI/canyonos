@@ -60,6 +60,18 @@ data:
   redis-password-key: {{ $redisPasswordKey }}
 ---
 {{- end }}
+{{- if .Values.databaseUrl }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: canyonos-api-database
+  namespace: {{ $ns }}
+  labels:
+    {{- include "canyonos.labels" . | nindent 4 }}
+data:
+  url: {{ .Values.databaseUrl | b64enc }}
+---
+{{- else }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -140,6 +152,7 @@ spec:
         {{- end }}
         resources: {requests: {storage: {{ .Values.dashboard.storage }}}}
 ---
+{{- end }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -253,9 +266,14 @@ spec:
           imagePullPolicy: {{ .Values.dashboard.pullPolicy }}
           # As `canyonos serve` runs it on Docker, plus the projects the operator lists.
           env:
+            {{- if .Values.databaseUrl }}
+            - name: DATABASE_URL
+              valueFrom: {secretKeyRef: {name: canyonos-api-database, key: url}}
+            {{- else }}
             - name: DB_PASSWORD
               valueFrom: {secretKeyRef: {name: {{ $secret }}, key: db-password}}
             - {name: DATABASE_URL, value: "postgresql://canyonos:$(DB_PASSWORD)@canyonos-dashboard-db:5432/canyonos"}
+            {{- end }}
             # Encrypts a Redis password the API stores; projects the operator lists keep
             # theirs in its list, but the API refuses to start without the key.
             - name: REDIS_PASSWORD_ENCRYPTION_KEY
@@ -375,6 +393,7 @@ spec:
       volumes:
         - {name: tmp, emptyDir: {}}
 {{- end }}
+{{- if not .Values.databaseUrl }}
 ---
 # Postgres takes connections from the API only.
 apiVersion: networking.k8s.io/v1
@@ -393,6 +412,7 @@ spec:
         - podSelector:
             matchLabels: {app.kubernetes.io/name: canyonos-dashboard-api}
       ports: [{port: 5432}]
+{{- end }}
 ---
 # The API takes requests from the web front end, and telemetry from each project's
 # global controller, in any namespace. A port-forward, as the CLI opens, is not

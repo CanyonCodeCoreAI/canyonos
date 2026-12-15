@@ -218,8 +218,8 @@ class Reconciler(object):
         return None
 
     def _remove_without_draining(self, replica_id, replica, reason):
-        """Remove a replica that can't drain, an unhealthy one or a database, or any of a
-        toy workflow group's, at once, first copying an unhealthy one's last output into this log."""
+        """Remove a replica that can't drain, an unhealthy one or any of a toy workflow
+        group's, at once, first copying an unhealthy one's last output into this log."""
         logger.info("Removing replica %s (%s)", replica_id, reason)
         if reason == "unhealthy":
             dump_container_log(
@@ -274,15 +274,10 @@ class Reconciler(object):
     # ------------------------------------------------------------------ #
 
     def _drain_replica(self, replica_id, replica, reason):
-        """Advance one step towards removing a replica, draining it first. One that can never
-        report idle, a database or one that stopped answering, and any of a toy workflow group's,
-        is removed at once. Returns True once removed."""
-        # A stock database image has no controller to report idle.
-        if (
-            self.context.agent_specs_by_name.get(replica["agent_name"], {}).get("type")
-            == "database"
-            or self.context.config["deploy_mode"] == "toy"
-        ):
+        """Advance one step towards removing a replica, draining it first. One that stopped
+        answering, and any of a toy workflow group's, is removed at once. Returns True once
+        removed."""
+        if self.context.config["deploy_mode"] == "toy":
             self._remove_without_draining(replica_id, replica, reason)
             return True
         # One that stopped answering has no requests left to finish.
@@ -303,21 +298,9 @@ class Reconciler(object):
     # ------------------------------------------------------------------ #
 
     def _is_healthy(self, replica, replica_id):
-        # A stock database image has no controller to write the metrics heartbeat.
         """Return True if the replica answers on its port and reports fresh metrics, or
-        has not answered yet but may still be starting. A database that answers is also
-        reported healthy in Redis, which its stock image can't do itself."""
-        is_database = (
-            self.context.agent_specs_by_name.get(replica["agent_name"], {}).get("type")
-            == "database"
-        )
-        if self._port_is_open(replica) and (
-            is_database or self._reports_are_fresh(replica)
-        ):
-            if is_database and replica_id not in self._seen_healthy:
-                self.context.machine_redis_for_replica(replica).set(
-                    f"controller:{replica['address']}:status", "healthy"
-                )
+        has not answered yet but may still be starting."""
+        if self._port_is_open(replica) and self._reports_are_fresh(replica):
             self._seen_healthy.add(replica_id)
             return True
         if replica_id not in self._seen_healthy and self._may_still_be_booting(replica):
@@ -359,9 +342,8 @@ class Reconciler(object):
 
     def _publish_up_agents(self):
         """Publish, to every machine's Redis, the agents with a replica up: a routed one,
-        not draining, that reports `healthy` with a fresh heartbeat (a database has none,
-        so its `healthy`, written once it answers, is enough). Every agent's, whichever
-        were reconciled, so the set follows liveness on every pass."""
+        not draining, that reports `healthy` with a fresh heartbeat. Every agent's,
+        whichever were reconciled, so the set follows liveness on every pass."""
         try:
             up = set()
             for replica in list_replicas(self.context.redis):
@@ -376,17 +358,13 @@ class Reconciler(object):
             logger.warning("Failed to publish the agents up: %s", e)
 
     def _is_up(self, replica):
-        is_database = (
-            self.context.agent_specs_by_name[replica["agent_name"]].get("type")
-            == "database"
-        )
         machine_redis = self.context.machine_redis_for_replica(replica)
         try:
             status = machine_redis.get(f"controller:{replica['address']}:status")
         except Exception as e:
             logger.warning("Failed to read the status of %s: %s", replica["address"], e)
             return False
-        return status == "healthy" and (is_database or self._reports_are_fresh(replica))
+        return status == "healthy" and self._reports_are_fresh(replica)
 
     def _may_still_be_booting(self, replica):
         """Whether the replica was created within the startup grace period."""

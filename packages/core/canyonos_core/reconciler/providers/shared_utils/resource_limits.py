@@ -10,17 +10,13 @@ DEFAULT_MEMORY_MB = 512
 DEFAULT_GPU = 0
 
 
-def resource_limit_args(resources=None, apply_defaults=True):
-    """Turn an agent's `resources:` -- {"cpu": cores, "memory": MB, "gpu": count}, any key absent or None -- into `docker run` --cpus/--memory/--gpus flags; apply_defaults=False (databases) emits only the configured keys."""
+def resource_limit_args(resources=None):
+    """Turn an agent's `resources:` -- {"cpu": cores, "memory": MB, "gpu": count}, any key absent or None -- into `docker run` --cpus/--memory/--gpus flags."""
     resources = resources or {}
-    cpu = resources.get("cpu") or (DEFAULT_CPU if apply_defaults else None)
-    memory = resources.get("memory") or (DEFAULT_MEMORY_MB if apply_defaults else None)
+    cpu = resources.get("cpu") or DEFAULT_CPU
+    memory = resources.get("memory") or DEFAULT_MEMORY_MB
     gpu = resources.get("gpu") or DEFAULT_GPU
-    args = []
-    if cpu:
-        args.extend(["--cpus", str(cpu)])
-    if memory:
-        args.extend(["--memory", f"{memory}m"])
+    args = ["--cpus", str(cpu), "--memory", f"{memory}m"]
     # `--gpus 0` is not a no-op: on a host without the NVIDIA runtime Docker
     # refuses the request, so zero GPUs means omitting the flag entirely.
     if gpu:

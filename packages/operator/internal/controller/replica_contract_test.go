@@ -36,7 +36,7 @@ func loadReplicaContract() replicaContract {
 	return contract
 }
 
-// expectEnvKeepsContract checks the env a pod of `kind` (agent, endpoint or database) is
+// expectEnvKeepsContract checks the env a pod of `kind` (agent or endpoint) is
 // given, its agent's own spec.env left out: every name the contract gives that kind on
 // both targets (but what its image carries) and on Kubernetes, no CANYONOS_* or LLM
 // gateway variable it does not list for Kubernetes, and the gateway's values.

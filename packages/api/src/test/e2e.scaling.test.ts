@@ -385,7 +385,7 @@ describe('workflow scaling agents', () => {
     await seed_scaling_agents([
       { name: 'app.PriceAgent', replicas: 1, desired: 2, sample: SAMPLE },
       { name: 'app.IntentAgent', replicas: 1 },
-      { name: 'app.StateDB', type: 'database' },
+      { name: 'endpoint', type: 'endpoint' },
     ]);
 
     const res = await group_workflow(workflow_id).scaling.agents.get({ $headers: bearer(token) });

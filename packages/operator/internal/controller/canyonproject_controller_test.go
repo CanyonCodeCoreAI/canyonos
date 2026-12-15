@@ -185,9 +185,9 @@ var _ = Describe("CanyonProject controller: Redis", func() {
 		deployment := &appsv1.Deployment{}
 		get(deployment, builders.GCName(testProjectName))
 		Expect(deployment.Spec.Template.Spec.Containers[0].Image).To(Equal(testControllerImage))
-		// No dashboard database to write telemetry to: set, and empty.
+		// No CanyonOS API database to write telemetry to: set, and empty.
 		Expect(deployment.Spec.Template.Spec.Containers[0].Env).To(ContainElement(
-			corev1.EnvVar{Name: "CANYONOS_DASHBOARD_DATABASE_URL"}))
+			corev1.EnvVar{Name: "DATABASE_URL"}))
 
 		project := &canyonosv1alpha1.CanyonProject{}
 		get(project, testProjectName)
@@ -747,7 +747,7 @@ var _ = Describe("CanyonProject controller: Redis", func() {
 		Expect(builders.ClaimInUse(redis)).To(Equal("data-canyonos-redis-0"))
 	})
 
-	It("with --fixed-users=false, leaves the user IDs of every pod but a database's unset", func() {
+	It("with --fixed-users=false, leaves the user IDs of every pod unset", func() {
 		createProject(nil)
 		platform := reconciler()
 		platform.PlatformUsers = true
@@ -765,17 +765,10 @@ var _ = Describe("CanyonProject controller: Redis", func() {
 			RedisFor: func(context.Context, *canyonosv1alpha1.CanyonProject) (redis.Cmdable, error) { return rdb, nil },
 		}
 		agent := validAgent(testAgentName)
-		db := validAgent("statedb")
-		db.Spec.AgentName, db.Spec.Image, db.Spec.Type = testDatabaseAgent, testDatabaseImage, builders.TypeDatabase
-		db.Spec.Database = &canyonosv1alpha1.DatabaseSpec{
-			Port: 5432, MountPath: testDatabaseMount, RunAsUser: new(int64(70)), FSGroup: new(int64(70)),
-		}
-		for _, a := range []*canyonosv1alpha1.CanyonAgent{agent, db} {
-			a.Namespace = namespace
-			Expect(k8sClient.Create(ctx, a)).To(Succeed())
-			_, err := agents.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(a)})
-			Expect(err).NotTo(HaveOccurred())
-		}
+		agent.Namespace = namespace
+		Expect(k8sClient.Create(ctx, agent)).To(Succeed())
+		_, err := agents.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(agent)})
+		Expect(err).NotTo(HaveOccurred())
 		build := &canyonosv1alpha1.CanyonBuild{
 			ObjectMeta: metav1.ObjectMeta{Name: "acme-t1", Namespace: namespace},
 			Spec: canyonosv1alpha1.CanyonBuildSpec{
@@ -787,7 +780,7 @@ var _ = Describe("CanyonProject controller: Redis", func() {
 			Client: k8sClient, Scheme: k8sClient.Scheme(), ControllerImage: testControllerImage,
 			BuilderAddress: "tcp://buildkitd.canyonos-build.svc:1234", PlatformUsers: true,
 		}
-		_, err := builds.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(build)})
+		_, err = builds.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(build)})
 		Expect(err).NotTo(HaveOccurred())
 
 		// Every Deployment, StatefulSet and Job in the namespace, so one added later is checked too.
@@ -814,10 +807,6 @@ var _ = Describe("CanyonProject controller: Redis", func() {
 		Expect(templates).To(HaveKey("Job/acme-t1"))
 		for kind, template := range templates {
 			security := template.Spec.SecurityContext
-			if kind == "StatefulSet/statedb" {
-				Expect(*security.RunAsUser).To(Equal(int64(70)), kind)
-				continue
-			}
 			Expect(security.RunAsUser).To(BeNil(), kind)
 			Expect(security.RunAsGroup).To(BeNil(), kind)
 			Expect(security.FSGroup).To(BeNil(), kind)

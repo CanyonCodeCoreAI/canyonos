@@ -100,9 +100,10 @@ helm install canyonos oci://ghcr.io/canyoncodecoreai/charts/canyonos-operator \
 
 `<version>` is the CLI's, as `canyonos --version` prints it.
 
-The chart always installs the [CanyonOS API](#the-canyonos-api) too, with its Postgres
-on a 1Gi PersistentVolumeClaim, so the cluster needs a default StorageClass, or set
-`dashboard.storageClassName`. It takes no API key: each workflow group's dashboard
+The chart always installs the [CanyonOS API](#the-canyonos-api) too. Unless
+`databaseUrl` names a Postgres of yours, it runs the API's Postgres on a 1Gi
+PersistentVolumeClaim, so the cluster needs a default StorageClass, or set
+`dashboard.storageClassName`. The API takes no API key: each workflow group's dashboard
 routes take the key its deploy set (see [Dashboard](#dashboard)). The
 in-cluster image builder and the [dashboard](#dashboard)'s web front end come with it.
 Add any of the [operator settings](#operator-settings) below.
@@ -127,21 +128,22 @@ matching CLI. See [Upgrading the operator](#upgrading-the-operator).
 
 Set these with `--set` on `helm install`:
 
-| Setting                            | Default                           | What it does                                                                                                                                                                                                                                                                                                                                                                                   |
-| ---------------------------------- | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `builder.enabled`                  | `true`                            | Installs the in-cluster image builder (rootless BuildKit in `canyonos-build`). Every deploy builds with it. Turn it off only where policy forbids its privileged namespace.                                                                                                                                                                                                                    |
-| `builder.registryAliases`          | `{}`                              | A registry the builder reaches by another name than the nodes pull it by. kind: `{"localhost:5001": "kind-registry:5000"}`.                                                                                                                                                                                                                                                                    |
-| `builder.insecureRegistries`       | `[]`                              | Registries the builder may push to over plain HTTP. Use it for a local kind registry only.                                                                                                                                                                                                                                                                                                     |
-| `dashboard.enabled`                | `true`                            | The dashboard's web front end, for every workflow on the cluster. The CanyonOS API is installed either way. See [Dashboard](#dashboard).                                                                                                                                                                                                                                                       |
-| `watchNamespaces`                  | `[]`                              | Empty: workflows may run in any namespace, and the operator has cluster-wide permissions. A list: only those namespaces, with the operator's permissions granted in them alone.                                                                                                                                                                                                                |
-| `userRoles.enabled`                | `true`                            | Whoever may administer, edit or view a namespace may do the same with its CanyonProjects, CanyonAgents and CanyonBuilds. This is what makes a namespace's edit role enough to deploy.                                                                                                                                                                                                          |
-| `imageRegistry`                    | `ghcr.io/canyoncodecoreai`        | Where CanyonOS's own images come from. Each image setting left empty is `<imageRegistry>/canyonos-<name>:<version>`. Point it at a registry mirror that holds them under the same names.                                                                                                                                                                                                       |
-| `controllerImage`                  | this release's `canyonos-core`    | The image that every workflow's Global Controller and endpoint, the in-cluster build, and the CanyonOS API's `core` container run.                                                                                                                                                                                                                                                             |
-| `image.repository`, `image.digest` | this release's operator           | The operator's own image. Prefer a digest.                                                                                                                                                                                                                                                                                                                                                     |
-| `redisImage`                       | the operator's default            | The image of each workflow's Redis, for a mirror.                                                                                                                                                                                                                                                                                                                                              |
-| `metrics.enabled`                  | `true`                            | Serves the operator's Prometheus metrics on `8443` over HTTPS. Callers need the `canyonos-metrics-reader` role.                                                                                                                                                                                                                                                                                |
-| `openshift`                        | detected                          | Whether the cluster is OpenShift. Unset, the chart checks for OpenShift's `security.openshift.io` API. Set it when the chart is rendered without the cluster's API versions (`helm template` without `--api-versions`). See [OpenShift](#openshift).                                                                                                                                           |
-| `fixedUsers`                       | `false` on OpenShift, else `true` | Runs every CanyonOS pod (workflows, builds, the CanyonOS API and dashboard) as the user IDs its image expects. `false` leaves them to the platform, which only OpenShift does: elsewhere the core and Redis images would start as root, which the pods refuse. A database agent keeps the user IDs its `databases` settings name. Replaces `dashboard.fixedUsers`, whose `false` still counts. |
+| Setting                            | Default                           | What it does                                                                                                                                                                                                                                                                                                                |
+| ---------------------------------- | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `builder.enabled`                  | `true`                            | Installs the in-cluster image builder (rootless BuildKit in `canyonos-build`). Every deploy builds with it. Turn it off only where policy forbids its privileged namespace.                                                                                                                                                 |
+| `builder.registryAliases`          | `{}`                              | A registry the builder reaches by another name than the nodes pull it by. kind: `{"localhost:5001": "kind-registry:5000"}`.                                                                                                                                                                                                 |
+| `builder.insecureRegistries`       | `[]`                              | Registries the builder may push to over plain HTTP. Use it for a local kind registry only.                                                                                                                                                                                                                                  |
+| `dashboard.enabled`                | `true`                            | The dashboard's web front end, for every workflow on the cluster. The CanyonOS API is installed either way. See [Dashboard](#dashboard).                                                                                                                                                                                    |
+| `watchNamespaces`                  | `[]`                              | Empty: workflows may run in any namespace, and the operator has cluster-wide permissions. A list: only those namespaces, with the operator's permissions granted in them alone.                                                                                                                                             |
+| `userRoles.enabled`                | `true`                            | Whoever may administer, edit or view a namespace may do the same with its CanyonProjects, CanyonAgents and CanyonBuilds. This is what makes a namespace's edit role enough to deploy.                                                                                                                                       |
+| `imageRegistry`                    | `ghcr.io/canyoncodecoreai`        | Where CanyonOS's own images come from. Each image setting left empty is `<imageRegistry>/canyonos-<name>:<version>`. Point it at a registry mirror that holds them under the same names.                                                                                                                                    |
+| `controllerImage`                  | this release's `canyonos-core`    | The image that every workflow's Global Controller and endpoint, the in-cluster build, and the CanyonOS API's `core` container run.                                                                                                                                                                                          |
+| `image.repository`, `image.digest` | this release's operator           | The operator's own image. Prefer a digest.                                                                                                                                                                                                                                                                                  |
+| `redisImage`                       | the operator's default            | The image of each workflow's Redis, for a mirror.                                                                                                                                                                                                                                                                           |
+| `metrics.enabled`                  | `true`                            | Serves the operator's Prometheus metrics on `8443` over HTTPS. Callers need the `canyonos-metrics-reader` role.                                                                                                                                                                                                             |
+| `openshift`                        | detected                          | Whether the cluster is OpenShift. Unset, the chart checks for OpenShift's `security.openshift.io` API. Set it when the chart is rendered without the cluster's API versions (`helm template` without `--api-versions`). See [OpenShift](#openshift).                                                                        |
+| `fixedUsers`                       | `false` on OpenShift, else `true` | Runs every CanyonOS pod (workflows, builds, the CanyonOS API and dashboard) as the user IDs its image expects. `false` leaves them to the platform, which only OpenShift does: elsewhere the core and Redis images would start as root, which the pods refuse. Replaces `dashboard.fixedUsers`, whose `false` still counts. |
+| `databaseUrl`                      | none                              | The CanyonOS API's database: the URL of a Postgres of yours, `postgresql://user:password@host:5432/dbname`, which the chart keeps in a Secret and the API reads as `DATABASE_URL`. Set, the chart runs no Postgres: no pod, Service or disk. Unset, it runs one; see [Dashboard settings](#dashboard-settings).             |
 
 The CanyonOS API's and the dashboard's own settings are under [Dashboard settings](#dashboard-settings).
 
@@ -326,7 +328,6 @@ Optional settings:
 | `redis.port`            | `6379`                  | The port of your own Redis. Needs `redis.host`.                                                                                                                                                                                                      |
 | `redis.tls`             | `false`                 | Connect to your own Redis over TLS. Needs `redis.host`.                                                                                                                                                                                              |
 | `redis.password_secret` | none                    | A Secret with `password`, and optionally `username`, for your own Redis. Needs `redis.host`.                                                                                                                                                         |
-| `databases`             | none                    | Settings for each `type: database` agent. See [Databases](#databases).                                                                                                                                                                               |
 
 Each agent's `resources` become its pods' limits: `cpu` cores, `memory` in MB, and `gpu`
 as `nvidia.com/gpu`. Each pod requests 100m of CPU and all of its memory.
@@ -338,29 +339,6 @@ On Kubernetes, `provider` and the `ec2-pool:` and `ec2-assign:` sections have no
 An `otel` destination on the local dashboard or on `host.docker.internal` is skipped.
 Every other
 key is described in [Workflow config](WORKFLOW_CONFIG.md).
-
-### Databases
-
-A `type: database` agent runs its stock image as one replica on its own disk, mounted at
-its `volume_path`; on Kubernetes, `volume_path` is required. The disk survives a
-redeploy, the agent's removal and `canyonos clean`, as a Docker volume does. Other
-agents reach the database through routing, as on Docker.
-
-The `restricted` profile requires a non-root user, so give the user IDs the image
-expects, and the disk's size, under `kubernetes.databases`:
-
-```yaml
-kubernetes:
-  databases:
-    StateDB: { run_as_user: 70, fs_group: 70, storage: 5Gi } # postgres:16-alpine
-```
-
-| Setting         | Default               | What it does                         |
-| --------------- | --------------------- | ------------------------------------ |
-| `run_as_user`   | the image's own       | The user ID the database runs as     |
-| `fs_group`      | none                  | The group that owns the disk's files |
-| `storage`       | `1Gi`                 | The size of the disk                 |
-| `storage_class` | the cluster's default | The storage class of the disk        |
 
 ## Scaling
 
@@ -393,8 +371,9 @@ Every install has one CanyonOS API, in the `canyonos-dashboard` namespace, and e
   packing the workflow group for its build. It has no Kubernetes token and no port.
 
 They share the folder `/workspace`, where the uploaded workflow groups are kept while
-the pod runs (`dashboard.workspaceSize`, 4Gi). Postgres, on a 1Gi PersistentVolumeClaim,
-keeps each workflow group's record. When the pod is replaced, the API finds the
+the pod runs (`dashboard.workspaceSize`, 4Gi). The CanyonOS API's database keeps each
+workflow group's record: the chart's Postgres, on a 1Gi PersistentVolumeClaim, or
+yours with `databaseUrl`. When the pod is replaced, the API finds the
 workflows running on the cluster again from their CanyonProjects and keeps them running;
 the next `canyonos deploy` of each uploads its files again.
 
@@ -443,7 +422,7 @@ canyonos serve    # http://127.0.0.1:8081, until canyonos stop
 | -------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `dashboard.apiImage`, `webImage`       | this release's `canyonos-api` and `canyonos-web` | The CanyonOS API's and the web front end's images, for a mirror. The API's `core` container runs `controllerImage`.                                                                                                                                                       |
 | `dashboard.dbImage`                    | `postgres:16-alpine`                             | The database's image.                                                                                                                                                                                                                                                     |
-| `dashboard.storage`                    | `1Gi`                                            | The database's disk, a PersistentVolumeClaim every install makes.                                                                                                                                                                                                         |
+| `dashboard.storage`                    | `1Gi`                                            | The database's disk, a PersistentVolumeClaim made unless `databaseUrl` is set.                                                                                                                                                                                            |
 | `dashboard.storageClassName`           | the cluster's default                            | The storage class of that disk.                                                                                                                                                                                                                                           |
 | `dashboard.existingSecret`             | none                                             | Your own Secret with `db-password` and a `redis-password-key` of 32 characters or more. Without it, the chart makes one on install and keeps it. Set it when the chart is rendered without the cluster (`helm template`, Argo CD), which can't keep a generated password. |
 | `dashboard.workspaceSize`              | `4Gi`                                            | The CanyonOS API's `/workspace`, which holds every uploaded workflow group while its pod runs.                                                                                                                                                                            |
@@ -458,11 +437,11 @@ canyonos serve    # http://127.0.0.1:8081, until canyonos stop
 
 ## Stop and clean up
 
-| Command                 | What it removes                                                                                                                                                                     | What stays                                                                                  |
-| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `canyonos stop`         | The workflow's CanyonProject, and with it the endpoint, agents, Global Controller and Redis with its disk. The port-forwards to the CanyonOS API and the dashboard on this machine. | The namespace, the workflow group's ConfigMap, its `.env` Secrets, and each database's disk |
-| `canyonos clean`        | What `stop` removes, then the ConfigMap and the `.env` Secrets                                                                                                                      | The namespace, each database's disk, and everything on this machine but the port-forwards   |
-| `canyonos cluster down` | The local kind cluster, and the port-forwards to it                                                                                                                                 | The registry and the images in it, unless you pass `--all`                                  |
+| Command                 | What it removes                                                                                                                                                                     | What stays                                                           |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `canyonos stop`         | The workflow's CanyonProject, and with it the endpoint, agents, Global Controller and Redis with its disk. The port-forwards to the CanyonOS API and the dashboard on this machine. | The namespace, the workflow group's ConfigMap and its `.env` Secrets |
+| `canyonos clean`        | What `stop` removes, then the ConfigMap and the `.env` Secrets                                                                                                                      | The namespace, and everything on this machine but the port-forwards  |
+| `canyonos cluster down` | The local kind cluster, and the port-forwards to it                                                                                                                                 | The registry and the images in it, unless you pass `--all`           |
 
 - **Order:** `stop` takes the endpoint down first, so no new request arrives, then each
   agent, taken out of routing before its pods stop, and Redis and the Global Controller
@@ -471,9 +450,6 @@ canyonos serve    # http://127.0.0.1:8081, until canyonos stop
   own Redis leaves none of CanyonOS's keys in it.
 - **The namespace:** `clean` never deletes it, since it may hold more than the
   workflow. When `canyonos deploy` created it, `clean` prints the command to delete it.
-- **Database disks:** each is the PersistentVolumeClaim `data-<project>-<agent>-0`
-  (`data-<agent>-0` for one made before workflow groups shared a namespace); delete it
-  with `kubectl` once you don't need the data.
 - **`--all`:** `stop --all` and `clean --all` act on this machine's Docker only, so run
   `stop` or `clean` in each workflow's folder, or name the workflow group from any
   folder: `canyonos stop <workflow group>`.
@@ -518,6 +494,14 @@ once its mounted copy of `canyonos-dashboard-projects` has the client certificat
 requests fail for about a minute. Don't roll the operator back past this release: the
 older operator keeps the TLS-only `redis.conf` but doesn't mount Redis's certificate,
 so Redis can't start.
+
+An upgrade from a release with `type: database` agents leaves each one running as it was:
+the operator no longer runs databases, so it leaves the agent's StatefulSet, Service and
+disk alone, and its CanyonAgent reports `DatabaseAgentRemoved`. Move the data to a
+database of your own, point the agents at it through the workflow's `.env`, and deploy
+without the agent, since a deploy with one is refused. That deploy deletes its
+StatefulSet and Service. Its disk, the PersistentVolumeClaim `data-<project>-<agent>-0`,
+stays until you delete it.
 
 Never delete a CRD: Kubernetes then deletes every resource of that kind in the cluster.
 Deleting the CanyonProject CRD takes down every workflow on it.
@@ -584,14 +568,6 @@ https with the router's certificate. Leave `image_pull_secret` out with the
 built-in registry: pods would pull with it instead of the namespace's own credentials
 for the registry. The build would still push as `canyonos-build`, unless the Secret
 has credentials for the built-in registry itself.
-
-A database agent runs as the namespace's user ID too, so leave its `run_as_user` and
-`fs_group` out. Its disk then belongs to that user's group but not to the user, and
-Postgres insists on owning its data folder: give it one below the disk, with
-`env: {PGDATA: /var/lib/postgresql/data/pgdata}` for a `volume_path` of
-`/var/lib/postgresql/data`. Or keep the user IDs and have the admin grant `nonroot-v2`
-to the service account its pods run as (`service_account`, else the namespace's
-`default`).
 
 ## Known limits
 

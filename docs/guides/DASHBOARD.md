@@ -117,5 +117,35 @@ The values are not saved. Each `canyonos serve`, and each `canyonos deploy` that
 the dashboard, uses the values its shell sets and the defaults for any it doesn't. A
 `canyonos deploy` while the dashboard is already running leaves it as it is.
 
+## Use your own Postgres
+
+`DATABASE_URL` is the CanyonOS API's database: the CanyonOS API's data and the metrics,
+spans and logs this page shows. Leave it unset and CanyonOS runs a Postgres of its own.
+Set it to the URL of a Postgres of yours, and CanyonOS uses that one and runs none. It
+creates its tables there on start, so give it a database of its own.
+
+On Docker, set it once, in the shell of the `canyonos deploy` or `canyonos serve` that
+starts the CanyonOS API:
+
+```bash
+DATABASE_URL=postgresql://user:password@db.example.com:5432/canyonos canyonos serve
+```
+
+The CLI keeps it in `~/.canyonos/dashboard/.env`, and every later start of the API
+uses it, from any shell, with or without the variable. A shell with another
+`DATABASE_URL` only gets a warning; to change the database, change it in that file,
+then run `canyonos serve`.
+
+The CanyonOS API and each workflow group's Global Controller connect from their
+containers, so a Postgres on this machine is `host.docker.internal`, not `localhost`.
+
+On Kubernetes, install the chart with `--set databaseUrl=<url>`; see
+[Operator settings](KUBERNETES.md#operator-settings).
+
+Agents never get it. An agent's own database is a variable in its workflow's `.env`
+with a name that says what it is for, such as `PROFILE_DATABASE_URL`, `RDS_URL` or
+`AGENT1_DATABASE_URL`, never plain `DATABASE_URL`; see
+[Using a database](WORKFLOW_CONFIG.md#using-a-database).
+
 If the dashboard won't start or shows an error, see
 [Troubleshooting](TROUBLESHOOTING.md#dashboard).

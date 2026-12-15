@@ -80,7 +80,6 @@ def test_clean_removes_the_agent_images_and_keeps_the_port(recorder, deployed):
     built = {
         f"{deployed.group}-{docker_name(qualified(deployed.workflow_dir, spec['name']))}"
         for spec in manifest(deployed.workflow_dir).get("agents", [])
-        if spec.get("type", "agent") != "database"
     }
     missing = sorted(built - _images(recorder))
     assert not missing, f"never built: {missing}"

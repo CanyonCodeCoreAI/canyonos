@@ -25,7 +25,6 @@ from pathlib import Path
 
 import redis
 
-from canyonos_core.controller.utils.config_specs import read_config_specs
 from canyonos_core.controller.utils.replica_identity import (
     AGENT_ENV,
     UID_ENV,
@@ -62,11 +61,6 @@ def problems(
     keys = terms["keys"]
     other = next(name for name in TARGETS if name != target)
     pattern = re.compile(terms["replica_id"]["pattern"])
-    types = {
-        spec["name"]: spec.get("type", "agent")
-        for spec in read_config_specs(redis_client) or []
-    }
-
     records = {}
     for key in sorted(redis_client.scan_iter("agent_instance:*")):
         record = redis_client.hgetall(key)
@@ -81,13 +75,7 @@ def problems(
         replica_set = keys["replica_set"].replace("<agent>", agent)
         if not redis_client.sismember(replica_set, name):
             yield f"{name}: not in {replica_set}"
-        kind = (
-            "endpoint"
-            if agent == ENDPOINT_AGENT_NAME
-            else "database"
-            if types.get(agent) == "database"
-            else "agent"
-        )
+        kind = "endpoint" if agent == ENDPOINT_AGENT_NAME else "agent"
         env = env_of(record)
         if env is None:
             yield f"{name}: its env could not be read"

@@ -10,7 +10,7 @@ Each Redis takes only its own workflow group's password, and no container's comm
 workflow_group.yaml has no `otel:` block, so its traces reach the dashboard by the
 default destination; portfolio keeps its own. `canyonos test` in another workflow group
 folder named helloworld, with nothing deployed from it, refuses rather than test the
-running one. With the dashboard's database stopped, the dashboard and both workflow
+running one. With the CanyonOS API's database stopped, the dashboard and both workflow
 groups' status answer 503 and `status` and `sync` name the database and the fix; once
 it runs again the same API serves both. A deploy of helloworld with a new
 `--api-key` moves helloworld alone to it, while portfolio keeps its key and the API
@@ -211,11 +211,7 @@ def _pinned(text: str) -> str:
 
 def _agent_names(directory: Path) -> set[str]:
     folder = workflow_dir(directory)
-    return {
-        qualified(folder, agent["name"])
-        for agent in manifest(folder)["agents"]
-        if agent.get("type", "agent") == "agent"
-    }
+    return {qualified(folder, agent["name"]) for agent in manifest(folder)["agents"]}
 
 
 def _prompt_names(directory: Path) -> set[str]:
@@ -239,8 +235,6 @@ def _all_running(recorder, fleet: Fleet, name: str) -> None:
         assert f"{group}-{part}" in containers, containers
     folder = workflow_dir(fleet.dirs[name])
     for agent in manifest(folder)["agents"]:
-        if agent.get("type", "agent") != "agent":
-            continue
         agent_name = docker_name(qualified(folder, agent["name"]))
         replica = re.compile(rf"{re.escape(group)}-{agent_name}-[0-9a-f]{{8}}")
         replicas = [c for c in containers if replica.fullmatch(c)]
@@ -602,7 +596,7 @@ def test_test_in_another_folder_of_the_same_name_refuses(recorder, fleet):
 
 
 def test_a_stopped_database_is_named_until_it_runs_again(recorder, fleet):
-    """With the dashboard's database stopped, the API stays up but is not ready: the
+    """With the CanyonOS API's database stopped, the API stays up but is not ready: the
     dashboard's routes and the workflow groups' status answer 503
     `database.unavailable`, and `canyonos status` and `sync` fail naming the database
     and `canyonos serve`. Once the database runs again, the same API serves both

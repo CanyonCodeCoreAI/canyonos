@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """`canyonos validate` in a workflow folder before anything is deployed: it passes a
-clean port, refuses a broken manifest before any image is built, says it checked nothing when there is
-no manifest, and runs the same checks inside the core image when the CLI is
-installed without CanyonOS Core, as the published one is."""
+clean port, refuses a broken manifest before any image is built, names each key a
+retired `type: database` agent gets wrong, says it checked nothing when there is no
+manifest, and runs the same checks inside the core image when the CLI is installed
+without CanyonOS Core, as the published one is."""
 
 import shutil
 
@@ -39,9 +40,14 @@ def _published_cli(recorder, args, cwd):
     return run(recorder, argv, cwd=cwd, env=cli_env(), check=False)
 
 
-def _broken_copy(staged_port, tmp_path, mode):
+def _copy(staged_port, tmp_path):
     broken = tmp_path / "broken" / ".canyon"
     shutil.copytree(staged_port / ".canyon", broken)
+    return broken
+
+
+def _broken_copy(staged_port, tmp_path, mode):
+    broken = _copy(staged_port, tmp_path)
     return broken, break_manifest(broken, mode)
 
 
@@ -58,6 +64,35 @@ def test_validate_rejects_a_broken_manifest(recorder, staged, tmp_path, mode):
     findings = _validate(recorder, broken, portfolio, 1)["findings"]
     assert len(findings) == 1, findings
     assert expected in findings[0]["summary"], findings
+
+
+def test_validate_rejects_a_database_agent(recorder, staged, tmp_path):
+    portfolio = workflow_dir(staged("portfolio"))
+    broken = _copy(portfolio, tmp_path)
+    index = []
+
+    def add_database_agent(manifest):
+        index.append(len(manifest["agents"]))
+        manifest["agents"].append(
+            {
+                "name": "StateDB",
+                "type": "database",
+                "image": "postgres:16-alpine",
+                "db_port": 5432,
+            }
+        )
+
+    rewrite_manifest(broken, add_database_agent)
+    findings = _validate(recorder, broken, portfolio, 1)["findings"]
+    agent = f"agents[{index[0]}]"
+    assert sorted(finding["summary"] for finding in findings) == sorted(
+        [
+            f"{agent}.entrypoint: is required but missing",
+            f"{agent}.type: unknown key 'type'",
+            f"{agent}.image: unknown key 'image'",
+            f"{agent}.db_port: unknown key 'db_port'",
+        ]
+    ), findings
 
 
 def test_validate_says_it_checked_nothing_without_a_manifest(recorder, tmp_path):

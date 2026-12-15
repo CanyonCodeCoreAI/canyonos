@@ -176,9 +176,8 @@ def _checked_config(workspace):
 
 
 def _generate_build_contexts(manifest, config, workspace):
-    """Generate stubs, compile gRPC protos and generate a Docker context for every agent
-    with code, from its own workflow's folder; return their bake targets. Database
-    agents get none: they run a published image as it is."""
+    """Generate stubs, compile gRPC protos and generate a Docker context for every
+    agent, from its own workflow's folder; return their bake targets."""
     package_dir = _get_package_dir()
 
     # -------------------------------------------------------------- #
@@ -214,35 +213,30 @@ def _generate_build_contexts(manifest, config, workspace):
         # ---------------------------------------------------------- #
         #  Step 2: Generate Python stubs from the agents' functions   #
         # ---------------------------------------------------------- #
-        code_agent_specs = [
+        agent_specs = [
             agent_spec
             for agent_spec in manifest.agents
-            if agent_spec.workflow == workflow and agent_spec.type == "agent"
+            if agent_spec.workflow == workflow
         ]
         # Keyed by the stub's own basename, which is the entrypoint's: the stub is
         # written to `stubs/<entrypoint>` below.
         stub_entrypoints = {
-            os.path.basename(code_agent_spec.entrypoint): code_agent_spec.entrypoint
-            for code_agent_spec in code_agent_specs
+            os.path.basename(agent_spec.entrypoint): agent_spec.entrypoint
+            for agent_spec in agent_specs
         }
         stub_paths = []
-        for code_agent_spec in code_agent_specs:
-            output_path = os.path.join(
-                workflow_dir, "stubs", code_agent_spec.entrypoint
-            )
+        for agent_spec in agent_specs:
+            output_path = os.path.join(workflow_dir, "stubs", agent_spec.entrypoint)
             os.makedirs(os.path.dirname(output_path), exist_ok=True)
-            logger.info("Generating stub: %s -> %s", code_agent_spec.name, output_path)
-            generate_stub(code_agent_spec, output_path)
+            logger.info("Generating stub: %s -> %s", agent_spec.name, output_path)
+            generate_stub(agent_spec, output_path)
             stub_paths.append(output_path)
 
         # ---------------------------------------------------------- #
         #  Step 3: Generate Docker contexts                           #
         # ---------------------------------------------------------- #
         for agent_spec in config.get("agents", []):
-            if (
-                agent_spec["workflow"] != workflow
-                or agent_spec.get("type") == "database"
-            ):
+            if agent_spec["workflow"] != workflow:
                 continue
             agent_name = agent_spec["name"]
             # Every key read below is one the schema requires and has checked,
@@ -280,10 +274,10 @@ def _generate_build_contexts(manifest, config, workspace):
 
 def _run_build(workspace):
     """
-    Generate stubs, compile gRPC protos and generate Docker contexts, and start
-    pulling database images. Returns a function that, given a list to add its build
-    processes to, builds the agent images and waits for those pulls, so
-    `canyonos deploy` can start the Global Controller while the images build.
+    Generate stubs, compile gRPC protos and generate Docker contexts. Returns a
+    function that, given a list to add its build processes to, builds the agent
+    images, so `canyonos deploy` can start the Global Controller while the images
+    build.
 
     Invoked as the first phase of `canyonos deploy`.
     """
@@ -292,24 +286,6 @@ def _run_build(workspace):
     from canyonos_core.stub_generator import target_docker_platform
 
     platform = target_docker_platform(config.get("provider", providers.DEFAULT))
-    # Pulled while the agent images build, by processes so a stop never waits on one.
-    database_pulls = []
-    for agent_spec in config.get("agents", []):
-        if agent_spec.get("type", "agent") != "database":
-            continue
-        # No build: pull the declared image and tag it like any other
-        # agent image so the rest of the deploy pipeline treats it the
-        # same way (EC2 image transfer, etc.) without further changes.
-        agent_name = agent_spec["name"]
-        image = agent_spec["image"]
-        target_image = image_name(agent_name)
-        logger.info("Pulling database image '%s' as '%s'", image, target_image)
-        pull = subprocess.Popen(
-            ["docker", "pull", "--platform", platform, image],
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        database_pulls.append((pull, image, target_image, agent_name))
 
     # Docker runs a toy bundle's context on the agent base image, so it builds none.
     bundles = {spec["name"] for spec in config.get("agents", []) if "agents" in spec}
@@ -318,19 +294,12 @@ def _run_build(workspace):
         for target in _generate_build_contexts(manifest, config, workspace)
         if target["service"] not in bundles
     ]
-    return partial(
-        _build_images,
-        workspace,
-        bake_targets,
-        platform,
-        database_pulls,
-    )
+    return partial(_build_images, workspace, bake_targets, platform)
 
 
-def _build_images(workspace, bake_targets, platform, database_pulls, processes):
+def _build_images(workspace, bake_targets, platform, processes):
     """Build every agent image `_run_build` generated a Docker context for, adding each
-    build process to `processes`, then wait for its database image pulls and tag them;
-    raises if any of them fails."""
+    build process to `processes`; raises if any of them fails."""
 
     def run_build(cmd):
         build = subprocess.Popen(cmd)
@@ -372,15 +341,6 @@ def _build_images(workspace, bake_targets, platform, database_pulls, processes):
                 ]
             )
 
-    for pull, image, target_image, agent_name in database_pulls:
-        _, stderr = pull.communicate()
-        if pull.returncode:
-            raise RuntimeError(
-                f"Could not pull image {image} for database agent {agent_name}: "
-                f"{stderr.strip()}. Check its `image:` in its workflow's "
-                "config/workflow_config.yaml."
-            )
-        subprocess.run(["docker", "tag", image, target_image], check=True)
     logger.info("Build complete.")
     return bake_targets
 

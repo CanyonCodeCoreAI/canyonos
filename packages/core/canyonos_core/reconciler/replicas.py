@@ -20,7 +20,6 @@ from canyonos_core.controller.utils.container_names import (
     PROJECT_LABEL,
     ForeignContainerError,
     container_name,
-    data_volume_name,
     docker_group,
     docker_group_label_args,
     docker_name,
@@ -64,19 +63,6 @@ DRAIN_TIMEOUT_SECONDS = 180
 HOST_GATEWAY = "host.docker.internal"
 
 
-def _port_bound(port):
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-        # docker publishes ports with SO_REUSEADDR, so a lingering TIME_WAIT
-        # socket doesn't stop it. Match that, or the probe reports a port as
-        # taken right after a container that used it went down.
-        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        try:
-            probe.bind(("127.0.0.1", port))
-        except OSError:
-            return True
-    return False
-
-
 def _refuse_other_workflow_groups_container(controller, container, host, user):
     """Raise instead of replacing a running container that has this replica's name
     but belongs to another workflow group. Workflow groups `my` with agent `app-worker`
@@ -112,11 +98,10 @@ def _refuse_other_workflow_groups_container(controller, container, host, user):
 def publishes_port(controller, machine, agent_spec):
     """Whether a replica's container port is published on its machine. Only callers on
     other machines need it: a replica on another machine, and the endpoint its agents
-    there call back. A database is published on its `db_port`. Any other replica on this
-    machine is reached by name on the workflow group's network, so it publishes nothing."""
+    there call back. Any other replica on this machine is reached by name on the
+    workflow group's network, so it publishes nothing."""
     return (
         not _is_local_host(machine["private_host"])
-        or agent_spec.get("type") == "database"
         or _callback_host(controller, agent_spec) is not None
     )
 
@@ -128,7 +113,6 @@ def launch(controller, machine, agent_spec, host_port, replica_id, replica_uid):
     Starts another machine's Redis first if it isn't running. Used by the provisioner for
     every launch."""
     agent_name = agent_spec["name"]
-    agent_type = agent_spec.get("type", "agent")
     image = image_name(agent_name)
     host = machine["private_host"]
     user = machine.get("user")
@@ -152,15 +136,6 @@ def launch(controller, machine, agent_spec, host_port, replica_id, replica_uid):
         )
         controller._run_cmd(["docker", "rm", "-f", "-v", container], host, user)
 
-    container_port = CONTAINER_PORT
-    if agent_type == "database":
-        host_port, container_port = int(agent_spec.get("db_port", 5432)), 5432
-        if is_local and _port_bound(host_port):
-            raise RuntimeError(
-                f"db_port {host_port} is already in use and can't be reassigned "
-                "automatically -- free it or change `db_port` in the database's config."
-            )
-
     redis_port = controller.redis_ports.get(host, 6379)
     machine_redis = controller.machine_redis_for_replica(
         {"private_host": host, "redis_port": redis_port}
@@ -170,14 +145,13 @@ def launch(controller, machine, agent_spec, host_port, replica_id, replica_uid):
 
     callback_host = _callback_host(controller, agent_spec)
     publish = publishes_port(controller, machine, agent_spec)
-    # Bound to the private IP other machines call, not to every interface the machine
-    # has. A local database's db_port is the user's own and stays on every interface.
+    # Bound to the private IP other machines call, not to every interface it has.
     bind_ip = callback_host or (None if is_local else host)
     for attempt in range(MAX_PORT_ATTEMPTS):
         # Other machines can't resolve container names, so they reach a replica on its
         # published port: a remote one at its host, the endpoint at the private IP.
         if is_local and not callback_host:
-            agent_host, agent_port = network_name, container_port
+            agent_host, agent_port = network_name, CONTAINER_PORT
         else:
             agent_host, agent_port = callback_host or host, host_port
         address = f"{agent_host}:{agent_port}"
@@ -200,7 +174,7 @@ def launch(controller, machine, agent_spec, host_port, replica_id, replica_uid):
             # (e.g. an EC2 test box) does not unless told to.
             "--add-host",
             "host.docker.internal:host-gateway",
-            *(_publish_args(bind_ip, host_port, container_port) if publish else []),
+            *(_publish_args(bind_ip, host_port, CONTAINER_PORT) if publish else []),
             "--stop-timeout",
             str(DRAIN_TIMEOUT_SECONDS),
             "-e",
@@ -236,18 +210,7 @@ def launch(controller, machine, agent_spec, host_port, replica_id, replica_uid):
             f"CANYONOS_LOGS_ENABLED={str(bool(controller.config.get('logs', True))).lower()}",
         ]
 
-        if agent_type == "database":
-            volume_path = agent_spec.get("volume_path")
-            if volume_path:
-                cmd.extend(["-v", f"{data_volume_name(agent_name)}:{volume_path}"])
-            for key, value in agent_spec.get("env", {}).items():
-                cmd.extend(["-e", f"{key}={value}"])
-        # A stock database image capped at the agent defaults gets OOM-killed under load.
-        cmd.extend(
-            resource_limit_args(
-                agent_spec.get("resources"), apply_defaults=agent_type != "database"
-            )
-        )
+        cmd.extend(resource_limit_args(agent_spec.get("resources")))
 
         with (
             # Named for the address its callers dial too: another machine's private IP.
@@ -287,7 +250,7 @@ def launch(controller, machine, agent_spec, host_port, replica_id, replica_uid):
         "private_host": host,
         "public_host": machine["public_host"],
         "host_port": str(host_port),
-        "container_port": str(container_port),
+        "container_port": str(CONTAINER_PORT),
         # An unpublished replica's only address is the one on the workflow group's network, as a
         # pod's is on Kubernetes.
         "published_address": f"{host}:{host_port}" if publish else address,
@@ -614,8 +577,6 @@ def remove_container(controller, record):
         return
 
     result = controller._run_cmd(
-        # -v: a database image's VOLUME leaves an anonymous volume no later replica
-        # reuses.
         ["docker", "rm", "-f", "-v", container],
         record["private_host"],
         record.get("user"),

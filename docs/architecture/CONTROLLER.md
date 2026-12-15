@@ -116,7 +116,7 @@ The operator makes and keeps each project's CA, so no CA reaches a pod or your m
 2. Each part gets its certificate, its key and the CA's certificate in a Secret of its
    own: `<project>-canyonos-tls-redis`, `<project>-canyonos-tls-gc`,
    `<project>-canyonos-tls-endpoint`, and `canyonos-tls-agent-<CanyonAgent>` for each
-   agent, which goes with the agent. A database agent gets none.
+   agent, which goes with the agent.
 3. A certificate names the Service names its callers dial (an agent's covers
    `*.<agent>.<namespace>.svc`, every pod of it) and `localhost`. It is valid for a year
    and signed again 30 days before it ends, or when its names or the CA change.
@@ -140,7 +140,7 @@ On Docker, the CLI never talks to the Global Controller's container. It creates 
 container with `docker create`, publishing no port, and talks to the CanyonOS API: the
 dashboard's Bun API (`packages/api`), which runs in `canyonos-dashboard-api` with the
 host's Docker socket. `deploy`, `sync`, `stop` and `clean` start the API first, with the
-dashboard's database, when it is down or runs another key or image (`ensure_api` in
+CanyonOS API's database, when it is down or runs another key or image (`ensure_api` in
 `packages/cli/canyonos/serve.py`); a command that only reads starts it only when it is
 down (`start_api_if_down`). The CLI uploads the workflow group to
 `/v1/workflow-groups/<workflow_group_id>` (`src/modules/workflow-groups/`), and the API
@@ -385,7 +385,7 @@ the path writes into. Its fields are in `controller/FUTURE_SCHEMA.md`.
   The [LLM Gateway](LLM_GATEWAY.md#telemetry) adds its telemetry.
 - When a request's root call finishes, its ID goes into `request:completed`.
 - The Global Controller's cleanup thread collects those, stores their telemetry in the
-  dashboard's Postgres and hands it to the OTel Collector, then tells every replica to clean up.
+  CanyonOS API's database and hands it to the OTel Collector, then tells every replica to clean up.
 - Each Local Controller keeps the root result for a day and sets a short expiry on the
   request's other keys.
 

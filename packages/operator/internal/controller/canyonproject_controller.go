@@ -43,8 +43,6 @@ const (
 
 	// reasonStarting: created, its pods not ready yet.
 	reasonStarting = "Starting"
-	// typeDatabase is a CanyonAgent running a database rather than an agent.
-	typeDatabase = builders.TypeDatabase
 	// redisExternal is a project using a Redis the cluster already has.
 	redisExternal = builders.RedisModeExternal
 )

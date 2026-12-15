@@ -213,8 +213,7 @@ class Deployed:
     workflow folder in it, and `record` the workflow group's record under
     `~/.canyonos/workflows/`, which holds its `workflow_group.yaml` and `.env`.
     `agents` names every agent in the manifest as the workflow group does,
-    `<workflow>.<agent>`; a `type: database` agent runs replicas named the same way,
-    from its stock image."""
+    `<workflow>.<agent>`."""
 
     workflow: Workflow
     dir: Path

@@ -87,7 +87,7 @@ func AgentService(p *canyonosv1alpha1.CanyonProject, agent *canyonosv1alpha1.Can
 			PublishNotReadyAddresses: true,
 			Selector:                 AgentSelector(agent),
 			Ports: []corev1.ServicePort{{
-				Name: portGRPC, Port: ReplicaPort(agent), TargetPort: intstr.FromInt32(ReplicaPort(agent)),
+				Name: portGRPC, Port: AgentPort, TargetPort: intstr.FromInt32(AgentPort),
 			}},
 		},
 	}

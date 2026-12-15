@@ -83,6 +83,15 @@ check fails, it tells you how to fix it.
 **Estimated time:** about 2 minutes for the install and `canyonos doctor`, with Docker
 already installed.
 
+## The CanyonOS API's database
+
+`DATABASE_URL` is the CanyonOS API's database, where CanyonOS keeps its data. Leave it
+unset and CanyonOS runs a Postgres of its own. Set it once, in the shell that runs
+`canyonos deploy`, to use a Postgres of yours, which CanyonOS keeps using; see
+[Use your own Postgres](guides/DASHBOARD.md#use-your-own-postgres). An agent's own
+database takes a name that says what it is for, such as `PROFILE_DATABASE_URL`, never
+plain `DATABASE_URL`.
+
 ## Next
 
 Once `canyonos doctor` passes, [Start from scratch](guides/FROM_SCRATCH.md) builds and

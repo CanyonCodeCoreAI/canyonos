@@ -21,7 +21,7 @@ import time
 # Formatting
 from pyfiglet import figlet_format
 
-from canyonos import deployment, env, internal_ca, ports, ui
+from canyonos import dashboard_stack, deployment, env, internal_ca, ports, ui
 from canyonos.constants import (
     DEFAULT_REDIS_PORT,
     dashboard_port,
@@ -52,6 +52,10 @@ GC_IMAGE = env.core_image
 REDIS_PASSWORD_ENV = "CANYONOS_REDIS_PASSWORD"
 REDIS_HOST_ENV = "CANYONOS_REDIS_HOST"
 REDIS_PORT_ENV = "CANYONOS_REDIS_PORT"
+# The CanyonOS API's database, where the Global Controller writes metrics, spans and
+# logs. Always set, empty for none, so the workflow group's `.env`, which it loads
+# without overriding, never fills it with a URL meant for workflow code.
+DATABASE_URL_ENV = "DATABASE_URL"
 
 # The workflow group's workspace volume (`deployment.workspace_volume()`) is mounted here.
 # Files are uploaded through the CanyonOS API, not mounted live, so host-side
@@ -304,6 +308,12 @@ def _redis_password():
     return secrets.token_hex(32)
 
 
+def _api_database_env():
+    """The Global Controller's DATABASE_URL: the CanyonOS API's database, or empty when
+    no API runs."""
+    return {DATABASE_URL_ENV: dashboard_stack.running_api_database_url() or ""}
+
+
 def _create_container(image=GC_IMAGE, redis_port=DEFAULT_REDIS_PORT, auth_env=()):
     """Create this workflow group's Global Controller container, which the CanyonOS API
     starts once the workflow group's files are uploaded, and tell it Redis's port.
@@ -330,9 +340,15 @@ def _create_container(image=GC_IMAGE, redis_port=DEFAULT_REDIS_PORT, auth_env=()
     host_private_ip = private_ip()
     host_public_ip = public_ip()
     ca_env = internal_ca.gc_env()
+    database_env = _api_database_env()
     # Secrets travel in the environment of `docker create`, named bare below, so they
     # never show on its command line.
-    gc_env = {**os.environ, **ca_env, REDIS_PASSWORD_ENV: _redis_password()}
+    gc_env = {
+        **os.environ,
+        **ca_env,
+        **database_env,
+        REDIS_PASSWORD_ENV: _redis_password(),
+    }
     workflow_group_id = read_config(deployment_config_path())["workflow_group_id"]
     _create_workspace_volume()
     _free_container_name()
@@ -386,7 +402,7 @@ def _create_container(image=GC_IMAGE, redis_port=DEFAULT_REDIS_PORT, auth_env=()
         *auth_env,
         "-e",
         REDIS_PASSWORD_ENV,
-        *(arg for name in ca_env for arg in ("-e", name)),
+        *(arg for name in (*ca_env, *database_env) for arg in ("-e", name)),
     ]
     if host_private_ip:
         cmd.extend(["-e", f"CANYONOS_PRIVATE_IP={host_private_ip}"])
@@ -558,9 +574,10 @@ def controller_redis(state):
 def _can_reuse_container(state, image, auth_env):
     """True when the Global Controller container `state` records runs, or was created
     and not started yet, from `image` with this workflow group's id, the label the
-    CanyonOS API finds it by, the Redis port the config asks for and the API key hash
-    `auth_env` hands it, so a deploy can upload to it instead of replacing it. One that
-    stopped is replaced, so a deploy that failed starts clean."""
+    CanyonOS API finds it by, the Redis port the config asks for, the API key hash
+    `auth_env` hands it and the CanyonOS API's database, so a deploy can upload
+    to it instead of replacing it. One that stopped is replaced, so a deploy that
+    failed starts clean."""
     workflow_group_id = read_config(deployment_config_path())["workflow_group_id"]
     if (
         not state
@@ -579,12 +596,16 @@ def _can_reuse_container(state, image, auth_env):
     )
     config = container.get("Config") or {}
     labels = config.get("Labels") or {}
+    variables = dict(
+        line.partition("=")[::2] for line in config.get("Env") or [] if "=" in line
+    )
     # The hash reaches the Global Controller only at create, so a new key replaces it.
     return (
         (container.get("State") or {}).get("Status") in ("running", "created")
         and container.get("Image") == wanted.stdout.strip()
         and labels.get(deployment.WORKFLOW_GROUP_LABEL) == workflow_group_id
         and set(auth_env[1::2]) <= set(config.get("Env") or [])
+        and variables.get(DATABASE_URL_ENV) == _api_database_env()[DATABASE_URL_ENV]
     )
 
 

@@ -43,15 +43,6 @@ type Replica struct {
 	RedisHost    string
 	RedisPort    int
 	CreatedAt    string // seconds since the epoch, as Python's str(float)
-	// Port it takes connections on: a database's own; 0 is every agent's ReplicaPort.
-	Port int
-}
-
-func (r Replica) port() int {
-	if r.Port > 0 {
-		return r.Port
-	}
-	return ReplicaPort
 }
 
 // ReplicaID is a replica's ID, as core names it: its agent and the first 8 hex digits
@@ -83,16 +74,21 @@ func StatusKey(address string) string {
 	return "controller:" + address + ":status"
 }
 
-// Address is where a replica takes calls: its pod's stable DNS name and gRPC port,
-// the same string as the pod's CANYONOS_AGENT_HOST:CANYONOS_AGENT_PORT.
+// host is a replica's pod's stable DNS name, the pod's CANYONOS_AGENT_HOST.
+func (r Replica) host() string {
+	return fmt.Sprintf("%s.%s.%s.svc", r.PodName, r.ResourceName, r.Namespace)
+}
+
+// Address is where a replica takes calls: its host and gRPC port, the same string as
+// the pod's CANYONOS_AGENT_HOST:CANYONOS_AGENT_PORT.
 func (r Replica) Address() string {
-	return fmt.Sprintf("%s.%s.%s.svc:%d", r.PodName, r.ResourceName, r.Namespace, r.port())
+	return fmt.Sprintf("%s:%d", r.host(), ReplicaPort)
 }
 
 // Record is the replica's record, in the fields the Docker and EC2 provisioner
 // writes. Its container is its pod.
 func (r Replica) Record() map[string]string {
-	host := strings.TrimSuffix(r.Address(), ":"+strconv.Itoa(r.port()))
+	host := r.host()
 	return map[string]string{
 		"agent_name":        r.AgentName,
 		"provider":          Provider,
@@ -100,8 +96,8 @@ func (r Replica) Record() map[string]string {
 		"replica_uid":       r.PodUID,
 		"private_host":      host,
 		"public_host":       host,
-		"host_port":         strconv.Itoa(r.port()),
-		"container_port":    strconv.Itoa(r.port()),
+		"host_port":         strconv.Itoa(ReplicaPort),
+		"container_port":    strconv.Itoa(ReplicaPort),
 		"published_address": r.Address(),
 		"address":           r.Address(),
 		"redis_host":        r.RedisHost,

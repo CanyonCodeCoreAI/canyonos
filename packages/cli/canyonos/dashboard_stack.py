@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterator
 
-from canyonos import deployment, env, ports
+from canyonos import deployment, env, ports, ui
 from canyonos.auth import hash_api_key
 from canyonos.constants import (
     DEFAULT_DASHBOARD_API_PORT,
@@ -70,6 +70,13 @@ HTTPS_ENV = "CANYONOS_HTTPS"
 # group it runs as, yours, so what it writes there is yours to remove.
 HTTPS_DIR_ENV = "CANYONOS_HTTPS_DIR"
 HTTPS_USER_ENV = "CANYONOS_HTTPS_USER"
+# The Postgres the CanyonOS API and every Global Controller use: a URL of yours, set once
+# in the shell and then kept in the stack's `.env`, or else the stack's own `db`, by the
+# name workflow groups' containers reach it at.
+DATABASE_URL_ENV = "DATABASE_URL"
+LOCAL_DATABASE_URL = (
+    "postgresql://canyonos:canyonos@canyonos-dashboard-db:5432/canyonos"
+)
 # The services the dashboard publishes on the host, each with the port it listens on
 # in its container, the host port it starts from, and its name in a warning: the web
 # app (none, as the CLI prints its address itself) and the CanyonOS API, which the CLI
@@ -217,7 +224,13 @@ def join_deployment_network(network: str) -> str | None:
         if result.returncode != 0 and "unknown flag" in detail:
             result = _run(["docker", "network", "connect", network, container])
             detail = (result.stderr or result.stdout).strip()
-        if result.returncode != 0 and "already exists in network" not in detail:
+        # No database container runs while CanyonOS uses a Postgres of yours.
+        missing_database = service == "db" and "No such container" in detail
+        if (
+            result.returncode != 0
+            and "already exists in network" not in detail
+            and not missing_database
+        ):
             return (
                 f"connecting {container} to the network {network} failed: "
                 f"{detail or f'exit code {result.returncode}'}"
@@ -288,6 +301,25 @@ def running_web_port() -> int | None:
 def running_api_port() -> int | None:
     """The host port an already-running CanyonOS API container owns, if any."""
     return _published_port("api", SERVICE_PORTS["api"][0])
+
+
+def running_api_database_url() -> str | None:
+    """The DATABASE_URL the CanyonOS API container runs with, or None when there is no
+    such container."""
+    result = _run(
+        [
+            "docker",
+            "container",
+            "inspect",
+            "--format",
+            "{{json .Config.Env}}",
+            _container_name("api"),
+        ]
+    )
+    if result.returncode != 0:
+        return None
+    variables = dict(line.partition("=")[::2] for line in json.loads(result.stdout))
+    return variables.get(DATABASE_URL_ENV)
 
 
 def running_api_image() -> str | None:
@@ -554,13 +586,31 @@ def _stack_secrets(env_path: Path) -> dict[str, str]:
     }
 
 
+def _api_database_url(env_path: Path) -> str:
+    """The CanyonOS API's database: the URL of yours the stack's `.env` keeps, whatever
+    the shell holds; else the shell's DATABASE_URL, which is then kept; else the stack's
+    own `db`. A shell with another URL only gets a warning naming the file to change."""
+    kept = _read_existing_secret(env_path, DATABASE_URL_ENV)
+    shell = os.environ.get(DATABASE_URL_ENV)
+    if not kept or kept == LOCAL_DATABASE_URL:
+        return shell or LOCAL_DATABASE_URL
+    if shell and shell != kept:
+        ui.warn(
+            "DATABASE_URL in this shell is not the CanyonOS API's database, which "
+            f"CanyonOS keeps using: change it in {env_path} to use another."
+        )
+    return kept
+
+
 def _env_line(key: str, value: str) -> str:
     if " " in value or "#" in value:
         return f'{key}="{value}"\n'
     return f"{key}={value}\n"
 
 
-def _prepare(stack: DashboardStack, https: bool) -> tuple[dict[str, str], str]:
+def _prepare(
+    stack: DashboardStack, https: bool, database_url: str
+) -> tuple[dict[str, str], str]:
     try:
         make_private_dir(stack.state_dir)
         managed_env = {
@@ -575,6 +625,7 @@ def _prepare(stack: DashboardStack, https: bool) -> tuple[dict[str, str], str]:
             # machine's public IP on EC2, else loopback, as the dashboard's address.
             "CANYONOS_PUBLIC_HOST": public_ip() or "127.0.0.1",
             **_https_env(https),
+            DATABASE_URL_ENV: database_url,
             DEPLOY_KEY_HASH_ENV: hash_api_key(deploy_key()),
             # The API runs each workflow group's Global Controller through the same
             # engine the CLI created that container on.
@@ -777,7 +828,7 @@ def _start(
         moved = next_port(clashed, others | set(stack.host_ports.values()))
         stack = replace(stack, host_ports={**stack.host_ports, service: moved})
         _save_service_ports(stack.host_ports)
-        managed_env, _ = _prepare(stack, https)
+        managed_env, _ = _prepare(stack, https, managed_env[DATABASE_URL_ENV])
     raise PhaseFailure(
         "start", f"no free port found after {DEFAULT_MAX_PORT_ATTEMPTS} attempts"
     )
@@ -953,10 +1004,13 @@ def run_dashboard(
                     lambda: report(ServeResult(True, "validate", LOCK_WAIT_MESSAGE))
                 )
             )
+            database_url = _api_database_url(_state_dir() / ".env")
+            if database_url != LOCAL_DATABASE_URL:
+                services = tuple(service for service in services if service != "db")
             stack = _validate(configured_port, services)
             report(ServeResult(True, "validate", "dashboard prerequisites validated"))
 
-            managed_env, prepare_message = _prepare(stack, https)
+            managed_env, prepare_message = _prepare(stack, https, database_url)
             if https and "api" in services:
                 services = (*services, HTTPS_SERVICE)
             report(ServeResult(True, "prepare", prepare_message))

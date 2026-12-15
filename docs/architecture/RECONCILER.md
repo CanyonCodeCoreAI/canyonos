@@ -34,7 +34,7 @@ flowchart LR
   agent's configured `replicas` over the desired count in Redis, so a runtime scale
   holds only until the next reload or redeploy.
 - **Each pass removes, then fills.** A replica that is no longer wanted drains before
-  it is removed. A database or an unhealthy replica is removed at once.
+  it is removed. An unhealthy replica is removed at once.
 - **Scale-down drains the newest.** Replicas are sorted by `created_at`, so going from
   5 to 2 keeps the two oldest. A draining replica no longer counts, so its replacement
   starts in the same pass.
@@ -68,7 +68,7 @@ half-started replica is removed on the next pass, never left running and forgott
 | `routing_table:replicas`                            | Reconciler, every replica with a record, draining included    | Local Controller                              |
 | `routing_table:up`                                  | Reconciler, every pass, on every machine's Redis              | governance, CanyonOS API                      |
 | `controller:{address}:metrics`                      | the replica's Local Controller (the heartbeat)                | Global Controller, Reconciler                 |
-| `controller:{address}:status`                       | the replica's Local Controller; the Reconciler for a database | Global Controller, Reconciler (`up` only)     |
+| `controller:{address}:status`                       | the replica's Local Controller                                | Global Controller, Reconciler (`up` only)     |
 | `controller:{address}:draining`                     | Reconciler, the removal time                                  | the replica's Local Controller                |
 
 The full list of Reconciler keys is in `reconciler/state.py` and `reconciler/routing.py`.
@@ -104,7 +104,6 @@ A replica is alive while it keeps writing a heartbeat.
   `healthy` forever.
 - **When a replica is dead.** When its address does not accept a TCP connection, or its
   `observed_at` is older than 3 times `poll_interval`. Both checks must pass.
-- **A database** has no Local Controller, so an open port is enough.
 - **Startup grace.** A replica that has never been seen healthy is forgiven for
   `max(30, 3 * poll_interval)` seconds from `created_at`.
 - **A Redis read error is not unhealthy.** An outage says nothing about the replica.

@@ -10,13 +10,16 @@ nothing here attempts to auto-fix anything.
 
 import shutil
 import subprocess
+from urllib.parse import urlsplit
 
 from canyonos import ui
 from canyonos.api import ApiError, deploy_health, is_running, workflow_group_status
 from canyonos.dashboard_stack import (
+    LOCAL_DATABASE_URL,
     _container_health,
     _container_name,
     _endpoint_healthy,
+    running_api_database_url,
     running_api_port,
     running_web_port,
 )
@@ -73,15 +76,30 @@ def _print_check(label, ok, detail, fix):
     return ok
 
 
-def _api_checks():
-    """Postgres and the CanyonOS API, which runs every deploy here, on its own port."""
+def _postgres_check():
+    """The CanyonOS API's database: the stack's own Postgres container, healthy, or a
+    Postgres of yours, named without its password."""
+    database_url = running_api_database_url()
+    if database_url not in (None, LOCAL_DATABASE_URL):
+        where = urlsplit(database_url)
+        return _print_check(
+            "Postgres",
+            True,
+            f"a Postgres of yours, {where.hostname}:{where.port or 5432}{where.path}",
+            None,
+        )
     db_name = _container_name("db")
-    db_ok = _print_check(
+    return _print_check(
         "Postgres (db)",
         _container_health(db_name) == "healthy",
         db_name,
-        f"the dashboard's Postgres container isn't healthy -- `canyonos serve` again, or check `docker logs {db_name}`",
+        f"the CanyonOS API's Postgres container isn't healthy -- `canyonos serve` again, or check `docker logs {db_name}`",
     )
+
+
+def _api_checks():
+    """Postgres and the CanyonOS API, which runs every deploy here, on its own port."""
+    db_ok = _postgres_check()
     port = running_api_port()
     api_ok = _print_check(
         "CanyonOS API",

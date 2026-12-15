@@ -23,7 +23,7 @@ CanyonOS API (packages/api), on Docker, through the Docker Engine API:
 │                      └──▶ otel_collector  (subprocess, only with     │
 │                           otel destinations)                         │
 │                                                                      │
-│  GC writes telemetry to the dashboard's Postgres                     │
+│  GC writes telemetry to the CanyonOS API's database                     │
 └──────────────────────────────────┬───────────────────────────────────┘
                                    │ host docker.sock / ssh
                                    ▼  (sibling containers, one set per host)
@@ -212,7 +212,7 @@ CanyonOS API (packages/api), on Docker, through the Docker Engine API:
                                                                                      │
   metrics poller ─────▶ machine:<host>:metrics ───▶ metric records (machine) ────────┤
                                                                                      ▼
-                              postgres_writer ──▶ the dashboard's Postgres
+                              postgres_writer ──▶ the CanyonOS API's database
                                                    otel_spans, otel_logs, otel_metrics,
                                                    otel_metric_rollups
 

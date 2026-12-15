@@ -7,44 +7,12 @@ package v1alpha1
 
 import (
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
-// DatabaseSpec is how a `database` agent stores its data, as the stock image
-// (postgres, for example) expects.
-type DatabaseSpec struct {
-	// port the database listens on.
-	// +kubebuilder:validation:Minimum=1
-	// +kubebuilder:validation:Maximum=65535
-	// +required
-	Port int32 `json:"port"`
-
-	// storage is the size of the database's disk.
-	// +kubebuilder:default="1Gi"
-	// +optional
-	Storage *resource.Quantity `json:"storage,omitempty"`
-
-	// storageClassName picks the disk type; empty uses the cluster's default.
-	// +optional
-	StorageClassName *string `json:"storageClassName,omitempty"`
-
-	// mountPath is where the image keeps its data.
-	// +kubebuilder:validation:MinLength=1
-	// +required
-	MountPath string `json:"mountPath"`
-
-	// runAsUser and fsGroup run the image as the user it expects (postgres: 70).
-	// +optional
-	RunAsUser *int64 `json:"runAsUser,omitempty"`
-	// +optional
-	FSGroup *int64 `json:"fsGroup,omitempty"`
-}
-
-// CanyonAgentSpec is one agent of a project: one built from its code (its own
-// image, with a LocalController) or a database (a stock image).
-// +kubebuilder:validation:XValidation:rule="(has(self.type) && self.type == \"database\") == has(self.database)",message="spec.database is set for, and only for, type database"
+// CanyonAgentSpec is one agent of a project, built from its code: its own image,
+// with a LocalController.
 type CanyonAgentSpec struct {
 	// projectRef names the CanyonProject, in this namespace, the agent belongs to.
 	// +kubebuilder:validation:MinLength=1
@@ -61,10 +29,11 @@ type CanyonAgentSpec struct {
 	// +required
 	AgentName string `json:"agentName"`
 
-	// type is agent or database.
+	// type is database on a CanyonAgent that an operator before database agents were
+	// removed ran as a stock database image; the operator leaves such an agent and its
+	// StatefulSet, Service and disk as they are until a deploy without it deletes it.
+	// Nothing sets it now.
 	// +kubebuilder:validation:Enum=agent;database
-	// +kubebuilder:default=agent
-	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="type cannot change"
 	// +optional
 	Type string `json:"type,omitempty"`
 
@@ -109,9 +78,10 @@ type CanyonAgentSpec struct {
 	// +optional
 	TerminationGracePeriodSeconds *int64 `json:"terminationGracePeriodSeconds,omitempty"`
 
-	// database is how a database agent stores its data.
+	// database is the storage of such a database agent, kept as it was and unread.
+	// +kubebuilder:pruning:PreserveUnknownFields
 	// +optional
-	Database *DatabaseSpec `json:"database,omitempty"`
+	Database *runtime.RawExtension `json:"database,omitempty"`
 
 	// placement says where the agent's pods may run.
 	// +optional
@@ -153,7 +123,6 @@ type CanyonAgentStatus struct {
 // +kubebuilder:subresource:scale:specpath=.spec.replicas,statuspath=.status.replicas,selectorpath=.status.selector
 // +kubebuilder:resource:shortName=cagent
 // +kubebuilder:printcolumn:name="Agent",type=string,JSONPath=`.spec.agentName`
-// +kubebuilder:printcolumn:name="Type",type=string,JSONPath=`.spec.type`
 // +kubebuilder:printcolumn:name="Desired",type=integer,JSONPath=`.spec.replicas`
 // +kubebuilder:printcolumn:name="Ready",type=integer,JSONPath=`.status.readyReplicas`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`

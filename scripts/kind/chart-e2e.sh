@@ -15,6 +15,10 @@
 #     project's pods keep running;
 #   - `helm rollback`, then `helm uninstall`, leave the CRDs, the project and its pods;
 #   - installing again takes the project back;
+#   - with databaseUrl naming a Postgres of the cluster owner's, the chart
+#     runs no Postgres (no pod, StatefulSet, Service or disk), and the CanyonOS API
+#     comes up with its tables in that Postgres; installed again without it, the
+#     chart's own Postgres and its disk are back;
 #   - a second install, in another namespace, is refused, saying why, before anything
 #     is applied.
 # The project is a CanyonProject alone, with no config or agents: the operator still
@@ -39,6 +43,7 @@ FROM="${CANYONOS_CHART_E2E_FROM:-0.2.2}"
 NAMESPACE="canyonos-system"
 NS="canyonos-chart-e2e"
 SECOND_NS="canyonos-chart-e2e-second"
+DB_NS="canyonos-chart-e2e-db"
 CRDS=(canyonprojects.canyonos.canyoncode.ai canyonagents.canyonos.canyoncode.ai
   canyonbuilds.canyonos.canyoncode.ai)
 # helm 3.17.3, pinned by digest, as scripts/kind/operator.sh runs it.
@@ -207,6 +212,76 @@ log "Installing again takes the project back"
 operator
 same_project "after installing again"
 echo "the project is back under the operator"
+
+log "databaseUrl: the CanyonOS API on a Postgres of the owner's, and none of CanyonOS's"
+reinstall() {  # [env...]: the chart again, from scratch, with the environment given
+  helm uninstall canyonos --namespace "${NAMESPACE}" --wait --timeout 10m >/dev/null
+  k wait --for=delete namespace/canyonos-dashboard --timeout=5m >/dev/null 2>&1 || true
+  k get namespace canyonos-dashboard >/dev/null 2>&1 && fail "namespace canyonos-dashboard is still terminating"
+  env "$@" CANYONOS_KIND_CLUSTER="${CLUSTER_NAME}" "${HERE}/operator.sh"
+}
+canyonos_postgres() { k -n canyonos-dashboard get statefulset,service,pvc,pod -o name 2>/dev/null | grep canyonos-dashboard-db || true; }
+k create namespace "${DB_NS}" >/dev/null
+k apply -f - >/dev/null <<YAML
+apiVersion: v1
+kind: Pod
+metadata: {name: postgres, namespace: ${DB_NS}, labels: {app: owners-postgres}}
+spec:
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 70
+    runAsGroup: 70
+    fsGroup: 70
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: postgres
+      image: postgres:16-alpine
+      env:
+        - {name: POSTGRES_PASSWORD, value: owners-secret}
+        - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+      ports: [{containerPort: 5432}]
+      readinessProbe:
+        exec: {command: [pg_isready, -U, postgres]}
+        periodSeconds: 2
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL]}
+      volumeMounts:
+        - {name: data, mountPath: /var/lib/postgresql/data}
+        - {name: run, mountPath: /var/run/postgresql}
+  volumes:
+    - {name: data, emptyDir: {}}
+    - {name: run, emptyDir: {}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: postgres, namespace: ${DB_NS}}
+spec:
+  selector: {app: owners-postgres}
+  ports: [{port: 5432}]
+YAML
+k -n "${DB_NS}" wait --for=condition=Ready pod/postgres --timeout=5m >/dev/null \
+  || fail "the owner's Postgres is not ready"
+owners_psql() { k -n "${DB_NS}" exec postgres -- psql -U postgres -tAc "$1"; }
+reinstall CANYONOS_KIND_DATABASE_URL="postgresql://postgres:owners-secret@postgres.${DB_NS}.svc:5432/postgres"
+left="$(canyonos_postgres)"
+[ -z "${left}" ] || fail "the chart runs a Postgres of its own beside the owner's: ${left}"
+[ "$(k -n canyonos-dashboard get deploy canyonos-dashboard-api -o jsonpath='{.status.readyReplicas}')" = 1 ] \
+  || fail "the CanyonOS API is not ready on the owner's Postgres"
+[ "$(owners_psql "select to_regclass('public.workflow_groups') is not null")" = t ] \
+  || fail "the CanyonOS API's tables are not in the owner's Postgres"
+echo "no Postgres of CanyonOS's; the CanyonOS API is ready with its tables in the owner's"
+
+log "Without databaseUrl, the chart's own Postgres is back"
+reinstall
+for object in statefulset/canyonos-dashboard-db service/canyonos-dashboard-db persistentvolumeclaim/data-canyonos-dashboard-db-0; do
+  k -n canyonos-dashboard get "${object}" >/dev/null 2>&1 || fail "the chart made no ${object}"
+done
+k -n canyonos-dashboard wait --for=condition=Ready pod/canyonos-dashboard-db-0 --timeout=5m >/dev/null \
+  || fail "the chart's own Postgres is not ready"
+same_project "after installing again without databaseUrl"
+k delete namespace "${DB_NS}" --wait=false >/dev/null
+echo "the chart's own Postgres and its disk are back"
 
 log "A second install, in another namespace: refused before anything is applied"
 said="$(helm install canyonos-second /kube/chart/canyonos-operator --namespace "${SECOND_NS}" \

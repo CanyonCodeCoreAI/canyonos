@@ -14,7 +14,6 @@ import multiprocessing
 import os
 import posixpath
 from dataclasses import dataclass, field, replace
-from typing import ClassVar
 
 import yaml
 from packaging.requirements import InvalidRequirement, Requirement
@@ -44,7 +43,6 @@ from canyonos_core.schema._checks import (
     _string,
     _string_list,
     _string_mapping,
-    _unknown_key_message,
     _unset_message,
     _unset_reference,
 )
@@ -65,26 +63,18 @@ from canyonos_core.schema.otel_destinations import (
 )
 from canyonos_core.schema.yaml_lines import load_yaml_lines, parse_failure
 
-AGENT_TYPES = ("agent", "database")
-
-# Keys every entry in `agents` may carry, whatever its type.
-_COMMON_AGENT_KEYS = frozenset(
+_AGENT_KEYS = frozenset(
     {
         "name",
-        "type",
         "replicas",
         "resources",
         "stateful",
         "env",
+        "entrypoint",
+        "requirements",
+        "functions",
     }
 )
-_CODE_AGENT_KEYS = _COMMON_AGENT_KEYS | {"entrypoint", "requirements", "functions"}
-_DATABASE_KEYS = _COMMON_AGENT_KEYS | {"image", "db_port", "volume_path"}
-_ALL_AGENT_KEYS = _CODE_AGENT_KEYS | _DATABASE_KEYS
-_AGENT_KEYS_BY_TYPE = {
-    "agent": _CODE_AGENT_KEYS,
-    "database": _DATABASE_KEYS,
-}
 
 # The workflow group's settings, in the folder `canyonos deploy` runs from, and each
 # workflow folder's own config, relative to the folder.
@@ -255,8 +245,8 @@ class EndpointSpec:
 
 
 @dataclass(frozen=True)
-class _Agent:
-    """Fields shared by every entry in `agents`."""
+class AgentSpec:
+    """An `agents:` entry: a Python agent class."""
 
     name: str
     replicas: int = 1
@@ -265,31 +255,10 @@ class _Agent:
     env: dict = field(default_factory=dict)
     # The workflow folder the agent comes from; set when the workflow joins a workflow group.
     workflow: str = ""
-
-    type: ClassVar[str] = "agent"
-
-
-@dataclass(frozen=True)
-class CodeAgent(_Agent):
-    """An `agents:` entry of type `agent`: a Python agent class."""
-
     entrypoint: str = ""
     requirements: tuple = ()
     requirement_lines: tuple = field(default=(), compare=False, repr=False)
     functions: tuple = ()
-
-    type: ClassVar[str] = "agent"
-
-
-@dataclass(frozen=True)
-class DatabaseAgent(_Agent):
-    """An `agents:` entry of type `database`: a stock database image."""
-
-    image: str = ""
-    db_port: int = 5432
-    volume_path: str | None = None
-
-    type: ClassVar[str] = "database"
 
 
 @dataclass(frozen=True)
@@ -306,7 +275,7 @@ class Manifest:
     """A workflow group, as `load_deployment` composes it: its `workflow_group.yaml` and the
     agents and routes of every workflow in it, each agent named `<workflow>.<agent>`."""
 
-    agents: tuple
+    agents: tuple[AgentSpec, ...]
     target: str = TARGETS[0]
     deploy_mode: str = DEPLOY_MODES[0]
     provider: str = providers.DEFAULT
@@ -414,21 +383,6 @@ def _resources(collector, node, prefix):
     )
 
 
-def _agent_type(collector, node, prefix):
-    if "type" not in node:
-        return "agent"
-    value = _resolve(node["type"])
-    if value not in AGENT_TYPES:
-        collector.add(
-            node,
-            "type",
-            _field(prefix, "type"),
-            f"expected one of {list(AGENT_TYPES)}, got {_describe(value)}",
-        )
-        return None
-    return value
-
-
 def _one_of(collector, node, key, choices):
     """The setting `key` in any casing, lowercased; the first of `choices` when it is
     unset or not one of them."""
@@ -491,8 +445,8 @@ def _provider(collector, node, prefix):
 def _agent(collector, entries, index):
     """Parse one entry of `agents`, or None when it cannot be identified.
 
-    A type or name that is wrong still leaves the rest of the entry checked,
-    so every problem in it is reported at once.
+    A name that is wrong still leaves the rest of the entry checked, so every
+    problem in it is reported at once.
     """
     node = entries[index]
     prefix = f"agents[{index}]"
@@ -502,65 +456,26 @@ def _agent(collector, entries, index):
         )
         return None
 
-    agent_type = _agent_type(collector, node, prefix)
-    _check_agent_keys(collector, node, prefix, agent_type)
+    _check_keys(collector, node, prefix, _AGENT_KEYS)
 
-    name = (
-        _identifier(
-            collector, node, "name", prefix, required=True, reserved=STUB_GLOBAL_NAMES
-        )
-        if agent_type == "agent"
-        else _string(collector, node, "name", prefix, required=True)
+    name = _identifier(
+        collector, node, "name", prefix, required=True, reserved=STUB_GLOBAL_NAMES
     )
-    common = {
-        "name": name,
+    fields = {
         "replicas": _integer(collector, node, "replicas", prefix, 1, 1),
         "resources": _resources(collector, node, prefix),
         "stateful": _boolean(collector, node, "stateful", prefix, False),
         "env": _string_mapping(collector, node, "env", prefix),
+        "entrypoint": _workflow_relative_py(
+            collector, node, "entrypoint", prefix, required=True
+        ),
+        "requirements": _requirements(collector, node, prefix),
+        "requirement_lines": _item_lines(node, "requirements"),
+        "functions": _functions(collector, node, prefix),
     }
-    if agent_type == "database":
-        if common["replicas"] != 1:
-            collector.add(
-                node,
-                "replicas",
-                _field(prefix, "replicas"),
-                f"a database runs as a single container, got {_describe(node['replicas'])}",
-            )
-        agent_class = DatabaseAgent
-        fields = {
-            "image": _string(collector, node, "image", prefix, "", required=True) or "",
-            "db_port": _port(collector, node, "db_port", prefix, 5432),
-            "volume_path": _string(collector, node, "volume_path", prefix),
-        }
-    elif agent_type == "agent":
-        agent_class = CodeAgent
-        fields = {
-            "entrypoint": _workflow_relative_py(
-                collector, node, "entrypoint", prefix, required=True
-            ),
-            "requirements": _requirements(collector, node, prefix),
-            "requirement_lines": _item_lines(node, "requirements"),
-            "functions": _functions(collector, node, prefix),
-        }
-    else:
-        return None
-
     if name is None:
         return None
-    return agent_class(**common, **fields)
-
-
-def _check_agent_keys(collector, node, prefix, agent_type):
-    allowed = _AGENT_KEYS_BY_TYPE.get(agent_type, _ALL_AGENT_KEYS)
-    for key in node:
-        if key in allowed:
-            continue
-        if key in _ALL_AGENT_KEYS:
-            message = f"key {key!r} is not valid for type {agent_type!r}"
-        else:
-            message = _unknown_key_message(key, allowed)
-        collector.add(node, key, _field(prefix, key), message)
+    return AgentSpec(name=name, **fields)
 
 
 def _agents(collector, node):
@@ -705,8 +620,8 @@ def _routes(collector, node, agent_specs):
 
 
 def _agent_method(collector, entry, prefix, agent_specs):
-    """Read an endpoint entry's required `agent` and `method`, reporting an agent not of
-    type 'agent' or a method it does not declare."""
+    """Read an endpoint entry's required `agent` and `method`, reporting an unknown agent
+    or a method it does not declare."""
     agent = _string(collector, entry, "agent", prefix, required=True)
     method = _string(collector, entry, "method", prefix, required=True)
     _agent_function(
@@ -716,21 +631,20 @@ def _agent_method(collector, entry, prefix, agent_specs):
 
 
 def _agent_function(collector, agent_specs, agent, method, at):
-    """The `functions:` entry of `agent`'s `method`, or None, reporting an agent not of
-    type 'agent' or a method it does not declare at `at`: the node, the agent's key, the
-    method's key and the field prefix."""
+    """The `functions:` entry of `agent`'s `method`, or None, reporting an unknown agent
+    or a method it does not declare at `at`: the node, the agent's key, the method's key
+    and the field prefix."""
     node, agent_key, method_key, prefix = at
     functions = {
         agent_spec.name: {function.name: function for function in agent_spec.functions}
         for agent_spec in agent_specs
-        if agent_spec.type == "agent"
     }
     if agent is not None and agent not in functions:
         collector.add(
             node,
             agent_key,
             _field(prefix, agent_key),
-            f"{agent!r} is not an `agents:` entry of type 'agent'",
+            f"{agent!r} is not an `agents:` entry",
         )
     elif agent in functions and method is not None and method not in functions[agent]:
         collector.add(
@@ -1209,37 +1123,35 @@ def load_deployment_config(workspace):
 
 
 def _toy_bundle(workflow, agent_specs):
-    """A workflow's agent specs for toy mode: its databases as they are, and one spec
-    whose single replica runs every code agent, listed under its `agents`, with their
-    resources added up, CPU at most the machine's, and their requirements combined."""
-    hosted = [spec for spec in agent_specs if spec.get("type", "agent") == "agent"]
+    """A workflow's agent specs for toy mode: one spec whose single replica runs every
+    agent, listed under its `agents`, with their resources added up, CPU at most the
+    machine's, and their requirements combined."""
     defaults = Resources()
     bundle = {
         "name": qualified_name(workflow, "toy"),
         "workflow": workflow,
-        "type": "agent",
         # An agent that sets no resources gets the defaults, as its own replica would.
         "resources": {
             key: sum(
                 (spec.get("resources") or {}).get(key) or getattr(defaults, key) or 0
-                for spec in hosted
+                for spec in agent_specs
             )
             for key in _RESOURCE_KEYS
         },
         "requirements": list(
             dict.fromkeys(
                 requirement
-                for spec in hosted
+                for spec in agent_specs
                 for requirement in spec.get("requirements") or []
             )
         ),
-        "agents": hosted,
+        "agents": agent_specs,
     }
     # Docker refuses a CPU limit above the machine's, which a sum over many agents can pass.
     bundle["resources"]["cpu"] = min(
         bundle["resources"]["cpu"], multiprocessing.cpu_count()
     )
-    return [*(spec for spec in agent_specs if spec.get("type") == "database"), bundle]
+    return [bundle]
 
 
 def _redis(collector, node):

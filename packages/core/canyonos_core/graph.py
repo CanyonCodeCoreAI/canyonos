@@ -575,7 +575,7 @@ def build_graph(root, workflow):
                 else None,
                 "functions": agent.functions,
                 "endpoint": agent.name in served,
-                # An agent without code of its own (a database) has nothing to read.
+                # An agent whose entrypoint is not in the workflow has nothing to read.
                 "read": agent.path is not None,
                 "asks": asks.get(agent.name, []),
             }

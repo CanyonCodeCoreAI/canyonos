@@ -54,7 +54,7 @@ func LegacyClaim(volume, workload string) string {
 
 // UseClaim mounts the existing PersistentVolumeClaim `claim` in place of the
 // StatefulSet's volume claim template: a project made when a namespace ran one project
-// keeps the disk its Redis or a database wrote, which a StatefulSet of its new name
+// keeps the disk its Redis wrote, which a StatefulSet of its new name
 // would not find. Nothing when claim is empty.
 func UseClaim(statefulSet *appsv1.StatefulSet, claim string) {
 	if claim == "" || len(statefulSet.Spec.VolumeClaimTemplates) == 0 {

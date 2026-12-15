@@ -357,7 +357,7 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
   images="$(as_deployer kubectl -n "${NS}" get canyonagents -o jsonpath='{range .items[*]}{.spec.image}{"\n"}{end}')"
   [ -n "${images}" ] || fail "no CanyonAgent has an image"
   for image in ${images}; do
-    case "${image}" in "${REGISTRY}"/*) ;; *) continue ;; esac  # built, not a database's
+    case "${image}" in "${REGISTRY}"/*) ;; *) continue ;; esac  # only images the build pushed
     repository="${image#"${REGISTRY}"/}"
     repository="${repository%@*}"
     echo "${repository}" | grep -qE '^[a-z0-9]+([._-][a-z0-9]+)*$' \
@@ -468,9 +468,9 @@ EOF
   api_spec="$(as_admin kubectl -n canyonos-dashboard get deploy canyonos-dashboard-api -o yaml)"
   [[ "${api_spec}" == *CANYONOS_API_KEY_HASH* ]] && fail "the CanyonOS API still gets CANYONOS_API_KEY_HASH"
 
-  log "The Global Controller sends telemetry over OTLP only: no dashboard database, no receiver it cannot reach"
+  log "The Global Controller sends telemetry over OTLP only: no CanyonOS API database, no receiver it cannot reach"
   gc_log="$(as_deployer kubectl -n "${NS}" logs "deploy/${project}-canyonos-gc" -c global-controller --tail=-1)"     || fail "could not read the Global Controller's log"
-  [[ "${gc_log}" == *"dashboard's database"* ]]     && fail "the Global Controller tried a dashboard database: $(grep -m1 "dashboard's database" <<<"${gc_log}")"
+  [[ "${gc_log}" == *"CanyonOS API's database"* ]]     && fail "the Global Controller tried the CanyonOS API's database: $(grep -m1 "CanyonOS API's database" <<<"${gc_log}")"
   [[ "${gc_log}" == *"Skipping OTel destination docker-host"* ]]     || fail "the Global Controller did not leave out the host.docker.internal receiver"
   # The API finds the workflow groups running on the cluster again from their
   # CanyonProjects, each with its key's hash (spec.auth.apiKeyHash).

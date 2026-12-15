@@ -43,6 +43,7 @@ KILL_GRACE = 10
 TERMINAL_SIZE = (40, 120)
 ESCAPE_SEQUENCE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 API_KEY_ENV = "CANYONOS_API_KEY"
+DATABASE_URL_ENV = "DATABASE_URL"
 
 
 @dataclass
@@ -149,11 +150,14 @@ IMAGES = {
 }
 
 
-def cli_env(api_key: str | None = None) -> dict[str, str]:
+def cli_env(
+    api_key: str | None = None, database_url: str | None = None
+) -> dict[str, str]:
     """The environment every `canyonos` command runs with: the images built from
     this checkout instead of the published ones, no usage API, so a run never
-    sends usage events, and `api_key` as CANYONOS_API_KEY, or no CANYONOS_API_KEY at
-    all when it is None. An image CI already built and named in its
+    sends usage events, `api_key` as CANYONOS_API_KEY, or no CANYONOS_API_KEY at
+    all when it is None, and `database_url` as DATABASE_URL, the Postgres CanyonOS
+    uses instead of its own, or none at all, whatever the caller's shell holds. An image CI already built and named in its
     CANYONOS_*_IMAGE variable is kept; any other is `local`, the `:dev` tag
     `build_images` makes.
 
@@ -171,6 +175,9 @@ def cli_env(api_key: str | None = None) -> dict[str, str]:
     environment.pop(API_KEY_ENV, None)
     if api_key is not None:
         environment[API_KEY_ENV] = api_key
+    environment.pop(DATABASE_URL_ENV, None)
+    if database_url is not None:
+        environment[DATABASE_URL_ENV] = database_url
     return environment
 
 
@@ -331,11 +338,12 @@ def canyonos(
     timeout: int = 600,
     check: bool = True,
     keyed: bool = True,
+    database_url: str | None = None,
 ) -> Call:
     """Run the checkout's `canyonos` command in the folder `cwd`, with the session's
-    API key unless `keyed` is False."""
+    API key unless `keyed` is False, and `database_url` as DATABASE_URL when set."""
     argv = ["uv", "run", "--project", str(REPO_ROOT), "--frozen", "canyonos", *args]
-    env = cli_env(recorder.api_key if keyed else None)
+    env = cli_env(recorder.api_key if keyed else None, database_url)
     return run(recorder, argv, cwd=cwd, env=env, timeout=timeout, check=check)
 
 
@@ -378,7 +386,7 @@ def docker(
 
 
 def spans_of(recorder: Recorder, request_id: str) -> list[dict]:
-    """The request's `otel_spans` rows, read from the dashboard database through its
+    """The request's `otel_spans` rows, read from the CanyonOS API's database through its
     private container network; none while the database can't be read."""
     query = (
         "select coalesce(json_agg(s), '[]'::json)::text from otel_spans s"

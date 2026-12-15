@@ -34,8 +34,8 @@ const ScalingConfigSchema = z
   .passthrough();
 type ScalingConfig = z.infer<typeof ScalingConfigSchema>;
 
-// The entries the controller publishes for each agent: `workflow` is its workflow, and a database
-// is never scaled.
+// The entries the controller publishes for each agent: `workflow` is its workflow, and the
+// endpoint (`type: endpoint`) is never scaled.
 const AgentSpecSchema = z.object({
   type: z.string().optional(),
   replicas: z.unknown(),
@@ -203,7 +203,7 @@ async function read_agent(
   };
 }
 
-/** The workflow's active agents (databases excluded) with what each one is running right now. */
+/** The workflow's active agents (the endpoint excluded) with what each one is running right now. */
 export async function read_agents(redis: RedisClient, workflow: string): Promise<AgentReading[]> {
   const names = parse_names(await redis.get(ACTIVE_AGENTS_KEY));
   const agents = await Promise.all(names.map((name) => read_agent(redis, name, workflow)));

@@ -33,8 +33,6 @@ type agentPods struct {
 	name     string
 	workload string
 	selector map[string]string
-	// port its replicas take connections on; 0 is every agent's LocalController port.
-	port int32
 }
 
 // publishReplicas writes an agent's ready replicas into its project's Redis, then
@@ -85,7 +83,7 @@ func listReplicas(
 			AgentName: target.name, ResourceName: target.workload, Index: index,
 			PodName: pod.Name, PodUID: string(pod.UID), Namespace: pod.Namespace,
 			RedisHost: redisHost, RedisPort: int(redisPort),
-			CreatedAt: fmt.Sprintf("%d.0", pod.CreationTimestamp.Unix()), Port: int(target.port),
+			CreatedAt: fmt.Sprintf("%d.0", pod.CreationTimestamp.Unix()),
 		}
 		present = append(present, replica.Address())
 		if podServing(&pod) {
@@ -95,9 +93,8 @@ func listReplicas(
 	return replicas, present, nil
 }
 
-// routable is an agent with replicas and routing of its own (one built from its code,
-// or a database other agents find through routing, as on Docker): correctly named and not being
-// deleted (unrouted before its pods stop).
+// routable is an agent with replicas and routing of its own: correctly named and not
+// being deleted (unrouted before its pods stop).
 func routable(agent *canyonosv1alpha1.CanyonAgent) bool {
 	return agent.DeletionTimestamp == nil && wellNamed(agent)
 }

@@ -22,8 +22,7 @@ from canyonos_core.schema.functions import BUILTIN_TYPE_NAMES
 from canyonos_core.schema.manifest import (
     DEPLOYMENT_CONFIG,
     CONFIG_PATH,
-    CodeAgent,
-    DatabaseAgent,
+    AgentSpec,
     EndpointSpec,
     Manifest,
     OtelDestination,
@@ -41,9 +40,8 @@ from canyonos_core.schema.manifest import (
 __all__ = [
     "DEPLOYMENT_CONFIG",
     "CONFIG_PATH",
-    "CodeAgent",
+    "AgentSpec",
     "BUILTIN_TYPE_NAMES",
-    "DatabaseAgent",
     "DependencyPinConflict",
     "EndpointSpec",
     "Manifest",
@@ -89,8 +87,6 @@ def _missing_sources(agent_specs, path, root):
     violations = []
     real_root = os.path.realpath(root)
     for index, agent_spec in enumerate(agent_specs):
-        if agent_spec.type != "agent":
-            continue
         source = os.path.join(root, agent_spec.entrypoint)
         if not os.path.isfile(source):
             problem = f"{_as_typed(source)} does not exist"

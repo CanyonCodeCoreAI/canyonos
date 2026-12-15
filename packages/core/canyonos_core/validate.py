@@ -24,7 +24,7 @@ import sys
 import textwrap
 from typing import NamedTuple
 
-from canyonos_core.schema import CONFIG_PATH, CodeAgent, check_workflow
+from canyonos_core.schema import CONFIG_PATH, check_workflow
 from canyonos_core.stub_generator import AGENT_FLAT_MODULES
 
 UNCHECKED = 2
@@ -529,8 +529,6 @@ def validate_root(root, keys_in_secret=False):
         return _sorted(report.findings)
 
     for agent_spec in manifest.agents:
-        if not isinstance(agent_spec, CodeAgent):
-            continue
         entrypoint_path = os.path.join(root, agent_spec.entrypoint)
         if not os.path.isfile(entrypoint_path) or not _inside(root, entrypoint_path):
             continue  # reported by check_workflow

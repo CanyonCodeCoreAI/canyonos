@@ -43,8 +43,7 @@ type CanyonAgentReconciler struct {
 	// restart when the password rotates; nil leaves them as they are.
 	RedisLogin RedisLogin
 	// PlatformUsers runs agents under the user IDs the platform assigns (OpenShift)
-	// instead of the one their images expect (builders.UsePlatformUsers). A database
-	// keeps the user IDs its spec names, if any.
+	// instead of the one their images expect (builders.UsePlatformUsers).
 	PlatformUsers bool
 }
 
@@ -98,7 +97,7 @@ func (r *CanyonAgentReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 }
 
 // checkAndReconcile runs a CanyonAgent named as its rule says, unless one of the new
-// name supersedes it, and a database once the disk it moves to is free: it returns
+// name supersedes it or it is a database agent an older operator ran: it returns
 // whether every wanted replica is ready, and why not.
 func (r *CanyonAgentReconciler) checkAndReconcile(
 	ctx context.Context, agent *canyonosv1alpha1.CanyonAgent,
@@ -106,25 +105,23 @@ func (r *CanyonAgentReconciler) checkAndReconcile(
 	if reason, message, err := r.nameProblem(ctx, agent); err != nil || reason != "" {
 		return false, reason, message, err
 	}
-	claim := ""
-	if builders.IsDatabase(agent) {
-		var waiting string
-		var err error
-		if claim, waiting, err = r.databaseClaim(ctx, agent); err != nil || waiting != "" {
-			return false, "WaitingForOldDatabase", waiting, err
-		}
+	if agent.Spec.Type == legacyDatabaseType {
+		return false, "DatabaseAgentRemoved", fmt.Sprintf("a database agent, which CanyonOS no longer "+
+			"runs: StatefulSet %s, its Service and its disk are left as they are. Deploy the workflow "+
+			"group again without it, and give your agents the database's address in the workflow's "+
+			".env under a name of their own, such as PROFILE_DATABASE_URL: DATABASE_URL is the "+
+			"CanyonOS API's database. Its disk stays", agent.Name), nil
 	}
-	return r.reconcileAgent(ctx, agent, claim)
+	return r.reconcileAgent(ctx, agent)
 }
 
-// reconcileAgent returns whether every wanted replica is ready, and why not. claim is
-// the disk a database mounts in place of its own (UseClaim), "" for its own.
+// legacyDatabaseType is the spec.type of a database agent's CanyonAgent.
+const legacyDatabaseType = "database"
+
+// reconcileAgent returns whether every wanted replica is ready, and why not.
 func (r *CanyonAgentReconciler) reconcileAgent(
-	ctx context.Context, agent *canyonosv1alpha1.CanyonAgent, claim string,
+	ctx context.Context, agent *canyonosv1alpha1.CanyonAgent,
 ) (bool, string, string, error) {
-	if agent.Spec.Type == typeDatabase && agent.Spec.Database == nil {
-		return false, "Unsupported", "a database agent needs spec.database", nil
-	}
 
 	project := &canyonosv1alpha1.CanyonProject{}
 	err := r.Get(ctx, types.NamespacedName{Namespace: agent.Namespace, Name: agent.Spec.ProjectRef}, project)
@@ -156,31 +153,15 @@ func (r *CanyonAgentReconciler) reconcileAgent(
 	if agent.Spec.Replicas != nil {
 		desired = *agent.Spec.Replicas
 	}
-	replicas := agentPods{
-		name: agent.Spec.AgentName, workload: agent.Name, selector: builders.AgentSelector(agent),
-		port: builders.ReplicaPort(agent),
-	}
-	database := builders.IsDatabase(agent)
-	if database {
-		desired = min(desired, 1) // one copy of its data
-	}
-
-	// A database's pod is never force-deleted: a node that is only unreachable may
-	// still run it, and a second copy would write the same disk. It waits for the
-	// node, as Kubernetes does for any stateful pod.
-	if !database {
-		if err := releaseLost(ctx, r.Client, agent.Namespace, replicas.selector); err != nil {
-			return false, "", "", err
-		}
+	replicas := agentPods{name: agent.Spec.AgentName, workload: agent.Name, selector: builders.AgentSelector(agent)}
+	if err := releaseLost(ctx, r.Client, agent.Namespace, replicas.selector); err != nil {
+		return false, "", "", err
 	}
 	want := builders.AgentStatefulSet(project, agent)
-	if database {
-		want = builders.DatabaseStatefulSet(project, agent)
-		builders.UseClaim(want, claim)
-	} else if r.PlatformUsers {
+	if r.PlatformUsers {
 		builders.UsePlatformUsers(&want.Spec.Template)
 	}
-	if err := r.stamp(ctx, project, agent, &want.Spec.Template, database); err != nil {
+	if err := r.stamp(ctx, project, agent, &want.Spec.Template); err != nil {
 		return false, "", "", err
 	}
 	statefulSet := &appsv1.StatefulSet{}
@@ -188,11 +169,9 @@ func (r *CanyonAgentReconciler) reconcileAgent(
 	if client.IgnoreNotFound(err) != nil {
 		return false, "", "", err
 	}
-	plan := rollout{replicas: desired} // a database: stopped, then started again
-	if !database {
-		if plan, err = planWorkload(ctx, r.Client, statefulSet, replicas, desired); err != nil {
-			return false, "", "", err
-		}
+	plan, err := planWorkload(ctx, r.Client, statefulSet, replicas, desired)
+	if err != nil {
+		return false, "", "", err
 	}
 	statefulSet = &appsv1.StatefulSet{ObjectMeta: objectMeta(want.ObjectMeta)}
 	if err := r.ensure(ctx, agent, statefulSet, func() {
@@ -341,25 +320,6 @@ func (r *CanyonAgentReconciler) nameProblem(
 		"named as before projects shared a namespace", successor), nil
 }
 
-// databaseClaim is the disk of the database's StatefulSet of the old name for its
-// StatefulSet to mount, or "" for its own; and why it waits, while that StatefulSet's
-// pod still runs.
-func (r *CanyonAgentReconciler) databaseClaim(
-	ctx context.Context, agent *canyonosv1alpha1.CanyonAgent,
-) (claim, waiting string, err error) {
-	existing := &appsv1.StatefulSet{}
-	err = r.Get(ctx, types.NamespacedName{Namespace: agent.Namespace, Name: agent.Name}, existing)
-	if client.IgnoreNotFound(err) != nil {
-		return "", "", err
-	}
-	claim, wait, err := r.legacyDatabaseClaim(ctx, agent, existing)
-	if err != nil || !wait {
-		return claim, "", err
-	}
-	return "", fmt.Sprintf("starts on the disk of StatefulSet %s once its pod has stopped",
-		builders.ResourceName(agent.Spec.AgentName)), nil
-}
-
 // wellNamed is a CanyonAgent named for its agent and project (builders.AgentName), or
 // as it was before projects shared a namespace (builders.ResourceName), which a
 // project made then keeps until it is deployed again.
@@ -440,7 +400,7 @@ func (r *CanyonAgentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 // certificate its pods use, so a rotated password or a renewed certificate replaces them.
 func (r *CanyonAgentReconciler) stamp(
 	ctx context.Context, project *canyonosv1alpha1.CanyonProject, agent *canyonosv1alpha1.CanyonAgent,
-	template *corev1.PodTemplateSpec, database bool,
+	template *corev1.PodTemplateSpec,
 ) error {
 	if r.RedisLogin != nil {
 		login, err := r.RedisLogin(ctx, project)
@@ -448,9 +408,6 @@ func (r *CanyonAgentReconciler) stamp(
 			return err
 		}
 		builders.StampRedisLogin(template, login)
-	}
-	if database {
-		return nil
 	}
 	certificate, err := r.reconcileTLS(ctx, project, agent)
 	if err != nil {
@@ -462,8 +419,7 @@ func (r *CanyonAgentReconciler) stamp(
 
 // reconcileTLS keeps the certificate of the agent's pods, signed by the project's CA
 // for every pod's name (builders.AgentTLSNames), and returns its SecretVersion; empty
-// for a project whose traffic is not TLS. The Secret goes with the agent. A database
-// gets none: it is not CanyonOS's and speaks its own protocol.
+// for a project whose traffic is not TLS. The Secret goes with the agent.
 func (r *CanyonAgentReconciler) reconcileTLS(
 	ctx context.Context, project *canyonosv1alpha1.CanyonProject, agent *canyonosv1alpha1.CanyonAgent,
 ) (string, error) {

@@ -18,7 +18,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -120,43 +119,6 @@ var _ = Describe("CanyonAgent controller", func() {
 		condition := meta.FindStatusCondition(reconciled.Status.Conditions, ConditionReady)
 		Expect(condition.Reason).To(Equal("NameMismatch"))
 		Expect(condition.Message).To(ContainSubstring(`"` + testAgentName + `"`))
-	})
-
-	It("runs a database on its own disk and routes other agents to it", func() {
-		const dbName = "acme-statedb"
-		createProject(true)
-		db := validAgent(dbName)
-		db.Namespace = namespace
-		db.Spec.AgentName, db.Spec.Image, db.Spec.Type = testDatabaseAgent, testDatabaseImage, builders.TypeDatabase
-		db.Spec.Replicas = new(int32(3))
-		db.Spec.Database = &canyonosv1alpha1.DatabaseSpec{
-			Port: 5432, MountPath: testDatabaseMount, RunAsUser: new(int64(70)), FSGroup: new(int64(70)),
-		}
-		Expect(k8sClient.Create(ctx, db)).To(Succeed())
-		pod := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{
-				Name: dbName + "-0", Namespace: namespace,
-				Labels: map[string]string{builders.LabelAgent: dbName, builders.LabelProject: testProjectName},
-			},
-			Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: testContainer, Image: testDatabaseImage}}},
-		}
-		Expect(k8sClient.Create(ctx, pod)).To(Succeed())
-		setPodReady(pod, true)
-
-		reconcileAgent(dbName)
-
-		statefulSet := &appsv1.StatefulSet{}
-		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: dbName}, statefulSet)).To(Succeed())
-		Expect(*statefulSet.Spec.Replicas).To(Equal(int32(1)), "one copy of its data")
-		Expect(statefulSet.Spec.VolumeClaimTemplates).To(HaveLen(1))
-		Expect(statefulSet.Spec.UpdateStrategy.Type).To(Equal(appsv1.RollingUpdateStatefulSetStrategyType))
-		expectEnvKeepsContract("database", statefulSet.Spec.Template.Spec.Containers[0].Env, db.Spec.Env)
-		expectRecordKeepsContract(rdb.HGetAll(ctx, redisstate.ReplicaKey("StateDB", string(pod.UID))).Val())
-		service := &corev1.Service{}
-		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: dbName}, service)).To(Succeed())
-		Expect(service.Spec.Ports[0].Port).To(Equal(int32(5432)))
-		address := dbName + "-0." + dbName + "." + namespace + ".svc:5432"
-		Expect(rdb.HGet(ctx, redisstate.AddressesKey, testDatabaseAgent).Val()).To(Equal(redisstate.AddressesJSON([]string{address})))
 	})
 
 	It("runs a StatefulSet behind a headless Service once Redis is ready", func() {
@@ -403,63 +365,6 @@ var _ = Describe("CanyonAgent controller", func() {
 		Expect(rdb.HGet(ctx, redisstate.AddressesKey, "HelloAgent").Val()).To(Equal(
 			redisstate.AddressesJSON([]string{newAddress})))
 		Expect(rdb.SMembers(ctx, redisstate.ReplicaSetKey("HelloAgent")).Val()).NotTo(BeEmpty())
-	})
-
-	It("moves a database to its new name on the disk it had, once its old pod has stopped", func() {
-		const legacy, dbName = "statedb", "acme-statedb"
-		createProject(true)
-		oldLabels := map[string]string{builders.LabelAgent: legacy, builders.LabelProject: testProjectName}
-		disk := &corev1.PersistentVolumeClaim{
-			ObjectMeta: metav1.ObjectMeta{Name: "data-statedb-0", Namespace: namespace, Labels: oldLabels},
-			Spec: corev1.PersistentVolumeClaimSpec{
-				AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
-				Resources: corev1.VolumeResourceRequirements{
-					Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")}},
-			},
-		}
-		Expect(k8sClient.Create(ctx, disk)).To(Succeed())
-		oldPod := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{Name: legacy + "-0", Namespace: namespace, Labels: oldLabels},
-			Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: testContainer, Image: testDatabaseImage}}},
-		}
-		Expect(k8sClient.Create(ctx, oldPod)).To(Succeed())
-		db := validAgent(dbName)
-		db.Namespace = namespace
-		db.Spec.AgentName, db.Spec.Image, db.Spec.Type = testDatabaseAgent, testDatabaseImage, builders.TypeDatabase
-		db.Spec.Database = &canyonosv1alpha1.DatabaseSpec{Port: 5432, MountPath: testDatabaseMount}
-		Expect(k8sClient.Create(ctx, db)).To(Succeed())
-
-		Expect(readyReason(reconcileAgent(dbName))).To(Equal("WaitingForOldDatabase"))
-		err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: dbName}, &appsv1.StatefulSet{})
-		Expect(apierrors.IsNotFound(err)).To(BeTrue(), "never two database servers on one disk")
-
-		Expect(k8sClient.Delete(ctx, oldPod)).To(Succeed())
-		reconcileAgent(dbName)
-		statefulSet := &appsv1.StatefulSet{}
-		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: dbName}, statefulSet)).To(Succeed())
-		Expect(statefulSet.Spec.VolumeClaimTemplates).To(BeEmpty())
-		Expect(builders.ClaimInUse(statefulSet)).To(Equal("data-statedb-0"))
-		Expect(statefulSet.Spec.Template.Spec.Containers[0].VolumeMounts).To(ContainElement(
-			corev1.VolumeMount{Name: builders.DatabaseVolume, MountPath: testDatabaseMount}))
-
-		By("and keeps it on every later pass")
-		reconcileAgent(dbName)
-		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(statefulSet), statefulSet)).To(Succeed())
-		Expect(builders.ClaimInUse(statefulSet)).To(Equal("data-statedb-0"))
-	})
-
-	It("names a new database's disk after its StatefulSet, as before", func() {
-		createProject(true)
-		db := validAgent("acme-freshdb")
-		db.Namespace = namespace
-		db.Spec.AgentName, db.Spec.Image, db.Spec.Type = "FreshDB", testDatabaseImage, "database"
-		db.Spec.Database = &canyonosv1alpha1.DatabaseSpec{Port: 5432, MountPath: testDatabaseMount}
-		Expect(k8sClient.Create(ctx, db)).To(Succeed())
-		reconcileAgent(db.Name)
-		statefulSet := &appsv1.StatefulSet{}
-		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(db), statefulSet)).To(Succeed())
-		Expect(statefulSet.Spec.VolumeClaimTemplates).To(HaveLen(1))
-		Expect(builders.ClaimInUse(statefulSet)).To(BeEmpty())
 	})
 
 	It("wakes an agent when one of its pods changes", func() {

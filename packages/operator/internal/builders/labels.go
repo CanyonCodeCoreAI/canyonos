@@ -38,9 +38,6 @@ const (
 	verbPatch     = "patch"
 )
 
-// TypeDatabase is an agent running a stock database image rather than its own code.
-const TypeDatabase = "database"
-
 // ProjectLabels are the labels of an object named `name` belonging to project p.
 func ProjectLabels(p *canyonosv1alpha1.CanyonProject, name string) map[string]string {
 	return map[string]string{

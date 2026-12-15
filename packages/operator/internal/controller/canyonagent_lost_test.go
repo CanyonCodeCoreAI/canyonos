@@ -25,16 +25,12 @@ import (
 	"github.com/CanyonCodeCoreAI/canyonos-internal/packages/operator/internal/builders"
 )
 
-const (
-	testDatabaseImage = "postgres:16-alpine"
-	testDatabaseMount = "/var/lib/postgresql/data"
-	lostNamespace     = "lost"
-)
+const lostNamespace = "lost"
 
 // A pod past its deletion deadline counts as stuck on a lost node. envtest's API
 // server sets deletionTimestamp itself, so these run on the fake client, which takes
 // any past one. It returns whether the reconcile force-deleted the stuck pod.
-func reconcileWithStuckPod(t *testing.T, mutate func(*canyonosv1alpha1.CanyonAgent)) bool {
+func reconcileWithStuckPod(t *testing.T) bool {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	if err := clientgoscheme.AddToScheme(scheme); err != nil {
@@ -48,7 +44,6 @@ func reconcileWithStuckPod(t *testing.T, mutate func(*canyonosv1alpha1.CanyonAge
 	setCondition(&project.Status.Conditions, project.Generation, ConditionRedisReady, true, "", "")
 	agent := validAgent(testAgentName)
 	agent.Namespace = lostNamespace
-	mutate(agent)
 	stuck := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: agent.Name + "-0", Namespace: lostNamespace,
@@ -85,18 +80,7 @@ func reconcileWithStuckPod(t *testing.T, mutate func(*canyonosv1alpha1.CanyonAge
 }
 
 func TestAnAgentPodStuckOnALostNodeIsForceDeleted(t *testing.T) {
-	if !reconcileWithStuckPod(t, func(*canyonosv1alpha1.CanyonAgent) {}) {
+	if !reconcileWithStuckPod(t) {
 		t.Error("a stateless replica on a lost node must be released, so it runs elsewhere")
-	}
-}
-
-func TestADatabasePodStuckOnALostNodeIsNeverForceDeleted(t *testing.T) {
-	forceDeleted := reconcileWithStuckPod(t, func(agent *canyonosv1alpha1.CanyonAgent) {
-		agent.Spec.Type = typeDatabase
-		agent.Spec.Image = testDatabaseImage
-		agent.Spec.Database = &canyonosv1alpha1.DatabaseSpec{Port: 5432, MountPath: testDatabaseMount}
-	})
-	if forceDeleted {
-		t.Error("a database's pod must wait for its node: a second copy would write the same disk")
 	}
 }

@@ -97,59 +97,29 @@ The keys may come in any order.
 
 ## Agent entries
 
-Everything CanyonOS runs is one entry under `agents:`. Its `type` picks the keys it
-takes: `agent` (the default) is a Python class in your code, and `database` is a stock
-database image, such as `postgres:16-alpine`.
-
-Keys every entry takes:
+Each entry under `agents:` is a Python class in your code, which CanyonOS runs as one or
+more replicas.
 
 | Key                | Default  | What it does                                                                                                                                              |
 | ------------------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `name`             | required | The agent's name. Names are lowercased into the image tag, so `MapAgent` and `mapagent` in one file are rejected. Deployed as `<workflow>.<name>`.        |
-| `type`             | `agent`  | `agent` or `database`                                                                                                                                     |
-| `replicas`         | `1`      | How many replicas run at once, at least 1. A database runs exactly 1.                                                                                     |
+| `entrypoint`       | required | The `.py` file that holds the class named `name`, relative to the workflow root, with no `..`. `name` must be that class's name and a Python identifier.  |
+| `requirements`     | `[]`     | The packages this agent's image installs, one PEP 508 requirement per item. See [Per-image requirements](#per-image-requirements).                        |
+| `functions`        | `[]`     | The methods other agents and the endpoint can call; an agent without any cannot be called. See [Agent functions](#agent-functions).                       |
+| `replicas`         | `1`      | How many replicas run at once, at least 1                                                                                                                 |
 | `resources.cpu`    | `1`      | CPU cores per replica, passed to `docker run --cpus`                                                                                                      |
 | `resources.memory` | `512`    | Memory per replica in MB, passed to `--memory`                                                                                                            |
 | `resources.gpu`    | none     | GPUs per replica, passed to `--gpus`. `0` means none.                                                                                                     |
 | `stateful`         | `false`  | Send every call within one request to the same replica, for an agent that keeps state in memory between calls                                             |
-| `env`              | `{}`     | Extra environment variables. On Docker and EC2 only database entries get them; on Kubernetes every entry does.                                            |
+| `env`              | `{}`     | Extra environment variables. On Kubernetes every agent gets them. On Docker and EC2 they are not applied today; use the workflow's `.env`.                |
 
-A `.` is written `--` in Docker names, so two database entries named `a.b` and `a--b`
-are rejected too.
+`canyonos deploy` writes the default `resources` into every entry, so an agent gets 1
+CPU and 512 MB unless you set more.
 
-`canyonos deploy` writes the default `resources` into every entry, databases included,
-so a database gets 1 CPU and 512 MB unless you set more.
-
-Keys of `type: agent`:
-
-| Key            | Default  | What it does                                                                                                                                             |
-| -------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `entrypoint`   | required | The `.py` file that holds the class named `name`, relative to the workflow root, with no `..`. `name` must be that class's name and a Python identifier. |
-| `requirements` | `[]`     | The packages this agent's image installs, one PEP 508 requirement per item. See [Per-image requirements](#per-image-requirements).                       |
-| `functions`    | `[]`     | The methods other agents and the endpoint can call; an agent without any cannot be called. See [Agent functions](#agent-functions).                      |
-
-Keys of `type: database`:
-
-| Key           | Default  | What it does                                                                                                                        |
-| ------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `image`       | required | The Docker image to pull. Nothing is built for a database.                                                                          |
-| `db_port`     | `5432`   | On Docker, the host port, mapped to `5432` inside, so the image must listen on `5432`. On Kubernetes, the port the image listens on |
-| `volume_path` | none     | A folder inside it whose data survives a redeploy. Required on Kubernetes.                                                          |
-
-On Docker, `volume_path` is kept on the volume
-`canyonos-<folder>-<id>-<workflow>--<name>-data`: the name the workflow group is named
-after, the first 8 characters of `workflow_group_id`, the workflow folder's name, and
-the entry's name in lowercase.
-
-A database needs no code. Other agents find it in the routing table, the Redis hash
-`routing_table:addresses`, which maps the entry's name, `<workflow>.<name>`, to a JSON list of `host:port`
-strings. Every container reaches that Redis at `CANYONOS_REDIS_HOST` and
-`CANYONOS_REDIS_PORT`, with the password in `CANYONOS_REDIS_PASSWORD`.
-
-Use a database for state that must outlive a process, such as a framework's
-checkpointer or memory store. Point that client at the database's address instead of
-an in-process store, and the agent no longer needs `replicas: 1` to keep its state
-consistent.
+For state that must outlive a process, such as a framework's checkpointer or memory
+store, point that client at a database of yours instead of an in-process store, and the
+agent no longer needs `replicas: 1` to keep its state consistent. See
+[Using a database](#using-a-database).
 
 ## Agent functions
 
@@ -246,7 +216,7 @@ endpoint:
 
 | Key               | Default  | What it does                                                                   |
 | ----------------- | -------- | ------------------------------------------------------------------------------ |
-| `routes[].agent`  | required | An entry of `type: agent`                                                      |
+| `routes[].agent`  | required | An `agents:` entry                                                             |
 | `routes[].method` | required | One of that agent's `functions`, served at `POST /<workflow_id>` |
 
 A folder is one workflow, so `routes` lists one route. It is served at
@@ -273,7 +243,7 @@ endpoint:
 Each key is a provider: `attio`, `calendly`, `clerk`, `discord`, `elevenlabs`,
 `firecrawl`, `github`, `gitlab`, `linear`, `openai`, `resend`, `shopify`, `slack`,
 `square`, `standard` (Standard Webhooks), `stripe`, `tailscale` or `vercel`. Its value is
-the `<agent>.<method>` the webhook calls: a method of a `type: agent` entry, with one
+the `<agent>.<method>` the webhook calls: a method of an `agents:` entry, with one
 argument, `event`. Left empty, as for `stripe` above, the webhook calls the route's
 method, which then must take `event`. The service's signing secret (see
 [Providers](#providers)) goes in the workflow's `.env`, or the workflow group's, as
@@ -474,6 +444,30 @@ ec2-pool:
 - Numbers, such as `replicas` and ports, and booleans can't use a variable.
 - A variable that isn't set stays as written, which is an error in a required key.
 
+## Using a database
+
+CanyonOS gives agents no database. An agent that uses one brings its own client and
+reads the connection string from the workflow's `.env`, in the workflow folder beside
+`config/` (or beside `.canyon` after `canyonos convert`), which every replica of the
+workflow receives. Give the variable a name that says what the database is for:
+
+```dotenv
+PROFILE_DATABASE_URL=postgresql://user:password@host:5432/dbname
+```
+
+- Never name it plain `DATABASE_URL`: that is the CanyonOS API's database; see
+  [Use your own Postgres](DASHBOARD.md#use-your-own-postgres).
+- One `.env` reaches every agent of a workflow, so two databases are two variables,
+  such as `ORDERS_DATABASE_URL` and `USERS_DATABASE_URL`.
+- CanyonOS does not run, check or migrate your database.
+- Inside an agent's container, `localhost` is the container itself. With
+  `provider: local`, a database on the machine that runs `canyonos deploy` is
+  `host.docker.internal`; on EC2 machines, see
+  [EC2 workflow group](EC2.md#how-agents-behave-on-ec2).
+- A replica reads `.env` when it starts. A deploy that changes only `.env` leaves the
+  running replicas on the old URL; `canyonos stop`, then `canyonos deploy`, restarts
+  them with the new one, and so does a deploy that changes the workflow's code.
+
 ## Ports a deploy opens
 
 With `target: docker`, a deploy opens these ports on the machine that runs
@@ -483,25 +477,23 @@ With `target: docker`, a deploy opens these ports on the machine that runs
 | ----------------------------------------------------------- | ---------------- | ------------------------------ | --------------- |
 | The CanyonOS API, which serves every workflow's calls       | none             | `8080`, else the next free one | every interface |
 | Redis                                                       | `redis.port`     | `6379`, else the next free one | `127.0.0.1`     |
-| Each database                                               | its `db_port`    | `5432`                         | every interface |
 | Dashboard, shared by every workflow                         | `dashboard_port` | `8081`, else the next free one | every interface |
 
 The CanyonOS API and the dashboard are shared by every workflow group on the machine.
 Agents open no port: the Global Controller reaches them over the workflow group's private
 Docker network. Nor does the Global Controller, or the endpoint: the CLI and every
 workflow call reach them through the CanyonOS API, which every Docker deploy starts. The
-dashboard's own database opens none either: workflows reach it by name on their Docker
-network, so a database of yours can keep `5432`.
+CanyonOS API's database opens none either, so a database of yours can keep `5432`.
 
 With `provider: ec2-pool` or `ec2-assign`, each machine also opens `50051` and up for
 its agents, on its private IP only; see [EC2 workflow group](EC2.md).
 
 Every port is picked by these rules:
 
-- **A port you set is never moved.** A taken `db_port` or `redis.port` stops the
-  deploy with a message that names the setting; a taken `dashboard_port` stops only the
-  dashboard. A `redis.port` held by this workflow group's own Redis, left by a
-  deploy that crashed, is reused.
+- **A port you set is never moved.** A taken `redis.port` stops the deploy with a
+  message that names the setting; a taken `dashboard_port` stops only the dashboard. A
+  `redis.port` held by this workflow group's own Redis, left by a deploy that crashed,
+  is reused.
 - **A port you didn't set** starts at the one it had last deploy, or its default. It
   moves to the next one that is free and that nothing else of CanyonOS on this machine
   holds or has picked: another workflow group's Redis, a Kubernetes port-forward, or the

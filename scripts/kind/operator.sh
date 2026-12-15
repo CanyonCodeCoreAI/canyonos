@@ -18,6 +18,8 @@
 #   CANYONOS_KIND_REUSE_VALUES  1: upgrade with --reset-then-reuse-values, as the
 #                               Kubernetes guide upgrades: the settings the installed
 #                               release was given, on this chart's own defaults.
+#   CANYONOS_KIND_DATABASE_URL  A Postgres the CanyonOS API keeps its data in
+#                               (databaseUrl), instead of the chart's own.
 # Needs docker, kind and kubectl; helm runs in a container.
 set -euo pipefail
 # Git Bash on Windows rewrites /... arguments into Windows paths.
@@ -135,6 +137,8 @@ log "CanyonOS from this checkout"
 # release up to 0.2.x has them already, outside the Helm release.
 reuse=()
 [ "${CANYONOS_KIND_REUSE_VALUES:-}" = 1 ] && reuse=(--reset-then-reuse-values)
+[ -n "${CANYONOS_KIND_DATABASE_URL:-}" ] \
+  && kind_values+=(--set-string "databaseUrl=${CANYONOS_KIND_DATABASE_URL}")
 helm upgrade --install canyonos /charts/canyonos-operator \
   --namespace "${NAMESPACE}" --create-namespace --take-ownership \
   ${reuse[@]+"${reuse[@]}"} "${kind_values[@]}" \

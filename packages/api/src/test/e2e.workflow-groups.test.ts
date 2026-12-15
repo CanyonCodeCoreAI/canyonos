@@ -1098,9 +1098,6 @@ describe("put-workflow reads each upload's agent graph from its code", () => {
         '  - name: Delta',
         '    entrypoint: agents/delta.py',
         '    functions: [{name: run, returns: {type: str}}]',
-        '  - name: Store',
-        '    type: database',
-        '    image: redis:8',
         '  - name: Workflow',
         '    entrypoint: agents/workflow.py',
         '    functions:',
@@ -1146,7 +1143,6 @@ describe("put-workflow reads each upload's agent graph from its code", () => {
     const calls = by_target(graph);
     expect(calls.Beta!.waits_on).toEqual([calls.Alpha!.id]);
     expect(calls.Gamma!.path).toBe('agents/helpers.py');
-    expect(graph.agents.find((a) => a.name === 'Store')).toMatchObject({ read: false });
     expect(graph.notes.map((n) => [n.agent, n.path])).toEqual([['Delta', 'agents/delta.py']]);
   }, 60_000);
 

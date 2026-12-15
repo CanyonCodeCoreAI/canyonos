@@ -397,7 +397,7 @@ curl -s -X POST http://127.0.0.1:8080/<workflow_id> \
 curl -s -H "Authorization: Bearer <your api key>" http://127.0.0.1:8080/status/<request_id>
 ```
 
-### The logs show `The dashboard's database is not answering`
+### The logs show `The CanyonOS API's database is not answering`
 
 **Cause:** the dashboard isn't running, so the workflow group can't store its monitoring data.
 Requests aren't affected.
@@ -553,21 +553,6 @@ containers first so `stop` finishes right away:
 docker ps --format '{{.Names}}' | grep canyonos-<folder>-
 docker rm -f <busy agent container>
 canyonos stop
-```
-
-### `clean` fails for a workflow with a database agent
-
-`unable to delete … (must be forced)`
-
-**Cause:** the database agent's image is another name for a shared public image such as
-`postgres:16-alpine`, which other containers also use, and `clean` tries to delete it.
-
-**Solution:** remove only the workflow group's name for the image, then run `clean` again:
-
-```bash
-docker images | grep canyonos-<folder>-
-docker rmi canyonos-<folder>-<id>-<workflow>--<database agent name>:latest
-canyonos clean
 ```
 
 ### `clean` leaves `~/.canyonos/workflows/<workflow group>/`

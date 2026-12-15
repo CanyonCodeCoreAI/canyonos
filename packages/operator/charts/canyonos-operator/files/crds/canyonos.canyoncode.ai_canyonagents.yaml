@@ -20,9 +20,6 @@ spec:
     - jsonPath: .spec.agentName
       name: Agent
       type: string
-    - jsonPath: .spec.type
-      name: Type
-      type: string
     - jsonPath: .spec.replicas
       name: Desired
       type: integer
@@ -69,42 +66,10 @@ spec:
                 - message: agentName cannot change
                   rule: self == oldSelf
               database:
-                description: database is how a database agent stores its data.
-                properties:
-                  fsGroup:
-                    format: int64
-                    type: integer
-                  mountPath:
-                    description: mountPath is where the image keeps its data.
-                    minLength: 1
-                    type: string
-                  port:
-                    description: port the database listens on.
-                    format: int32
-                    maximum: 65535
-                    minimum: 1
-                    type: integer
-                  runAsUser:
-                    description: 'runAsUser and fsGroup run the image as the user
-                      it expects (postgres: 70).'
-                    format: int64
-                    type: integer
-                  storage:
-                    anyOf:
-                    - type: integer
-                    - type: string
-                    default: 1Gi
-                    description: storage is the size of the database's disk.
-                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
-                    x-kubernetes-int-or-string: true
-                  storageClassName:
-                    description: storageClassName picks the disk type; empty uses
-                      the cluster's default.
-                    type: string
-                required:
-                - mountPath
-                - port
+                description: database is the storage of such a database agent, kept
+                  as it was and unread.
                 type: object
+                x-kubernetes-preserve-unknown-fields: true
               env:
                 description: env adds environment variables to the agent.
                 items:
@@ -1336,23 +1301,20 @@ spec:
                 minimum: 20
                 type: integer
               type:
-                default: agent
-                description: type is agent or database.
+                description: |-
+                  type is database on a CanyonAgent that an operator before database agents were
+                  removed ran as a stock database image; the operator leaves such an agent and its
+                  StatefulSet, Service and disk as they are until a deploy without it deletes it.
+                  Nothing sets it now.
                 enum:
                 - agent
                 - database
                 type: string
-                x-kubernetes-validations:
-                - message: type cannot change
-                  rule: self == oldSelf
             required:
             - agentName
             - image
             - projectRef
             type: object
-            x-kubernetes-validations:
-            - message: spec.database is set for, and only for, type database
-              rule: (has(self.type) && self.type == "database") == has(self.database)
           status:
             description: status defines the observed state of CanyonAgent
             properties:

@@ -22,7 +22,6 @@ from canyonos_core.kubernetes.names import (
 from canyonos_core.schema.errors import SchemaViolation
 from canyonos_core.schema._checks import (
     _boolean,
-    _integer,
     _mapping,
     _port,
     _string,
@@ -41,7 +40,6 @@ KEYS = frozenset(
         "node_selector",
         "redis",
         "endpoint",
-        "databases",
     }
 )
 # The fix for a `target: kubernetes` workflow group without the section, where the
@@ -51,7 +49,6 @@ MISSING_SECTION_HINT = (
     "`workflow_group.yaml`, in `~/.canyonos/workflows/<workflow group>/`; see "
     "docs/guides/KUBERNETES.md"
 )
-DATABASE_KEYS = frozenset({"run_as_user", "fs_group", "storage", "storage_class"})
 REDIS_KEYS = frozenset(
     {"storage", "storage_class", "host", "port", "tls", "password_secret"}
 )
@@ -84,17 +81,6 @@ class KubernetesRedis:
 
 
 @dataclass(frozen=True)
-class KubernetesDatabase:
-    """How one database agent runs on Kubernetes: the user IDs its stock image
-    expects (postgres: 70) and its disk."""
-
-    run_as_user: int | None = None
-    fs_group: int | None = None
-    storage: str = "1Gi"
-    storage_class: str | None = None
-
-
-@dataclass(frozen=True)
 class KubernetesSpec:
     """The `kubernetes:` section."""
 
@@ -107,7 +93,6 @@ class KubernetesSpec:
     env_secret: str | None = None
     node_selector: dict = field(default_factory=dict)
     redis: KubernetesRedis = field(default_factory=KubernetesRedis)
-    databases: dict = field(default_factory=dict)
 
 
 def _matching(
@@ -163,59 +148,6 @@ def _redis(collector, block):
     )
 
 
-def _databases(collector, block, node):
-    """Per-database settings, keyed by the name of a `type: database` agent."""
-    raw = block.get("databases")
-    # Each key is checked below against the database agents, with its own message.
-    databases_node = _mapping(
-        collector,
-        block,
-        "databases",
-        SECTION,
-        set(raw) if isinstance(raw, dict) else set(),
-    )
-    if databases_node is None:
-        return {}
-    entries = node.get("agents") if isinstance(node.get("agents"), list) else []
-    database_names = {
-        entry.get("name")
-        for entry in entries
-        if isinstance(entry, dict) and entry.get("type") == "database"
-    }
-    databases = {}
-    for name in databases_node:
-        prefix = f"{SECTION}.databases.{name}"
-        if name not in database_names:
-            collector.add(
-                databases_node,
-                name,
-                prefix,
-                "is not an `agents:` entry of type 'database'",
-            )
-            continue
-        settings = (
-            _mapping(
-                collector, databases_node, name, f"{SECTION}.databases", DATABASE_KEYS
-            )
-            or {}
-        )
-        databases[name] = KubernetesDatabase(
-            run_as_user=_integer(collector, settings, "run_as_user", prefix, None, 1),
-            fs_group=_integer(collector, settings, "fs_group", prefix, None, 0),
-            storage=_matching(
-                collector,
-                settings,
-                "storage",
-                prefix,
-                _QUANTITY,
-                "a size such as 1Gi",
-                default="1Gi",
-            ),
-            storage_class=_string(collector, settings, "storage_class", prefix),
-        )
-    return databases
-
-
 def _agent_names(collector, node):
     """Each agent's Kubernetes name must be its own and not one of the workflow group's.
     Read from the entries as written, so a broken entry elsewhere shifts nothing."""
@@ -267,8 +199,6 @@ def image_name_clashes(agent_specs, config_path_of):
     for agent_spec in agent_specs:
         index = index_in_workflow.get(agent_spec.workflow, 0)
         index_in_workflow[agent_spec.workflow] = index + 1
-        if agent_spec.type != "agent":
-            continue  # a database runs its own image, which is never built
         repository = _registry_repository(image_name(agent_spec.name))
         if repository in taken:
             violations.append(
@@ -309,5 +239,4 @@ def parse_kubernetes(collector, node):
         env_secret=_string(collector, block, "env_secret", SECTION),
         node_selector=_string_mapping(collector, block, "node_selector", SECTION),
         redis=_redis(collector, block),
-        databases=_databases(collector, block, node),
     )  # fmt: skip

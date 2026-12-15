@@ -67,7 +67,7 @@ export async function ping_database(timeout_ms: number): Promise<boolean> {
 const database_unavailable = (cause?: unknown) =>
   serviceUnavailable(
     'database.unavailable',
-    "The dashboard's database is not ready yet; try again shortly.",
+    "The CanyonOS API's database is not ready yet; try again shortly.",
     { cause }
   );
 

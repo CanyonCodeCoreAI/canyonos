@@ -197,7 +197,7 @@ export const WorkflowGraphAskSchema = z.object({
   line: z.number().int(),
 });
 
-// `read` is false for an agent with no code of its own, such as a database. `asks` is absent
+// `read` is false for an agent whose entrypoint is not in the workflow. `asks` is absent
 // from graphs read before the API looked for it.
 export const WorkflowGraphAgentSchema = z.object({
   name: z.string(),

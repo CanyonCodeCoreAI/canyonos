@@ -60,7 +60,7 @@ On Kubernetes, `canyonos deploy --target kubernetes` uploads the workflow to a b
 2. The endpoint's Local Controller checks governance, picks a replica of the route's agent from the routing table, and forwards the call over gRPC.
 3. The replica's Local Controller runs the method. Each call to another agent is a `Future` that takes the same path. Each model call goes through the replica's LLM Gateway.
 4. Results go back over gRPC to whoever made each call. The root result lands in Redis, where the API's `GET /status/<request_id>` reads it.
-5. The Global Controller stores the request's telemetry in the dashboard's Postgres and hands it to the OTel Collector, then has every replica expire the request's keys.
+5. The Global Controller stores the request's telemetry in the CanyonOS API's database and hands it to the OTel Collector, then has every replica expire the request's keys.
 
 [Request lifecycle](CONTROLLER.md#request-lifecycle) follows one call hop by hop.
 

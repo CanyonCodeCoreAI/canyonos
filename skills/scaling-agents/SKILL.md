@@ -26,7 +26,7 @@ behavior; do not invent limits that refuse real calls.
 ## 2. Memory
 
 Follow the [Runtime contract](https://raw.githubusercontent.com/CanyonCodeCoreAI/canyonos/main/docs/guides/RUNTIME_CONTRACT.md)
-and [database entries](https://raw.githubusercontent.com/CanyonCodeCoreAI/canyonos/main/docs/guides/WORKFLOW_CONFIG.md).
+and [Using a database](https://raw.githubusercontent.com/CanyonCodeCoreAI/canyonos/main/docs/guides/WORKFLOW_CONFIG.md#using-a-database).
 
 - For each agent, find state that outlives one call: attributes on `self`,
   module globals, caches, conversation history, and framework stores such as
@@ -36,10 +36,11 @@ and [database entries](https://raw.githubusercontent.com/CanyonCodeCoreAI/canyon
   request's calls to one copy, so the agent can still scale.
 - State shared across requests in process: keep `replicas: 1` and
   `stateful: true`, and mark the agent unscalable. Another replica would not see it.
-- State already in an external store, or in a database entry resolved through
-  `routing_table:addresses`: keep it; the agent is scalable.
-- Moving in-process state to a database entry changes application code. Propose
-  it with the store and entry it needs; implement it only when approved.
+- State already in an external store, such as a database the agent reaches
+  through a URL in `.env`: keep it; the agent is scalable.
+- Moving in-process state to a database changes application code. Propose it
+  with the store and the `.env` variable it needs; implement it only when
+  approved.
 - All calls share one instance on eight threads. Report unsynchronized mutable
   state on `self` as a defect instead of fixing it.
 
@@ -69,8 +70,8 @@ Follow [LLM gateway](https://raw.githubusercontent.com/CanyonCodeCoreAI/canyonos
 Follow [Autoscaling](https://raw.githubusercontent.com/CanyonCodeCoreAI/canyonos/main/docs/guides/SCALING.md).
 
 - A workflow has one policy, under a top-level `scaling:` key. It applies to
-  every `type: agent` entry, the endpoint's agent included, each scaled on its
-  own load. Database entries never scale. No agent can be left out.
+  every `agents:` entry, the endpoint's agent included, each scaled on its own
+  load. No agent can be left out.
 - Write the policy only if step 2 found every agent scalable. If any agent keeps
   state across requests in process, is an aggregation barrier, or has a
   downstream dependency that cannot take more load, write no `scaling.yaml` and

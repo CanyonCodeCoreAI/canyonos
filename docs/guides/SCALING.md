@@ -35,9 +35,9 @@ scaling:
 | `queue_length_total`              | Queue length   | Requests waiting, across all of the agent's replicas                 |
 
 Each workflow has one policy, and it applies to each of its agents separately: each is
-measured on its own load and gains or loses its own replicas. Database entries and the
-endpoint's container are never scaled. The policy takes effect on the next
-`canyonos sync` (Docker only) or `canyonos deploy`.
+measured on its own load and gains or loses its own replicas. The endpoint's container
+is never scaled. The policy takes effect on the next `canyonos sync` (Docker only) or
+`canyonos deploy`.
 
 A policy that breaks the rules in the table is skipped with a warning in the Global
 Controller's log, and none of the workflow's agents is scaled. The

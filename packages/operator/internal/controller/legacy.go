@@ -40,8 +40,8 @@ const (
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=delete
 // +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=delete
 // +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=roles;rolebindings,verbs=delete
-// Its Redis's and its databases' disks carry over to their StatefulSets of the new names;
-// Redis's is then owned by the project, which it goes with.
+// Its Redis's disk carries over to its StatefulSet of the new name, then owned by the
+// project, which it goes with.
 // +kubebuilder:rbac:groups="",resources=persistentvolumeclaims,verbs=get;list;watch;update;patch
 
 type legacyObject struct {
@@ -214,43 +214,4 @@ func ownedBy(obj, owner client.Object) bool {
 		}
 	}
 	return false
-}
-
-// legacyDatabaseClaim is the disk of a database agent's StatefulSet of the old name
-// (its ResourceName), for its StatefulSet of the new name to mount: a database keeps
-// its data across the move, as across a redeploy. "" when it never had one, or its
-// StatefulSet already has its own. waiting while a pod of the old StatefulSet still
-// runs: two database servers must never write one disk.
-func (r *CanyonAgentReconciler) legacyDatabaseClaim(
-	ctx context.Context, agent *canyonosv1alpha1.CanyonAgent, statefulSet *appsv1.StatefulSet,
-) (claim string, waiting bool, err error) {
-	if !statefulSet.CreationTimestamp.IsZero() {
-		return builders.ClaimInUse(statefulSet), false, nil
-	}
-	legacy := builders.ResourceName(agent.Spec.AgentName)
-	if legacy == agent.Name {
-		return "", false, nil
-	}
-	pods := &corev1.PodList{}
-	if err := r.List(ctx, pods, client.InNamespace(agent.Namespace), client.MatchingLabels{
-		builders.LabelAgent: legacy, builders.LabelProject: agent.Spec.ProjectRef,
-	}); err != nil {
-		return "", false, err
-	}
-	if len(pods.Items) > 0 {
-		return "", true, nil
-	}
-	pvc := &corev1.PersistentVolumeClaim{}
-	err = r.Get(ctx, client.ObjectKey{Namespace: agent.Namespace, Name: builders.LegacyClaim(builders.DatabaseVolume, legacy)}, pvc)
-	if apierrors.IsNotFound(err) {
-		return "", false, nil
-	}
-	if err != nil {
-		return "", false, err
-	}
-	if pvc.Labels[builders.LabelProject] != agent.Spec.ProjectRef || pvc.Labels[builders.LabelAgent] != legacy ||
-		pvc.DeletionTimestamp != nil {
-		return "", false, nil
-	}
-	return pvc.Name, false, nil
 }

@@ -81,9 +81,7 @@ def break_manifest(canyon: Path, mode: str) -> str:
     expected = []
 
     def edit(manifest):
-        agent = next(
-            spec for spec in manifest["agents"] if spec.get("type", "agent") == "agent"
-        )
+        agent = manifest["agents"][0]
         expected.append(MODES[mode](manifest, agent, agent["functions"][0]))
 
     rewrite_manifest(canyon, edit)

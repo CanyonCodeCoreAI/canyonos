@@ -121,17 +121,6 @@ agents:
         returns:
           type: dict
 
-  # Example: a shared Postgres state store (commented out, not used by this pipeline).
-  # - name: StateDB
-  #   type: database
-  #   image: postgres:16-alpine
-  #   db_port: 5432
-  #   volume_path: /var/lib/postgresql/data
-  #   env:
-  #     POSTGRES_USER: username
-  #     POSTGRES_PASSWORD: password
-  #     POSTGRES_DB: canyonos_state_db
-
 endpoint:
   routes:
     - agent: Workflow
