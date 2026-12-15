@@ -13,9 +13,12 @@ for now.
 
 1. [Download CanyonOS Desktop](https://canyonos.ai/download).
 2. Open the `.dmg` and drag **CanyonOS** to **Applications**.
-3. Open the app. Apple hasn't notarized it yet, so macOS says it can't check the app for
-   malicious software: choose **Done**, not **Move to Trash**.
-4. In **System Settings › Privacy & Security**, choose **Open Anyway** next to CanyonOS.
+3. Open the app. Apple hasn't notarized it yet, so macOS asks you to allow it once:
+    - If the message offers **Open Anyway**, choose it.
+    - If it says _"CanyonOS" Not Opened_, choose **Done**, not **Move to Trash**. Then open
+      **System Settings › Privacy & Security**, scroll to **Security**, and choose
+      **Open Anyway** next to _"CanyonOS" was blocked to protect your Mac_.
+4. If macOS asks again, choose **Open Anyway**.
 5. Choose **Sign in with your browser**. The sign-in is shared with the `canyonos` CLI and
    the [MCP server](MCP.md): signing in to one signs in all of them.
 
