@@ -26,6 +26,10 @@ export interface FakeRuntime {
   readonly execute_texts: string[];
   readonly written: Record<string, unknown>[];
   verdict: ExecuteVerdict;
+  before_failure?: (
+    method: 'Execute' | 'WriteResult',
+    payload: Record<string, unknown>
+  ) => Promise<void>;
   stop(): Promise<void>;
 }
 
@@ -45,11 +49,29 @@ export async function start_fake_runtime(): Promise<FakeRuntime> {
     written: [],
     verdict: 'queued',
   };
+  const respond_with_failure = (before_failure: Promise<void>, callback: Callback) => {
+    void before_failure.then(
+      () =>
+        callback(
+          Object.assign(new Error('Simulated runtime failure'), {
+            code: grpc.status.FAILED_PRECONDITION,
+            details: 'Simulated runtime failure',
+            metadata: new grpc.Metadata(),
+          }),
+          { response: '' }
+        ),
+      (error: grpc.ServiceError) => callback(error, { response: '' })
+    );
+  };
   server.addService(loaded.local_controller.LocalController.service, {
     Execute: (call: JsonCall, callback: Callback) => {
       const payload = JSON.parse(call.request.response) as Record<string, unknown>;
       runtime.executed.push(payload);
       runtime.execute_texts.push(call.request.response);
+      if (runtime.before_failure) {
+        respond_with_failure(runtime.before_failure('Execute', payload), callback);
+        return;
+      }
       const verdict = runtime.verdict;
       if (verdict === 'queued') {
         callback(null, { response: 'Request queued successfully' });
@@ -60,7 +82,12 @@ export async function start_fake_runtime(): Promise<FakeRuntime> {
       );
     },
     WriteResult: (call: JsonCall, callback: Callback) => {
-      runtime.written.push(JSON.parse(call.request.response) as Record<string, unknown>);
+      const payload = JSON.parse(call.request.response) as Record<string, unknown>;
+      runtime.written.push(payload);
+      if (runtime.before_failure) {
+        respond_with_failure(runtime.before_failure('WriteResult', payload), callback);
+        return;
+      }
       callback(null, { response: 'Result written' });
     },
   });

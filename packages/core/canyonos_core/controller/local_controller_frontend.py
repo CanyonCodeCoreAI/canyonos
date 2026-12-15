@@ -11,7 +11,6 @@ from concurrent import futures
 import os
 from threading import Thread
 import json
-import math
 import queue
 import logging
 import sys
@@ -35,16 +34,6 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
-POLL_INTERVAL_SECONDS = float(os.environ.get("CANYONOS_POLL_INTERVAL", 5))
-FUTURE_CLEANUP_GRACE_MULTIPLIER = 3
-FUTURE_CLEANUP_GRACE_MIN_SECONDS = 30
-# Redis EXPIRE rejects floats, so ceil() converts the TTL to a next whole number (e.g. 2.1 -> 3).
-FUTURE_CLEANUP_GRACE_SECONDS = math.ceil(
-    max(
-        FUTURE_CLEANUP_GRACE_MIN_SECONDS,
-        POLL_INTERVAL_SECONDS * FUTURE_CLEANUP_GRACE_MULTIPLIER,
-    )
-)
 EXECUTE_DEDUP_TTL_SECONDS = 3600
 RESULT_TTL_SECONDS = 24 * 3600
 
@@ -241,18 +230,12 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
         return local_controller_pb2.JsonResponse(response="Cleanup triggered")
 
     def _cleanup_request(self, request_id):
-        """Expire a request's consolidated future hashes and bookkeeping and lock its keys
-        against later writes for a day, once the GC has marked its telemetry delivered,
-        and keep its outcome a day for /status."""
+        """Lock the request against writes and delete its keys once the GC has marked its
+        telemetry delivered, and keep its outcome a day for /status."""
         delivered_key = f"telemetry:delivered:{request_id}"
-        # The GC sends Cleanup for a request on every cycle until its keys are gone,
-        # to every replica. Its marker gets a TTL last, after every key it vouches for:
-        # with one, the request's cleanup is already done and need not be redone.
-        if self.redis.ttl(delivered_key) > 0:
-            return
         if not self.redis.get(delivered_key):
             logger.info(
-                "Telemetry for request %s is not yet delivered; skipping cleanup.",
+                "Telemetry for request %s is not delivered, or its cleanup is done; skipping.",
                 request_id,
             )
             return
@@ -267,55 +250,44 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
             return
 
         try:
+            # Stop registrations before reading the list of futures to delete.
+            self.redis.set(f"request:{request_id}:locked", 1, ex=RESULT_TTL_SECONDS)
             futures_key = f"request:{request_id}:futures"
             future_ids = self.redis.smembers(futures_key)
 
-            # Keep the request's outcome for /status after its futures expire.
+            # Keep the request's outcome, and the replica that ran it, a day after its futures are deleted.
             root_id = self.redis.get(f"request:{request_id}:future")
             if root_id:
                 record = self.redis.hgetall(f"future:{root_id}")
                 outcome = {
                     key: record[key]
-                    for key in ("result", "failed", "error", "error_message")
+                    for key in ("result", "failed", "error", "error_message", "agent")
                     if key in record
                 }
                 self.redis.hset_multiple(f"request:{request_id}:result", outcome)
                 self.redis.expire(f"request:{request_id}:result", RESULT_TTL_SECONDS)
 
-            keys_to_expire = [
+            keys_to_delete = [
                 futures_key,
                 f"request:{request_id}:future",
                 f"request:{request_id}:context",
                 f"request:{request_id}:waiting",
+                f"affinity:{request_id}",
+                delivered_key,
                 *(f"request:{request_id}:{part}" for part in BUDGET_KEYS),
             ]
             for fid in future_ids:
-                keys_to_expire.extend(
+                keys_to_delete.extend(
                     [
                         f"future:{fid}",
                         f"future:{fid}:children",
                         f"future:{fid}:consumers",
                     ]
                 )
-            # The marker goes last so it never expires before the futures it vouches
-            # for -- the GC would otherwise re-mark them delivered with no expiry.
-            keys_to_expire.append(delivered_key)
-            # In the same step, lock the request so no late write recreates its keys.
-            pipe = self.redis.client.pipeline(transaction=True)
-            for key in keys_to_expire:
-                pipe.expire(key, FUTURE_CLEANUP_GRACE_SECONDS, nx=True)
-            pipe.set(f"request:{request_id}:locked", 1, ex=RESULT_TTL_SECONDS)
-            pipe.execute()
+            self.redis.delete(*keys_to_delete)
             logger.info(
-                "Scheduled %d future(s) for request %s to expire in %ds",
-                len(future_ids),
-                request_id,
-                FUTURE_CLEANUP_GRACE_SECONDS,
+                "Deleted %d future(s) for request %s", len(future_ids), request_id
             )
-
-            # Clean up affinity bindings for this request
-            self.redis.delete(f"affinity:{request_id}")
-            logger.info("Cleaned up affinity bindings for request %s", request_id)
         finally:
             # Always release the lock, even if cleanup partially failed
             self.redis.delete(lock_key)

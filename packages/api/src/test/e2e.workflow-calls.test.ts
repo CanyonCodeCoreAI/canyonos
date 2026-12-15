@@ -7,9 +7,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:tes
 
 import {
   COMPLETED_REQUESTS_KEY,
+  future_key,
   request_context_key,
   request_futures_key,
+  request_locked_key,
   request_root_key,
+  request_waiting_key,
 } from '@api/modules/runtime/runtime.contract';
 import { config } from '@core/env';
 
@@ -86,6 +89,7 @@ const status_of = async (request_id: string, headers: Record<string, string> = k
 beforeEach(async () => {
   await reset_controller();
   runtime.verdict = 'queued';
+  delete runtime.before_failure;
   runtime.executed.length = 0;
   runtime.execute_texts.length = 0;
   runtime.written.length = 0;
@@ -238,9 +242,69 @@ describe('POST /<workflow_id>', () => {
       error: body.error,
     });
   });
+
+  test('a late Execute failure cannot recreate a cleaned-up future or mark the request complete again', async () => {
+    const { workflow_id } = await running_workflow();
+    runtime.before_failure = async (method, payload) => {
+      expect(method).toBe('Execute');
+      const request_id = String(payload.request_id);
+      await with_test_redis(async (redis) => {
+        await redis.set(request_locked_key(request_id), '1', 'EX', 60);
+        await redis.send('DEL', [
+          future_key(String(payload.future_id)),
+          request_root_key(request_id),
+          request_futures_key(request_id),
+        ]);
+      });
+    };
+
+    const response = await post_json(`/${workflow_id}`, { query: 'hi' }, keyed);
+
+    expect(response.status).toBe(503);
+    const { request_id } = (await response.json()) as { request_id: string };
+    expect(runtime.executed).toHaveLength(1);
+    expect(await read_future(String(runtime.executed[0]!.future_id))).toEqual({});
+    expect(
+      await with_test_redis((redis) => redis.sismember(COMPLETED_REQUESTS_KEY, request_id))
+    ).toBe(false);
+  });
 });
 
 describe('POST .../requests/<request_id>/answers', () => {
+  test.each([false, true])(
+    'a failed answer restores the question only before cleanup (locked: %s)',
+    async (locked) => {
+      const { workflow_id, workflow_group_id } = await running_workflow();
+      const request_id = await submit(workflow_id);
+      const question = {
+        future_id: 'b1b1b1b1b1b1b1b1',
+        question: { question: 'Approve?', input_schema: { approve: 'bool' } },
+      };
+      await seed_questions(request_id, [question]);
+      runtime.before_failure = async (method) => {
+        expect(method).toBe('WriteResult');
+        if (locked) {
+          await with_test_redis((redis) =>
+            redis.set(request_locked_key(request_id), '1', 'EX', 60)
+          );
+        }
+      };
+
+      const response = await post_json(
+        `/v1/workflow-groups/${workflow_group_id}/workflows/${workflow_id}/requests/${request_id}/answers`,
+        { approve: true },
+        keyed
+      );
+
+      expect(response.status).toBe(503);
+      expect(runtime.written).toHaveLength(1);
+      const waiting = await with_test_redis((redis) =>
+        redis.send('LRANGE', [request_waiting_key(request_id), '0', '-1'])
+      );
+      expect(waiting).toEqual(locked ? [] : [JSON.stringify(question)]);
+    }
+  );
+
   test('answers the oldest live question through the runtime; a question taken or expired is 409', async () => {
     const { workflow_id, workflow_group_id } = await running_workflow();
     const request_id = await submit(workflow_id);

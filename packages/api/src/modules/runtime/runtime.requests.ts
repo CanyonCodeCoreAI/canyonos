@@ -30,6 +30,7 @@ import {
   WaitingQuestionSchema,
 } from './runtime.contract';
 import { execute, RuntimeCallFailed, write_result } from './runtime.grpc';
+import { write_unless_locked } from './runtime.redis';
 import { runtime_repo } from './runtime.repo';
 import type { FutureOutcome, WaitingQuestion } from './runtime.contract';
 import type { RuntimeTarget } from './runtime.grpc';
@@ -98,13 +99,23 @@ async function record_unsent(
   future_id: string,
   error: string
 ): Promise<void> {
-  await hset(redis, future_key(future_id), {
-    error,
-    failed: '1',
-    error_name: SEND_FAILED,
-    finished_at: epoch_ns(),
-  });
-  await redis.sadd(COMPLETED_REQUESTS_KEY, request_id);
+  await write_unless_locked(
+    redis,
+    request_id,
+    [
+      'HSET',
+      future_key(future_id),
+      'error',
+      error,
+      'failed',
+      '1',
+      'error_name',
+      SEND_FAILED,
+      'finished_at',
+      epoch_ns(),
+    ],
+    ['SADD', COMPLETED_REQUESTS_KEY, request_id]
+  );
 }
 
 /** Queues `call` as a new request, with its workflow's default max cost when its `_context`
@@ -291,7 +302,8 @@ async function take_question(
 
 /** Answers one of the request's questions with `answer`: the one `question_id` names, else the
  * oldest. The runtime hands it to the agent that asked. 409 when no such question waits; a
- * question the runtime could not be handed goes back on the list, and the answer is 503. */
+ * question the runtime could not be handed goes back on the list if cleanup has not locked the
+ * request, and the answer is 503. */
 export async function answer_question(
   redis: RedisClient,
   workflow_id: string,
@@ -319,7 +331,11 @@ export async function answer_question(
     });
   } catch (error) {
     if (!(error instanceof RuntimeCallFailed)) throw error;
-    await redis.send('RPUSH', [request_waiting_key(request_id), taken.raw]);
+    await write_unless_locked(redis, request_id, [
+      'RPUSH',
+      request_waiting_key(request_id),
+      taken.raw,
+    ]);
     throw serviceUnavailable(
       'runtime.unreachable',
       `Could not hand the answer to the workflow group's runtime: ${error.message}`,

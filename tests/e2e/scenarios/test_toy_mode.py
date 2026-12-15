@@ -10,7 +10,6 @@ import re
 import pytest
 
 from ..conftest import DEPLOY_TIMEOUT, secrets_of
-from ..fleet import calls_of
 from ..harness import (
     canyonos,
     deployed_endpoint,
@@ -24,6 +23,7 @@ from ..harness import (
     qualified,
     query_for,
     result_of,
+    spans_of,
     stage,
     stop_workflow_group,
 )
@@ -97,12 +97,18 @@ def test_one_replica_runs_every_agent(recorder, toy):
         running
     )
 
-    calls = {call.label: call for call in calls_of(store, request_id)}
-    missing = [name for name in CALLS if qualified(folder, name) not in calls]
-    assert not missing, f"no call for {missing}: {sorted(calls)}"
+    expected = {qualified(folder, name) for name in CALLS}
+
+    def recorded_calls():
+        calls = {span["name"]: span for span in spans_of(recorder, request_id)}
+        return calls if expected <= calls.keys() else None
+
+    calls = poll(recorded_calls, timeout=120, what=f"the calls of {request_id}")
     for name in LLM_CALLS:
-        call = calls[qualified(folder, name)]
-        future = store.hgetall(f"future:{call.future_id}")
-        assert int(future.get("gen_ai.usage.input_tokens") or 0) > 0, (name, future)
+        attributes = calls[qualified(folder, name)]["attributes"]
+        assert int(attributes.get("gen_ai.usage.input_tokens") or 0) > 0, (
+            name,
+            attributes,
+        )
         # The gateway finds the prompt by the agent header, so this proves it arrived.
-        assert call.prompt_version, (name, future)
+        assert attributes.get("prompt_version"), (name, attributes)

@@ -29,6 +29,7 @@ import types
 import urllib.error
 import urllib.request
 import uuid
+from unittest.mock import patch
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import redis
@@ -481,20 +482,41 @@ def check_late_writes():
     check("a log line reaches its running future", REDIS.hexists(future_key, "logs"))
     # A call still in flight when the request finishes.
     REDIS.hset(reserved_key, "late-call", 1)
-    REDIS.set(f"telemetry:delivered:{request_id}", "1")
+    marker = f"telemetry:delivered:{request_id}"
+    REDIS.set(marker, "1", ex=60)
     servicer = LocalControllerServicer(my_address="gateway-check")
-    servicer._cleanup_request(request_id)
-    left = (REDIS.hgetall(future_key), REDIS.get(cost_key))
+    futures_key = f"request:{request_id}:futures"
+    late_future = uuid.uuid4().hex
+    late_key = f"future:{late_future}"
+    smembers = servicer.redis.smembers
+
+    def read_futures(key):
+        ids = smembers(key)
+        write_unless_locked(
+            REDIS,
+            request_id,
+            ("HSET", late_key, "request_id", request_id),
+            ("SADD", futures_key, late_future),
+        )
+        return ids
+
+    with patch.object(servicer.redis, "smembers", side_effect=read_futures):
+        servicer._cleanup_request(request_id)
+    check(
+        "cleanup deletes the request keys without leaving a concurrent future behind",
+        not REDIS.exists(
+            future_key, cost_key, reserved_key, marker, futures_key, late_key
+        ),
+    )
     write_late("a line after cleanup")
     check(
-        "a call and a log line after cleanup change nothing",
-        (REDIS.hgetall(future_key), REDIS.get(cost_key)) == left,
+        "a call and a log line after cleanup recreate no key",
+        not REDIS.exists(future_key, cost_key),
     )
     post("/v1/chat/completions", body, future, None, request_id, "late-call").read()
     check(
-        "a reserved call after cleanup changes no budget key",
-        (REDIS.hgetall(reserved_key), REDIS.get(cost_key))
-        == ({"late-call": "1"}, left[1]),
+        "a reserved call after cleanup recreates no budget key",
+        not REDIS.exists(reserved_key, cost_key),
     )
     budget = Budget(
         os.environ["CANYONOS_REDIS_HOST"], os.environ["CANYONOS_REDIS_PORT"]
@@ -504,12 +526,13 @@ def check_late_writes():
     budget.set_spend_approved(request_id, True)
     check(
         "a reservation, model switch or spend answer after cleanup writes nothing",
-        REDIS.hgetall(reserved_key) == {"late-call": "1"}
-        and not REDIS.exists(
+        not REDIS.exists(
+            reserved_key,
+            cost_key,
             *(
                 f"request:{request_id}:{key}"
                 for key in ("max_cost", "switched_to", "spend_approved")
-            )
+            ),
         ),
     )
     try:
@@ -530,13 +553,6 @@ def check_late_writes():
     waiter.start()
     waiter.join(5)
     check("a waiter on a finished request fails at once", waited)
-    # As the end of cleanup's grace period, or a cleanup that deletes, leaves them.
-    REDIS.delete(future_key, cost_key)
-    write_late("a line after the keys are gone")
-    check(
-        "a call and a log line after cleanup recreate no key",
-        not REDIS.exists(future_key, cost_key),
-    )
     peer = types.SimpleNamespace(peer=lambda: "gateway-check")
     for note in ({"result": "late"}, {"failed": 1, "error": "late"}):
         note.update(future_id=future, request_id=request_id)
@@ -568,7 +584,7 @@ from future import AgentCallError, Future, wait_for_result  # noqa: E402
 from local_controller_frontend import LocalControllerServicer  # noqa: E402
 from local_controller_pb2 import JsonResponse  # noqa: E402
 from log_handler import LogHandler  # noqa: E402
-from redis_client import RedisClient, connection_options  # noqa: E402
+from redis_client import RedisClient, connection_options, write_unless_locked  # noqa: E402
 
 REDIS = redis.Redis(
     host=os.environ["CANYONOS_REDIS_HOST"],

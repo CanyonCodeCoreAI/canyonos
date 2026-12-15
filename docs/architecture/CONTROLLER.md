@@ -397,8 +397,8 @@ the path writes into. Its fields are in `controller/FUTURE_SCHEMA.md`.
 - When a request's root call finishes, its ID goes into `request:completed`.
 - The Global Controller's cleanup thread collects those, stores their telemetry in the
   CanyonOS API's database and hands it to the OTel Collector, then tells every replica to clean up.
-- Each Local Controller keeps the root result for a day and sets a short expiry on the
-  request's other keys.
+- Each Local Controller locks the request against writes, keeps its root result and replica
+  for a day, and deletes its other keys.
 
 ### Results and `.value()`
 
@@ -426,11 +426,12 @@ The keys another component or a contributor needs. The Reconciler's are in
 | `router:urls`                                                     | each workflow's `router:`, which its LLM gateways ask before each model call | rewritten on each config publish |
 | `routing_table:addresses`, `:stateful`, `:replicas`, `:up`        | where each agent's replicas are                                 | kept current by the Reconciler or operator         |
 | `controller:<host>:<port>:status`, `:metrics`, `:draining`        | replica status, heartbeat, drain flag                           | no expiry on status; heartbeat every `CANYONOS_POLL_INTERVAL` (5 s) |
-| `future:<future_id>`, `:consumers`                                | one call's record, and the replicas waiting on it               | expires `max(30, 3 × poll interval)` s after cleanup |
-| `request:<request_id>:futures`, `:context`, `:future`, `:waiting` | a request's futures, context, root future and open questions; each `:waiting` entry is `{"future_id", "question", "asked_at", "expires_at", "agent"}`, times in epoch ms ([ENDPOINT](ENDPOINT.md#answering-a-question)) | same expiry as its futures                         |
-| `request:<request_id>:max_cost`, `:cost`, `:reserved`, `:switched_to`, `:spend_approved` | the request's budget, in the main machine's Redis, which other machines reach at `CANYONOS_BUDGET_REDIS`: its max cost, LLM cost, the most each of its calls in flight can cost (a hash by call), the model on_max_cost switched it to, and the answer to going past a pausing spend rule | same expiry as its futures |
-| `request:<request_id>:result`                                     | the root future's outcome, read by the CanyonOS API's `GET /status` | 1 day                                          |
+| `future:<future_id>`, `:consumers`                                | one call's record, and the replicas waiting on it               | deleted at cleanup |
+| `request:<request_id>:futures`, `:context`, `:future`, `:waiting` | a request's futures, context, root future and open questions; each `:waiting` entry is `{"future_id", "question", "asked_at", "expires_at", "agent"}`, times in epoch ms ([ENDPOINT](ENDPOINT.md#answering-a-question)) | deleted at cleanup                         |
+| `request:<request_id>:max_cost`, `:cost`, `:reserved`, `:switched_to`, `:spend_approved` | the request's budget, in the main machine's Redis, which other machines reach at `CANYONOS_BUDGET_REDIS`: its max cost, LLM cost, the most each of its calls in flight can cost (a hash by call), the model on_max_cost switched it to, and the answer to going past a pausing spend rule | deleted at cleanup |
+| `request:<request_id>:result`                                     | the root future's outcome and replica, read by the CanyonOS API's `GET /status` | 1 day                                          |
 | `request:<request_id>:locked`                                     | set on every machine by cleanup; while it exists, writes to the request's keys are skipped | 1 day                                   |
+| `telemetry:delivered:<request_id>` | the Global Controller has delivered the request's telemetry | deleted at cleanup or expires a day after its last write |
 | `request:completed`                                               | requests whose root call finished                               | removed once no machine holds a future of the request |
 | `reconciler:wake`, `:replace`, `:stopping`, `:images_ready`       | signals from the Global Controller to the Reconciler            | `:stopping` expires after 60 s; the rest cleared at startup |
 
@@ -453,7 +454,7 @@ It does two things:
 | ------------- | ---------------------------------------------------------- | -------------------------------------------------------- |
 | `Execute`     | the caller's `Future` (local), a Local Controller (remote), the CanyonOS API (a workflow call, to the endpoint) | admits the call and puts it on the request queue |
 | `WriteResult` | a Local Controller (to origin or consumer), the CanyonOS API (an answer, to the endpoint) | `HSET future:<future_id>`, then fans out to its consumers |
-| `Cleanup`     | the Global Controller, to every replica                    | expires a delivered request's keys and locks them a day  |
+| `Cleanup`     | the Global Controller, to every replica                    | deletes a delivered request's keys and locks them a day  |
 
 Every method takes and returns a `JsonResponse`, a single `string response`. The service is
 defined in `controller/proto/local_controller.proto`.

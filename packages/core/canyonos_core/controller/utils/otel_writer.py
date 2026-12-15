@@ -21,6 +21,8 @@ from canyonos_core.llm_gateway import pricing
 
 logger = logging.getLogger(__name__)
 
+DELIVERED_MARKER_TTL_SECONDS = 24 * 3600
+
 # Cost lookups can fail on every row of every poll, so each kind is reported once.
 _cost_failures_logged = set()
 
@@ -348,7 +350,7 @@ def deliver_completed_requests(
 
     Returns ``(delivered, gone)``: ``delivered`` requests have every expected future
     terminal and are now marked; ``gone`` requests have no futures left on any machine --
-    already cleaned up and expired -- so they can leave ``request:completed``.
+    already cleaned up -- so they can leave ``request:completed``.
     """
     request_ids = set(request_ids)
     if not request_ids:
@@ -417,6 +419,9 @@ def deliver_completed_requests(
         delivered -= newly_delivered
     for redis_client in redis_clients:
         for request_id in delivered:
-            # NX: never overwrite the marker, so the expiry cleanup gave it survives.
-            redis_client.set(f"telemetry:delivered:{request_id}", "1", nx=True)
+            redis_client.set(
+                f"telemetry:delivered:{request_id}",
+                "1",
+                ex=DELIVERED_MARKER_TTL_SECONDS,
+            )
     return delivered, gone

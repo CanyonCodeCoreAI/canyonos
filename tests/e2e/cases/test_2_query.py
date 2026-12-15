@@ -114,7 +114,11 @@ def test_status_answers_after_cleanup(recorder, deployed, query_result):
     request = f"request:{query_result.request_id}"
 
     def cleaned_up():
-        live = store.exists(f"{request}:futures", f"{request}:future")
+        live = store.exists(
+            f"{request}:futures",
+            f"{request}:future",
+            f"telemetry:delivered:{query_result.request_id}",
+        )
         return not live and store.exists(f"{request}:result")
 
     poll(

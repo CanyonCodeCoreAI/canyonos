@@ -174,7 +174,7 @@ def test_a_scaling_policy_adds_replicas_that_take_queries(recorder, deployed, ch
             )
             assert not problems, "\n".join(problems)
             replica = poll(
-                lambda: root_future(redis_client, request_id).get("agent"),
+                lambda: redis_client.hget(f"request:{request_id}:result", "agent"),
                 timeout=30,
                 interval=1,
                 what=f"the replica that ran request {request_id}",

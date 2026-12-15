@@ -25,6 +25,8 @@ export const request_futures_key = (request_id: string): string => `request:${re
 export const request_root_key = (request_id: string): string => `request:${request_id}:future`;
 /** The root call's outcome, kept a day after the request's calls are cleaned up. */
 export const request_result_key = (request_id: string): string => `request:${request_id}:result`;
+/** The Local Controller sets this before cleanup to stop writes from recreating keys. */
+export const request_locked_key = (request_id: string): string => `request:${request_id}:locked`;
 /** The questions the request waits on, newest first, each a JSON WaitingQuestion. */
 export const request_waiting_key = (request_id: string): string => `request:${request_id}:waiting`;
 /** Every request's waiting list, for SCAN; the request id is the key's second part. */

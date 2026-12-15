@@ -13,7 +13,6 @@ from urllib.parse import urlencode
 
 import pytest
 
-from ..fleet import calls_of, store
 from ..harness import CallFailed, poll, result_of
 
 pytestmark = pytest.mark.trait("prompts", "quick")
@@ -26,19 +25,14 @@ RELOADED_WITHIN = 6
 EDIT = "\n\nKeep the answer in exactly the format asked for above."
 
 
-def _versions_sent(recorder, deployed, redis_client, name):
-    """Send the test query and return the prompt versions the gateway recorded on
+def _versions_sent(recorder, deployed, name, since):
+    """Send the test query and return the prompt versions the dashboard recorded on
     its calls named `name`, and the request id."""
     request_id, _ = result_of(
         recorder, deployed.endpoint, deployed.query, timeout=deployed.workflow.timeout
     )
-    calls = poll(
-        lambda: [c for c in calls_of(redis_client, request_id) if c.label == name],
-        timeout=30,
-        interval=1,
-        what=f"the {name} call of request {request_id}",
-    )
-    return {c.prompt_version for c in calls}, request_id
+    found = _recorded_versions(deployed, request_id, name, since)
+    return {version for _, version in found}, request_id
 
 
 def _recorded_versions(deployed, request_id, name, since):
@@ -61,7 +55,7 @@ def _recorded_versions(deployed, request_id, name, since):
             return None
         if call.code != 200:
             raise CallFailed(call)
-        found = [b for b in call.json()["blocks"] if b["label"] == name]
+        found = [b for b in call.json()["blocks"] if b["prompt_name"] == name]
         return found or None
 
     found = poll(blocks, timeout=DATA_TIMEOUT, what=f"the {name} block of {request_id}")
@@ -73,7 +67,6 @@ def test_live_prompt_version_reaches_the_model_call(recorder, deployed):
         f"/v1/workflow-groups/{deployed.workflow_group_id}"
         f"/workflows/{deployed.workflow_id}/prompts"
     )
-    redis_client = store(recorder, deployed)
     prompts = deployed.api.get(base).json()
     assert prompts, "the port declares the prompts trait but lists no prompts"
     name = prompts[0]["name"]
@@ -92,7 +85,7 @@ def test_live_prompt_version_reaches_the_model_call(recorder, deployed):
         switched = time.monotonic()
         while True:
             after_reload = time.monotonic() - switched > RELOADED_WITHIN
-            sent, request_id = _versions_sent(recorder, deployed, redis_client, name)
+            sent, request_id = _versions_sent(recorder, deployed, name, since)
             if sent == {created["version"]} or after_reload:
                 break
         assert sent == {created["version"]}, (

@@ -24,6 +24,7 @@ import json
 import os
 import re
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -192,23 +193,40 @@ def _stop_runner(governed: Governed) -> None:
     _settle(governed)
 
 
-def _send(recorder, governed: Governed) -> tuple[str, dict]:
+@contextmanager
+def _keep_futures(store, request_id):
+    """Hold off cleanup while a case reads the request's live Redis records."""
+    with store.lock(f"request:{request_id}:cleanup_lock", timeout=REQUEST_TIMEOUT + 60):
+        yield
+
+
+def _calls(store, request_id):
+    return {
+        future: store.hgetall(f"future:{future}")
+        for future in store.smembers(f"request:{request_id}:futures")
+    }
+
+
+def _send(recorder, governed: Governed) -> tuple[str, dict, dict]:
     request_id = submit(recorder, governed.endpoint, QUERY)
-    status = finished(recorder, governed.endpoint, request_id, timeout=REQUEST_TIMEOUT)
-    return request_id, status
+    with _keep_futures(governed.store, request_id):
+        status = finished(
+            recorder, governed.endpoint, request_id, timeout=REQUEST_TIMEOUT
+        )
+        calls = _calls(governed.store, request_id)
+    return request_id, status, calls
 
 
-def _future(store, request_id: str, agent: str, method: str | None = None) -> str:
-    """The id of the future `request_id` made for `agent.method`, or for the root
-    call of `agent` when `method` is None."""
-    for future in store.smembers(f"request:{request_id}:futures"):
-        record = store.hgetall(f"future:{future}")
+def _call(calls: dict, request_id: str, agent: str, method: str | None = None) -> dict:
+    """The hash of the call `request_id` made to `agent.method`, or of `agent`'s root
+    call when `method` is None, from the futures `_send` kept."""
+    for record in calls.values():
         if record.get("service") != agent:
             continue
         if method is None and not record.get("parent"):
-            return future
+            return record
         if method is not None and record.get("method") == method:
-            return future
+            return record
     raise AssertionError(
         f"request {request_id} has no future for {agent}{f'.{method}' if method else ''}"
     )
@@ -229,16 +247,16 @@ def _question(recorder, governed: Governed, request_id: str) -> dict:
     return poll(asked, timeout=REQUEST_TIMEOUT, interval=1, what=f"{request_id} to ask")
 
 
-def _error_name(store, request_id: str, agent: str, method: str) -> str:
-    future = _future(store, request_id, agent, method)
-    return store.hget(f"future:{future}", "error_name") or ""
+def _error_name(calls: dict, request_id: str, agent: str, method: str) -> str:
+    return _call(calls, request_id, agent, method).get("error_name") or ""
 
 
-def _review_model(store, request_id: str) -> str:
+def _review_model(calls: dict, request_id: str) -> str:
     """The model the gateway sent ReviewAgent.review's LLM call to, as its future
-    records it."""
-    future = _future(store, request_id, REVIEWER, "review")
-    return store.hget(f"future:{future}", "gen_ai.request.model") or ""
+    recorded it."""
+    return (
+        _call(calls, request_id, REVIEWER, "review").get("gen_ai.request.model") or ""
+    )
 
 
 def _expect_refusal(status: dict, name: str) -> None:
@@ -374,10 +392,10 @@ def test_a_stopped_requirement_refuses_its_dependent(recorder, governed):
     no replica (NoRunningReplica). The rule changes what fails and how: MergeAgent.merge
     is refused before it is queued, and that refusal is the request's error."""
     _stop_runner(governed)
-    request_id, status = _send(recorder, governed)
+    request_id, status, calls = _send(recorder, governed)
     _expect_refusal(status, "DependencyDown")
     assert f"{MERGER} requires {RUNNER}" in status["error"], status
-    assert _error_name(governed.store, request_id, MERGER, "merge") == "DependencyDown"
+    assert _error_name(calls, request_id, MERGER, "merge") == "DependencyDown"
 
 
 def test_a_root_call_whose_requirement_is_down_gets_a_403(recorder, governed):
@@ -436,10 +454,10 @@ def test_the_query_succeeds_once_the_requirement_is_back(recorder, governed, che
         what=f"{RUNNER} to be up",
     )
     _settle(governed)
-    request_id, status = _send(recorder, governed)
+    request_id, status, calls = _send(recorder, governed)
     _write_rules(store, _seeded(governed))
     _expect_real_review(check, status)
-    governed.baseline_model = _review_model(store, request_id)
+    governed.baseline_model = _review_model(calls, request_id)
     assert governed.baseline_model, "ReviewAgent.review's future records no model"
 
 
@@ -456,18 +474,22 @@ def test_spend_over_the_threshold_switches_the_model(recorder, governed, check):
     )
     store.set(SPEND_KEY, json.dumps({REVIEWER: SPEND_UNDER}))
     _settle(governed)
-    request_id, status = _send(recorder, governed)
+    request_id, status, calls = _send(recorder, governed)
     _expect_real_review(check, status)
-    model = _review_model(store, request_id)
+    model = _review_model(calls, request_id)
     assert model == governed.baseline_model, f"{model} under the threshold"
 
     store.set(SPEND_KEY, json.dumps({REVIEWER: SPEND_OVER}))
     _settle(governed)
-    request_id, status = _send(recorder, governed)
+    request_id = submit(recorder, governed.endpoint, QUERY)
+    with _keep_futures(store, request_id):
+        status = finished(
+            recorder, governed.endpoint, request_id, timeout=REQUEST_TIMEOUT
+        )
+        model = _review_model(_calls(store, request_id), request_id)
+        assert store.get(f"request:{request_id}:cost") is not None, "no request cost"
     _expect_real_review(check, status)
-    model = _review_model(store, request_id)
     assert model == governed.switch_model, f"{model} over the threshold"
-    assert store.get(f"request:{request_id}:cost") is not None, "no request cost"
 
 
 def test_a_request_at_its_max_cost_asks_to_go_on(recorder, governed, check):
@@ -504,24 +526,31 @@ def test_a_request_at_its_max_cost_asks_to_go_on(recorder, governed, check):
         "requested": approve_amount,
     }
     assert question["question"] == expected, question
-    answer(recorder, governed.endpoint, request_id, {"approve": True})
-    status = finished(recorder, governed.endpoint, request_id, timeout=REQUEST_TIMEOUT)
+    store = governed.store
+    with _keep_futures(store, request_id):
+        answer(recorder, governed.endpoint, request_id, {"approve": True})
+        status = finished(
+            recorder, governed.endpoint, request_id, timeout=REQUEST_TIMEOUT
+        )
+        logs = _call(_calls(store, request_id), request_id, REVIEWER, "review")["logs"]
+        max_cost = float(store.get(f"request:{request_id}:max_cost"))
+        reserved = store.hgetall(f"request:{request_id}:reserved")
+        marker = f"telemetry:delivered:{request_id}"
+        poll(lambda: store.exists(marker), timeout=REQUEST_TIMEOUT, what=marker)
+        assert 0 < store.ttl(marker) <= 24 * 3600
     _expect_real_review(check, status)
-    future = _future(governed.store, request_id, REVIEWER, "review")
-    logs = governed.store.hget(f"future:{future}", "logs")
     assert (
         f"Budget: the person who sent the request approved $0.2500 more for {REVIEWER}"
         in logs
     ), logs
-    max_cost = float(governed.store.get(f"request:{request_id}:max_cost"))
     assert max_cost > expected["cost"] + approve_amount, max_cost
-    reserved = governed.store.hgetall(f"request:{request_id}:reserved")
     assert not reserved, reserved
 
     request_id = submit(recorder, governed.endpoint, QUERY)
-    context = json.loads(governed.store.get(f"request:{request_id}:context"))
-    assert context == {"max_cost": 5.0}, context
-    finished(recorder, governed.endpoint, request_id, timeout=REQUEST_TIMEOUT)
+    with _keep_futures(store, request_id):
+        context = json.loads(store.get(f"request:{request_id}:context"))
+        assert context == {"max_cost": 5.0}, context
+        finished(recorder, governed.endpoint, request_id, timeout=REQUEST_TIMEOUT)
     governed.store.hdel(MAX_COST_PER_REQUEST_KEY, NAME)
     governed.store.hdel(ON_MAX_COST_KEY, NAME)
 
@@ -537,19 +566,17 @@ def test_a_request_at_its_max_cost_stops_or_switches_the_model(
     _settle(governed)
     store.hset(MAX_COST_PER_REQUEST_KEY, NAME, 0)
     store.hset(ON_MAX_COST_KEY, NAME, json.dumps({"action": "stop"}))
-    request_id, status = _send(recorder, governed)
+    request_id, status, calls = _send(recorder, governed)
     assert status["status"] == "error", status
     assert f"{REVIEWER}'s request reached its max cost of $0" in status["error"], status
-    logs = store.hget(
-        f"future:{_future(store, request_id, REVIEWER, 'review')}", "logs"
-    )
+    logs = _call(calls, request_id, REVIEWER, "review")["logs"]
     assert f"Budget: stopped {REVIEWER}: over its max cost" in logs, logs
 
     switch = {"action": "switch_model", "model": governed.switch_model}
     store.hset(ON_MAX_COST_KEY, NAME, json.dumps(switch))
-    request_id, status = _send(recorder, governed)
+    request_id, status, calls = _send(recorder, governed)
     _expect_real_review(check, status)
-    record = store.hgetall(f"future:{_future(store, request_id, REVIEWER, 'review')}")
+    record = _call(calls, request_id, REVIEWER, "review")
     assert record["gen_ai.request.model"] == governed.switch_model, record
     switched = f"Budget: switched {REVIEWER} to {governed.switch_model}"
     assert switched in record["logs"], record["logs"]
@@ -566,10 +593,10 @@ def test_spend_over_a_deny_threshold_refuses_the_agent(recorder, governed):
     _write_rules(store, agents)
     store.set(SPEND_KEY, json.dumps({REVIEWER: SPEND_OVER_DENY}))
     _settle(governed)
-    request_id, status = _send(recorder, governed)
+    request_id, status, calls = _send(recorder, governed)
     _expect_refusal(status, "SpendLimit")
     assert f"{REVIEWER} is over its ${DENY_RULE['above_usd']} cap" in status["error"]
-    assert _error_name(store, request_id, REVIEWER, "review") == "SpendLimit"
+    assert _error_name(calls, request_id, REVIEWER, "review") == "SpendLimit"
 
 
 def test_spend_over_a_pause_threshold_asks_to_go_on(recorder, governed, check):
@@ -597,13 +624,14 @@ def test_spend_over_a_pause_threshold_asks_to_go_on(recorder, governed, check):
 
     request_id = submit(recorder, governed.endpoint, QUERY)
     _question(recorder, governed, request_id)
-    answer(recorder, governed.endpoint, request_id, {"approve": False})
-    status = finished(recorder, governed.endpoint, request_id, timeout=REQUEST_TIMEOUT)
+    with _keep_futures(store, request_id):
+        answer(recorder, governed.endpoint, request_id, {"approve": False})
+        status = finished(
+            recorder, governed.endpoint, request_id, timeout=REQUEST_TIMEOUT
+        )
+        logs = _call(_calls(store, request_id), request_id, REVIEWER, "review")["logs"]
     assert status["status"] == "error", status
     assert f"{REVIEWER} is over its spend cap" in status["error"], status
-    logs = store.hget(
-        f"future:{_future(store, request_id, REVIEWER, 'review')}", "logs"
-    )
     assert f"stopped {REVIEWER}: over its spend cap" in logs, logs
 
     agents[REVIEWER]["spend"]["rules"][-1] = DENY_RULE
@@ -685,8 +713,8 @@ def test_a_crash_looping_requirement_counts_as_down(recorder, governed):
             what=f"{RUNNER} routed but out of {UP_KEY}",
         )
         _settle(governed)
-        request_id, status = _send(recorder, governed)
+        request_id, status, calls = _send(recorder, governed)
     finally:
         env_path.write_text(original)
     _expect_refusal(status, "DependencyDown")
-    assert _error_name(store, request_id, MERGER, "merge") == "DependencyDown"
+    assert _error_name(calls, request_id, MERGER, "merge") == "DependencyDown"

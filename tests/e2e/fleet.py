@@ -93,7 +93,7 @@ class Call:
 
 def calls_of(redis_client: redis.Redis, request_id: str) -> list[Call]:
     """Every call of the request still in Redis: the endpoint's call and each one an
-    agent made. Empty once the request's cleanup expired them."""
+    agent made. Empty once the request's cleanup deleted them."""
     calls = []
     for future_id in _members(redis_client, f"request:{request_id}:futures"):
         future = _hash(redis_client, f"future:{future_id}")

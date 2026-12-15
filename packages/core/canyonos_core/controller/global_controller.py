@@ -1507,7 +1507,7 @@ class GlobalController(ControllerContext):
             logger.info("Drained %d cleaned-up request(s)", len(gone))
 
         # Requests every replica was told about recently stay delivered until their
-        # keys expire; telling them again each cycle only repeats the work. They are
+        # keys are deleted; telling them again each cycle only repeats the work. They are
         # sent again after CLEANUP_RESEND_SECONDS, in case a Cleanup was lost.
         sent_at = self.__dict__.setdefault("_cleanup_sent", {})
         now = time.monotonic()

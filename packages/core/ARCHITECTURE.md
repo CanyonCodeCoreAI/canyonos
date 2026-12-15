@@ -102,8 +102,9 @@ CanyonOS API (packages/api), on Docker, through the Docker Engine API:
   └─ _trigger_cleanup
         ├─ SMEMBERS request:completed          (every machine Redis)
         ├─ gRPC Cleanup(request_ids) ────────▶ every LC, the endpoint's included
-        │                                        └─ EXPIRE future:*, request:<id>:futures
-        │                                           DEL affinity:<id>
+        │                                        ├─ SET request:<id>:locked (1 day)
+        │                                        ├─ Keep the root outcome (1 day)
+        │                                        └─ DEL futures and request bookkeeping
         └─ SREM request:completed
 ```
 

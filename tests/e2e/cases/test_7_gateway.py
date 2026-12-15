@@ -4,7 +4,7 @@
 """The LLM gateway and proxy inside an agent replica, checked from inside its
 container against a fake provider: calls reach the gateway, streams arrive chunk
 by chunk, a child process is caught, other calls pass through, a call or log line
-after its future expired leaves no key behind, published prices load, and a killed
+after its future was deleted leaves no key behind, published prices load, and a killed
 gateway comes back. It kills a gateway, so it runs after the
 queries.
 

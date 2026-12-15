@@ -301,22 +301,24 @@ def test_a_reviewer_rejects_a_gated_call_after_a_malformed_answer(
     )
     _assert_review(again, "Mallory")
 
-    rejected = answer(
-        recorder,
-        endpoint,
-        request_id,
-        {"approve": False, "message": "not today"},
-        question=again["id"],
-    )
-    assert rejected.code == 202, rejected.output
+    store = human_input_deploy.store
+    with store.lock(f"request:{request_id}:cleanup_lock", timeout=180):
+        rejected = answer(
+            recorder,
+            endpoint,
+            request_id,
+            {"approve": False, "message": "not today"},
+            question=again["id"],
+        )
+        assert rejected.code == 202, rejected.output
 
-    status = finished(recorder, endpoint, request_id, timeout=120)
-    assert status["status"] == "error", status
-    assert "Rejected by a reviewer: not today" in status["error"], status
-    assert _hello_failure(human_input_deploy.store, request_id) == (
-        "review.rejected",
-        "Rejected by a reviewer: not today",
-    )
+        status = finished(recorder, endpoint, request_id, timeout=120)
+        assert status["status"] == "error", status
+        assert "Rejected by a reviewer: not today" in status["error"], status
+        assert _hello_failure(store, request_id) == (
+            "review.rejected",
+            "Rejected by a reviewer: not today",
+        )
 
 
 def test_an_unanswered_review_times_out_and_is_no_longer_listed(
