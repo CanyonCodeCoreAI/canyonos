@@ -150,8 +150,7 @@ class Reconciler(object):
 
     def _remove_unwanted(self, agent_name):
         """Remove an agent's unhealthy replicas and drain its surplus and replaced ones.
-        Returns False when it could not check the agent: it is unknown, or its replicas
-        value isn't a whole number."""
+        Returns False when the agent is unknown."""
         agent_spec = self.context.agent_specs_by_name.get(agent_name)
         if agent_spec is None:
             logger.warning(
@@ -162,14 +161,7 @@ class Reconciler(object):
             return False
 
         redis_client = self.context.redis
-        configured = state.replica_count(agent_spec)
-        if configured is None:
-            logger.warning(
-                "Agent %s has a non-integer replicas value; skipping.", agent_name
-            )
-            return False
-        else:
-            desired = state.get_desired(redis_client, agent_name, configured)
+        desired = state.get_desired(redis_client, agent_name, agent_spec["replicas"])
         replace_requested = state.replace_requests(redis_client, agent_name)
 
         replicas = list_replicas(redis_client, agent_name)

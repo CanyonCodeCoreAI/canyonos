@@ -31,8 +31,9 @@ flowchart LR
   count is already durable, and a re-delivered delta would skew it for good. One
   worker runs every reconcile, so two cannot race on one agent.
 - **The workflow configs are the source of truth.** Startup and every reload write each
-  agent's configured `replicas` over the desired count in Redis, so a runtime scale
-  holds only until the next reload or redeploy.
+  agent's starting count, its workflow's `min_replicas` or 1 without a policy, over the
+  desired count in Redis, except an agent stopped from the dashboard or an autoscaled
+  agent that already runs, which keeps its count.
 - **Each pass removes, then fills.** A replica that is no longer wanted drains before
   it is removed. An unhealthy replica is removed at once.
 - **Scale-down drains the newest.** Replicas are sorted by `created_at`, so going from

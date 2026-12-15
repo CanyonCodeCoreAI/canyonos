@@ -722,7 +722,6 @@ function AgentHeader({
 }) {
   const set = useSetStopped(workflow_id, agent);
   const stopped = agent.status === 'stopped';
-  const warn = agent.scaling_policy_present && !stopped;
   const error = set.error
     ? governanceErrorMessage(set.error, `Could not ${stopped ? 'start' : 'stop'} the agent.`)
     : null;
@@ -748,7 +747,6 @@ function AgentHeader({
           variant={stopped ? 'default' : 'outline'}
           className="active:scale-[0.96]"
           disabled={set.isPending}
-          aria-describedby={warn ? 'governance-stop-note' : undefined}
           onClick={() => set.mutate(!stopped)}
         >
           {stopped ? <PlayIcon aria-hidden /> : <PowerIcon aria-hidden />}
@@ -756,31 +754,17 @@ function AgentHeader({
         </Button>
         <CloseButton />
       </SheetHeader>
-      <HeaderNotes warn={warn} error={error} />
+      <HeaderNotes error={error} />
     </>
   );
 }
 
-function HeaderNotes({ warn, error }: { readonly warn: boolean; readonly error: string | null }) {
-  if (!warn && error === null) return null;
+function HeaderNotes({ error }: { readonly error: string | null }) {
+  if (error === null) return null;
   return (
     <div className="border-border/60 bg-muted/40 flex flex-col gap-1 border-b px-6 py-2.5">
-      <ScalingNote warn={warn} />
       <FormError error={error} test_id="governance-stop-error" />
     </div>
-  );
-}
-
-function ScalingNote({ warn }: { readonly warn: boolean }) {
-  if (!warn) return null;
-  return (
-    <p
-      id="governance-stop-note"
-      className="text-muted-foreground text-xs text-pretty"
-      data-testid="governance-stop-note"
-    >
-      A scaling policy is set, so the controller starts it again at its minimum replicas.
-    </p>
   );
 }
 

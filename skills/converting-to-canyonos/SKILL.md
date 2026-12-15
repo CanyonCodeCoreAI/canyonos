@@ -60,7 +60,8 @@ preserving the source behavior. That agent uses its own `llm_gateway` for model
 calls. If the source has no agent, wrap its existing entrypoint as one agent
 and serve it.
 
-Use `replicas: 1` for in-process state shared across requests. Preserve existing
+Give a workflow with in-process state shared across requests no `scaling.yaml`, so
+each agent runs one replica. Preserve existing
 external stores and concurrency controls; follow the
 [adapter contract](https://raw.githubusercontent.com/CanyonCodeCoreAI/canyonos/main/docs/guides/RUNTIME_CONTRACT.md#adapter-shape).
 

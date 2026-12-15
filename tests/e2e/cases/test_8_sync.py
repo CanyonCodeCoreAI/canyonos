@@ -2,14 +2,15 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """A config change reaches the running deploy through `canyonos sync`, which reports
-the reload applied, with no redeploy: one more replica of an agent starts while the Global Controller and every
-other replica keep running. An agent whose new replica cannot start is named in
-`canyonos status` with the reason, its last launch error. `sync --json` names every
-problem with a config the deploy rejects. `canyonos test` queries the deploy a sync
-changed. The config a sync uploads is the one the workflow group's record keeps for the
-workflow since its first deploy, which is the one the cases edit: a change made only in
-the workflow folder's `config/` is not uploaded, and the sync says so. Each case puts
-the config back as it was, comments and all, and syncs it."""
+the reload applied, with no redeploy: a scaling policy it adds starts one more replica
+of every agent while the Global Controller and every other replica keep running. An
+agent whose new replica cannot start is named in `canyonos status` with the reason,
+its last launch error. `sync --json` names every problem with a config the deploy
+rejects. `canyonos test` queries the deploy a sync changed. The config a sync uploads
+is the one the workflow group's record keeps for the workflow since its first deploy,
+which is the one the cases edit: a change made only in the workflow folder's `config/`
+is not uploaded, and the sync says so. Each case puts the config back as it was,
+comments and all, and syncs it."""
 
 import contextlib
 import re
@@ -43,6 +44,26 @@ def _config(deployed):
     return workflow_config_dir(deployed.workflow_dir) / "workflow_config.yaml"
 
 
+def _scaling(deployed):
+    """The deployed workflow's scaling.yaml in its record; the cases add it and remove it."""
+    return workflow_config_dir(deployed.workflow_dir) / "scaling.yaml"
+
+
+def _pinned(count):
+    """A scaling.yaml that holds every agent of the workflow at `count` replicas."""
+    return yaml.safe_dump(
+        {
+            "scaling": {
+                "min_replicas": count,
+                "max_replicas": count,
+                "metric": "queue_length_total",
+                "scale_up_above": 10,
+                "scale_down_below": 1,
+            }
+        }
+    )
+
+
 def _scaled_agent(deployed):
     """The agent the cases change, `<workflow>.<agent>`: one no route of the endpoint
     serves, so queries keep flowing while it changes."""
@@ -51,18 +72,16 @@ def _scaled_agent(deployed):
     return next(name for name in deployed.agents if name not in served)
 
 
-def _edit_agent(deployed, text, agent, *, replicas, cpu=None):
-    """`text` with `agent`'s `replicas:` set, and its `resources.cpu` too when `cpu`
-    is given. Comments are lost; `_synced` writes the original text back."""
+def _edit_agent(deployed, text, agent, *, cpu):
+    """`text` with `agent`'s `resources.cpu` set. Comments are lost; `_synced` writes
+    the original text back."""
     config = yaml.safe_load(text)
     spec = next(
         spec
         for spec in config["agents"]
         if qualified(deployed.workflow_dir, spec["name"]) == agent
     )
-    spec["replicas"] = replicas
-    if cpu is not None:
-        spec.setdefault("resources", {})["cpu"] = cpu
+    spec.setdefault("resources", {})["cpu"] = cpu
     return yaml.safe_dump(config, sort_keys=False)
 
 
@@ -79,17 +98,22 @@ def _sync(recorder, deployed, action="reload"):
 
 @contextlib.contextmanager
 def _synced(recorder, deployed, edited):
-    """Sync `edited` as the config; afterwards sync the original back and wait until
-    every agent runs its starting replicas again with no extra container left."""
-    path = _config(deployed)
-    original = path.read_text()
+    """Sync the config with `edited`, each file's new text by its path; afterwards put
+    every file back, removing the ones it added, sync, and wait until every agent runs
+    its starting replicas again with no extra container left."""
+    originals = {path: path.read_text() if path.exists() else None for path in edited}
     starting = {a: agent_status(recorder, deployed, a)[0] for a in deployed.agents}
-    path.write_text(edited)
+    for path, text in edited.items():
+        path.write_text(text)
     try:
         _sync(recorder, deployed)
         yield
     finally:
-        path.write_text(original)
+        for path, text in originals.items():
+            if text is None:
+                path.unlink()
+            else:
+                path.write_text(text)
         _sync(recorder, deployed)
         for agent, count in starting.items():
             poll(
@@ -127,34 +151,28 @@ def _running(recorder, deployed):
     )
 
 
-def test_sync_scales_an_agent_without_redeploying(recorder, deployed):
-    agent = _scaled_agent(deployed)
-    desired, _, _ = agent_status(recorder, deployed, agent)
+def test_sync_scales_the_agents_without_redeploying(recorder, deployed):
+    desired, _, _ = agent_status(recorder, deployed, _scaled_agent(deployed))
     before = _container_identity(recorder, _running(recorder, deployed))
     assert f"{deployed.group}-global-controller" in before, before
-    edited = _edit_agent(
-        deployed, _config(deployed).read_text(), agent, replicas=desired + 1
-    )
-    with _synced(recorder, deployed, edited):
-        # The reload sets the count before it answers, so the status right after the sync
-        # shows it; only the new replica takes a while.
-        assert agent_status(recorder, deployed, agent)[0] == desired + 1
+    with _synced(recorder, deployed, {_scaling(deployed): _pinned(desired + 1)}):
+        # The policy moves agents that already run on the next poll, not at the reload.
         poll(
-            lambda: (
+            lambda: all(
                 agent_status(recorder, deployed, agent)
                 == (desired + 1, desired + 1, None)
+                for agent in deployed.agents
             ),
             timeout=SYNC_TIMEOUT,
-            what=f"{agent} at {desired + 1} replicas after sync",
+            what=f"every agent at {desired + 1} replicas after sync",
         )
         after = _container_identity(recorder, _running(recorder, deployed))
         kept = {name: after.get(name) for name in before}
         assert kept == before, f"restarted or replaced: {kept} != {before}"
         added = sorted(set(after) - set(before))
-        assert len(added) == 1, added
-        assert re.fullmatch(
-            rf"{re.escape(deployed.group)}-{docker_name(agent)}-[0-9a-f]{{8}}", added[0]
-        ), added
+        assert all(re.fullmatch(r".+-[0-9a-f]{8}", name) for name in added), added
+        expected = sorted(f"{deployed.group}-{docker_name(a)}" for a in deployed.agents)
+        assert sorted(name.rsplit("-", 1)[0] for name in added) == expected, added
 
 
 def test_status_names_an_agent_that_cannot_start(recorder, deployed):
@@ -162,13 +180,12 @@ def test_status_names_an_agent_that_cannot_start(recorder, deployed):
     fails; the running replicas stay."""
     agent = _scaled_agent(deployed)
     desired, _, _ = agent_status(recorder, deployed, agent)
-    edited = _edit_agent(
-        deployed,
-        _config(deployed).read_text(),
-        agent,
-        replicas=desired + 1,
-        cpu=UNSCHEDULABLE_CPUS,
-    )
+    edited = {
+        _scaling(deployed): _pinned(desired + 1),
+        _config(deployed): _edit_agent(
+            deployed, _config(deployed).read_text(), agent, cpu=UNSCHEDULABLE_CPUS
+        ),
+    }
     container = f"{deployed.group}-{docker_name(agent)}-"
     with _synced(recorder, deployed, edited):
         _, running, error = poll(
@@ -218,7 +235,7 @@ def test_canyonos_test_runs_on_a_synced_config(recorder, deployed, check):
         deployed.endpoint, deployed.query
     )
     timeout = str(deployed.workflow.timeout)
-    with _synced(recorder, deployed, edited):
+    with _synced(recorder, deployed, {_config(deployed): edited}):
         call = canyonos(
             recorder,
             ["test", query, "--json", "--timeout", timeout],
@@ -239,16 +256,15 @@ def test_canyonos_test_runs_on_a_synced_config(recorder, deployed, check):
 
 def test_sync_leaves_out_a_change_made_in_the_workflow_folder(recorder, deployed):
     """The workflow folder's `config/` was copied into the record on the first deploy;
-    an agent scaled there alone is not what a sync uploads, so the sync changes
+    a scaling policy added there alone is not what a sync uploads, so the sync changes
     nothing and names the config it deployed instead. Without `--json`, which keeps
     warnings off its output."""
     folder_config = workflow_root(deployed.workflow_dir) / "config"
     assert _config(deployed).is_file()
-    path = folder_config / "workflow_config.yaml"
-    original = path.read_text()
+    path = folder_config / "scaling.yaml"
     agent = _scaled_agent(deployed)
     desired, _, _ = agent_status(recorder, deployed, agent)
-    path.write_text(_edit_agent(deployed, original, agent, replicas=desired + 1))
+    path.write_text(_pinned(desired + 1))
     try:
         call = canyonos(
             recorder,
@@ -257,7 +273,7 @@ def test_sync_leaves_out_a_change_made_in_the_workflow_folder(recorder, deployed
             timeout=300,
         )
     finally:
-        path.write_text(original)
+        path.unlink()
     shown = " ".join(call.output.split())
     assert "Nothing changed." in shown, call.output
     expected = (

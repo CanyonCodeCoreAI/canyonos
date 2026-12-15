@@ -15,7 +15,6 @@ import {
   GOVERNANCE_CONFIG_KEY,
   GOVERNANCE_SPEND_KEY,
   LLMS_CONFIG_KEY,
-  SCALING_CONFIG_KEY,
   UP_AGENTS_KEY,
 } from '../registry/registry.contract';
 import { ReviewRuleSchema, SpendRuleSchema } from './governance.types';
@@ -107,19 +106,6 @@ export const governance_repo = {
       throw config_invalid(LLMS_CONFIG_KEY, 'is not an llms.yaml document', result.error);
     return Object.values(result.data).flatMap(({ model_id, agents }) =>
       model_id ? [{ model_id, agents: agents == null ? null : Object.keys(agents) }] : []
-    );
-  },
-
-  /** The workflows with a scaling policy stored, from `{workflows: {<workflow>: <policy>}}`. */
-  async scaling_workflows(redis: RedisClient): Promise<Set<string>> {
-    const document = parse_json(await redis.get(SCALING_CONFIG_KEY));
-    const workflows =
-      typeof document === 'object' && document !== null && 'workflows' in document
-        ? document.workflows
-        : null;
-    if (typeof workflows !== 'object' || workflows === null) return new Set();
-    return new Set(
-      Object.entries(workflows).flatMap(([workflow, policy]) => (policy == null ? [] : [workflow]))
     );
   },
 

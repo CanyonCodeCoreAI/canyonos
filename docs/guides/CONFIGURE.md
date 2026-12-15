@@ -15,10 +15,10 @@ path.
 
 | File                                                            | What it sets                                                                                         | Details                                                  |
 | --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| `workflow_config.yaml`                                          | The agents, their functions and packages, replicas, CPU, memory and GPU, and the endpoint's routes   | [Workflow config](WORKFLOW_CONFIG.md)                    |
+| `workflow_config.yaml`                                          | The agents, their functions and packages, CPU, memory and GPU, and the endpoint's routes             | [Workflow config](WORKFLOW_CONFIG.md)                    |
 | `llms.yaml`                                                     | Which models each agent may call, and the most one call may cost                                     | [LLM Gateway](LLM_GATEWAY.md)                            |
 | `prompts.yaml`                                                  | The system prompt of each agent function, with versions                                              | [Prompt management](PROMPTS.md)                          |
-| `scaling.yaml`                                                  | When to add and remove replicas                                                                      | [Autoscaling](SCALING.md)                                |
+| `scaling.yaml`                                                  | How many replicas each agent starts with, and when to add and remove replicas                        | [Autoscaling](SCALING.md)                                |
 | `policy.yaml`                                                   | Which agents a request may reach                                                                     | [Policy](RUNTIME_CONTRACT.md#policy)                     |
 | `governance.yaml`                                               | Per agent: refuse calls while an agent it needs is down, switch model or refuse past a spend, and hold calls for a reviewer | [Governance rules](RUNTIME_CONTRACT.md#governance-rules) |
 | `.env`, in the workflow folder (beside `.canyon` after convert)  | Keys and other secrets, such as the [CanyonOS model access](MODEL_ACCESS.md) variables               | [What `.env` is for](BUILD_ARTIFACT.md#what-env-is-for)  |
@@ -42,13 +42,11 @@ minutes at most.
 
 ## Give an agent more
 
-More copies handle more requests at once; more CPU and memory make each copy faster.
-In the agent's entry in the workflow config:
+More CPU and memory make each copy faster. In the agent's entry in the workflow config:
 
 ```yaml
   - name: MyAgent
     entrypoint: agents/my_agent.py
-    replicas: 2
     resources:
       cpu: 2          # cores, default 1
       memory: 1024    # MB, default 512
@@ -58,6 +56,9 @@ Add `gpu: 1` under `resources` for an agent that needs a GPU.
 
 On Docker, `canyonos deploy` also shows these per agent before it starts, so you can
 change them there.
+
+More copies handle more requests at once. Each agent starts at its workflow's
+`min_replicas` (see [Scale with load](#scale-with-load)), or one copy without a policy.
 
 ## Limit what a model call costs
 

@@ -59,8 +59,7 @@ my-app/
 | `.canyon/config/test_query.txt`       | The query `canyonos test` sends                           |
 | `.canyon/.env.example`                | The names of the keys your code needs                     |
 
-Open the workflow config and check the agents, their `requirements`, `replicas` and
-`resources`.
+Open the workflow config and check the agents, their `requirements` and `resources`.
 [Start from scratch](FROM_SCRATCH.md#3-list-your-agents-in-the-workflow-config) explains
 each setting.
 

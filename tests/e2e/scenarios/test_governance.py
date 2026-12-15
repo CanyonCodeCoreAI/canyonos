@@ -4,16 +4,17 @@
 """The governance rules on examples/pr_review, with real agents and a call to the
 fake Bedrock: the deploy seeds `governance.yaml` as written, a required agent going
 down refuses its dependents (an inner call, then the endpoint's root call with a 403
-that `/status` repeats), the query passes again once it is back, spend under the
-threshold leaves ReviewAgent's model alone, over it switches the model (recording
-the request's cost), a call that might take a request past its `_context.max_cost`
-asks the person who sent it whether to go on, or, as its workflow's on_max_cost
-says, stops or switches the model, over a deny rule refuses the agent, over a pause
-rule its LLM call asks the person who sent the request whether to go on, a config
-reload seeds the file's new agents without touching the rules edited in Redis, and a
+that `/status` repeats), a scaling policy leaves a stopped agent stopped, the query
+passes again once it is back, spend under the threshold leaves ReviewAgent's model
+alone, over it switches the model (recording the request's cost), a call that might
+take a request past its `_context.max_cost` asks the person who sent it whether to
+go on, or, as its workflow's on_max_cost says, stops or switches the model, over a
+deny rule refuses the agent, over a pause rule its LLM call asks the person who sent
+the request whether to go on, a config reload seeds the file's new agents without
+touching the rules edited in Redis, a reload leaves a stopped agent stopped, and a
 crash-looping replica counts as down.
 
-Rules and spend are written straight to the controller's Redis, as the CanyonOS
+Rules, spend and stops are written straight to the controller's Redis, as the CanyonOS
 API does, and the deploy starts the API with a day-long tick, so its spend
 publisher never writes the real spend over the forged figures. BEDROCK_SWITCH_MODEL_ID names the model
 the spend rule switches to. The cases are steps on one deploy: once one fails, the
@@ -87,6 +88,16 @@ SPEND_KEY = "governance:spend"
 UP_KEY = "routing_table:up"
 REPLICAS_KEY = "routing_table:replicas"
 DESIRED_KEY = f"agent:{RUNNER}:desired_replicas"
+STOPPED_KEY = "agents:stopped"
+SCALING_KEY = "scaling:config"
+# min_replicas would bring a stopped agent back; the thresholds never change a running one.
+SCALING_POLICY = {
+    "min_replicas": 1,
+    "max_replicas": 2,
+    "metric": "queue_length_total",
+    "scale_up_above": 100,
+    "scale_down_below": 50,
+}
 # Against governance.yaml's $5 switch rule: under it, over it, then a deny rule above both.
 SPEND_UNDER = 4
 SPEND_OVER = 6
@@ -173,11 +184,11 @@ def _runner_statuses(store) -> list:
 
 
 def _stop_runner(governed: Governed) -> None:
-    """Take TestRunnerAgent to zero replicas, as the dashboard's stop does, and wait
-    until the reconciler removed its replica and counts it down, then until every
-    Local Controller has re-read the rules."""
+    """Stop TestRunnerAgent, as the dashboard's stop does, and wait until the
+    reconciler removed its replica and counts it down, then until every Local
+    Controller has re-read the rules."""
     store = governed.store
-    store.set(DESIRED_KEY, 0)
+    store.sadd(STOPPED_KEY, RUNNER)
     poll(
         lambda: _routes(store) == "[]",
         timeout=REMOVAL_TIMEOUT,
@@ -441,12 +452,29 @@ def test_a_root_call_whose_requirement_is_down_gets_a_403(recorder, governed):
     ), cli.output[-3000:]
 
 
+def test_a_scaling_policy_leaves_a_stopped_agent_stopped(governed):
+    """TestRunnerAgent is still stopped: a policy whose min_replicas is above its 0
+    replicas must not bring it back."""
+    store = governed.store
+    original = store.get(SCALING_KEY)
+    store.set(SCALING_KEY, json.dumps({"workflows": {NAME: SCALING_POLICY}}))
+    try:
+        time.sleep(3 * governed.poll_interval)
+        assert store.get(DESIRED_KEY) == "0", store.get(DESIRED_KEY)
+        assert _routes(store) == "[]", _routes(store)
+    finally:
+        if original is None:
+            store.delete(SCALING_KEY)
+        else:
+            store.set(SCALING_KEY, original)
+
+
 def test_the_query_succeeds_once_the_requirement_is_back(recorder, governed, check):
-    """With Workflow still requiring TestRunnerAgent, bringing the agent back is
+    """With Workflow still requiring TestRunnerAgent, starting the agent again is
     what admits the root call again; the rule is lifted only after the request.
     The model the review ran on is the baseline the spend cases compare with."""
     store = governed.store
-    store.set(DESIRED_KEY, 1)
+    store.srem(STOPPED_KEY, RUNNER)
     poll(
         lambda: _runner_up(store),
         timeout=UP_TIMEOUT,
@@ -675,11 +703,11 @@ def test_a_reload_keeps_the_rules_edited_in_redis(recorder, governed):
 
 
 def test_a_crash_looping_requirement_counts_as_down(recorder, governed):
-    """TestRunnerAgent's replica is removed first, so the one the reload brings back
-    (it restores the configured count) reads the new .env and crashes at every
-    start, reporting `failed`. It stays routed: the agent is down by its health,
-    not for want of a replica as in the stopped case. The example's agent crashes
-    on TESTRUNNER_BROKEN=1."""
+    """TestRunnerAgent is stopped first and the reload leaves it stopped, so the
+    replica that starting it brings back (at its configured count) reads the new .env
+    and crashes at every start, reporting `failed`. It stays routed: the agent is down
+    by its health, not for want of a replica as in the stopped case. The example's
+    agent crashes on TESTRUNNER_BROKEN=1."""
     store = governed.store
     _write_rules(store, _seeded(governed))
     store.set(SPEND_KEY, json.dumps({}))
@@ -694,11 +722,14 @@ def test_a_crash_looping_requirement_counts_as_down(recorder, governed):
             cwd=governed.dir,
             timeout=SYNC_TIMEOUT,
         )
+        # `canyonos sync` returns once the Global Controller has applied the reload.
+        assert store.get(DESIRED_KEY) == "0", store.get(DESIRED_KEY)
+        store.srem(STOPPED_KEY, RUNNER)
         poll(
             lambda: store.get(DESIRED_KEY) == "1",
             timeout=RELOAD_TIMEOUT,
             interval=1,
-            what=f"the reload to restore {RUNNER}'s configured replica count",
+            what=f"starting {RUNNER} to restore its configured replica count",
         )
         poll(
             lambda: "failed" in _runner_statuses(store),

@@ -24,6 +24,7 @@ import re
 import secrets
 import stat
 import subprocess
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -192,11 +193,15 @@ def test_sync_goes_through_a_recreated_api(deployed_workflow):
     stored."""
     case, folder = deployed_workflow
     deploy_starter(case, folder)
-    config = workflow_config_dir(case, folder / STARTER) / "workflow_config.yaml"
-    manifest = yaml.safe_load(config.read_text())
-    [hello] = [agent for agent in manifest["agents"] if agent["name"] == "HelloAgent"]
-    hello["replicas"] = 2
-    config.write_text(yaml.safe_dump(manifest, sort_keys=False))
+    config = workflow_config_dir(case, folder / STARTER) / "scaling.yaml"
+    policy = {
+        "min_replicas": 2,
+        "max_replicas": 2,
+        "metric": "queue_length_total",
+        "scale_up_above": 10,
+        "scale_down_below": 1,
+    }
+    config.write_text(yaml.safe_dump({"scaling": policy}))
     docker("rm", "--force", API_CONTAINER)
 
     synced = run_ok(
@@ -209,9 +214,16 @@ def test_sync_goes_through_a_recreated_api(deployed_workflow):
 
     assert "Sync complete." in synced, synced
     assert _api_running(), "sync did not bring the API back"
-    status = _status(case, folder)
-    agents = status["agents"] or []
-    hello = [agent for agent in agents if agent["name"].endswith(".HelloAgent")]
+    # The policy moves agents that already run on the next poll, not at the reload.
+    deadline = time.monotonic() + 60
+    while True:
+        status = _status(case, folder)
+        agents = status["agents"] or []
+        hello = [agent for agent in agents if agent["name"].endswith(".HelloAgent")]
+        done = [agent["desired_replicas"] for agent in hello] == [2]
+        if done or time.monotonic() > deadline:
+            break
+        time.sleep(2)
     [workflow] = {route["workflow"] for route in status["endpoint"]["routes"]}
     assert [agent["desired_replicas"] for agent in hello] == [2], (
         f"{synced}\n{json.dumps(status)}\n{_controller_view(case, folder, workflow)}"

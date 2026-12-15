@@ -11605,9 +11605,6 @@
                             "required": ["since", "usd", "tripped_action"],
                             "additionalProperties": false,
                             "nullable": true
-                          },
-                          "scaling_policy_present": {
-                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -11620,8 +11617,7 @@
                           "unmet_requires",
                           "models",
                           "rules",
-                          "spend",
-                          "scaling_policy_present"
+                          "spend"
                         ],
                         "additionalProperties": false
                       }
@@ -12327,9 +12323,6 @@
                             "required": ["since", "usd", "tripped_action"],
                             "additionalProperties": false,
                             "nullable": true
-                          },
-                          "scaling_policy_present": {
-                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -12342,8 +12335,7 @@
                           "unmet_requires",
                           "models",
                           "rules",
-                          "spend",
-                          "scaling_policy_present"
+                          "spend"
                         ],
                         "additionalProperties": false
                       }
@@ -12779,9 +12771,6 @@
                             "required": ["since", "usd", "tripped_action"],
                             "additionalProperties": false,
                             "nullable": true
-                          },
-                          "scaling_policy_present": {
-                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -12794,8 +12783,7 @@
                           "unmet_requires",
                           "models",
                           "rules",
-                          "spend",
-                          "scaling_policy_present"
+                          "spend"
                         ],
                         "additionalProperties": false
                       }

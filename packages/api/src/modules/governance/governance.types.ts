@@ -62,7 +62,7 @@ export const SavedAgentRulesSchema = AgentRulesSchema.extend({
   review: ReviewRuleSchema.required().nullable(),
 });
 
-/** `stopped` when its desired replicas are 0, `unknown` before the controller's first sample. */
+/** `stopped` when stopped from the dashboard, `unknown` before the controller's first sample. */
 export const AgentStatusSchema = z.enum(['up', 'down', 'stopped', 'unknown']);
 
 export const AgentSpendSchema = z.object({
@@ -95,8 +95,6 @@ export const GovernanceAgentSchema = z.object({
   rules: SavedAgentRulesSchema,
   /** Null while the agent has no spend rules. */
   spend: AgentSpendSchema.nullable(),
-  /** A scaling policy brings a stopped agent back to its min_replicas. */
-  scaling_policy_present: z.boolean(),
 });
 
 /** One agent calling another, each by its agent_id, seen in the last week of traces. */

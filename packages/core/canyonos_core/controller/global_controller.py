@@ -372,9 +372,10 @@ class GlobalController(ControllerContext):
         self._set_agent_specs(self.config.get("agents", []))
         self.poll_interval = self.config.get("poll_interval", 5)
         self._apply_config(config_files, manifest)
-        self.orchestrator.forget_removed_agents(
-            previous - set(self.agent_specs_by_name)
-        )
+        removed = previous - set(self.agent_specs_by_name)
+        self.orchestrator.forget_removed_agents(removed)
+        if removed:
+            self.redis.srem(state.STOPPED_AGENTS_KEY, *removed)
 
         # The poll loop restarts the collector: only it touches the process supervisor.
         self._collector_destinations = self._otel_destinations(
@@ -386,10 +387,10 @@ class GlobalController(ControllerContext):
         identity, and the routes and webhooks the CanyonOS API serves, read from the
         validated `manifest`."""
         write_config_specs(self.agent_specs, self.redis)
-        # The YAML is authoritative, so this overwrites any runtime scale.
-        self._apply_configured_replicas()
         # Overwrites any dashboard edits, except prompts: the dashboard API owns prompts:config.
         self._write_policies(*config_files)
+        # After the policies, which decide the agents that keep their live count.
+        self._apply_configured_replicas()
         self._write_identity()
         self._write_api_key_hash()
         self.redis.set(
@@ -912,19 +913,11 @@ class GlobalController(ControllerContext):
         """
         expected = {
             agent_spec["name"]: state.get_desired(
-                self.redis, agent_spec["name"], configured
+                self.redis, agent_spec["name"], agent_spec["replicas"]
             )
             for agent_spec in self.agent_specs
-            if (configured := state.replica_count(agent_spec)) is not None
         }
         total = sum(expected.values())
-        if not total and self.agent_specs:
-            logger.critical(
-                "No agent declares an integer replica count; nothing will be "
-                "provisioned. Check `replicas` in %s.",
-                self.workspace,
-            )
-            return
 
         started = time.time()
         deadline = started + timeout
@@ -1061,6 +1054,13 @@ class GlobalController(ControllerContext):
                     self._apply_scaling()
                 except Exception as e:
                     logger.warning("Scaling policy encountered an error: %s", e)
+                # After scaling, so scaling's stale sample cannot add to a count just restored.
+                try:
+                    self._apply_stops()
+                except Exception as e:
+                    logger.warning(
+                        "Applying stopped agents encountered an error: %s", e
+                    )
                 self._cleanup_ready.set()
                 time.sleep(self.poll_interval)
         except KeyboardInterrupt:
@@ -1393,6 +1393,20 @@ class GlobalController(ControllerContext):
             return None
         return self.orchestrator.set_replicas(agent_name, count)
 
+    def _apply_stops(self):
+        """Hold each agent stopped from the dashboard at 0 replicas, and bring one started
+        again back to its configured count."""
+        stopped = self.redis.smembers(state.STOPPED_AGENTS_KEY)
+        for agent_spec in self.agent_specs:
+            name = agent_spec["name"]
+            desired = state.get_desired(self.redis, name, None)
+            if name in stopped:
+                if desired != 0:
+                    self._set_replicas(name, 0)
+            # Only a stop takes a count to 0: starting counts and min_replicas are at least 1.
+            elif desired == 0:
+                self._set_replicas(name, agent_spec["replicas"])
+
     def _apply_scaling(self):
         """Apply the scaling policy's replica changes to each agent's desired count."""
         for agent_name, delta in scaling.scale(self):
@@ -1400,19 +1414,20 @@ class GlobalController(ControllerContext):
             self._set_replicas(agent_name, current + delta)
 
     def _apply_configured_replicas(self):
-        """Reset every agent's replica count to what the YAML says, at startup and on reload."""
+        """Reset every agent's replica count to its starting count, at startup and on reload,
+        except agents stopped from the dashboard and autoscaled agents that already run."""
+        stopped = self.redis.smembers(state.STOPPED_AGENTS_KEY)
+        autoscaled = scaling.read_policies(self.redis)
         counts = {}
         for agent_spec in self.agent_specs:
-            count = state.replica_count(agent_spec)
-            if count is None:
-                logger.warning(
-                    "Agent %s declares a non-integer replicas value (%r); "
-                    "reconciliation needs a count, skipping it.",
-                    agent_spec["name"],
-                    agent_spec.get("replicas"),
-                )
+            if agent_spec["name"] in stopped:
                 continue
-            counts[agent_spec["name"]] = count
+            if (
+                agent_spec.get("workflow") in autoscaled
+                and state.get_desired(self.redis, agent_spec["name"], None) is not None
+            ):
+                continue
+            counts[agent_spec["name"]] = agent_spec["replicas"]
         self.orchestrator.apply_configured_replicas(counts)
 
     def _replace_replica(self, agent_name, replica_id):

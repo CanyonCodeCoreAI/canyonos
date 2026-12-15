@@ -121,7 +121,6 @@ const governanceAgent = (
   models: [],
   rules: { requires: [], spend: null, review: null },
   spend: null,
-  scaling_policy_present: false,
 });
 
 const governanceWith = (status: GovernanceAgent['status']): GovernanceResponse => ({

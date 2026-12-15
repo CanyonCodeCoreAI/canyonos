@@ -74,10 +74,10 @@ out and everything the build writes on top.
 | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `canyonos new-app`                   | The starter files, into an empty folder                                                                                                                                                                     |
 | `canyonos convert`                   | `.canyon`, through your coding agent, including `.canyon/.env.example` with the names of the keys your code needs. In a git repository, it also adds `.canyon/` to `.gitignore` unless it is already there. |
-| `canyonos deploy`                    | Nothing in your folders. In the workflow group's record, `~/.canyonos/workflows/<workflow group>/`: its `workflow_group.yaml` and `workflow_group_id`, a copy of each workflow's `config/` on its first deploy, and on Docker each agent's `resources` and `replicas` in that copy, with defaults filled in and any change you make in the deploy's menu. |
+| `canyonos deploy`                    | Nothing in your folders. In the workflow group's record, `~/.canyonos/workflows/<workflow group>/`: its `workflow_group.yaml` and `workflow_group_id`, a copy of each workflow's `config/` on its first deploy, and on Docker each agent's `resources` in that copy, with defaults filled in and any change you make in the deploy's menu. |
 | `canyonos config`                    | The keys you change                                                                                                                                                                                         |
 
-`deploy` writes `resources` and `replicas` to the record's copy of each workflow's
+`deploy` writes `resources` to the record's copy of each workflow's
 `config/workflow_config.yaml`, `<workflow group>/<workflow>/config/`; `config` writes to
 `workflow_group.yaml` in the workflow group's record.
 

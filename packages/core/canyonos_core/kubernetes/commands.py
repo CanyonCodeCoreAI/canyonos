@@ -211,17 +211,26 @@ def _cmd_apply_project(args):
     existing = api.canyon_agents(project)
     workspace = os.path.dirname(os.path.abspath(args.config))
     files = manifests.config_folder(workspace)
-    # An autoscaled agent keeps the count the global controller gave it: the apply sets
-    # that live count. (A /scale between this read and the apply is undone until the
-    # global controller's next decision.)
+    # An autoscaled or stopped agent keeps the count the global controller gave it: the
+    # apply sets that live count. (A /scale between this read and the apply is undone
+    # until the global controller's next decision.)
     # By the agent's name, not its CanyonAgent's: one named as before projects shared a
     # namespace hands its count to the one of the new name.
+    autoscaled = {
+        name.removesuffix(".scaling.yaml")
+        for name in files
+        if name.endswith(".scaling.yaml")
+    }
     live = {}
-    if any(name.endswith(".scaling.yaml") for name in files):
-        for agent in existing:
-            spec = agent.get("spec", {})
-            if spec.get("replicas") is not None and spec.get("agentName"):
-                live.setdefault(spec["agentName"], spec["replicas"])
+    for agent in existing:
+        spec = agent.get("spec", {})
+        name = spec.get("agentName")
+        if (
+            spec.get("replicas") is not None
+            and name
+            and (name.split(".", 1)[0] in autoscaled or spec["replicas"] == 0)
+        ):
+            live.setdefault(name, spec["replicas"])
     try:
         objects, warnings = _render_project(
             workspace,

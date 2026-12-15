@@ -67,7 +67,8 @@ The last four pages change a workflow while it runs:
   `scaling.yaml`. See
   [Autoscaling](SCALING.md#change-the-policy-while-the-workflow-runs).
 - **Governance**: open an agent to choose the agents it requires, set its spend rules
-  (refuse calls, or switch model above a threshold), or stop and start it. Rules apply
+  (refuse calls, or switch model above a threshold), or stop and start it. A stopped
+  agent stays at 0 replicas through scaling and reloads until you start it. Rules apply
   on the controller's next poll. See
   [Governance rules](RUNTIME_CONTRACT.md#governance-rules).
 - **Budget**: set the default max cost of a request and `on_max_cost`, what a request

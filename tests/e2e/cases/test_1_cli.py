@@ -23,11 +23,9 @@ from ..harness import (
     docker_name,
     hash_api_key,
     http,
-    manifest,
     poll,
     workflow_group_containers,
     workflow_group_redis,
-    qualified,
     run,
 )
 
@@ -126,18 +124,14 @@ def test_canyonos_curl_posts_to_the_selected_workflow_group(
 def test_containers_up(recorder, deployed):
     group = deployed.group
     containers = workflow_group_containers(recorder, group, every=True)
-    replicas = {
-        qualified(deployed.workflow_dir, agent["name"]): agent.get("replicas", 1)
-        for agent in manifest(deployed.workflow_dir)["agents"]
-    }
     expected = {
         f"{group}-global-controller": 1,
         f"{group}-redis-localhost": 1,
         f"{group}-metrics-localhost": 1,
         f"{group}-endpoint{REPLICA_SUFFIX}": 1,
         **{
-            f"{group}-{docker_name(name)}{REPLICA_SUFFIX}": count
-            for name, count in replicas.items()
+            f"{group}-{docker_name(name)}{REPLICA_SUFFIX}": 1
+            for name in deployed.agents
         },
     }
     found = {

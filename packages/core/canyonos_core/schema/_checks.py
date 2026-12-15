@@ -10,8 +10,7 @@ checking carries on and the caller sees every problem at once.
 `${VAR}` references are expanded on the way through, but only string-typed
 fields support them: the Global Controller's expansion produces text, so a
 reference in a numeric or boolean field would reach the runtime as a string
-and be silently misread (a `replicas` of `"3"` starts one replica). Those are
-rejected here instead.
+and be silently misread. Those are rejected here instead.
 """
 
 import difflib

@@ -225,8 +225,8 @@ def _prompt_names(directory: Path) -> set[str]:
 
 
 def _all_running(recorder, fleet: Fleet, name: str) -> None:
-    """The workflow group's Global Controller, Redis and every replica its manifest asks
-    for run in its own Docker group."""
+    """The workflow group's Global Controller, Redis and one replica of each agent in its
+    manifest run in its own Docker group."""
     group = fleet.groups[name]
     containers = workflow_group_containers(recorder, group)
     stopped = {c: state for c, state in containers.items() if state != "running"}
@@ -238,7 +238,7 @@ def _all_running(recorder, fleet: Fleet, name: str) -> None:
         agent_name = docker_name(qualified(folder, agent["name"]))
         replica = re.compile(rf"{re.escape(group)}-{agent_name}-[0-9a-f]{{8}}")
         replicas = [c for c in containers if replica.fullmatch(c)]
-        assert len(replicas) == agent.get("replicas", 1), (agent["name"], containers)
+        assert len(replicas) == 1, (agent["name"], containers)
 
 
 def _reads_own_redis(recorder, fleet: Fleet, name: str) -> None:

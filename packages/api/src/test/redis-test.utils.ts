@@ -25,6 +25,7 @@ import {
   PROMPTS_YAML_KEY,
   replica_key,
   SCALING_CONFIG_KEY,
+  STOPPED_AGENTS_KEY,
   UP_AGENTS_KEY,
 } from '@api/modules/registry/registry.contract';
 import { assert_workflow_running } from '@api/modules/registry/registry.redis';
@@ -160,6 +161,7 @@ export async function reset_controller(): Promise<void> {
     await redis.del(GOVERNANCE_SPEND_KEY);
     await redis.del(LLMS_CONFIG_KEY);
     await redis.del(UP_AGENTS_KEY);
+    await redis.del(STOPPED_AGENTS_KEY);
     await redis.del(MAX_COST_PER_REQUEST_KEY);
     await redis.del(ON_MAX_COST_KEY);
   });
@@ -312,6 +314,15 @@ export async function seed_llms(llms: unknown): Promise<void> {
 /** Publishes agents as the ones with a replica up, the way the reconciler does. */
 export async function seed_up_agents(agents: readonly string[]): Promise<void> {
   await with_test_redis((redis) => redis.sadd(UP_AGENTS_KEY, ...agents));
+}
+
+/** Marks agents stopped, the way the dashboard's stop does. */
+export async function seed_stopped_agents(agents: readonly string[]): Promise<void> {
+  await with_test_redis((redis) => redis.sadd(STOPPED_AGENTS_KEY, ...agents));
+}
+
+export async function read_stopped_agents(): Promise<string[]> {
+  return with_test_redis((redis) => redis.smembers(STOPPED_AGENTS_KEY));
 }
 
 export async function read_governance_config(): Promise<unknown> {

@@ -5,7 +5,7 @@ import type { RedisClient } from 'bun';
 
 import { unprocessable } from '@core/errors';
 
-import { desired_replicas_key } from '../registry/registry.contract';
+import { STOPPED_AGENTS_KEY } from '../registry/registry.contract';
 import { assert_workflow_running } from '../registry/registry.redis';
 import { with_redis } from '../registry/registry.source';
 import { read_agents } from '../scaling/scaling.service';
@@ -26,8 +26,12 @@ import type {
   SpendRule,
 } from './governance.types';
 
-function status_of(agent: AgentReading, up: ReadonlySet<string>): AgentStatus {
-  if (agent.replicas_expected === 0) return 'stopped';
+function status_of(
+  agent: AgentReading,
+  up: ReadonlySet<string>,
+  stopped: ReadonlySet<string>
+): AgentStatus {
+  if (stopped.has(agent.name)) return 'stopped';
   if (agent.load === null) return 'unknown';
   return up.has(agent.name) ? 'up' : 'down';
 }
@@ -82,12 +86,12 @@ async function read_governance(
   workflow_id: string,
   workflow: string
 ): Promise<GovernanceResponse> {
-  const [agents, config, up, llms, scaling_workflows] = await Promise.all([
+  const [agents, config, up, llms, stopped] = await Promise.all([
     read_agents(redis, workflow),
     governance_repo.read_config(redis),
     governance_repo.read_up_agents(redis),
     governance_repo.read_llms(redis),
-    governance_repo.scaling_workflows(redis),
+    redis.smembers(STOPPED_AGENTS_KEY),
   ]);
   const names = new Set(agents.map(({ name }) => name));
   const rules_by_name = new Map(agents.map(({ name }) => [name, rules_of(config.agents[name])]));
@@ -98,7 +102,10 @@ async function read_governance(
     governance_repo.spend_since(workflow_id, governed),
     governance_repo.call_edges(workflow_id),
   ]);
-  const status_by_name = new Map(agents.map((agent) => [agent.name, status_of(agent, up)]));
+  const stopped_names = new Set(stopped);
+  const status_by_name = new Map(
+    agents.map((agent) => [agent.name, status_of(agent, up, stopped_names)])
+  );
 
   return {
     agents: agents.map((agent): GovernanceAgent => {
@@ -120,8 +127,6 @@ async function read_governance(
           requires: rules.requires.map((name) => Bun.randomUUIDv5(name, workflow_id)),
         },
         spend: spend_of(rules, spend.get(agent.name)),
-        // Agents are named `<workflow>.<agent>`; each workflow has its own policy.
-        scaling_policy_present: scaling_workflows.has(agent.name.split('.')[0]!),
       };
     }),
     edges: edges
@@ -197,7 +202,7 @@ export async function save_agent_rules(
   });
 }
 
-/** Takes an agent out (0 desired replicas) or brings it back to its spec's count. */
+/** Marks an agent stopped or started; the Global Controller then sets its replica count. */
 export async function set_stopped(
   workflow_id: string,
   agent_id: string,
@@ -207,10 +212,8 @@ export async function set_stopped(
     const workflow = await assert_workflow_running(redis, workflow_id);
     const agent = (await agents_by_id(redis, workflow, workflow_id)).get(agent_id);
     if (!agent) throw unknown_agent(agent_id);
-    await redis.set(
-      desired_replicas_key(agent.name),
-      String(stopped ? 0 : agent.replicas_configured)
-    );
+    if (stopped) await redis.sadd(STOPPED_AGENTS_KEY, agent.name);
+    else await redis.srem(STOPPED_AGENTS_KEY, agent.name);
     return read_governance(redis, workflow_id, workflow);
   });
 }

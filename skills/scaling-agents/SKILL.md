@@ -34,8 +34,9 @@ and [Using a database](https://raw.githubusercontent.com/CanyonCodeCoreAI/canyon
   not state.
 - State shared within one request only: set `stateful: true`. Replicas route a
   request's calls to one copy, so the agent can still scale.
-- State shared across requests in process: keep `replicas: 1` and
-  `stateful: true`, and mark the agent unscalable. Another replica would not see it.
+- State shared across requests in process: set `stateful: true` and mark the
+  agent unscalable; it runs one replica only while the workflow has no scaling
+  policy. Another replica would not see it.
 - State already in an external store, such as a database the agent reaches
   through a URL in `.env`: keep it; the agent is scalable.
 - Moving in-process state to a database changes application code. Propose it
@@ -77,8 +78,7 @@ Follow [Autoscaling](https://raw.githubusercontent.com/CanyonCodeCoreAI/canyonos
   downstream dependency that cannot take more load, write no `scaling.yaml` and
   report which agent blocks it and why.
 - `min_replicas` and `max_replicas` bound every agent, and an agent outside them
-  moves to the nearest bound at once. Use the smallest `replicas` of any agent
-  for `min_replicas`, and a `max_replicas` no lower than the largest.
+  moves to the nearest bound at once. Every agent starts at `min_replicas`.
 - Use `requests_per_minute_per_replica` when the agents are request-bound and
   `queue_length_total` when their calls queue behind slow work.
 - Without developer values, use the guide's example numbers

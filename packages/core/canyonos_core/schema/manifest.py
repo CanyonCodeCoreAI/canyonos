@@ -9,6 +9,7 @@ number instead of being silently ignored, and a wrong type fails here rather
 than deep inside the provisioner once containers are already up.
 """
 
+import logging
 import ntpath
 import multiprocessing
 import os
@@ -62,6 +63,8 @@ from canyonos_core.schema.otel_destinations import (
     normalize_destination,
 )
 from canyonos_core.schema.yaml_lines import load_yaml_lines, parse_failure
+
+logger = logging.getLogger(__name__)
 
 _AGENT_KEYS = frozenset(
     {
@@ -249,7 +252,6 @@ class AgentSpec:
     """An `agents:` entry: a Python agent class."""
 
     name: str
-    replicas: int = 1
     resources: Resources = field(default_factory=Resources)
     stateful: bool = False
     env: dict = field(default_factory=dict)
@@ -457,12 +459,18 @@ def _agent(collector, entries, index):
         return None
 
     _check_keys(collector, node, prefix, _AGENT_KEYS)
+    if "replicas" in node:
+        logger.warning(
+            "%s: %s.replicas is deprecated and ignored; set min_replicas in "
+            "config/scaling.yaml instead",
+            collector.path,
+            prefix,
+        )
 
     name = _identifier(
         collector, node, "name", prefix, required=True, reserved=STUB_GLOBAL_NAMES
     )
     fields = {
-        "replicas": _integer(collector, node, "replicas", prefix, 1, 1),
         "resources": _resources(collector, node, prefix),
         "stateful": _boolean(collector, node, "stateful", prefix, False),
         "env": _string_mapping(collector, node, "env", prefix),
@@ -1097,6 +1105,15 @@ def load_deployment_config(workspace):
             os.path.join(workspace, name, CONFIG_PATH),
             os.path.join(workspace, name, ".env"),
         )
+        scaling_path = os.path.join(workspace, name, "config", "scaling.yaml")
+        scaling = (
+            _expanded(scaling_path, os.path.join(workspace, name, ".env"))
+            if os.path.isfile(scaling_path)
+            else None
+        )
+        policy = (scaling or {}).get("scaling") or {}
+        # Every agent starts at its workflow's min_replicas, 1 without a policy.
+        replicas = max(policy.get("min_replicas", 0), 1)
         workflow_specs = [
             {
                 **agent_spec,
@@ -1105,11 +1122,14 @@ def load_deployment_config(workspace):
             }
             for agent_spec in workflow["agents"]
         ]
-        agent_specs += (
-            _toy_bundle(name, workflow_specs)
-            if config["deploy_mode"] == "toy"
-            else workflow_specs
-        )
+        agent_specs += [
+            {**agent_spec, "replicas": replicas}
+            for agent_spec in (
+                _toy_bundle(name, workflow_specs)
+                if config["deploy_mode"] == "toy"
+                else workflow_specs
+            )
+        ]
         workflow_id = ((config.get("workflows") or {}).get(name) or {}).get(
             "workflow_id"
         )

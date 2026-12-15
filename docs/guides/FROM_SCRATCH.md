@@ -96,7 +96,6 @@ agents:
     entrypoint: agents/research_agent.py
     requirements:
       - openai
-    replicas: 2
     resources:
       cpu: 2
       memory: 1024
@@ -132,12 +131,12 @@ What each setting does:
 | `entrypoint`      | The file that holds the class                                                               | required         |
 | `functions`       | The methods others may call, with each argument's type                                      | none             |
 | `requirements`    | The Python packages this agent needs, like `openai` or `pandas==2.2.3`                      | none             |
-| `replicas`        | How many copies of the agent run at once                                                    | `1`              |
 | `resources`       | `cpu` cores, `memory` in MB and `gpu` count for each copy                                   | `1`, `512`, none |
 | `endpoint.routes` | The methods a request runs: `POST /<workflow_id>` runs `Workflow.main`                      | required         |
 
 The keys can come in any order. Every other setting has a default that suits most
-workflows; [Workflow config](WORKFLOW_CONFIG.md) lists them all.
+workflows; [Workflow config](WORKFLOW_CONFIG.md) lists them all. Each agent runs one
+copy; to run more, set `min_replicas` in `scaling.yaml` (step 4).
 
 ## 4. Turn on what you need (optional)
 

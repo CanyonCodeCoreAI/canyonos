@@ -1,7 +1,6 @@
 agents:
   - name: IntentAgent
     entrypoint: agents/intent_agent.py
-    replicas: 1
     resources:
       cpu: 1
       memory: 256
@@ -17,7 +16,6 @@ agents:
 
   - name: PriceAgent
     entrypoint: agents/price_agent.py
-    replicas: 1
     resources:
       cpu: 1
       memory: 256
@@ -37,7 +35,6 @@ agents:
 
   - name: MetricsAgent
     entrypoint: agents/metrics_agent.py
-    replicas: 1
     resources:
       cpu: 1
       memory: 256
@@ -54,7 +51,6 @@ agents:
 
   - name: RiskAgent
     entrypoint: agents/risk_agent.py
-    replicas: 1
     resources:
       cpu: 1
       memory: 256
@@ -71,7 +67,6 @@ agents:
 
   - name: AdvisorAgent
     entrypoint: agents/advisor_agent.py
-    replicas: 1
     resources:
       cpu: 1
       memory: 512
@@ -91,7 +86,6 @@ agents:
 
   - name: Workflow
     entrypoint: agents/workflow.py
-    replicas: 1
     requirements: []
     functions:
       - name: main

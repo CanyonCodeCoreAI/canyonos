@@ -9,7 +9,7 @@ import { parse_json } from '@core/json';
 // the dashboard reads or writes, in one place. The Python side owns them:
 // packages/core/canyonos_core/endpoint/__init__.py (IDENTITY_KEY, ADDRESS_KEY, WEBHOOKS_KEY),
 // llm_gateway/budget.py (MAX_COST_PER_REQUEST_KEY, ON_MAX_COST_KEY),
-// reconciler/state.py (LAUNCH_ERRORS_KEY, MACHINE_ERRORS_KEY, desired_key),
+// reconciler/state.py (LAUNCH_ERRORS_KEY, MACHINE_ERRORS_KEY, STOPPED_AGENTS_KEY, desired_key),
 // controller/utils/config_specs.py (agents:active, agent:<name>:spec),
 // controller/controller_context.py (list_replicas: agent:<name>:instances, agent_instance:<id>),
 // scaling/contract.py (agent:<name>:samples), reconciler/routing.py (routing_table:up),
@@ -25,6 +25,8 @@ export const ENDPOINT_KEY = 'endpoint:address';
 /** Every webhook, its secret included, as a JSON list (endpoint/__init__.py WEBHOOKS_KEY). */
 export const ENDPOINT_WEBHOOKS_KEY = 'endpoint:webhooks';
 export const ACTIVE_AGENTS_KEY = 'agents:active';
+/** The agents stopped from the dashboard; the Global Controller holds them at 0 replicas. */
+export const STOPPED_AGENTS_KEY = 'agents:stopped';
 export const LAUNCH_ERRORS_KEY = 'reconciler:launch_errors';
 export const MACHINE_ERRORS_KEY = 'reconciler:machine_errors';
 export const SCALING_CONFIG_KEY = 'scaling:config';

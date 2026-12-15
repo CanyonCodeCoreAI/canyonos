@@ -59,7 +59,6 @@ and calls it:
 agents:
   - name: PriceAgent
     entrypoint: agents/price_agent.py
-    replicas: 2
     resources:
       cpu: 1
       memory: 256
@@ -86,19 +85,20 @@ endpoint:
       method: main
 ```
 
-CanyonOS runs two replicas of `PriceAgent`, the class of that name in
-`agents/price_agent.py`, each with one CPU core and 256 MB of memory, and installs
-`yfinance` into its image. Other agents call it through `get_price`. The CanyonOS API,
-on port `8080`, runs `Workflow.main` for each `POST /<workflow_id>`, where
-`<workflow_id>` is the ID the workflow group gave this folder; `canyonos deploy`
-prints it.
+CanyonOS runs `PriceAgent`, the class of that name in `agents/price_agent.py`, with one
+CPU core and 256 MB of memory per replica, and installs `yfinance` into its image. Other
+agents call it through `get_price`. The CanyonOS API, on port `8080`, runs
+`Workflow.main` for each `POST /<workflow_id>`, where `<workflow_id>` is the ID the
+workflow group gave this folder; `canyonos deploy` prints it.
 
 The keys may come in any order.
 
 ## Agent entries
 
 Each entry under `agents:` is a Python class in your code, which CanyonOS runs as one or
-more replicas.
+more replicas. An agent starts at its workflow's `min_replicas` from
+[`scaling.yaml`](SCALING.md), or at one replica when the workflow has no policy, and the
+policy moves it from there.
 
 | Key                | Default  | What it does                                                                                                                                              |
 | ------------------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -106,7 +106,6 @@ more replicas.
 | `entrypoint`       | required | The `.py` file that holds the class named `name`, relative to the workflow root, with no `..`. `name` must be that class's name and a Python identifier.  |
 | `requirements`     | `[]`     | The packages this agent's image installs, one PEP 508 requirement per item. See [Per-image requirements](#per-image-requirements).                        |
 | `functions`        | `[]`     | The methods other agents and the endpoint can call; an agent without any cannot be called. See [Agent functions](#agent-functions).                       |
-| `replicas`         | `1`      | How many replicas run at once, at least 1                                                                                                                 |
 | `resources.cpu`    | `1`      | CPU cores per replica, passed to `docker run --cpus`                                                                                                      |
 | `resources.memory` | `512`    | Memory per replica in MB, passed to `--memory`                                                                                                            |
 | `resources.gpu`    | none     | GPUs per replica, passed to `--gpus`. `0` means none.                                                                                                     |
@@ -118,7 +117,7 @@ CPU and 512 MB unless you set more.
 
 For state that must outlive a process, such as a framework's checkpointer or memory
 store, point that client at a database of yours instead of an in-process store, and the
-agent no longer needs `replicas: 1` to keep its state consistent. See
+agent no longer needs to run as one replica to keep its state consistent. See
 [Using a database](#using-a-database).
 
 ## Agent functions
@@ -441,7 +440,7 @@ ec2-pool:
   `workflow_group.yaml`, it comes from the `.env` beside it in the workflow group's
   record. A variable already set in the environment the config is read in keeps its own
   value.
-- Numbers, such as `replicas` and ports, and booleans can't use a variable.
+- Numbers, such as `resources.cpu` and ports, and booleans can't use a variable.
 - A variable that isn't set stays as written, which is an error in a required key.
 
 ## Using a database

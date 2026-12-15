@@ -19,13 +19,14 @@ import {
   read_desired_replicas,
   read_governance_config,
   read_governance_spend,
+  read_stopped_agents,
   reset_controller,
   seed_governance,
   seed_governance_spend,
   seed_llms,
   seed_running_workflow,
-  seed_scaling,
   seed_scaling_agents,
+  seed_stopped_agents,
   seed_up_agents,
 } from './redis-test.utils';
 import { write_workflow_span } from './telemetry-test.utils';
@@ -134,8 +135,9 @@ describe('workflow governance', () => {
     await seed_scaling_agents([
       ...AGENTS.map((name) => sampled(name, 2)),
       { name: 'Idle' },
-      { ...sampled('Parked'), desired: 0 },
+      sampled('Parked'),
     ]);
+    await seed_stopped_agents(['Parked']);
 
     const res = await group_workflow(workflow_id).governance.get({ $headers: headers });
 
@@ -158,7 +160,6 @@ describe('workflow governance', () => {
       desired_replicas: 2,
       rules: { requires: [], spend: null, review: null },
       spend: null,
-      scaling_policy_present: false,
     });
   });
 
@@ -444,7 +445,7 @@ describe('workflow governance', () => {
     ]);
   });
 
-  test('stopping an agent sets its desired replicas to 0 and starting it restores the spec count', async () => {
+  test('stopping and starting an agent marks it stopped and clears the mark, leaving its desired replicas to the controller', async () => {
     const { workflow_id } = await governed_workflow();
     const runner_id = Bun.randomUUIDv5('TestRunnerAgent', workflow_id);
     const stopped = group_workflow(workflow_id).governance.agents[runner_id]!.stopped;
@@ -452,16 +453,15 @@ describe('workflow governance', () => {
     const stop = await stopped.put({ stopped: true }, { headers: key_headers });
 
     expect(stop.error).toBeNull();
-    expect(await read_desired_replicas('TestRunnerAgent')).toBe('0');
-    expect(by_name(stop.data!.agents, 'TestRunnerAgent')).toMatchObject({
-      status: 'stopped',
-      desired_replicas: 0,
-    });
+    expect(await read_stopped_agents()).toEqual(['TestRunnerAgent']);
+    expect(await read_desired_replicas('TestRunnerAgent')).toBeNull();
+    expect(by_name(stop.data!.agents, 'TestRunnerAgent').status).toBe('stopped');
 
     const start = await stopped.put({ stopped: false }, { headers: key_headers });
 
     expect(start.error).toBeNull();
-    expect(await read_desired_replicas('TestRunnerAgent')).toBe('2');
+    expect(await read_stopped_agents()).toEqual([]);
+    expect(await read_desired_replicas('TestRunnerAgent')).toBeNull();
     expect(by_name(start.data!.agents, 'TestRunnerAgent').status).toBe('down');
   });
 
@@ -476,22 +476,19 @@ describe('workflow governance', () => {
 
     expect(res.error?.status as number).toBe(422);
     expect(error_code(res)).toBe('governance.unknown_agent');
-    expect(await read_desired_replicas('Ghost')).toBeNull();
+    expect(await read_stopped_agents()).toEqual([]);
   });
 
-  test('reports whether a scaling policy is stored', async () => {
+  test('leaves out the agents of the other workflows in the workflow group', async () => {
     const { headers, workflow_id } = await governed_workflow();
     await seed_scaling_agents([
       sampled('app.Workflow', 1),
       { ...sampled('ops.Workflow', 1), workflow: 'ops' },
     ]);
-    await seed_scaling(JSON.stringify({ workflows: { app: { min_replicas: 1 } } }));
 
     const res = await group_workflow(workflow_id).governance.get({ $headers: headers });
 
-    expect(by_name(res.data!.agents, 'app.Workflow').scaling_policy_present).toBe(true);
-    // An agent of the workflow group's other workflow is that workflow's, not this one's.
-    expect(res.data!.agents.map(({ name }) => name)).not.toContain('ops.Workflow');
+    expect(res.data!.agents.map(({ name }) => name)).toEqual(['app.Workflow']);
   });
 
   test('a corrupt governance:config is 502 governance.config_invalid', async () => {

@@ -151,7 +151,7 @@ def render(
     of the API key the workflow group's endpoint accepts, "" for none (open). Pure: no
     cluster or Docker access.
     `live_replicas` maps the agents (by their name in the config) the global
-    controller autoscales to their CanyonAgent's live count, which they keep: leaving the count out instead would make the
+    controller autoscales or holds stopped to their CanyonAgent's live count, which they keep: leaving the count out instead would make the
     server-side apply delete the field it owns, and the CRD default (1) would reset
     the agent."""
     namespace = spec.namespace
@@ -203,10 +203,7 @@ def render(
         }
         if "agents" in agent_spec:
             agent["hostedAgents"] = [hosted["name"] for hosted in agent_spec["agents"]]
-        replicas = agent_spec.get("replicas", 1)
-        agent["replicas"] = (live_replicas or {}).get(
-            name, replicas if isinstance(replicas, int) else 1
-        )
+        agent["replicas"] = (live_replicas or {}).get(name, agent_spec["replicas"])
         if agent_spec.get("env"):
             agent["env"] = [
                 {"name": str(k), "value": str(v)} for k, v in agent_spec["env"].items()

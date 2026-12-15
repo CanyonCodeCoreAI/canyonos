@@ -12,7 +12,7 @@ the `config` folder says how it runs.
 
 ## Scale one agent, not the whole app
 
-Each agent has its own image, `requirements`, `resources` and `replicas`. Give a job its
+Each agent has its own image, `requirements`, `resources` and replicas. Give a job its
 own agent when it needs:
 
 - a GPU, or much more memory than the rest

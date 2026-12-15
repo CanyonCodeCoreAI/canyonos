@@ -345,7 +345,7 @@ key is described in [Workflow config](WORKFLOW_CONFIG.md).
 
 The Global Controller scales each agent through its CanyonAgent's `/scale`, the same way
 an HPA would, within the bounds of `scaling.yaml` (see [Autoscaling](SCALING.md)). A
-redeploy keeps the live count of autoscaled agents.
+redeploy keeps the live count of autoscaled agents and keeps stopped agents at 0.
 
 Don't add a HorizontalPodAutoscaler or a KEDA ScaledObject for a CanyonAgent: two
 scalers undo each other's counts. The operator reports one as the agent's

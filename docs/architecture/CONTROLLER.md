@@ -245,7 +245,7 @@ replicas. `CANYONOS_TARGET` picks it once:
 | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
 | Support services (`start_`, `undo_`, `stop_support_services`, `remove_stale_containers`) | one Redis and one metrics collector per machine. Removes stopped leftovers first, and undoes it on a failed startup. At stop, removes the collectors, and Redis when everything went away cleanly | connects to the workflow group's Redis (`CANYONOS_REDIS_HOST`, `_PORT`); starts and removes nothing |
 | Background processes, images (`register_background_processes`, `mark_images_ready`) | the Reconciler under the process supervisor; `reconciler:images_ready` lets it launch | none: there is no Reconciler and no build                                       |
-| Replica counts (`set_replicas`, `apply_configured_replicas`, `forget_removed_agents`) | writes the desired count to Redis and wakes the Reconciler; a reload resets every agent to its configured count | patches the CanyonAgent's `/scale`; the operator mirrors it into Redis. A restart keeps live scaling; the CLI removes unconfigured agents |
+| Replica counts (`set_replicas`, `apply_configured_replicas`, `forget_removed_agents`) | writes the desired count to Redis and wakes the Reconciler; a reload resets every agent to its configured count, except stopped and autoscaled ones | patches the CanyonAgent's `/scale`; the operator mirrors it into Redis. A restart keeps live scaling; the CLI removes unconfigured agents |
 | `replace_replica`                                                  | a replacement request the Reconciler acts on                                          | nothing: Kubernetes replaces failed pods                                         |
 | `poll_machine_metrics`, `machine_redis_for_replica`                | each machine's collector sample; the replica's machine's Redis                        | pod usage from the metrics API; the workflow group's Redis                    |
 | `replica_log_tail`                                                 | the replica container's last output, read on its machine                              | raises: use `kubectl logs`                                                       |
@@ -420,6 +420,7 @@ The keys another component or a contributor needs. The Reconciler's are in
 | ----------------------------------------------------------------- | --------------------------------------------------------------- | -------------------------------------------------- |
 | `agent:<name>:spec`, `agents:active`                              | agent specs, published by the Global Controller                 | rewritten on each config publish                   |
 | `agent:<name>:desired_replicas`, `agent_instance:<replica_id>`    | the orchestrator contract above                                 | no expiry                                          |
+| `agents:stopped`                                                  | agents stopped in the dashboard, which the Global Controller holds at 0 replicas | no expiry; a reload drops removed agents |
 | `<file>:config`, `policy:rules`, `llm_prices:models`              | config published to every machine's Redis                       | rewritten on each config publish                   |
 | `prompts:config`, `governance:config`, `governance:spend`         | live prompt and governance state, also edited in the dashboard  | no expiry; a config publish keeps dashboard edits to prompts, and only seeds governance for agents it lacks |
 | `endpoint:address`, `endpoint:webhooks`                           | the routes and webhooks the CanyonOS API serves ([ENDPOINT](ENDPOINT.md#where-callers-find-it)) | deleted at teardown |
@@ -446,7 +447,8 @@ It does two things:
 
 1. Validates the edited workflow group first. If it is invalid, nothing changes.
 2. Publishes the new config as at startup, which resets every agent to its configured
-   replica count, and forgets the agents no longer configured.
+   replica count except stopped and autoscaled agents, and forgets the agents no longer
+   configured.
 
 ## gRPC services
 

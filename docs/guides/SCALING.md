@@ -1,8 +1,8 @@
 # Autoscaling
 
 CanyonOS can add and remove replicas of each agent as its load changes, following a
-scaling policy you can change while the workflow runs. Without a policy, every agent
-runs the `replicas` count set in the workflow config.
+scaling policy you can change while the workflow runs. Each agent starts at the policy's
+`min_replicas`. Without a policy, every agent runs one replica.
 
 **Estimated time:** about 2 minutes. A policy is a five-line file or one API request,
 and the Global Controller applies it on its next poll, 5 seconds by default.
@@ -23,7 +23,7 @@ scaling:
 
 | Setting            | Default  | What it does                                                                                                    |
 | ------------------ | -------- | --------------------------------------------------------------------------------------------------------------- |
-| `min_replicas`     | required | The fewest replicas each agent runs. A whole number, at least 1                                                 |
+| `min_replicas`     | required | The replicas each agent starts with and the fewest it runs. A whole number, at least 1                          |
 | `max_replicas`     | required | The most replicas each agent runs. A whole number, at least `min_replicas`                                      |
 | `metric`           | required | The load the policy watches: `requests_per_minute_per_replica` or `queue_length_total`                          |
 | `scale_up_above`   | required | Add a replica while the metric stays above this number. A number, 0 or more                                     |
@@ -71,7 +71,7 @@ stored policy is invalid, the page says why.
 | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Add policy**                | Creates a policy when there is none                                                                                                          |
 | **Edit policy** (pencil icon) | Edits the current policy; **Save policy** applies it on the next poll                                                                        |
-| **Delete policy**             | Removes the policy. Its agents then keep their current replica count until the next reload, and the count in the workflow config after that. |
+| **Delete policy**             | Removes the policy. Its agents then keep their current replica count until the next reload, and one replica after that.                      |
 | **Agents now**                | Shows each agent's replicas and its current Throughput and Queue, updated every 5 seconds, so you can watch a change take effect             |
 
 ## Change the policy through the API
@@ -99,9 +99,8 @@ each agent's replicas and load.
   from `canyonos sync` (Docker only) or a deploy, the Global Controller publishes the file
   again and those edits are lost. Copy any change you want to keep into the record's
   `scaling.yaml`.
-- On Docker and EC2, a reload or deploy also sets every agent back to the `replicas`
-  count in the workflow config, and scaling starts again from there. On Kubernetes, a
-  redeploy keeps each agent's live count; see
+- A reload or redeploy keeps an autoscaled agent's live count. An agent whose workflow
+  has no policy goes back to one replica. On Kubernetes, see
   [Kubernetes workflow group](KUBERNETES.md#scaling), which also explains why you should not
   add a HorizontalPodAutoscaler.
 - An agent never scales to zero: nothing is measured at zero replicas, so

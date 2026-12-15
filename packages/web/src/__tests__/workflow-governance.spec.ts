@@ -41,7 +41,6 @@ function agent(name: string, fields: Partial<GovernanceAgent> = {}): GovernanceA
     models: ['gpt-5.5', 'gpt-5.5-mini'],
     rules: { requires: [], spend: null, review: null },
     spend: null,
-    scaling_policy_present: false,
     ...fields,
   };
 }
@@ -49,7 +48,7 @@ function agent(name: string, fields: Partial<GovernanceAgent> = {}): GovernanceA
 const GOVERNANCE: GovernanceResponse = {
   agents: [
     agent('Workflow'),
-    agent('TestRunnerAgent', { scaling_policy_present: true }),
+    agent('TestRunnerAgent'),
     agent('ReviewAgent', { status: 'down', replicas_running: 0 }),
     agent('MergeAgent', {
       replicas_running: 1,
@@ -583,24 +582,13 @@ test('with no llms.yaml a switch_model rule takes any model id typed in', async 
   ]);
 });
 
-test('Stop agent sends stopped and warns that a scaling policy restarts it', async ({ page }) => {
+test('Stop agent sends stopped', async ({ page }) => {
   const stub = await openGovernance(page, '?agent=id-TestRunnerAgent');
-  const form = drawer(page);
 
-  await expect(form.getByTestId('governance-stop-note')).toHaveText(
-    'A scaling policy is set, so the controller starts it again at its minimum replicas.'
-  );
-  await form.getByRole('button', { name: 'Stop agent' }).click();
+  await drawer(page).getByRole('button', { name: 'Stop agent' }).click();
 
   await expect(toast(page)).toContainText('TestRunnerAgent stopped.');
   expect(stub.writes).toEqual([{ path: 'id-TestRunnerAgent/stopped', body: { stopped: true } }]);
-});
-
-test('Stop agent carries no scaling note when no policy is set', async ({ page }) => {
-  await openGovernance(page, '?agent=id-MergeAgent');
-
-  await expect(drawer(page).getByRole('button', { name: 'Stop agent' })).toBeVisible();
-  await expect(drawer(page).getByTestId('governance-stop-note')).toHaveCount(0);
 });
 
 test('a 422 on save shows the API message in the drawer', async ({ page }) => {
@@ -648,7 +636,6 @@ const STOPPED_AND_WAITING: GovernanceResponse = {
       status: 'stopped',
       replicas_running: 0,
       desired_replicas: 0,
-      scaling_policy_present: true,
     }),
     agent('MergeAgent', {
       unmet_requires: ['id-TestRunnerAgent'],
@@ -681,14 +668,10 @@ test('a node whose required agent is not up warns that it requires it', async ({
   );
 });
 
-test('Start agent on a stopped agent sends stopped false, with no scaling note', async ({
-  page,
-}) => {
+test('Start agent on a stopped agent sends stopped false', async ({ page }) => {
   const stub = await openGovernance(page, '?agent=id-TestRunnerAgent', STOPPED_AND_WAITING);
-  const form = drawer(page);
 
-  await expect(form.getByTestId('governance-stop-note')).toHaveCount(0);
-  await form.getByRole('button', { name: 'Start agent' }).click();
+  await drawer(page).getByRole('button', { name: 'Start agent' }).click();
 
   await expect(toast(page)).toContainText('TestRunnerAgent started.');
   expect(stub.writes).toEqual([{ path: 'id-TestRunnerAgent/stopped', body: { stopped: false } }]);

@@ -509,7 +509,7 @@ def test_a_deploy_uploads_the_config_the_workflow_group_s_record_keeps(
     assert f"{config.parent.name}'s config now lives in {config}" in first, first
     assert (alpha / "config" / "workflow_config.yaml").read_text() == MANIFEST
     [echo] = yaml.safe_load((config / "workflow_config.yaml").read_text())["agents"]
-    assert echo["replicas"] == 1 and echo["resources"]["memory"] == 512, echo
+    assert "replicas" not in echo and echo["resources"]["memory"] == 512, echo
     assert _uploaded(records, config) == {
         "agents/echo.py": CODE,
         "config/workflow_config.yaml": (config / "workflow_config.yaml").read_text(),

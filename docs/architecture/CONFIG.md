@@ -55,13 +55,14 @@ Every reader goes through `load_deployment_config` in `schema/manifest.py`:
 2. Replace every `${VAR}` with the variable's text, from the process environment, else
    from the `.env` beside the file: the record's for `workflow_group.yaml`, the
    workflow's for its config. Unset references stay as written.
-3. Name each agent `<workflow>.<agent>`, give each route its workflow, and put every
+3. Name each agent `<workflow>.<agent>`, start it at its workflow's `min_replicas` from
+   `scaling.yaml` (1 without a policy), give each route its workflow, and put every
    workflow's agents and routes in one config.
 
 On Kubernetes, the reader is `load_config` in `controller/utils/config_env.py`.
 
 Expansion is textual, so a reference always yields a string. That is why the schema
-allows `${VAR}` only in string fields: a `replicas` of `"3"` would start one replica.
+allows `${VAR}` only in string fields.
 
 ## Validation
 

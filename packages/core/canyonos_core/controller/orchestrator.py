@@ -126,8 +126,7 @@ class CanyonOrchestrator:
         return replica_id
 
     def apply_configured_replicas(self, counts):
-        """Reset each agent to its configured replica count, {agent: count}: the YAML
-        is authoritative and overwrites any runtime scale."""
+        """Reset each agent in `counts`, {agent: count}, to its configured replica count."""
         for agent_name, count in counts.items():
             self.gc._set_replicas(agent_name, count)
 

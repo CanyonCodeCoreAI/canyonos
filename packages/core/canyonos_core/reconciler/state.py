@@ -28,6 +28,9 @@ MACHINE_ERRORS_KEY = "reconciler:machine_errors"
 
 IMAGES_READY_KEY = "reconciler:images_ready"
 
+# Agents stopped from the dashboard, written by the CanyonOS API; the Global Controller holds them at 0.
+STOPPED_AGENTS_KEY = "agents:stopped"
+
 
 # ------------------------------------------------------------------ #
 #  Desired replica counts                                            #
@@ -60,27 +63,17 @@ def set_desired(redis_client, agent_name, count):
     return count
 
 
-def replica_count(agent_spec):
-    """An agent spec's configured replica count, or None when it is not a count."""
-    replicas = agent_spec.get("replicas", 1)
-    return replicas if isinstance(replicas, int) else None
-
-
 def desired_agent_specs(redis_client, agent_specs):
     """The full spec list with each spec's replicas replaced by its desired count."""
-    desired_specs = []
-    for agent_spec in agent_specs:
-        configured = replica_count(agent_spec)
-        if configured is None:
-            desired_specs.append(agent_spec)
-            continue
-        desired_specs.append(
-            {
-                **agent_spec,
-                "replicas": get_desired(redis_client, agent_spec["name"], configured),
-            }
-        )
-    return desired_specs
+    return [
+        {
+            **agent_spec,
+            "replicas": get_desired(
+                redis_client, agent_spec["name"], agent_spec["replicas"]
+            ),
+        }
+        for agent_spec in agent_specs
+    ]
 
 
 # ------------------------------------------------------------------ #

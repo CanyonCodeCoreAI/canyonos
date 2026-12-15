@@ -8146,7 +8146,6 @@ export interface operations {
                     )
                   | null;
               } | null;
-              scaling_policy_present: boolean;
             }[];
             edges: {
               source: string;
@@ -8432,7 +8431,6 @@ export interface operations {
                     )
                   | null;
               } | null;
-              scaling_policy_present: boolean;
             }[];
             edges: {
               source: string;
@@ -8643,7 +8641,6 @@ export interface operations {
                     )
                   | null;
               } | null;
-              scaling_policy_present: boolean;
             }[];
             edges: {
               source: string;

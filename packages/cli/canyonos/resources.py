@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """
-Logic for the pre-deploy resource picker: every agent's cpu, memory, gpu and
-replicas are shown (and filled with defaults when missing), the user can change
-any of them, and the result is written back to the workflow config.
+Logic for the pre-deploy resource picker: every agent's cpu, memory and gpu are
+shown (and filled with defaults when missing), the user can change any of them, and
+the result is written back to the workflow config.
 """
 
 import math
@@ -22,16 +22,14 @@ CONFIGURE = "__configure__"
 BACK = "__back__"
 
 RESOURCE_DEFAULTS = (("cpu", 1), ("memory", 512), ("gpu", 0))
-REPLICAS_DEFAULT = 1
 
-FIELDS = ("cpu", "memory", "gpu", "replicas")
+FIELDS = ("cpu", "memory", "gpu")
 UNITS = {"cpu": "cores", "memory": "MiB"}
 COLUMNS = ("agent", *FIELDS)
 FIELD_HELP = (
     "cpu: max CPU cores each replica can use",
     "memory: max memory each replica can use, in MiB",
     "gpu: max GPUs each replica can use",
-    "replicas: how many copies of the agent to run",
 )
 # ec2-assign gives each replica an EC2 machine of its own, of the type its section maps
 # the agent to; ec2-pool starts the machines its section lists, which every replica
@@ -60,26 +58,10 @@ def _fill_defaults(agent_spec):
         agent_spec["resources"] = resources
     for key, default in RESOURCE_DEFAULTS:
         resources.setdefault(key, default)
-    agent_spec.setdefault("replicas", REPLICAS_DEFAULT)
 
 
 def _label(field):
     return f"{field} ({UNITS[field]})" if field in UNITS else field
-
-
-def _get(agent_spec, field):
-    return (
-        agent_spec["replicas"]
-        if field == "replicas"
-        else agent_spec["resources"][field]
-    )
-
-
-def _set(agent_spec, field, value):
-    if field == "replicas":
-        agent_spec["replicas"] = value
-    else:
-        agent_spec["resources"][field] = value
 
 
 DECIMAL_FIELDS = ("cpu",)
@@ -145,7 +127,7 @@ def _cells(agent_specs, machine_types=None):
     columns = COLUMNS if machine_types is None else (*COLUMNS, "machine")
     rows = [
         [_name(agent_spec, i)]
-        + [str(_get(agent_spec, field)) for field in FIELDS]
+        + [str(agent_spec["resources"][field]) for field in FIELDS]
         + (
             []
             if machine_types is None
@@ -188,11 +170,10 @@ def _render(title, status):
 def _edit_agent(agent_spec, status):
     """Field menu for one agent. Returns the status line to show next."""
     name = agent_spec.get("name", "agent")
+    resources = agent_spec["resources"]
     while True:
         _render(f"deploy › {name}", status)
-        options = [
-            (field, f"{_label(field)}: {_get(agent_spec, field)}") for field in FIELDS
-        ]
+        options = [(field, f"{_label(field)}: {resources[field]}") for field in FIELDS]
         options.append((BACK, "← Back"))
         field = select_menu(options, title=f"Resources for {name}")
         if field is None or field == BACK:
@@ -202,16 +183,16 @@ def _edit_agent(agent_spec, status):
         while True:
             _render(f"deploy › {name} › {field}", status)
             raw = input_line(
-                f"{_label(field)} (current {_get(agent_spec, field)}): ", error=error
+                f"{_label(field)} (current {resources[field]}): ", error=error
             )
             if not raw:
                 break
             try:
-                _set(agent_spec, field, _cast(field, raw))
+                resources[field] = _cast(field, raw)
             except ValueError:
                 error = _invalid_message(field, raw)
                 continue
-            status = f"Set {name} {field} = {_get(agent_spec, field)}"
+            status = f"Set {name} {field} = {resources[field]}"
             break
 
 
