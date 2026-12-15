@@ -772,14 +772,13 @@ def test_stop_in_a_workflow_folder_reaches_its_workflow_group_s_cluster(
 
 
 def _router(records: Path) -> tuple[ThreadingHTTPServer, list]:
-    """Start a stand-in router on a free local port that keeps the path and body of
-    each POST it gets, with the methods the cluster API had been sent by then."""
+    """Capture each router POST and the cluster API requests that preceded it."""
     received = []
 
     class Router(BaseHTTPRequestHandler):
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            sent = [request["method"] for request in _lines(records / "requests.jsonl")]
+            sent = _lines(records / "requests.jsonl")
             received.append((self.path, body, sent))
             self.send_response(200)
             self.send_header("Content-Length", "2")
@@ -794,14 +793,20 @@ def _router(records: Path) -> tuple[ThreadingHTTPServer, list]:
     return server, received
 
 
-def test_deploy_registers_the_workflow_group_with_its_router(
+def test_deploy_registers_the_workflow_group_with_its_router_once_listed(
     cli_case: CliCase, close_forwards
 ):
-    """A workflow whose `router:` names a router has `canyonos deploy` register its
-    workflow group there after the upload, with the cluster API's in-cluster address,
-    which a router in the cluster reads it through, and the workflow group's key."""
+    """A detached Kubernetes deploy registers only after the API lists the group."""
     environment, records = _kubernetes_group(
-        cli_case, {"GET": [200, APPLIED], "PUT": [200, UPLOADED]}
+        cli_case,
+        {
+            "GET": [200, APPLIED],
+            "PUT": [200, UPLOADED],
+            "GET /v1/workflows": [
+                [200, []],
+                [200, [{"workflow_group_id": WORKFLOW_GROUP_ID}]],
+            ],
+        },
     )
     router, received = _router(records)
     workflow = cli_case.cwd / "echo"
@@ -826,7 +831,12 @@ def test_deploy_registers_the_workflow_group_with_its_router(
             "api_url": "http://canyonos-dashboard-api.canyonos-dashboard.svc:8080",
         },
     ), _said(result)
-    assert "PUT" in sent, sent
+    assert any(request["method"] == "PUT" for request in sent), sent
+    assert [
+        request["authorization"]
+        for request in sent
+        if (request["method"], request["path"]) == ("GET", "/v1/workflows")
+    ] == ["Bearer e2e-key"] * 2
 
 
 def test_stop_unregisters_the_workflow_group_from_its_router_first(cli_case: CliCase):

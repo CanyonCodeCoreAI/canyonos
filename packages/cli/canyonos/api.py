@@ -383,6 +383,36 @@ def probe(state=None):
         ) from None
 
 
+def wait_for_router_listing(state, key):
+    """Give the cluster's API ten minutes to list the group for the router's key."""
+    if not _api_elsewhere(state):
+        return True
+    # Replace the kubectl token even when the workflow group has no key.
+    headers = {"Authorization": f"Bearer {key}" if key else ""}
+    workflow_group_id = state["workflow_group_id"]
+    deadline = time.monotonic() + 600
+    while time.monotonic() < deadline:
+        try:
+            with _open(
+                state,
+                "GET",
+                "/v1/workflows",
+                "List workflows",
+                headers=headers,
+                timeout=STATUS_TIMEOUT_SECONDS,
+            ) as response:
+                workflows = json.load(response)
+            if any(
+                workflow["workflow_group_id"] == workflow_group_id
+                for workflow in workflows
+            ):
+                return True
+        except (ApiError, OSError, ValueError):
+            pass
+        time.sleep(5)
+    return False
+
+
 def put_workflow_group(state, config, env_text, workflows=None, api_key_hash=None):
     """Upload the workflow group's name, the text `config` of its `workflow_group.yaml`
     and the text `env_text` of the `.env` beside it (None when there is none); with

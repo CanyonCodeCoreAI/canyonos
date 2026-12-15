@@ -177,11 +177,12 @@ def run_deploy(
     synced = run_sync(workflows, api_key_hash=hash_api_key(key), only=only)
     if not synced:
         raise RuntimeError("Could not sync the workflow group into the container.")
-    # After the upload, so the router's key check finds the workflow group.
-    tell_routers("/register", api_url=deploy_target.router_api_url())
     records.mark_deployed(workflows)
 
     state = load_state()
+    tell_routers(
+        "/register", registration_state=state, api_url=deploy_target.router_api_url()
+    )
 
     if detach:
         ui.ok("Deploy started.")
