@@ -254,5 +254,5 @@ func (r *CanyonBuildReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&batchv1.Job{}).
 		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(r.buildOfPod)).
 		Named("canyonbuild").
-		Complete(r)
+		Complete(watched(r))
 }

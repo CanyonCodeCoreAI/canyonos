@@ -196,16 +196,22 @@ func (r *CanyonAgentReconciler) reconcileAgent(
 	setUpdated(&agent.Status.Conditions, agent.Generation, plan, statefulSet)
 	// Why pods cannot run, read once: it explains both a stalled update and missing
 	// ready replicas.
-	problem := ""
+	reason, problem := reasonUnschedulable, ""
 	if plan.pending > 0 || statefulSet.Status.ReadyReplicas < desired {
 		if problem, err = unschedulable(ctx, r.Client, agent.Namespace, builders.AgentSelector(agent)); err != nil {
 			return false, "", "", err
 		}
+		if problem == "" {
+			reason = reasonCannotStart
+			if problem, err = cannotStart(ctx, r.Client, agent.Namespace, builders.AgentSelector(agent)); err != nil {
+				return false, "", "", err
+			}
+		}
 	}
 	if plan.pending > 0 && problem != "" {
-		// A new revision with no node to run on stalls the update; say why.
+		// A new revision that cannot run stalls the update; say why.
 		updated := meta.FindStatusCondition(agent.Status.Conditions, ConditionUpdated)
-		updated.Reason, updated.Message = reasonUnschedulable, problem
+		updated.Reason, updated.Message = reason, problem
 	}
 
 	if err := publishReplicas(ctx, r.Client, r.RedisFor, project, replicas, desired); err != nil {
@@ -217,7 +223,7 @@ func (r *CanyonAgentReconciler) reconcileAgent(
 	agent.Status.Selector = labels.SelectorFromSet(builders.AgentSelector(agent)).String()
 	if agent.Status.ReadyReplicas < desired {
 		if problem != "" {
-			return false, reasonUnschedulable, problem, nil
+			return false, reason, problem, nil
 		}
 		return false, reasonStarting, fmt.Sprintf("%d of %d replicas ready", agent.Status.ReadyReplicas, desired), nil
 	}
@@ -396,7 +402,7 @@ func (r *CanyonAgentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(r.agentOfPod)).
 		Watches(&autoscalingv2.HorizontalPodAutoscaler{}, handler.EnqueueRequestsFromMapFunc(r.agentOfHPA)).
 		Named("canyonagent").
-		Complete(r)
+		Complete(watched(r))
 }
 
 // stamp marks the agent's pod template with the versions of the Redis login and the

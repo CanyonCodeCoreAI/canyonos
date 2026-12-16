@@ -568,7 +568,7 @@ func (r *CanyonProjectReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&rbacv1.RoleBinding{}).
 		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(r.endpointOfPod)).
 		Named("canyonproject").
-		Complete(r)
+		Complete(watched(r))
 }
 
 // setCondition records one condition: True/Ready, or False with why not.

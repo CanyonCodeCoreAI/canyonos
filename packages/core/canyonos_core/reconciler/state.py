@@ -26,6 +26,9 @@ LAUNCH_ERRORS_KEY = "reconciler:launch_errors"
 # Machine type -> why its last start failed; a later start of that type clears it.
 MACHINE_ERRORS_KEY = "reconciler:machine_errors"
 
+# When the reconciler last started a pass; the Global Controller restarts it once this is stale.
+HEARTBEAT_KEY = "reconciler:heartbeat"
+
 IMAGES_READY_KEY = "reconciler:images_ready"
 
 # Agents stopped from the dashboard, written by the CanyonOS API; the Global Controller holds them at 0.

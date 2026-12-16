@@ -217,7 +217,8 @@ Startup on Docker and EC2:
    or a failed replica fails the deploy at once.
 
 Then it polls every 5 seconds (`poll_interval`): replica status and metrics, telemetry
-from each machine, scaling, and a restart of any supervised process that exited.
+from each machine, scaling, and a restart of any supervised process that exited or of a
+Reconciler that stalled.
 
 Teardown (SIGINT or SIGTERM): remove every replica, stop the supervised processes, remove
 the metrics collectors. Redis is removed only if everything went away cleanly. See

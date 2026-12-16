@@ -62,7 +62,7 @@ const BUNDLE_TIMEOUT_SECONDS = 300;
 const EXPLAINED_FAILURE_EXIT_CODE = 1;
 const ERROR_TEXT_CHARACTERS = 300;
 // Reasons the operator gives for a CanyonAgent that will never start as configured.
-const FATAL_REASONS = ['NameMismatch', 'Unsupported', 'ProjectNotFound'];
+const FATAL_REASONS = ['NameMismatch', 'Unsupported', 'ProjectNotFound', 'CannotStart'];
 // Reasons the operator gives for a CanyonProject that will never start as it is: an operator
 // from before workflow groups shared a namespace runs one per namespace.
 const PROJECT_FATAL_REASONS = ['NamespaceInUse'];

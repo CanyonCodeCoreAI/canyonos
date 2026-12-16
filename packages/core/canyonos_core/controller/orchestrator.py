@@ -39,12 +39,16 @@ import logging
 import os
 import socket
 import sys
+import time
 
 from canyonos_core.reconciler import replicas, state
 
 logger = logging.getLogger(__name__)
 
 TARGET_ENV = "CANYONOS_TARGET"
+
+# Longer than a pass should take: one EC2 replica launch can wait about 12 minutes.
+RECONCILER_STALL_SECONDS = 900
 
 
 class CanyonOrchestrator:
@@ -76,6 +80,20 @@ class CanyonOrchestrator:
                 os.path.abspath(self.gc.workspace),
             ],
         )
+
+    def restart_stalled_reconciler(self, supervisor):
+        """Restart the reconciler when it has not started a pass in RECONCILER_STALL_SECONDS."""
+        beat = float(self.gc.redis.get(state.HEARTBEAT_KEY) or 0)
+        if (
+            time.time() - max(beat, self.gc._reconciler_since)
+            > RECONCILER_STALL_SECONDS
+        ):
+            logger.warning(
+                "The reconciler has not started a pass in %ds; restarting it.",
+                RECONCILER_STALL_SECONDS,
+            )
+            supervisor.restart("reconciler")
+            self.gc._reconciler_since = time.time()
 
     def undo_support_services(self):
         """Undo `start_support_services` after initialization failed."""

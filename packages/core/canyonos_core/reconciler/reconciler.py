@@ -67,6 +67,7 @@ class Reconciler(object):
     def _reconcile(self, agent_names=None):
         """Converge the named agents, or every configured agent when agent_names is None,
         and publish which agents have a replica up."""
+        self.context.redis.set(state.HEARTBEAT_KEY, time.time())
         if self.context.refresh_agent_specs_from_redis():
             logger.info(
                 "Adopted %d published agent spec(s).", len(self.context.agent_specs)
@@ -380,6 +381,8 @@ class Reconciler(object):
             len(self.context.agent_specs_by_name),
             self.sweep_interval,
         )
+        # A reused Redis may hold an earlier deploy's launch and machine errors.
+        self.context.redis.delete(state.LAUNCH_ERRORS_KEY, state.MACHINE_ERRORS_KEY)
         self._reconcile()
         last_sweep = time.time()
 

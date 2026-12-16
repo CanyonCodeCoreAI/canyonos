@@ -228,5 +228,5 @@ func (r *DashboardRegistryReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			GenericFunc: func(event.GenericEvent) bool { return false },
 			UpdateFunc:  passwordRotated,
 		})).
-		Complete(r)
+		Complete(watched(r))
 }

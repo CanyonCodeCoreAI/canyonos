@@ -358,7 +358,7 @@ Starting points for alerts:
 - An agent's CPU above 70% of its limit for five minutes.
 - The endpoint, which always runs one replica, above one core.
 - p95 time to a result above 2 s.
-- A CanyonAgent with `Ready=False` and reason `Unschedulable`.
+- A CanyonAgent with `Ready=False` and reason `Unschedulable` or `CannotStart`.
 
 ## The CanyonOS API
 
@@ -598,7 +598,7 @@ cluster.
 | The namespace "does not exist and could not be created"  | Ask a cluster admin for the namespace, or set one you have as `namespace` in the `kubernetes:` block.                                                                                                                                         |
 | "The image build failed"                                 | The error names the build's log: `kubectl -n <namespace> logs job/<build> -c build`. A failed CanyonBuild is kept so you can look at it.                                                                                                      |
 | The deploy waits with "no node to run on"                | The message gives the scheduler's reason: too little CPU or memory (see [Configuration](#configuration) for what each pod requests), a taint, or a `node_selector` that no node matches. On a local cluster, give Docker more CPU and memory. |
-| An agent fails the deploy at once                        | The operator can never start it as configured. The error gives the operator's reason.                                                                                                                                                         |
+| An agent fails the deploy at once                        | The operator can never start it as configured, or its image cannot be pulled or its container keeps crashing. The error gives the operator's reason.                                                                                          |
 | "Not ready after 10 minutes"                             | Look at `kubectl -n <namespace> get pods` and `kubectl -n <namespace> describe canyonagents`.                                                                                                                                                 |
 | The operator itself misbehaves                           | Read its logs: `kubectl -n canyonos-system logs deploy/canyonos-controller-manager`.                                                                                                                                                          |
 | `canyonos-dashboard-db-0` stays `Pending`                | Its PersistentVolumeClaim has no StorageClass to bind to: set `dashboard.storageClassName`, or give the cluster a default one.                                                                                                                |

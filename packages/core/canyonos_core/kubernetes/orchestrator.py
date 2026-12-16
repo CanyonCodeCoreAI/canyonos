@@ -62,6 +62,9 @@ class KubernetesOrchestrator:
     def register_background_processes(self, supervisor):
         """Nothing: there is no reconciler; Kubernetes keeps each count."""
 
+    def restart_stalled_reconciler(self, supervisor):
+        """Nothing: there is no reconciler."""
+
     def undo_support_services(self):
         """Nothing was started."""
 

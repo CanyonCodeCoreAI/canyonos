@@ -86,7 +86,11 @@ keys are in [Controller](CONTROLLER.md#redis-keys).
 The Reconciler is a separate OS process, not a thread. Provisioning is slow, blocking and
 failure-prone (Docker, SSH, EC2), and must not stall the Global Controller's health
 polling. The Global Controller's process supervisor spawns it, respawns it on every poll
-tick unless the controller is stopping, and stops it last.
+tick unless the controller is stopping, and stops it last. The Reconciler writes
+`reconciler:heartbeat` at the start of every pass; when it is 15 minutes old, the Global
+Controller kills the Reconciler and starts it again. At startup the Reconciler clears
+`reconciler:launch_errors` and `:machine_errors`, and the deploy reads launch errors only
+after its first heartbeat.
 
 Only the Reconciler creates or removes a replica's container, and only it starts or
 terminates a machine.

@@ -8,6 +8,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -202,6 +203,29 @@ func unschedulable(ctx context.Context, c client.Client, namespace string, selec
 			if condition.Type == corev1.PodScheduled && condition.Status == corev1.ConditionFalse &&
 				condition.Reason == corev1.PodReasonUnschedulable {
 				return fmt.Sprintf("%s has no node to run on: %s", pod.Name, condition.Message), nil
+			}
+		}
+	}
+	return "", nil
+}
+
+// reasonCannotStart: a pod's container cannot start as configured.
+const reasonCannotStart = "CannotStart"
+
+// startFailures are the container waiting reasons that mean it cannot start as configured.
+var startFailures = []string{"ErrImagePull", "ImagePullBackOff", "InvalidImageName", "CreateContainerConfigError", "CrashLoopBackOff"}
+
+// cannotStart is why a container of a pod matching `selector` cannot start (an image it
+// cannot pull, a container that keeps crashing), or "" when none is stuck.
+func cannotStart(ctx context.Context, c client.Client, namespace string, selector map[string]string) (string, error) {
+	pods := &corev1.PodList{}
+	if err := c.List(ctx, pods, client.InNamespace(namespace), client.MatchingLabels(selector)); err != nil {
+		return "", err
+	}
+	for _, pod := range pods.Items {
+		for _, status := range pod.Status.ContainerStatuses {
+			if waiting := status.State.Waiting; waiting != nil && slices.Contains(startFailures, waiting.Reason) {
+				return fmt.Sprintf("%s cannot start %s: %s: %s", pod.Name, status.Name, waiting.Reason, waiting.Message), nil
 			}
 		}
 	}

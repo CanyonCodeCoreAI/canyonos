@@ -143,6 +143,10 @@ operator of this release; its pods restart once.
    revision, then old pods replaced one at a time once the new ones are ready.
 6. A pod still stopping a minute after its grace period ends counts as lost and is
    force-deleted so the StatefulSet can replace it.
+7. A pod whose container cannot start (an image it cannot pull, a crash loop) makes its
+   CanyonAgent `Ready=False` with reason `CannotStart`, which fails a deploy at once.
+8. The operator's `/healthz` fails once one reconcile has run for 15 minutes, so its
+   liveness probe restarts it, as the Global Controller restarts a stalled Reconciler.
 
 `spec.auth.apiKeyHash` says who may call the workflow group's workflows: the sha256 of
 its API key, as 64 lowercase hex characters (see [API key](../guides/AUTHORIZATION.md)).

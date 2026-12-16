@@ -49,6 +49,13 @@ class ProcessSupervisor:
             proc.kill()
             proc.wait()
 
+    def restart(self, name):
+        """Kill one process and start it again."""
+        proc = self._procs[name]
+        proc.kill()
+        proc.wait()
+        self.start(name)
+
     def _start(self, name, argv, env=None):
         merged_env = {**os.environ, **env} if env else None
         self._procs[name] = subprocess.Popen(argv, env=merged_env)

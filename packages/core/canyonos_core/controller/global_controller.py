@@ -252,8 +252,6 @@ class GlobalController(ControllerContext):
             )
             # A stop killed midway leaves the flag set; clear it or the fleet stays at zero.
             state.clear_stopping(self.redis)
-            # A reused Redis may hold an earlier deploy's launch and machine errors.
-            self.redis.delete(state.LAUNCH_ERRORS_KEY, state.MACHINE_ERRORS_KEY)
             # A flag left by the last deploy would launch its images before these are built.
             state.clear_images_ready(self.redis)
             logger.info(
@@ -268,6 +266,8 @@ class GlobalController(ControllerContext):
                 )
                 logging.getLogger().addHandler(self._process_logs)
             self.orchestrator.register_background_processes(self.process_supervisor)
+            # A reconciler heartbeat older than this is from an earlier run.
+            self._reconciler_since = time.time()
             self.process_supervisor.start_all()
             self._collector_destinations = self._otel_destinations(
                 self.config.get("otel", {}), self.config.get("workflow_group_id")
@@ -952,11 +952,15 @@ class GlobalController(ControllerContext):
 
             if all(healthy.get(name, 0) >= want for name, want in expected.items()):
                 return
+            # Before this run's reconciler starts a pass, the errors may be an earlier deploy's.
+            reconciler_ran = (
+                float(self.redis.get(state.HEARTBEAT_KEY) or 0) > self._reconciler_since
+            )
             # The reconciler retries a failed launch, but the deploy fails at once with its reason.
             launch_errors = {
                 name: error
                 for name, error in self.redis.hgetall(state.LAUNCH_ERRORS_KEY).items()
-                if healthy.get(name, 0) < expected.get(name, 0)
+                if reconciler_ran and healthy.get(name, 0) < expected.get(name, 0)
             }
             if launch_errors:
                 raise RuntimeError(
@@ -1096,6 +1100,7 @@ class GlobalController(ControllerContext):
         # Prevents a process from restarting if a deliberate kill-cmd happens
         if self.running:
             otel_collector.run(self.process_supervisor, self._collector_destinations)
+            self.orchestrator.restart_stalled_reconciler(self.process_supervisor)
             self.process_supervisor.check_and_respawn()
 
         # Polled in parallel, one replica's slow Redis round-trip no longer
