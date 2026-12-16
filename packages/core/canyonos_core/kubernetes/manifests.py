@@ -210,6 +210,8 @@ def render(
             ]
         if _placement(spec):
             agent["placement"] = _placement(spec)
+        if spec.shutdown_grace_seconds is not None:
+            agent["terminationGracePeriodSeconds"] = spec.shutdown_grace_seconds
         objects.append(
             {
                 "apiVersion": OBJECT_API_VERSION,

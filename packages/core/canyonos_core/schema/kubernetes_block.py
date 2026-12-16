@@ -22,6 +22,7 @@ from canyonos_core.kubernetes.names import (
 from canyonos_core.schema.errors import SchemaViolation
 from canyonos_core.schema._checks import (
     _boolean,
+    _integer,
     _mapping,
     _port,
     _string,
@@ -38,6 +39,7 @@ KEYS = frozenset(
         "image_pull_secret",
         "env_secret",
         "node_selector",
+        "shutdown_grace_seconds",
         "redis",
         "endpoint",
     }
@@ -65,6 +67,10 @@ RESERVED_NAMES = frozenset({WORKLOAD_SUFFIX, REDIS_SUFFIX, GC_SUFFIX})
 _DNS_LABEL = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
 _QUANTITY = re.compile(r"^[0-9]+(\.[0-9]+)?(Ki|Mi|Gi|Ti)?$")
 _PLATFORM = re.compile(r"^linux/(amd64|arm64)$")
+# The bounds of `shutdown_grace_seconds`, as the CanyonAgent CRD's
+# terminationGracePeriodSeconds (operator/api/v1alpha1/canyonagent_types.go).
+SHUTDOWN_GRACE_MIN = 20
+SHUTDOWN_GRACE_MAX = 3600
 
 
 @dataclass(frozen=True)
@@ -92,6 +98,9 @@ class KubernetesSpec:
     image_pull_secret: str | None = None
     env_secret: str | None = None
     node_selector: dict = field(default_factory=dict)
+    # How long a stopping replica may finish the calls it took before it is killed.
+    # None: the operator's default (180 s).
+    shutdown_grace_seconds: int | None = None
     redis: KubernetesRedis = field(default_factory=KubernetesRedis)
 
 
@@ -238,5 +247,9 @@ def parse_kubernetes(collector, node):
         image_pull_secret=_string(collector, block, "image_pull_secret", SECTION),
         env_secret=_string(collector, block, "env_secret", SECTION),
         node_selector=_string_mapping(collector, block, "node_selector", SECTION),
+        shutdown_grace_seconds=_integer(
+            collector, block, "shutdown_grace_seconds", SECTION, None,
+            minimum=SHUTDOWN_GRACE_MIN, maximum=SHUTDOWN_GRACE_MAX,
+        ),
         redis=_redis(collector, block),
     )  # fmt: skip
