@@ -183,9 +183,9 @@ function NoPolicy({ error }: { readonly error: string | null }) {
         </CollapsibleTrigger>
       </CardHeading>
       <p className="text-muted-foreground text-sm">
-        Every agent keeps its current replica count until the next reload, then goes back to the
-        count it was deployed with. Add a policy to let each agent grow and shrink with its own
-        load.
+        Every agent keeps its current replica count until the next reload or restart, which sets it
+        back to one replica. On Kubernetes, only a new deploy resets it. Add a policy to let each
+        agent grow and shrink with its own load.
       </p>
       <CardError error={error} />
     </div>
