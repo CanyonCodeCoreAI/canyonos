@@ -1270,7 +1270,9 @@ spec:
             description: status defines the observed state of CanyonProject
             properties:
               conditions:
-                description: 'conditions: Ready, RedisReady, ControllerReady, EndpointReady.'
+                description: |-
+                  conditions: Ready, RedisReady, ControllerReady, EndpointReady, and
+                  RedisPasswordRotated once a rotation was asked for.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -1337,6 +1339,33 @@ spec:
               redisAddress:
                 description: redisAddress is host:port of the project's Redis.
                 type: string
+              redisPasswordRotation:
+                description: |-
+                  redisPasswordRotation is how far the last Redis password rotation asked for
+                  (the canyonos.canyoncode.ai/rotate-redis-password annotation) got; unset
+                  until one is asked for.
+                properties:
+                  message:
+                    description: message says more, empty when there is nothing to
+                      add.
+                    type: string
+                  request:
+                    description: request is the rotate-redis-password annotation value
+                      this reports on.
+                    type: string
+                  state:
+                    description: state is how far the operator got with it.
+                    enum:
+                    - Rotating
+                    - Stalled
+                    - Rotated
+                    - Refused
+                    - Failed
+                    type: string
+                required:
+                - request
+                - state
+                type: object
             type: object
         required:
         - spec

@@ -47,11 +47,13 @@
 #   - the project's Redis and a replica's gRPC refuse a plaintext client, a TLS client
 #     with no certificate and one another CA signed, and take the project's client
 #     certificate, so the requests and the dashboard above went over mutual TLS;
+#   - `canyonos rotate-redis-password` moves every pod to a new Redis password without
+#     restarting Redis, the old password stops working, `status` reports it rotated, and
+#     requests still work;
 #   - a call fails with an error within a minute when the agent replica running it
 #     crashes and restarts in its pod, when its pod is deleted at once and recreated
 #     under the same name, and, with the operator's maxDrainSeconds, when its pod is
 #     deleted and drains; requests work again once the replica is back;
-#   - a rotated Redis password restarts every pod that uses it, and requests still work;
 #   - `canyonos stop <name>`, from another folder, stops it on the cluster and closes both
 #     forwards, and `canyonos clean` removes the project and
 #     leaves the namespace;
@@ -411,8 +413,10 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
     || fail "status gives no /${workflow_id} URL: $(canyonos status --json | grep '"url"')"
 
   log "Replicas keep the replica contract, as on Docker: records, env, and the IDs calls carry"
-  # As an admin: the check reads each pod's env with kubectl exec, and the Redis password.
-  redis_password="$(as_admin kubectl -n "${NS}" get secret "${project}-canyonos-redis" -o jsonpath='{.data.password}' | base64 -d)"
+  # As an admin: the check reads each pod's env with kubectl exec, and signs in to Redis as
+  # the Global Controller does (the user that reads every key).
+  redis_password="$(as_admin kubectl -n "${NS}" get secret "${project}-canyonos-redis" \
+    -o go-template='{{index .data "controller-password" | base64decode}}')"
   # Its Redis takes only mutual TLS: the check presents the project's client certificate.
   client_tls=/tmp/client-tls
   mkdir -p "${client_tls}"
@@ -425,7 +429,8 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
   for _ in $(seq 40); do (echo >/dev/tcp/127.0.0.1/16379) 2>/dev/null && break; sleep 0.5; done
   rc=0
   KUBECONFIG="${ADMIN}" /w/.venv/bin/python /w/tests/e2e/replica_contract.py --namespace "${NS}" \
-    --redis-port 16379 --redis-password "${redis_password}" --certificate-dir "${client_tls}" \
+    --redis-port 16379 --redis-username controller --redis-password "${redis_password}" \
+    --certificate-dir "${client_tls}" \
     --request-id "${id}" || rc=$?
   kill "${redis_forward}" 2>/dev/null || true
   [ "${rc}" = 0 ] || fail "the replicas break the replica contract (lines above)"
@@ -680,7 +685,46 @@ print((status["last_apply"] or {}).get("action"))'
     || fail "the project's internal traffic is not mutual TLS (lines above)"
   echo "plaintext, certificate-less and foreign-CA clients refused by Redis and by a replica's gRPC"
 
-  log "A rotated Redis password restarts every pod that uses it"
+  password() {  # the current password of Redis user $1
+    as_deployer kubectl -n "${NS}" get secret "${project}-canyonos-redis" \
+      -o go-template="{{index .data \"$1-password\" | base64decode}}"
+  }
+  as_user() {  # what Redis answers user $1 signing in with password $2 to run the rest, with Redis's own certificate
+    local user="$1" secret="$2"
+    shift 2
+    as_deployer kubectl -n "${NS}" exec "${project}-canyonos-redis-0" -- env REDISCLI_AUTH="${secret}" \
+      redis-cli --tls --cacert /etc/redis-tls/ca.crt --cert /etc/redis-tls/tls.crt --key /etc/redis-tls/tls.key \
+      --user "${user}" "$@" 2>&1
+  }
+
+  log "Each component signs in to Redis as its own user, with only the access it needs"
+  nobody="$(as_deployer kubectl -n "${NS}" exec "${project}-canyonos-redis-0" -- redis-cli --tls \
+    --cacert /etc/redis-tls/ca.crt --cert /etc/redis-tls/tls.crt --key /etc/redis-tls/tls.key ping 2>&1)"
+  echo "${nobody}" | grep -q NOAUTH || fail "Redis answered a client that never signed in: ${nobody}"
+  agent_pod="$(as_deployer kubectl -n "${NS}" get pods -l "canyonos.canyoncode.ai/project=${project}" \
+    -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' | grep -v -e canyonos-redis -e canyonos-gc -e endpoint | head -1)"
+  [ "$(as_admin kubectl -n "${NS}" exec "${agent_pod}" -- printenv CANYONOS_REDIS_USERNAME)" = agent ] \
+    || fail "agent pod ${agent_pod} does not sign in to Redis as the agent user"
+  agent_password="$(password agent)"
+  [ "$(as_user agent "${agent_password}" set future:e2e-acl ok)" = OK ] || fail "the agent user cannot write a future"
+  as_user agent "${agent_password}" del future:e2e-acl >/dev/null
+  as_user agent "${agent_password}" get auth:api_key_hash | grep -q NOPERM \
+    && fail "the agent user cannot read the keys it routes by"
+  for refused in "set routing_table:up x" "hset governance:config x y" "set auth:api_key_hash x" "flushall" \
+    "config get maxmemory" "acl list"; do
+    # shellcheck disable=SC2086 # the command's words
+    said="$(as_user agent "${agent_password}" ${refused})"
+    echo "${said}" | grep -q NOPERM || fail "the agent user may run '${refused}': ${said}"
+  done
+  for user in controller dashboard operator; do
+    said="$(as_user "${user}" "$(password "${user}")" flushall)"
+    echo "${said}" | grep -q NOPERM || fail "the ${user} user may run FLUSHALL: ${said}"
+  done
+  [ "$(as_user probe anything ping)" = PONG ] || fail "Redis's probe user cannot PING"
+  as_user probe anything get x | grep -q NOPERM || fail "Redis's probe user may read keys"
+  echo "the agent writes only its own keys; no user runs admin commands; the probe user only pings"
+
+  log "A Redis password rotation moves every pod to the new password, without restarting Redis"
   login() {
     as_deployer kubectl -n "${NS}" get deploy "${project}-canyonos-gc" \
       -o jsonpath='{.spec.template.metadata.annotations.canyonos\.canyoncode\.ai/redis-login}'
@@ -688,8 +732,24 @@ print((status["last_apply"] or {}).get("action"))'
   pods_on() {  # every pod that signs in to Redis: its login, ready, not terminating
     as_deployer kubectl -n "${NS}" get pods -l canyonos.canyoncode.ai/project -o jsonpath='{range .items[?(@.metadata.annotations.canyonos\.canyoncode\.ai/redis-login)]}{.metadata.annotations.canyonos\.canyoncode\.ai/redis-login},{.status.containerStatuses[0].ready},{.metadata.deletionTimestamp}{"\n"}{end}'
   }
+  redis_pod() { as_deployer kubectl -n "${NS}" get pod "${project}-canyonos-redis-0" -o jsonpath='{.metadata.uid}'; }
+  users="controller agent dashboard operator"
   before="$(login)"
-  as_deployer kubectl -n "${NS}" delete secret "${project}-canyonos-redis" >/dev/null
+  redis_before="$(redis_pod)"
+  declare -A old_password
+  for user in ${users}; do old_password[${user}]="$(password "${user}")"; done
+  canyonos rotate-redis-password || fail "rotate-redis-password"
+  rotated_at="$(date +%s)"
+  rotation="$(canyonos status --json | python -c 'import sys, json; print(json.load(sys.stdin)["redis_password_rotation"]["state"])')"
+  [ "${rotation}" = rotated ] || fail "status reports the rotation ${rotation}"
+  [ "$(redis_pod)" = "${redis_before}" ] || fail "the rotation restarted Redis"
+  for user in ${users}; do
+    said="$(as_user "${user}" "${old_password[${user}]}" ping)"
+    echo "${said}" | grep -q WRONGPASS || fail "the ${user} user's old password still works: ${said}"
+    [ "$(as_user "${user}" "$(password "${user}")" ping)" = PONG ] || fail "the ${user} user's new password does not work"
+  done
+  restarts="$(as_deployer kubectl -n "${NS}" get pod "${project}-canyonos-redis-0" \
+    -o jsonpath='{.status.containerStatuses[0].restartCount}')"
   rolled=""
   for _ in $(seq 120); do
     now="$(login)"
@@ -703,6 +763,13 @@ print((status["last_apply"] or {}).get("action"))'
   requests || fail "requests after the rotation"
   until_found "/v1/workflow-groups/${project_id}/workflows/${workflow_id}/monitoring/endpoint" "${reported_url}" \
     "the dashboard lost the project's Redis after the rotation"
+  # Redis's probes sign in with no password of their own: long enough for its liveness
+  # probe to give up (6 x 10 s), they still pass.
+  wait_for=$((rotated_at + 70 - $(date +%s)))
+  [ "${wait_for}" -le 0 ] || sleep "${wait_for}"
+  [ "$(as_deployer kubectl -n "${NS}" get pod "${project}-canyonos-redis-0" \
+    -o jsonpath='{.status.containerStatuses[0].restartCount}')" = "${restarts}" ] \
+    || fail "Redis restarted after the rotation: its probes lost their password"
 
   log "A deploy with a new key refuses the old one"
   old_key="${api_key}"

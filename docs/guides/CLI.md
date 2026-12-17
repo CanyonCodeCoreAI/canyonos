@@ -386,15 +386,19 @@ group>/`, its `workflow_group.yaml`, each workflow's `config/` and Redis passwor
 
 ## Other commands
 
-| Command           | What it does                                                          |
-| ----------------- | --------------------------------------------------------------------- |
-| `upgrade`         | Upgrade the CLI to the latest release, when installed with `uv tool`  |
-| `contact`         | See or change whether the CLI shares usage reporting with Canyon Code |
-| `feedback`        | Send a message to Canyon Code                                         |
-| `-v`, `--version` | Print the installed version                                           |
+| Command                 | What it does                                                          |
+| ----------------------- | --------------------------------------------------------------------- |
+| `upgrade`               | Upgrade the CLI to the latest release, when installed with `uv tool`  |
+| `rotate-redis-password` | Give the workflow group's Redis users new passwords, with no downtime |
+| `contact`               | See or change whether the CLI shares usage reporting with Canyon Code |
+| `feedback`              | Send a message to Canyon Code                                         |
+| `-v`, `--version`       | Print the installed version                                           |
 
 - `upgrade` on a CLI not installed with `uv tool` changes nothing and prints the
   command that reinstalls it.
+- `rotate-redis-password` works on Kubernetes only, and waits until the old passwords
+  stop working; see
+  [Redis users and passwords](KUBERNETES.md#redis-users-and-passwords).
 - `contact --usage on|off` changes usage reporting without asking; see
   [Usage reporting](#usage-reporting).
 - `feedback "message" -y` sends without asking; see [Feedback](#feedback).

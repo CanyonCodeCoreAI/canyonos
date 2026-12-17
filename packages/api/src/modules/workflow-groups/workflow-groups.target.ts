@@ -14,6 +14,7 @@ import type {
   DashboardRegistration,
   DashboardWorkflows,
   Health,
+  RedisPasswordRotation,
   ReplicaLogs,
   WorkflowGroupBodyInput,
   WorkflowGroupStatus,
@@ -63,6 +64,7 @@ export type DeployReport = Pick<
   | 'endpoint'
   | 'agents'
   | 'machine_errors'
+  | 'redis_password_rotation'
   | 'errors'
 >;
 
@@ -114,6 +116,13 @@ export interface WorkflowGroupTarget {
     signal: AbortSignal
   ): Promise<Response>;
   health(workflow_group_id: string, row: WorkflowGroupRow | null): Promise<Health>;
+  /** Asks for a new Redis password for the running deploy, which it moves to with no downtime;
+   * the status reports how far it got. 409 `rotation_running` while one runs, and
+   * `rotation_unsupported` where the target cannot rotate it while the deploy runs. */
+  rotate_redis_password(
+    workflow_group_id: string,
+    row: WorkflowGroupRow | null
+  ): Promise<RedisPasswordRotation>;
   agent_logs(
     workflow_group_id: string,
     row: WorkflowGroupRow | null,

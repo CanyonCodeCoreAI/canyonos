@@ -25,7 +25,8 @@
 # runs its Redis, whose pod shows whether the project kept running. The upgrade renames
 # that pod (`<project>-canyonos-redis-0`, from `canyonos-redis-0`) on the same disk: a key
 # written before it is read after it, and it moves Redis to mutual TLS: a plaintext client
-# is refused after it.
+# is refused after it. It also replaces Redis's one password with a user for each
+# component: the key is read back as the Global Controller's user.
 # It leaves this checkout's CanyonOS installed, as scripts/kind/operator.sh does, so
 # scripts/kind/e2e.sh can run next.
 #
@@ -84,16 +85,27 @@ redis_ready() { k -n "${NS}" get canyonproject chart-e2e -o jsonpath='{.status.c
 # The project's Redis pod, as the published release names it and as this checkout does.
 OLD_REDIS_POD="canyonos-redis-0"
 REDIS_POD="chart-e2e-canyonos-redis-0"
+# Its Redis Secret in this checkout: a password for each Redis user, and its redis.conf.
+REDIS_SECRET="chart-e2e-canyonos-redis"
 redis_pod() {  # [pod]: the project's Redis pod's UID and whether it is ready
   k -n "${NS}" get pod "${1:-${REDIS_POD}}" -o jsonpath='{.metadata.uid} {.status.containerStatuses[0].ready}' 2>/dev/null || true
 }
-redis_cli() {  # pod, args...: redis-cli in the project's Redis, with its password; this
-  # checkout's Redis takes only mutual TLS, so it presents Redis's own certificate there
-  local pod="$1" tls=()
+redis_cli() {  # pod, args...: redis-cli in the project's Redis, signed in. The release's
+  # Redis has one password, in the pod's REDISCLI_AUTH. This checkout's has a user for each
+  # component and no default user, and takes only mutual TLS: the test signs in as the
+  # Global Controller's user, which reads every key, with its password from the project's
+  # Redis Secret, and presents Redis's own certificate.
+  local pod="$1" login=()
   shift
-  [ "${pod}" = "${REDIS_POD}" ] \
-    && tls=(--tls --cacert /etc/redis-tls/ca.crt --cert /etc/redis-tls/tls.crt --key /etc/redis-tls/tls.key)
-  k -n "${NS}" exec "${pod}" -c redis -- redis-cli ${tls[@]+"${tls[@]}"} "$@"
+  if [ "${pod}" = "${REDIS_POD}" ]; then
+    login=(env REDISCLI_AUTH="$(k -n "${NS}" get secret "${REDIS_SECRET}" \
+      -o go-template='{{index .data "controller-password" | base64decode}}')" \
+      redis-cli --user controller --tls --cacert /etc/redis-tls/ca.crt --cert /etc/redis-tls/tls.crt \
+      --key /etc/redis-tls/tls.key)
+  else
+    login=(redis-cli)
+  fi
+  k -n "${NS}" exec "${pod}" -c redis -- "${login[@]}" "$@"
 }
 until_redis_ready() {  # pod, what for: the pod's UID once ready, and the project says so
   for _ in $(seq 150); do

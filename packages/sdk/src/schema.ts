@@ -345,6 +345,28 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/v1/workflow-groups/{workflow_group_id}/redis-password/rotate': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Rotate the Redis password
+     * @description Asks for a new password for the Redis of the running deploy, and returns at once. Redis takes the new password beside the old one, the pods move to the new one a few at a time, then the old one stops working. Nothing restarts Redis and no call fails. The `redis_password_rotation` of the status reports how far it got.
+     *
+     *     Kubernetes only, for now. On Docker, returns 409 `rotation_unsupported`; stop the workflow group and deploy it again for a new password. Also returns 409 `rotation_unsupported` for a workflow group on an external Redis, 409 `rotation_running` while a rotation runs, and 409 `not_running` when the deploy is not running.
+     */
+    post: operations['rotateRedisPassword'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/v1/workflow-groups/{workflow_group_id}/dashboard': {
     parameters: {
       query?: never;
@@ -1235,6 +1257,12 @@ export interface components {
         | 'start_failed'
         | null;
     };
+    RedisPasswordRotation: {
+      requested: string;
+      /** @enum {string} */
+      state: 'rotating' | 'stalled' | 'rotated' | 'refused' | 'failed';
+      message: string | null;
+    };
     WorkflowGroupStatus: {
       version: string | null;
       name: string;
@@ -1261,6 +1289,7 @@ export interface components {
       machine_errors: {
         [key: string]: string;
       } | null;
+      redis_password_rotation: components['schemas']['RedisPasswordRotation'] | null;
       generation: number;
       applied_generation: number;
       /** @enum {string|null} */
@@ -1389,6 +1418,8 @@ export interface components {
         | 'workflow_groups.controller_failed'
         | 'workflow_groups.reupload_needed'
         | 'workflow_groups.registration_required'
+        | 'workflow_groups.rotation_unsupported'
+        | 'workflow_groups.rotation_running'
         | 'registry.registration_failed'
         | 'registry.workflow_taken'
         | 'database.unavailable'
@@ -3868,6 +3899,136 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['Health'];
+        };
+      };
+      /** @description Response for status 400 */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 401 */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 403 */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 404 */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 409 */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 413 */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 422 */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 429 */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 500 */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 502 */
+      502: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 503 */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 504 */
+      504: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+    };
+  };
+  rotateRedisPassword: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        workflow_group_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Response for status 202 */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RedisPasswordRotation'];
         };
       };
       /** @description Response for status 400 */

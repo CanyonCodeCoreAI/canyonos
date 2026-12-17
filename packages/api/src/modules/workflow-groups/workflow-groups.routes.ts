@@ -35,6 +35,7 @@ import {
   put_workflow,
   put_workflow_group,
   register_dashboard,
+  rotate_redis_password,
 } from './workflow-groups.service';
 import {
   AgentParams,
@@ -356,6 +357,31 @@ export const workflowGroupsRoutes = new Elysia({ prefix: PREFIX, name: 'workflow
           'Checks the Global Controller, Redis, the replica count of each agent and the endpoint. ' +
           'Each failed check includes the steps to fix it. Returns 409 if the deploy is not ' +
           'running.',
+      },
+    }
+  )
+  .post(
+    '/:workflow_group_id/redis-password/rotate',
+    ({ params, set }) => {
+      set.status = 202;
+      return rotate_redis_password(params.workflow_group_id);
+    },
+    {
+      params: WorkflowGroupParams,
+      response: { 202: 'RedisPasswordRotation', ...refusals, 404: refused, 409: refused },
+      detail: {
+        ...doc,
+        operationId: 'rotateRedisPassword',
+        summary: 'Rotate the Redis password',
+        description:
+          'Asks for a new password for the Redis of the running deploy, and returns at once. Redis ' +
+          'takes the new password beside the old one, the pods move to the new one a few at a ' +
+          'time, then the old one stops working. Nothing restarts Redis and no call fails. The ' +
+          '`redis_password_rotation` of the status reports how far it got.\n\nKubernetes only, ' +
+          'for now. On Docker, returns 409 `rotation_unsupported`; stop the workflow group and ' +
+          'deploy it again for a new password. Also returns 409 `rotation_unsupported` for a ' +
+          'workflow group on an external Redis, 409 `rotation_running` while a rotation runs, ' +
+          'and 409 `not_running` when the deploy is not running.',
       },
     }
   )

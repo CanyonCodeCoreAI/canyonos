@@ -65,6 +65,11 @@ const reviews: AccessReview[] = [];
 const deleted: string[] = [];
 let builds = [LEFTOVER_BUILD];
 let project_present = true;
+// The CanyonProject's annotations the API patched in, and the rotation the operator reports in
+// this test.
+let patched_annotations: Record<string, string> = {};
+let rotation_status: Record<string, string> | null = null;
+const ROTATE_ANNOTATION = 'canyonos.canyoncode.ai/rotate-redis-password';
 
 const project = () => ({
   metadata: {
@@ -72,7 +77,10 @@ const project = () => ({
     namespace: NAMESPACE,
     creationTimestamp: '2026-01-01T00:00:00Z',
     labels: { 'canyonos.canyoncode.ai/project': PROJECT },
-    annotations: { 'canyonos.canyoncode.ai/deployed': JSON.stringify(DEPLOYED) },
+    annotations: {
+      'canyonos.canyoncode.ai/deployed': JSON.stringify(DEPLOYED),
+      ...patched_annotations,
+    },
   },
   spec: {
     projectID: RESTORED_ID,
@@ -99,6 +107,7 @@ const project = () => ({
       { type: 'RedisReady', status: 'True', message: 'ready' },
       { type: 'EndpointReady', status: 'False', message: 'waiting for its pod' },
     ],
+    ...(rotation_status ? { redisPasswordRotation: rotation_status } : {}),
   },
 });
 
@@ -197,6 +206,11 @@ async function kubernetes(request: Request): Promise<Response> {
   if (path === `${scoped}/canyonagents`) return items(project_present ? [agent] : []);
   if (path === `${scoped}/canyonbuilds`) {
     return items(builds.map((name) => ({ metadata: { name, namespace: NAMESPACE } })));
+  }
+  if (request.method === 'PATCH' && path === `${scoped}/canyonprojects/${PROJECT}`) {
+    const patch = (await request.json()) as { metadata?: { annotations?: Record<string, string> } };
+    patched_annotations = { ...patched_annotations, ...patch.metadata?.annotations };
+    return Response.json(project());
   }
   if (request.method === 'DELETE') {
     deleted.push(`${path}${url.search}`);
@@ -500,6 +514,48 @@ describe('the Kubernetes target', () => {
       message: `bob may not update CanyonProjects in namespace ${NAMESPACE}.`,
     });
     expect(deleted.some((path) => path.includes('/canyonprojects/'))).toBe(false);
+  });
+
+  test('asks the operator for a new Redis password, and reports the rotation until it is done', async () => {
+    const rotate = (token: string) =>
+      v1(`/${RESTORED_ID}/redis-password/rotate`, token, { method: 'POST' });
+    const rotation = async () =>
+      ((await (await v1(`/${RESTORED_ID}`, BOB)).json()) as Record<string, unknown>)
+        .redis_password_rotation;
+
+    const read_only = await rotate(BOB);
+    expect(read_only.status).toBe(403);
+    expect(patched_annotations[ROTATE_ANNOTATION]).toBeUndefined();
+    expect(await rotation()).toBeNull();
+
+    const asked = await rotate(ALICE);
+    expect(asked.status).toBe(202);
+    const { requested } = (await asked.json()) as { requested: string };
+    expect(patched_annotations[ROTATE_ANNOTATION]).toBe(requested);
+    // The operator has not taken it yet: its report on an earlier request says nothing of it.
+    rotation_status = { request: 'earlier', state: 'Rotated' };
+    expect(await rotation()).toEqual({ requested, state: 'rotating', message: null });
+
+    const stalled = '1 pod(s) still use the old password: 0/1 nodes are available';
+    rotation_status = { request: requested, state: 'Stalled', message: stalled };
+    expect(await rotation()).toEqual({ requested, state: 'stalled', message: stalled });
+    const again = await rotate(ALICE);
+    expect(again.status).toBe(409);
+    expect(await again.json()).toMatchObject({ error: 'workflow_groups.rotation_running' });
+    expect(patched_annotations[ROTATE_ANNOTATION]).toBe(requested);
+
+    // A step that failed, which the operator tries again: still running.
+    const failed = "changing the users of the project's Redis: i/o timeout";
+    rotation_status = { request: requested, state: 'Failed', message: failed };
+    expect(await rotation()).toEqual({ requested, state: 'failed', message: failed });
+    expect((await rotate(ALICE)).status).toBe(409);
+
+    const rotated = 'the old passwords no longer work';
+    rotation_status = { request: requested, state: 'Rotated', message: rotated };
+    expect(await rotation()).toEqual({ requested, state: 'rotated', message: rotated });
+    const next = await rotate(ALICE);
+    expect(next.status).toBe(202);
+    expect(patched_annotations[ROTATE_ANNOTATION]).not.toBe(requested);
   });
 
   test('checks a PUT against the namespace its body names, before anything is written', async () => {

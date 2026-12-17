@@ -120,6 +120,26 @@ export const LastApplySchema = z.object({
   code: z.enum(APPLY_FAILURES).nullable(),
 });
 
+export const ROTATION_STATES = ['rotating', 'stalled', 'rotated', 'refused', 'failed'] as const;
+// The states of a rotation that still runs: the API takes no other until it ends.
+export const RUNNING_ROTATION_STATES: readonly (typeof ROTATION_STATES)[number][] = [
+  'rotating',
+  'stalled',
+  'failed',
+];
+
+// The last Redis password rotation asked for, on Kubernetes: `requested` names the request, and
+// `state` says how far the operator got with it: `rotating` while the pods move to the new
+// password, `stalled` while a pod that would move has no node to run on, `rotated` once the old
+// password no longer works, `refused` when the operator does not rotate this Redis, `failed`
+// when its last step failed (it tries again). `message` is the operator's word on it, null when
+// it has none to add.
+export const RedisPasswordRotationSchema = z.object({
+  requested: z.string(),
+  state: z.enum(ROTATION_STATES),
+  message: z.string().nullable(),
+});
+
 export const DEPLOY_PHASES = ['starting', 'up', 'failed', 'stopped'] as const;
 export const DEPLOY_ERRORS = [
   'deploy_failed',
@@ -150,6 +170,7 @@ export const WorkflowGroupStatusSchema = z.object({
   endpoint: EndpointSchema.nullable(),
   agents: z.array(AgentStatusSchema).nullable(),
   machine_errors: z.record(z.string()).nullable(),
+  redis_password_rotation: RedisPasswordRotationSchema.nullable(),
   generation: z.number().int(),
   applied_generation: z.number().int(),
   applying: z.enum(['start', 'restart', 'reload', 'stop']).nullable(),
@@ -281,6 +302,8 @@ export const WORKFLOW_GROUP_ERRORS = [
   'workflow_groups.controller_failed',
   'workflow_groups.reupload_needed',
   'workflow_groups.registration_required',
+  'workflow_groups.rotation_unsupported',
+  'workflow_groups.rotation_running',
   'registry.registration_failed',
   'registry.workflow_taken',
   'database.unavailable',
@@ -323,6 +346,7 @@ export const WORKFLOW_GROUP_MODELS = {
   Endpoint: EndpointSchema,
   AgentStatus: AgentStatusSchema,
   LastApply: LastApplySchema,
+  RedisPasswordRotation: RedisPasswordRotationSchema,
   WorkflowGroupStatus: WorkflowGroupStatusSchema,
   HealthCheck: HealthCheckSchema,
   Health: HealthSchema,
@@ -357,6 +381,7 @@ export type ApplyFailureCode = (typeof APPLY_FAILURES)[number];
 export type LastApply = z.infer<typeof LastApplySchema>;
 export type DeployPhase = (typeof DEPLOY_PHASES)[number];
 export type WorkflowGroupStatus = z.infer<typeof WorkflowGroupStatusSchema>;
+export type RedisPasswordRotation = z.infer<typeof RedisPasswordRotationSchema>;
 export type HealthCheck = z.infer<typeof HealthCheckSchema>;
 export type Health = z.infer<typeof HealthSchema>;
 export type ReplicaLogs = z.infer<typeof ReplicaLogsSchema>;

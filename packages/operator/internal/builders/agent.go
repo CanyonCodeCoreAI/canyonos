@@ -199,7 +199,7 @@ func AgentEnv(
 	)
 	env = append(env, replicaIDEnv(agent.Spec.AgentName)...)
 	env = append(env, TLSEnv(p, AgentTLSName(agent))...)
-	env = append(env, RedisEnv(p)...)
+	env = append(env, RedisEnv(p, RedisUserAgent)...)
 	for _, name := range sortedKeys(gatewayEnv) {
 		env = append(env, corev1.EnvVar{Name: name, Value: gatewayEnv[name]})
 	}

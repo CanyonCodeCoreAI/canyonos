@@ -8,6 +8,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/alicebob/miniredis/v2"
 	. "github.com/onsi/ginkgo/v2"
@@ -57,6 +58,8 @@ var _ = Describe("CanyonProject controller: Redis", func() {
 	var counter int
 	// rdb stands in for the project's Redis.
 	var rdb *redis.Client
+	// admin stands in for the project's Redis in a rotation.
+	var admin *fakeRedisAdmin
 
 	reconciler := func() *CanyonProjectReconciler {
 		return &CanyonProjectReconciler{
@@ -70,6 +73,7 @@ var _ = Describe("CanyonProject controller: Redis", func() {
 				return rdb, nil
 			},
 			RedisLogin: (&ProjectRedis{Reader: k8sClient}).Login,
+			RedisAdmin: admin,
 		}
 	}
 	reconcileProject := func() {
@@ -102,6 +106,7 @@ var _ = Describe("CanyonProject controller: Redis", func() {
 		counter++
 		namespace = fmt.Sprintf("redis-%d", counter)
 		rdb = redis.NewClient(&redis.Options{Addr: miniredis.RunT(GinkgoT()).Addr()})
+		admin = &fakeRedisAdmin{}
 		Expect(k8sClient.Create(ctx, &corev1.Namespace{
 			ObjectMeta: metav1.ObjectMeta{Name: namespace},
 		})).To(Succeed())
@@ -113,7 +118,27 @@ var _ = Describe("CanyonProject controller: Redis", func() {
 
 		secret := &corev1.Secret{}
 		get(secret, builders.RedisName(testProjectName))
-		Expect(string(secret.Data[builders.RedisPasswordKey])).To(MatchRegexp(`^[0-9a-f]{64}$`))
+		seen := map[string]bool{}
+		for _, user := range builders.RedisUsers {
+			password := string(secret.Data[builders.RedisPasswordKey(user)])
+			Expect(password).To(MatchRegexp(`^[0-9a-f]{64}$`), user)
+			Expect(seen).NotTo(HaveKey(password), "every user has a password of its own")
+			seen[password] = true
+		}
+		config := string(secret.Data[builders.RedisConfigKey])
+		Expect(config).To(ContainSubstring("user default reset off\n"))
+		Expect(config).NotTo(ContainSubstring(string(secret.Data[builders.RedisPasswordKey(builders.RedisUserAgent)])),
+			"redis.conf holds only each password's SHA-256")
+
+		By("the global controller signing in as its own user, with its own password")
+		markRedisReady()
+		reconcileProject()
+		gc := &appsv1.Deployment{}
+		get(gc, builders.GCName(testProjectName))
+		env := gc.Spec.Template.Spec.Containers[0].Env
+		Expect(env).To(ContainElement(corev1.EnvVar{Name: "CANYONOS_REDIS_USERNAME", Value: builders.RedisUserController}))
+		Expect(env).To(ContainElement(HaveField("ValueFrom.SecretKeyRef.Key",
+			builders.RedisPasswordKey(builders.RedisUserController))))
 
 		for _, obj := range []client.Object{
 			secret, &appsv1.StatefulSet{}, &corev1.Service{}, &networkingv1.NetworkPolicy{},
@@ -135,7 +160,7 @@ var _ = Describe("CanyonProject controller: Redis", func() {
 		reconcileProject()
 		second := &corev1.Secret{}
 		get(second, builders.RedisName(testProjectName))
-		Expect(second.Data[builders.RedisPasswordKey]).To(Equal(first.Data[builders.RedisPasswordKey]))
+		Expect(second.Data).To(Equal(first.Data))
 	})
 
 	It("publishes the Redis address and reports not ready until Redis is", func() {
@@ -303,10 +328,184 @@ var _ = Describe("CanyonProject controller: Redis", func() {
 		Expect(endpointAfter).To(Equal(gcAfter))
 	})
 
+	// A rotation asked for on the project, as `canyonos rotate-redis-password` asks.
+	askRotation := func(request string) {
+		project := &canyonosv1alpha1.CanyonProject{}
+		get(project, testProjectName)
+		if project.Annotations == nil {
+			project.Annotations = map[string]string{}
+		}
+		project.Annotations[builders.RotateRedisPasswordAnnotation] = request
+		Expect(k8sClient.Update(ctx, project)).To(Succeed())
+	}
+	rotation := func() *canyonosv1alpha1.RedisPasswordRotationStatus {
+		project := &canyonosv1alpha1.CanyonProject{}
+		get(project, testProjectName)
+		condition := meta.FindStatusCondition(project.Status.Conditions, ConditionRedisPasswordRotated)
+		Expect(condition).NotTo(BeNil())
+		Expect(condition.Reason).To(Equal(string(project.Status.RedisPasswordRotation.State)))
+		return project.Status.RedisPasswordRotation
+	}
+	redisAndGC := func() (string, string) {
+		redisSet, gc := &appsv1.StatefulSet{}, &appsv1.Deployment{}
+		get(redisSet, builders.RedisName(testProjectName))
+		get(gc, builders.GCName(testProjectName))
+		return redisSet.Spec.Template.Annotations[builders.ConfigHashAnnotation],
+			gc.Spec.Template.Annotations[builders.RedisLoginAnnotation]
+	}
+
+	It("rotates every user's password without restarting Redis: both accepted while pods move, then the new one", func() {
+		createProject(nil)
+		reconcileProject()
+		markRedisReady()
+		reconcileProject()
+		secret := &corev1.Secret{}
+		get(secret, builders.RedisName(testProjectName))
+		old := builders.RedisCurrent(secret)
+		hashBefore, loginBefore := redisAndGC()
+
+		By("starting it: Redis takes each new password beside the old, and the pods move to the new ones")
+		askRotation("r1")
+		reconcileProject()
+		get(secret, builders.RedisName(testProjectName))
+		next := builders.RedisCurrent(secret)
+		both, alone := builders.RedisPasswordsByUser{}, builders.RedisPasswordsByUser{}
+		for _, user := range builders.RedisUsers {
+			Expect(next[user]).NotTo(BeEmpty(), user)
+			Expect(next[user]).NotTo(Equal(old[user]), user)
+			Expect(string(secret.Data[builders.RedisPreviousPasswordKey(user)])).To(Equal(old[user]), user)
+			both[user] = []string{old[user], next[user]}
+			alone[user] = []string{next[user]}
+		}
+		Expect(string(secret.Data[builders.RedisConfigKey])).To(Equal(builders.RedisConfig(both)))
+		Expect(admin.accepted).To(Equal([]builders.RedisPasswordsByUser{both}))
+		Expect(admin.closedOlderThan).To(BeEmpty(), "no connection closed while both work")
+		hashDuring, loginDuring := redisAndGC()
+		Expect(hashDuring).To(Equal(hashBefore), "Redis must not restart")
+		Expect(loginDuring).NotTo(Equal(loginBefore))
+		Expect(*rotation()).To(Equal(canyonosv1alpha1.RedisPasswordRotationStatus{
+			Request: "r1", State: canyonosv1alpha1.RedisPasswordRotating,
+			Message: "Redis accepts the new passwords; the project's pods move to them",
+		}))
+
+		By("finishing once no pod uses an old password: Redis accepts the new ones alone")
+		reconcileProject()
+		get(secret, builders.RedisName(testProjectName))
+		Expect(builders.RedisRotating(secret)).To(BeFalse())
+		Expect(string(secret.Data[builders.RedisConfigKey])).To(Equal(builders.RedisConfig(alone)))
+		Expect(admin.accepted[len(admin.accepted)-1]).To(Equal(alone))
+		Expect(admin.closedOlderThan).To(HaveLen(1), "connections made with the old passwords are closed")
+		Expect(admin.closedUsers).To(Equal([]string{builders.RedisUserDashboard}),
+			"and the dashboard's, which used its old password after the rotation began")
+		hashAfter, loginAfter := redisAndGC()
+		Expect(hashAfter).To(Equal(hashBefore), "Redis must not restart")
+		Expect(loginAfter).To(Equal(loginDuring), "the pods restart once")
+		Expect(rotation().Request).To(Equal("r1"))
+		Expect(rotation().State).To(Equal(canyonosv1alpha1.RedisPasswordRotated))
+
+		By("doing nothing more for the same request")
+		calls := len(admin.accepted)
+		reconcileProject()
+		Expect(admin.accepted).To(HaveLen(calls))
+
+		By("reporting it rotated when the reconcile that ended it failed before saving the status")
+		project := &canyonosv1alpha1.CanyonProject{}
+		get(project, testProjectName)
+		project.Status.RedisPasswordRotation.State = canyonosv1alpha1.RedisPasswordRotating
+		Expect(k8sClient.Status().Update(ctx, project)).To(Succeed())
+		reconcileProject()
+		Expect(rotation().State).To(Equal(canyonosv1alpha1.RedisPasswordRotated))
+		Expect(admin.accepted).To(HaveLen(calls), "nothing more for Redis")
+
+		By("having a Redis that restarted on the old redis.conf accept the new passwords alone again")
+		admin.restarted = true
+		reconcileProject()
+		Expect(admin.accepted).To(HaveLen(calls + 1))
+		Expect(admin.accepted[calls]).To(Equal(alone))
+
+		By("setting the passwords on a Redis whose older redis.conf refuses the operator ACL GETUSER")
+		admin.refuseGetUser = true
+		reconcileProject()
+		Expect(admin.accepted).To(HaveLen(calls + 2))
+		Expect(admin.accepted[calls+1]).To(Equal(alone))
+		Expect(admin.refuseGetUser).To(BeFalse(), "setting the operator's rules grants it ACL GETUSER")
+	})
+
+	It("checks Redis's passwords at most once a minute, and again once a restarted Redis is ready", func() {
+		createProject(nil)
+		reconcileProject()
+		markRedisReady()
+		r := reconciler()
+		reconcileWith := func() {
+			_, err := r.Reconcile(ctx, reconcile.Request{
+				NamespacedName: types.NamespacedName{Namespace: namespace, Name: testProjectName},
+			})
+			Expect(err).NotTo(HaveOccurred())
+		}
+		reconcileWith()
+		Expect(admin.checks).To(Equal(1))
+
+		By("not checking again within the minute")
+		reconcileWith()
+		Expect(admin.checks).To(Equal(1))
+
+		By("checking again once a Redis that was not ready is")
+		statefulSet := &appsv1.StatefulSet{}
+		get(statefulSet, builders.RedisName(testProjectName))
+		statefulSet.Status.ReadyReplicas = 0
+		Expect(k8sClient.Status().Update(ctx, statefulSet)).To(Succeed())
+		reconcileWith()
+		Expect(admin.checks).To(Equal(1))
+		markRedisReady()
+		reconcileWith()
+		Expect(admin.checks).To(Equal(2))
+	})
+
+	It("keeps the old password while a pod still uses it, and says why it cannot start", func() {
+		createProject(nil)
+		reconcileProject()
+		markRedisReady()
+		reconcileProject()
+		_, loginBefore := redisAndGC()
+		askRotation("r2")
+		reconcileProject()
+
+		By("a pod on the old password, and one with no node to run on")
+		pod := &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "helloagent-0", Namespace: namespace,
+				Labels:      map[string]string{builders.LabelProject: testProjectName},
+				Annotations: map[string]string{builders.RedisLoginAnnotation: loginBefore},
+			},
+			Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "agent", Image: "agent:test"}}},
+		}
+		Expect(k8sClient.Create(ctx, pod)).To(Succeed())
+		pod.Status.Conditions = []corev1.PodCondition{{
+			Type: corev1.PodScheduled, Status: corev1.ConditionFalse,
+			Reason: corev1.PodReasonUnschedulable, Message: "0/1 nodes are available: 1 Insufficient cpu.",
+		}}
+		Expect(k8sClient.Status().Update(ctx, pod)).To(Succeed())
+		reconcileProject()
+		Expect(rotation().State).To(Equal(canyonosv1alpha1.RedisPasswordStalled))
+		Expect(rotation().Message).To(ContainSubstring("1 pod(s) still use an old password"))
+		Expect(rotation().Message).To(ContainSubstring("Insufficient cpu"))
+		secret := &corev1.Secret{}
+		get(secret, builders.RedisName(testProjectName))
+		Expect(builders.RedisRotating(secret)).To(BeTrue(), "the old passwords stay valid")
+
+		By("finishing once that pod is gone")
+		Expect(k8sClient.Delete(ctx, pod, client.GracePeriodSeconds(0))).To(Succeed())
+		Eventually(func() error {
+			return k8sClient.Get(ctx, client.ObjectKeyFromObject(pod), &corev1.Pod{})
+		}).Should(Satisfy(apierrors.IsNotFound))
+		reconcileProject()
+		Expect(rotation().State).To(Equal(canyonosv1alpha1.RedisPasswordRotated))
+	})
+
 	It("restarts the global controller when the password of an external Redis changes in place", func() {
 		Expect(k8sClient.Create(ctx, &corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{Name: "elasticache", Namespace: namespace},
-			Data:       map[string][]byte{builders.RedisPasswordKey: []byte("first-password")},
+			Data:       map[string][]byte{builders.ExternalRedisPasswordKey: []byte("first-password")},
 		})).To(Succeed())
 		createProject(func(p *canyonosv1alpha1.CanyonProject) {
 			p.Spec.Redis.Mode = redisExternal
@@ -325,7 +524,7 @@ var _ = Describe("CanyonProject controller: Redis", func() {
 		By("the customer changing the password in their Secret")
 		secret := &corev1.Secret{}
 		get(secret, "elasticache")
-		secret.Data[builders.RedisPasswordKey] = []byte("second-password")
+		secret.Data[builders.ExternalRedisPasswordKey] = []byte("second-password")
 		Expect(k8sClient.Update(ctx, secret)).To(Succeed())
 		reconcileProject()
 
@@ -674,7 +873,7 @@ var _ = Describe("CanyonProject controller: Redis", func() {
 				RoleRef: rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: "canyonos-gc"}},
 			&corev1.Secret{ObjectMeta: objMeta("canyonos-api-key", "canyonos-api-key")},
 			&corev1.Secret{ObjectMeta: objMeta("canyonos-redis", "canyonos-redis"),
-				Data: map[string][]byte{builders.RedisPasswordKey: []byte("old")}},
+				Data: map[string][]byte{builders.RedisPasswordKey(builders.RedisUserController): []byte("old")}},
 			statefulSet("canyonos-redis"), service("canyonos-redis"),
 			&networkingv1.NetworkPolicy{ObjectMeta: objMeta("canyonos-redis", "canyonos-redis")},
 		}
@@ -876,3 +1075,66 @@ var _ = Describe("CanyonProject controller: Redis", func() {
 		Expect(err).NotTo(HaveOccurred())
 	})
 })
+
+// fakeRedisAdmin stands in for a project's Redis in a rotation: it records what the
+// operator told it.
+type fakeRedisAdmin struct {
+	// accepted is each set of passwords Redis was told to accept, in order.
+	accepted []builders.RedisPasswordsByUser
+	// closedOlderThan is how old the connections it was told to close were, each time.
+	closedOlderThan []time.Duration
+	// closedUsers are the users it was told to close every connection of, in order.
+	closedUsers []string
+	// restarted has it accept other passwords than it was told last, as a Redis
+	// restarted from an old redis.conf does, until it is told again.
+	restarted bool
+	// refuseGetUser has it refuse ACL GETUSER, as a Redis started from a redis.conf
+	// older than the operator's grant does, until it is told the passwords again.
+	refuseGetUser bool
+	// checks counts the times it was asked which passwords it accepts.
+	checks int
+}
+
+// redisError is an error Redis replies with.
+type redisError string
+
+func (e redisError) Error() string { return string(e) }
+func (redisError) RedisError()     {}
+
+func (f *fakeRedisAdmin) MatchPasswords(
+	_ context.Context, _ *canyonosv1alpha1.CanyonProject, _ *corev1.Secret, accept builders.RedisPasswordsByUser,
+) ([]string, error) {
+	f.checks++
+	if f.refuseGetUser {
+		return nil, fmt.Errorf("the users of a project's Redis, as the operator: %w",
+			redisError("NOPERM User operator has no permissions to run the 'acl|getuser' command"))
+	}
+	if !f.restarted {
+		return nil, nil
+	}
+	f.restarted = false
+	f.accepted = append(f.accepted, accept)
+	return builders.RedisUsers, nil
+}
+
+func (f *fakeRedisAdmin) CloseConnections(
+	_ context.Context, _ *canyonosv1alpha1.CanyonProject, _ *corev1.Secret, user string,
+) error {
+	f.closedUsers = append(f.closedUsers, user)
+	return nil
+}
+
+func (f *fakeRedisAdmin) SetPasswords(
+	_ context.Context, _ *canyonosv1alpha1.CanyonProject, _ *corev1.Secret, accept builders.RedisPasswordsByUser,
+) error {
+	f.accepted = append(f.accepted, accept)
+	f.refuseGetUser = false
+	return nil
+}
+
+func (f *fakeRedisAdmin) CloseConnectionsOlderThan(
+	_ context.Context, _ *canyonosv1alpha1.CanyonProject, _ *corev1.Secret, age time.Duration,
+) error {
+	f.closedOlderThan = append(f.closedOlderThan, age)
+	return nil
+}

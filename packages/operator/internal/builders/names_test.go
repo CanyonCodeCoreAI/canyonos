@@ -95,7 +95,7 @@ func TestTwoProjectsShareNoNameOrPod(t *testing.T) {
 			"StatefulSet/endpoint": EndpointStatefulSet(p, "core").Name,
 			"StatefulSet/redis":    RedisStatefulSet(p, RedisImage, "v1").Name,
 			"Service/redis":        RedisService(p).Name,
-			"Secret/redis":         RedisSecret(p, "pw").Name,
+			"Secret/redis":         RedisSecret(p, map[string]string{}, "id").Name,
 			"NetworkPolicy/redis":  RedisNetworkPolicy(p, "canyonos-system", "").Name,
 			"NetworkPolicy/pods":   PodsNetworkPolicy(p, "canyonos-system", "").Name,
 			"Deployment/gc":        GCDeployment(p, "core", "").Name,

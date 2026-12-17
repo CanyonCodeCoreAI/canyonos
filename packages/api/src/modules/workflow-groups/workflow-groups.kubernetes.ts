@@ -16,7 +16,7 @@ import type { KubernetesObject } from '@core/kubernetes';
 import { registry_repo } from '../registry/registry.repo';
 import { reported_endpoint } from '../runtime/runtime.endpoint';
 import { core_answer } from './workflow-groups.core';
-import { unknown_workflow_group } from './workflow-groups.errors';
+import { refuse_while_rotating, unknown_workflow_group } from './workflow-groups.errors';
 import { with_group_lock } from './workflow-groups.lock';
 import { workflow_groups_repo } from './workflow-groups.repo';
 import {
@@ -35,6 +35,7 @@ import type {
   DeployPhase,
   Endpoint,
   HealthCheck,
+  RedisPasswordRotation,
   WorkflowGroupStatus,
 } from './workflow-groups.types';
 
@@ -73,6 +74,17 @@ const LABEL_NAME = 'app.kubernetes.io/name';
 const ENDPOINT = 'endpoint';
 // The fingerprints a workflow group runs, kept on its CanyonProject for after a restart.
 const DEPLOYED_ANNOTATION = `${k8s.API_GROUP}/deployed`;
+// A new value on a CanyonProject asks the operator for a new Redis password; its
+// `status.redisPasswordRotation` reports how far the rotation of that value got.
+const ROTATE_ANNOTATION = `${k8s.API_GROUP}/rotate-redis-password`;
+// The operator's rotation states (RedisPasswordRotationState), as the API reports them.
+const ROTATION_STATE_OF: Record<string, RedisPasswordRotation['state']> = {
+  Rotating: 'rotating',
+  Stalled: 'stalled',
+  Rotated: 'rotated',
+  Refused: 'refused',
+  Failed: 'failed',
+};
 // What the operator labels the pods it runs with.
 const OPERATOR_MANAGED_BY = 'canyonos-operator';
 // The operator's app.kubernetes.io/name label of a Global Controller's pod; with the project
@@ -127,8 +139,12 @@ type CanyonProject = KubernetesObject<
     displayName?: string;
     auth?: { apiKeyHash?: string };
     endpoint?: { routes?: Route[] };
+    redis?: { mode?: string };
   },
-  { conditions?: Condition[] }
+  {
+    conditions?: Condition[];
+    redisPasswordRotation?: { request: string; state: string; message?: string };
+  }
 >;
 type CanyonAgent = KubernetesObject<
   { agentName: string; replicas: number },
@@ -262,6 +278,21 @@ function placed(deploy: ClusterDeploy): { namespace: string; project: string } {
 
 function conditions_of(object: { status?: { conditions?: Condition[] } }): Conditions {
   return Object.fromEntries((object.status?.conditions ?? []).map((c) => [c.type, c]));
+}
+
+/** The last Redis password rotation asked for on `project`, as the operator reports it; null
+ * when none was. */
+function rotation_of(project: CanyonProject): RedisPasswordRotation | null {
+  const requested = project.metadata.annotations?.[ROTATE_ANNOTATION];
+  if (!requested) return null;
+  const reported = project.status?.redisPasswordRotation;
+  // A report on an earlier request says nothing of this one, which the operator has yet to take.
+  if (reported?.request !== requested) return { requested, state: 'rotating', message: null };
+  return {
+    requested,
+    state: ROTATION_STATE_OF[reported.state] ?? 'rotating',
+    message: reported.message || null,
+  };
 }
 
 /** The deploy's CanyonProject, null until its build applied it, and its CanyonAgents. */
@@ -1209,6 +1240,7 @@ export const kubernetes_target: WorkflowGroupTarget = {
       endpoint: null,
       agents: null,
       machine_errors: null,
+      redis_password_rotation: null,
       errors: [],
     };
     if (!is_running(deploy) || !deploy.namespace) return report;
@@ -1216,6 +1248,7 @@ export const kubernetes_target: WorkflowGroupTarget = {
       const { project, agents } = await project_objects(deploy);
       report.endpoint = endpoint_of(workflow_group_id, project, row);
       report.agents = agents_of(agents, row);
+      report.redis_password_rotation = project ? rotation_of(project) : null;
     } catch (error) {
       report.errors.push(`Could not read the deploy in the cluster: ${message_of(error)}`);
     }
@@ -1273,6 +1306,25 @@ export const kubernetes_target: WorkflowGroupTarget = {
       condition_check('Endpoint', 'EndpointReady'),
     ];
     return { ok: checks.every(({ ok }) => ok), checks };
+  },
+
+  async rotate_redis_password(workflow_group_id, row) {
+    const deploy = running_deploy(workflow_group_id, row);
+    const { namespace } = placed(deploy);
+    const { project } = await project_objects(deploy);
+    if (!project) throw not_running();
+    if (project.spec?.redis?.mode === 'external') {
+      throw conflict(
+        'workflow_groups.rotation_unsupported',
+        'The workflow group runs on an external Redis: change its password in that Redis and in the Secret spec.redis.passwordSecretRef names'
+      );
+    }
+    refuse_while_rotating(rotation_of(project));
+    const requested = new Date().toISOString();
+    await k8s.merge_patch(canyon_path(namespace, 'canyonprojects', project.metadata.name), {
+      metadata: { annotations: { [ROTATE_ANNOTATION]: requested } },
+    });
+    return { requested, state: 'rotating', message: null };
   },
 
   async agent_logs(workflow_group_id, row, name, tail) {

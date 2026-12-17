@@ -33,6 +33,7 @@ import type {
   DashboardWorkflows,
   Generation,
   Health,
+  RedisPasswordRotation,
   ReplicaLogs,
   Uploaded,
   Workflow,
@@ -266,6 +267,7 @@ export async function get_status(workflow_group_id: string): Promise<WorkflowGro
     endpoint: deploy.endpoint,
     agents: deploy.agents,
     machine_errors: deploy.machine_errors,
+    redis_password_rotation: deploy.redis_password_rotation,
     generation: row?.generation ?? 0,
     applied_generation: row?.applied_generation ?? 0,
     applying: applying(workflow_group_id),
@@ -290,6 +292,14 @@ export async function controller_log(
  * endpoint, each with how to fix it when it fails. */
 export async function check_health(workflow_group_id: string): Promise<Health> {
   return target.health(workflow_group_id, await workflow_groups_repo.find(workflow_group_id));
+}
+
+/** Asks for a new Redis password for the running deploy; `get_status` reports how far it got. */
+export async function rotate_redis_password(
+  workflow_group_id: string
+): Promise<RedisPasswordRotation> {
+  const row = await workflow_groups_repo.find(workflow_group_id);
+  return target.rotate_redis_password(workflow_group_id, row);
 }
 
 /** The last `tail` lines of each running replica of the agent whose ID is `agent_id`, or of the

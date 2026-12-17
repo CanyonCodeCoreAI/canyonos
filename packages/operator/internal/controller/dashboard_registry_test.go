@@ -61,7 +61,10 @@ var _ = Describe("Dashboard registry", func() {
 		if withSecret {
 			Expect(k8sClient.Create(ctx, &corev1.Secret{
 				ObjectMeta: metav1.ObjectMeta{Name: builders.RedisName(testProjectName), Namespace: namespace},
-				Data:       map[string][]byte{builders.RedisPasswordKey: []byte("s3cret")},
+				Data: map[string][]byte{
+					builders.RedisPasswordKey(builders.RedisUserDashboard): []byte("s3cret"),
+					builders.RedisPasswordKey(builders.RedisUserOperator):  []byte("not-the-dashboard's"),
+				},
 			})).To(Succeed())
 			// The client certificate the project's controller signs for the operator and
 			// the dashboard.
@@ -91,7 +94,7 @@ var _ = Describe("Dashboard registry", func() {
 		Expect(listed()).To(ConsistOf(registeredProject{
 			ProjectID: readyID, Name: testProjectName,
 			Redis: registeredRedis{
-				Host: "acme-canyonos-redis.registry-a.svc", Port: 6379, Password: "s3cret",
+				Host: "acme-canyonos-redis.registry-a.svc", Port: 6379, Username: "dashboard", Password: "s3cret",
 				// The operator's Redis takes only mutual TLS: the dashboard gets the
 				// project's CA and the client certificate.
 				TLS: clientTLS["registry-a"],

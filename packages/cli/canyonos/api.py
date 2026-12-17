@@ -620,6 +620,16 @@ def deploy_health(state):
     return _request(state, "GET", _group_path(state, "/health"), "Health check")
 
 
+def rotate_redis_password(state):
+    """Ask for a new Redis password for the running deploy, and return the rotation it
+    started: `requested`, `state` and `message`, as the status's
+    `redis_password_rotation` then reports it. Raises ApiError when it is refused: on
+    Docker, while a rotation runs, or when the deploy isn't running."""
+    return _request(
+        state, "POST", _group_path(state, "/redis-password/rotate"), "Rotate"
+    )
+
+
 def controller_log(state, tail="all", follow=False):
     """Yield the deploy's own output from its Global Controller log, line by line: its
     last `tail` lines, then with `follow` each new one until the deploy exits. Raises

@@ -4,8 +4,8 @@
 """A Kubernetes project's internal traffic checked for mutual TLS from one of its own pods:
 its Redis and a replica's gRPC each refuse a plaintext client, a TLS client without a
 certificate and one whose certificate another CA signed, and take the project's
-certificate. It reads Redis's address, its password and the pod's certificate from the
-pod's env. Inside the project, since a port-forward ends at the first connection the pod
+certificate. It reads Redis's address, the pod's Redis login and its certificate from
+the pod's env. Inside the project, since a port-forward ends at the first connection the pod
 resets. scripts/kind/e2e.sh runs it in the Global Controller's pod:
 
     kubectl exec -i <pod> -- python - --grpc-target <replica host>:<port> \\
@@ -81,6 +81,7 @@ def _redis_answers(**tls) -> bool:
     client = redis.Redis(
         host=os.environ["CANYONOS_REDIS_HOST"],
         port=int(os.environ["CANYONOS_REDIS_PORT"]),
+        username=os.environ.get("CANYONOS_REDIS_USERNAME") or None,
         password=os.environ["CANYONOS_REDIS_PASSWORD"],
         socket_timeout=TIMEOUT_SECONDS,
         socket_connect_timeout=TIMEOUT_SECONDS,

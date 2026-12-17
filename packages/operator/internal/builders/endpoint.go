@@ -150,5 +150,5 @@ func endpointEnv(p *canyonosv1alpha1.CanyonProject) []corev1.EnvVar {
 		// As for an agent: the drain counts from the SIGTERM that follows the preStop pause.
 		{Name: "CANYONOS_SHUTDOWN_GRACE_SECONDS", Value: strconv.Itoa(endpointGrace - endpointPreStop)},
 		{Name: envHome, Value: tmpDir},
-	}, slices.Concat(replicaIDEnv(EndpointAgentName), TLSEnv(p, EndpointTLSName(p.Name)), RedisEnv(p))...)
+	}, slices.Concat(replicaIDEnv(EndpointAgentName), TLSEnv(p, EndpointTLSName(p.Name)), RedisEnv(p, RedisUserAgent))...)
 }

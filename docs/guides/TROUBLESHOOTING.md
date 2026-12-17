@@ -377,8 +377,13 @@ the gateway reloads the policy every 5 seconds.
 **Cause:** the workflow group's Redis needs a password, and your client connects without it.
 
 **Solution:** connect with the variables CanyonOS sets in every agent:
-`CANYONOS_REDIS_HOST`, `CANYONOS_REDIS_PORT` and `CANYONOS_REDIS_PASSWORD`. Inside a
-container, `localhost` is the container itself, not Redis.
+`CANYONOS_REDIS_HOST`, `CANYONOS_REDIS_PORT` and `CANYONOS_REDIS_PASSWORD`, and on
+Kubernetes `CANYONOS_REDIS_USERNAME`. Inside a container, `localhost` is the container
+itself, not Redis.
+
+On Kubernetes, `WRONGPASS` means the client signed in without the user name: Redis's
+`default` user is off. `NOPERM` means the `agent` user may not touch that key; see
+[Redis users and passwords](KUBERNETES.md#redis-users-and-passwords).
 
 ### `test` times out, but the request keeps running
 

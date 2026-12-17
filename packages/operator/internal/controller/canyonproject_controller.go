@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"sync"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -63,9 +64,15 @@ type CanyonProjectReconciler struct {
 	ControllerImage string
 	// RedisFor opens a project's Redis, where the endpoint's replica is written.
 	RedisFor RedisFor
-	// RedisLogin fingerprints the login of a project's Redis, so its pods restart
-	// when the password rotates; nil leaves them as they are.
+	// RedisLogin names the password of an external Redis, so the project's pods
+	// restart when it changes; nil leaves them as they are.
 	RedisLogin RedisLogin
+	// RedisAdmin changes the passwords a project's internal Redis accepts, for a
+	// rotation; nil rotates nothing.
+	RedisAdmin RedisAdmin
+	// redisPasswordsChecked is when keepRedisPasswords last found each project's Redis
+	// on its Secret's passwords, by project (client.ObjectKey to time.Time).
+	redisPasswordsChecked sync.Map
 	// PlatformUsers runs the project's pods under the user IDs the platform assigns
 	// (OpenShift) instead of the ones its images expect (builders.UsePlatformUsers).
 	PlatformUsers bool
@@ -82,7 +89,7 @@ type CanyonProjectReconciler struct {
 // The endpoint's Ingress a project had before the CanyonOS API took its calls is removed.
 // +kubebuilder:rbac:groups=networking.k8s.io,resources=ingresses,verbs=get;list;watch;delete
 // Secrets and ConfigMaps: read by name only -- no list or watch. Update: the project's
-// API key Secret follows spec.auth.
+// API key Secret follows spec.auth, and a password rotation changes its Redis Secret.
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;create;update
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch
@@ -103,6 +110,7 @@ func (r *CanyonProjectReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	project := &canyonosv1alpha1.CanyonProject{}
 	if err := r.Get(ctx, req.NamespacedName, project); err != nil {
 		// Gone: the objects it owned went with it (owner references).
+		r.redisPasswordsChecked.Delete(req.NamespacedName)
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	if project.DeletionTimestamp != nil {
@@ -128,11 +136,13 @@ func (r *CanyonProjectReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	if err != nil {
 		return retryOnConflict(err)
 	}
-	redisReady, err := r.reconcileRedis(ctx, project, certificates.redis)
+	redisSecret, redisReady, err := r.reconcileRedis(ctx, project, certificates.redis)
 	if err != nil {
 		return retryOnConflict(err)
 	}
-	login, err := r.redisLogin(ctx, project, redisReady)
+	// Before the login is read: a rotation that starts here moves the pods below.
+	rotationCheck := r.rotateRedisPassword(ctx, project, redisSecret, redisReady)
+	login, err := r.redisLogin(ctx, project, redisSecret, redisReady)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -170,6 +180,9 @@ func (r *CanyonProjectReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	if rotationCheck > 0 {
+		next = min(next, rotationCheck)
+	}
 	return ctrl.Result{RequeueAfter: next}, nil
 }
 
@@ -190,18 +203,23 @@ type partState struct {
 	reason, message string
 }
 
-// reconcileGC runs the project's global controller once its Redis is ready: started
-// earlier, it would only wait for Redis.
-// redisLogin is the fingerprint of the project's Redis login, once Redis is ready.
+// redisLogin names the password the project's pods sign in to Redis with, once Redis
+// is ready: the one in `redisSecret` for its own Redis (nil for an external one).
 func (r *CanyonProjectReconciler) redisLogin(
-	ctx context.Context, project *canyonosv1alpha1.CanyonProject, redisReady bool,
+	ctx context.Context, project *canyonosv1alpha1.CanyonProject, redisSecret *corev1.Secret, redisReady bool,
 ) (string, error) {
-	if !redisReady || r.RedisLogin == nil {
+	switch {
+	case !redisReady || r.RedisLogin == nil:
 		return "", nil
+	case redisSecret != nil:
+		return builders.RedisPasswordID(redisSecret), nil
+	default:
+		return r.RedisLogin(ctx, project)
 	}
-	return r.RedisLogin(ctx, project)
 }
 
+// reconcileGC runs the project's global controller once its Redis is ready: started
+// earlier, it would only wait for Redis.
 func (r *CanyonProjectReconciler) reconcileGC(
 	ctx context.Context, project *canyonosv1alpha1.CanyonProject, redisReady bool, login, certificate string,
 ) (partState, error) {
@@ -402,30 +420,31 @@ func (r *CanyonProjectReconciler) endpointOfPod(_ context.Context, obj client.Ob
 	}}}
 }
 
-// reconcileRedis returns whether the project's Redis is ready to use. certificate is
-// the SecretVersion of its certificate.
+// reconcileRedis returns the project's Redis Secret (nil for an external Redis) and
+// whether its Redis is ready to use. certificate is the SecretVersion of its
+// certificate.
 func (r *CanyonProjectReconciler) reconcileRedis(
 	ctx context.Context, project *canyonosv1alpha1.CanyonProject, certificate string,
-) (bool, error) {
+) (*corev1.Secret, bool, error) {
 	if project.Spec.Redis.Mode == redisExternal {
 		// Nothing to run: the customer's Redis, reached at the address they gave.
 		project.Status.RedisAddress = fmt.Sprintf(
 			"%s:%d", project.Spec.Redis.Host, project.Spec.Redis.Port,
 		)
-		return true, nil
+		return nil, true, nil
 	}
 
 	secret, err := r.ensureRedisSecret(ctx, project)
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
 	// The project's Redis made when a namespace ran one project: its disk carries over,
 	// mounted once its old pod is gone (two Redis servers must never write one disk).
 	claim, waiting, err := r.legacyRedisClaim(ctx, project)
 	if err != nil || waiting {
-		return false, err
+		return nil, false, err
 	}
-	want := builders.RedisStatefulSet(project, r.RedisImage, builders.SecretVersion(secret))
+	want := builders.RedisStatefulSet(project, r.RedisImage, string(secret.UID))
 	builders.UseClaim(want, claim)
 	builders.StampTLS(&want.Spec.Template, certificate)
 	if r.PlatformUsers {
@@ -443,7 +462,7 @@ func (r *CanyonProjectReconciler) reconcileRedis(
 		statefulSet.Spec.Template = want.Spec.Template
 		statefulSet.Spec.PersistentVolumeClaimRetentionPolicy = want.Spec.PersistentVolumeClaimRetentionPolicy
 	}); err != nil {
-		return false, err
+		return nil, false, err
 	}
 
 	wantService := builders.RedisService(project)
@@ -453,16 +472,16 @@ func (r *CanyonProjectReconciler) reconcileRedis(
 		service.Spec.Selector = wantService.Spec.Selector
 		service.Spec.Ports = wantService.Spec.Ports
 	}); err != nil {
-		return false, err
+		return nil, false, err
 	}
 
 	if err := r.ensurePolicy(ctx, project,
 		builders.RedisNetworkPolicy(project, r.OperatorNamespace, r.DashboardNamespace)); err != nil {
-		return false, err
+		return nil, false, err
 	}
 
 	project.Status.RedisAddress = builders.RedisAddress(project)
-	return statefulSet.Status.ReadyReplicas >= 1, nil
+	return secret, statefulSet.Status.ReadyReplicas >= 1, nil
 }
 
 // ensurePolicy creates the NetworkPolicy `want`, or brings it in line with it.
@@ -485,40 +504,37 @@ func (r *CanyonProjectReconciler) reconcilePodsPolicy(
 		builders.PodsNetworkPolicy(project, r.OperatorNamespace, r.DashboardNamespace))
 }
 
-// ensureRedisSecret returns the project's Redis Secret, creating it with a new
-// random password the first time. An existing password is never replaced; deleting
-// the Secret rotates it, and the config hash then rolls Redis. A config an earlier
-// release wrote (before Redis took only TLS) is brought up to date, its password kept,
-// which rolls Redis the same way.
+// ensureRedisSecret returns the project's Redis Secret, creating it with a new random
+// password for each user the first time. A rotation changes its passwords in place;
+// deleting it makes a new one, and Redis and the pods then restart on new passwords.
+// A Secret from before Redis had a user for each component (one password, and a
+// redis.conf with requirepass) is replaced the same way: Redis keeps its data on its
+// disk, and restarts with the users.
 func (r *CanyonProjectReconciler) ensureRedisSecret(
 	ctx context.Context, project *canyonosv1alpha1.CanyonProject,
 ) (*corev1.Secret, error) {
 	secret := &corev1.Secret{}
-	key := client.ObjectKey{Namespace: project.Namespace, Name: builders.RedisName(project.Name)}
-	err := r.APIReader.Get(ctx, key, secret)
-	if err == nil {
-		config := builders.RedisConfig(string(secret.Data[builders.RedisPasswordKey]))
-		if string(secret.Data[builders.RedisConfigKey]) == config {
-			return secret, nil
-		}
+	err := r.APIReader.Get(ctx, client.ObjectKey{Namespace: project.Namespace, Name: builders.RedisName(project.Name)}, secret)
+	switch {
+	case err == nil && len(builders.RedisCurrent(secret)) == len(builders.RedisUsers):
+		return secret, nil
+	case err == nil:
 		if !metav1.IsControlledBy(secret, project) {
-			return nil, notOurs("Secret", key.Name)
+			return nil, fmt.Errorf("the Redis Secret %q already exists and is not managed by CanyonOS; rename or remove it",
+				secret.Name)
 		}
-		secret.Data[builders.RedisConfigKey] = []byte(config)
-		if err := r.Update(ctx, secret); err != nil {
+		logf.FromContext(ctx).Info("replacing the project's Redis Secret with one that has a password for each user")
+		if err := client.IgnoreNotFound(r.Delete(ctx, secret, client.Preconditions{UID: &secret.UID})); err != nil {
 			return nil, err
 		}
-		return secret, nil
-	}
-	if !apierrors.IsNotFound(err) {
+	case !apierrors.IsNotFound(err):
 		return nil, err
 	}
-
-	password, err := randomPassword()
+	passwords, id, err := newRedisPasswords()
 	if err != nil {
 		return nil, err
 	}
-	secret = builders.RedisSecret(project, password)
+	secret = builders.RedisSecret(project, passwords, id)
 	if err := controllerutil.SetControllerReference(project, secret, r.Scheme); err != nil {
 		return nil, err
 	}
@@ -592,6 +608,24 @@ func setCondition(
 
 func objectMeta(from metav1.ObjectMeta) metav1.ObjectMeta {
 	return metav1.ObjectMeta{Name: from.Name, Namespace: from.Namespace}
+}
+
+// newRedisPasswords is a new random password for each Redis user, and a random id
+// naming them (builders.RedisPasswordIDAnnotation), which says nothing about them.
+func newRedisPasswords() (map[string]string, string, error) {
+	passwords := map[string]string{}
+	for _, user := range builders.RedisUsers {
+		password, err := randomPassword()
+		if err != nil {
+			return nil, "", err
+		}
+		passwords[user] = password
+	}
+	id := make([]byte, 8)
+	if _, err := rand.Read(id); err != nil {
+		return nil, "", err
+	}
+	return passwords, hex.EncodeToString(id), nil
 }
 
 func randomPassword() (string, error) {

@@ -44,6 +44,7 @@ from canyonos.new_app import run_new_app
 from canyonos.os_support import prepare_console
 from canyonos.quickstart import run_quickstart
 from canyonos.provision import run_provision
+from canyonos.rotate_redis_password import run_rotate_redis_password
 from canyonos.status import _report_status, run_status
 from canyonos.sync import run_remove, run_sync_and_reload
 from canyonos.test import DEFAULT_QUERY, REQUEST_TIMEOUT, run_test
@@ -131,7 +132,8 @@ def main():
 def _uses_the_selected_deployment(args):
     """True when `args` is a command that acts on one workflow group of this machine and
     names none: `stop`, `clean`, `status`, `logs`, `test`, `sync`, `remove`, `curl`,
-    `config`, `doctor`, `chat`, `serve` and `dashboard`, which signs in with its key."""
+    `config`, `doctor`, `chat`, `serve`, `rotate-redis-password` and `dashboard`, which
+    signs in with its key."""
     if args.command in ("stop", "clean"):
         return not args.all and not args.deployments
     return args.command in (
@@ -145,6 +147,7 @@ def _uses_the_selected_deployment(args):
         "doctor",
         "chat",
         "serve",
+        "rotate-redis-password",
         "dashboard",
     )
 
@@ -647,6 +650,10 @@ def _run_command(settings_at_start):
         action="store_true",
         help="Don't ask the CanyonOS API whether each deploy runs (on Kubernetes, a "
         "port-forward each): a deployed one is listed as `unchecked`",
+    )
+    add(
+        "rotate-redis-password",
+        lambda args: sys.exit(0 if run_rotate_redis_password() else 1),
     )
     status = add(
         "status",

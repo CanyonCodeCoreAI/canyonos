@@ -89,6 +89,12 @@ class LastApply(TypedDict, closed=True):
     )
 
 
+class RedisPasswordRotation(TypedDict, closed=True):
+    requested: str
+    state: Literal["rotating", "stalled", "rotated", "refused", "failed"]
+    message: str | None
+
+
 class WorkflowGroupStatus(TypedDict, closed=True):
     version: str | None
     name: str
@@ -114,6 +120,7 @@ class WorkflowGroupStatus(TypedDict, closed=True):
     endpoint: Endpoint | None
     agents: list[AgentStatus] | None
     machine_errors: dict[str, str] | None
+    redis_password_rotation: RedisPasswordRotation | None
     generation: int
     applied_generation: int
     applying: Literal["start", "restart", "reload", "stop"] | None

@@ -18,6 +18,7 @@ from canyonos.api import (
     workflow_group_status,
 )
 from canyonos.deploy import summary_body
+from canyonos.rotate_redis_password import report_rotation
 from canyonos.targets import target
 
 
@@ -98,6 +99,12 @@ def _read_status():
             ui.warn(
                 f"{agent['name']} could not start a replica: {agent['launch_error']}"
             )
+    rotation = report.get("redis_password_rotation")
+    if isinstance(rotation, dict) and rotation["state"] != "rotated":
+        line = f"Redis password rotation {rotation['state']}"
+        if rotation["message"]:
+            line += f": {rotation['message']}"
+        report_rotation(rotation["state"], line)
 
     report["dashboard_url"] = target().dashboard_url()
     ui.blank()

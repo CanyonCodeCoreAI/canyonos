@@ -11,7 +11,10 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/redis/go-redis/v9"
 	corev1 "k8s.io/api/core/v1"
@@ -26,9 +29,31 @@ import (
 // and routing.
 type RedisFor func(ctx context.Context, project *canyonosv1alpha1.CanyonProject) (redis.Cmdable, error)
 
-// RedisLogin is the fingerprint of the login a project's pods use for its Redis,
-// for builders.StampRedisLogin.
+// RedisLogin names the password a project's pods sign in to its Redis with, for
+// builders.StampRedisLogin.
 type RedisLogin func(ctx context.Context, project *canyonosv1alpha1.CanyonProject) (string, error)
+
+// RedisAdmin changes the users of a project's internal Redis live, signed in as the
+// operator with a password from the project's Redis Secret (`secret`).
+type RedisAdmin interface {
+	// SetPasswords makes Redis accept exactly `accept` for each user (ACL SETUSER:
+	// nothing restarts). Connections signed in already stay signed in, whatever their
+	// password.
+	SetPasswords(ctx context.Context, project *canyonosv1alpha1.CanyonProject, secret *corev1.Secret,
+		accept builders.RedisPasswordsByUser) error
+	// MatchPasswords makes Redis accept exactly `accept` for each user it accepts
+	// other passwords for, and says which users those were.
+	MatchPasswords(ctx context.Context, project *canyonosv1alpha1.CanyonProject, secret *corev1.Secret,
+		accept builders.RedisPasswordsByUser) ([]string, error)
+	// CloseConnectionsOlderThan closes every user's connections older than `age`, so
+	// one made with a retired password ends (its client signs in again with a current
+	// one).
+	CloseConnectionsOlderThan(ctx context.Context, project *canyonosv1alpha1.CanyonProject, secret *corev1.Secret,
+		age time.Duration) error
+	// CloseConnections closes every connection of `user`, whatever its age.
+	CloseConnections(ctx context.Context, project *canyonosv1alpha1.CanyonProject, secret *corev1.Secret,
+		user string) error
+}
 
 // ProjectRedis keeps one client per project's Redis, opened again when its address,
 // password or client certificate changes (a rotated password, a renewed certificate, a
@@ -47,7 +72,7 @@ type cachedRedis struct {
 
 // For is a RedisFor.
 func (p *ProjectRedis) For(ctx context.Context, project *canyonosv1alpha1.CanyonProject) (redis.Cmdable, error) {
-	options, certificate, err := p.options(ctx, project)
+	options, certificate, err := p.options(ctx, project, builders.RedisUserOperator)
 	if err != nil {
 		return nil, err
 	}
@@ -75,22 +100,196 @@ func (p *ProjectRedis) For(ctx context.Context, project *canyonosv1alpha1.Canyon
 	return rdb, nil
 }
 
-// Login is a RedisLogin: the SecretVersion of the Secret with the login, which
-// changes with the password and tells nothing about it. Empty when the project's
-// Redis takes no password.
+// Login is a RedisLogin: RedisPasswordID for the operator's own Redis Secret; for an
+// external Redis, the SecretVersion of the customer's, which changes with its password
+// and tells nothing about it. Empty when an external Redis takes no password.
 func (p *ProjectRedis) Login(ctx context.Context, project *canyonosv1alpha1.CanyonProject) (string, error) {
 	secret, err := p.loginSecret(ctx, project)
-	if err != nil || secret == nil {
+	switch {
+	case err != nil || secret == nil:
 		return "", err
+	case project.Spec.Redis.Mode == redisExternal:
+		return builders.SecretVersion(secret), nil
+	default:
+		return builders.RedisPasswordID(secret), nil
 	}
-	return builders.SecretVersion(secret), nil
 }
 
-// options says how to reach and log in to a project's Redis, as its pods do, and the
+// SetPasswords is RedisAdmin's.
+func (p *ProjectRedis) SetPasswords(
+	ctx context.Context, project *canyonosv1alpha1.CanyonProject, secret *corev1.Secret,
+	accept builders.RedisPasswordsByUser,
+) error {
+	return p.asOperator(ctx, project, secret, func(rdb *redis.Client) error {
+		for _, user := range builders.RedisUsers {
+			if err := setUser(ctx, rdb, user, accept[user]); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// MatchPasswords is RedisAdmin's.
+func (p *ProjectRedis) MatchPasswords(
+	ctx context.Context, project *canyonosv1alpha1.CanyonProject, secret *corev1.Secret,
+	accept builders.RedisPasswordsByUser,
+) ([]string, error) {
+	var changed []string
+	err := p.asOperator(ctx, project, secret, func(rdb *redis.Client) (err error) {
+		changed, err = matchPasswords(ctx, rdb, accept)
+		return err
+	})
+	return changed, err
+}
+
+// matchPasswords is MatchPasswords on `rdb`, signed in as the operator.
+func matchPasswords(ctx context.Context, rdb *redis.Client, accept builders.RedisPasswordsByUser) ([]string, error) {
+	var changed []string
+	for _, user := range builders.RedisUsers {
+		reply, err := rdb.Do(ctx, "ACL", "GETUSER", user).Result()
+		if err != nil && !errors.Is(err, redis.Nil) {
+			return nil, err
+		}
+		if samePasswords(aclPasswords(reply), builders.RedisPasswordHashes(accept[user]...)) {
+			continue
+		}
+		if err := setUser(ctx, rdb, user, accept[user]); err != nil {
+			return nil, err
+		}
+		changed = append(changed, user)
+	}
+	return changed, nil
+}
+
+// refusedPermission is an error from Redis refusing a command the user may not run
+// (NOPERM).
+func refusedPermission(err error) bool {
+	return redis.HasErrorPrefix(err, "NOPERM")
+}
+
+// setUser has Redis accept exactly `passwords` for `user`, with its permissions.
+func setUser(ctx context.Context, rdb *redis.Client, user string, passwords []string) error {
+	rule := builders.RedisUserRule(user, passwords...)
+	command := make([]any, 0, 2+len(rule))
+	command = append(command, "ACL", "SETUSER")
+	for _, arg := range rule {
+		command = append(command, arg)
+	}
+	return rdb.Do(ctx, command...).Err()
+}
+
+// aclPasswords are the password hashes in an ACL GETUSER reply: a map (RESP3) or a
+// list of names and values (RESP2); none for a user Redis does not have.
+func aclPasswords(reply any) []string {
+	var value any
+	switch fields := reply.(type) {
+	case map[any]any:
+		value = fields["passwords"]
+	case []any:
+		for i := 0; i+1 < len(fields); i += 2 {
+			if fields[i] == "passwords" {
+				value = fields[i+1]
+			}
+		}
+	}
+	listed, _ := value.([]any)
+	hashes := make([]string, 0, len(listed))
+	for _, hash := range listed {
+		if text, ok := hash.(string); ok {
+			hashes = append(hashes, text)
+		}
+	}
+	return hashes
+}
+
+// samePasswords says whether two lists of password hashes hold the same ones.
+func samePasswords(got, want []string) bool {
+	return slices.Equal(slices.Compact(slices.Sorted(slices.Values(got))),
+		slices.Compact(slices.Sorted(slices.Values(want))))
+}
+
+// CloseConnectionsOlderThan is RedisAdmin's.
+func (p *ProjectRedis) CloseConnectionsOlderThan(
+	ctx context.Context, project *canyonosv1alpha1.CanyonProject, secret *corev1.Secret, age time.Duration,
+) error {
+	// MAXAGE (Redis 7.4) in whole seconds, at least one; SKIPME (the default) spares
+	// this connection.
+	seconds := max(int64(age/time.Second), 1)
+	return p.asOperator(ctx, project, secret, func(rdb *redis.Client) error {
+		for _, user := range builders.RedisUsers {
+			if err := rdb.Do(ctx, "CLIENT", "KILL", "USER", user, "MAXAGE", seconds).Err(); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// CloseConnections is RedisAdmin's.
+func (p *ProjectRedis) CloseConnections(
+	ctx context.Context, project *canyonosv1alpha1.CanyonProject, secret *corev1.Secret, user string,
+) error {
+	return p.asOperator(ctx, project, secret, func(rdb *redis.Client) error {
+		return rdb.Do(ctx, "CLIENT", "KILL", "USER", user).Err()
+	})
+}
+
+// asOperator runs `do` on the project's internal Redis, over its mutual TLS as every
+// other client, signed in as the operator with its password in `secret`, or its
+// previous one when Redis refuses that: a rotation the operator stopped in, between
+// Redis and the Secret, left Redis without the new one.
+func (p *ProjectRedis) asOperator(
+	ctx context.Context, project *canyonosv1alpha1.CanyonProject, secret *corev1.Secret,
+	do func(*redis.Client) error,
+) error {
+	options, _, err := p.optionsWith(ctx, project, builders.RedisUserOperator, secret)
+	if err != nil {
+		return err
+	}
+	err = errors.New("no operator password to sign in with")
+	for _, key := range []string{
+		builders.RedisPasswordKey(builders.RedisUserOperator),
+		builders.RedisPreviousPasswordKey(builders.RedisUserOperator),
+	} {
+		password := string(secret.Data[key])
+		if password == "" {
+			continue
+		}
+		rdb := redis.NewClient(&redis.Options{
+			Addr: options.Addr, TLSConfig: options.TLSConfig,
+			Username: builders.RedisUserOperator, Password: password,
+			DialTimeout: 5 * time.Second, MaxRetries: -1,
+		})
+		err = do(rdb)
+		_ = rdb.Close()
+		if err == nil || !strings.HasPrefix(err.Error(), "WRONGPASS") {
+			break
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("the users of %s's Redis, as the operator: %w", project.Name, err)
+	}
+	return nil
+}
+
+// options says how to reach and log in to a project's Redis as `user` (one of
+// builders.RedisUsers; an external Redis takes the customer's login instead), and the
 // Secret with the client certificate it presents (builders.ClientTLSName), nil when
 // the project's traffic is not mutual TLS.
 func (p *ProjectRedis) options(
-	ctx context.Context, project *canyonosv1alpha1.CanyonProject,
+	ctx context.Context, project *canyonosv1alpha1.CanyonProject, user string,
+) (*redis.Options, *corev1.Secret, error) {
+	login, err := p.loginSecret(ctx, project)
+	if err != nil {
+		return nil, nil, err
+	}
+	return p.optionsWith(ctx, project, user, login)
+}
+
+// optionsWith is options with the password in `login`, loginSecret's Secret.
+func (p *ProjectRedis) optionsWith(
+	ctx context.Context, project *canyonosv1alpha1.CanyonProject, user string, login *corev1.Secret,
 ) (*redis.Options, *corev1.Secret, error) {
 	host, port := builders.RedisHostPort(project)
 	options := &redis.Options{Addr: fmt.Sprintf("%s:%d", host, port)}
@@ -109,13 +308,14 @@ func (p *ProjectRedis) options(
 		}
 		certificate = secret
 	}
-	secret, err := p.loginSecret(ctx, project)
-	if err != nil {
-		return nil, nil, err
-	}
-	if secret != nil {
-		options.Password = string(secret.Data[builders.RedisPasswordKey])
-		options.Username = string(secret.Data["username"])
+	switch {
+	case login == nil:
+	case redisSpec.Mode == redisExternal:
+		options.Password = string(login.Data[builders.ExternalRedisPasswordKey])
+		options.Username = string(login.Data[builders.ExternalRedisUsernameKey])
+	default:
+		options.Password = string(login.Data[builders.RedisPasswordKey(user)])
+		options.Username = user
 	}
 	return options, certificate, nil
 }

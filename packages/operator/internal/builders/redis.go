@@ -8,6 +8,7 @@ package builders
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -22,23 +23,31 @@ import (
 const (
 	// RedisComponent is the app.kubernetes.io/name label of the project's Redis
 	// objects and pod, named RedisName.
-	RedisComponent   = "canyonos-redis"
-	RedisPort        = 6379
-	RedisImage       = "redis:7.4-alpine"
-	RedisPasswordKey = "password"
-	RedisConfigKey   = "redis.conf"
+	RedisComponent = "canyonos-redis"
+	RedisPort      = 6379
+	RedisImage     = "redis:7.4-alpine"
+	RedisConfigKey = "redis.conf"
+	// ExternalRedisPasswordKey and ExternalRedisUsernameKey (optional) hold the login
+	// to an external Redis in the customer's Secret (spec.redis.passwordSecretRef).
+	ExternalRedisPasswordKey = "password"
+	ExternalRedisUsernameKey = "username"
 	// RedisModeExternal is a project on a Redis the cluster already has, not the operator's.
 	RedisModeExternal = "external"
-	// ConfigHashAnnotation on Redis's pod template is the SecretVersion of its config's
-	// Secret, so a new password (the Secret deleted to rotate it) rolls the pod.
+	// ConfigHashAnnotation on Redis's pod template is its Secret's UID, so a new
+	// Secret (the old one deleted: an emergency rotation) restarts Redis. A rotation
+	// updates the Secret in place and changes Redis's passwords live instead.
 	ConfigHashAnnotation = "canyonos.canyoncode.ai/config-hash"
 	// RedisLoginAnnotation on the pod template of every pod that signs in to the
-	// project's Redis is the SecretVersion of the Secret with the password: their
-	// environment holds it, so a rotated password must restart them too, not only Redis.
+	// project's Redis names the password it uses (RedisPasswordID, or an external
+	// Redis Secret's SecretVersion): their environment holds the password, so a new
+	// one must restart them too.
 	RedisLoginAnnotation = "canyonos.canyoncode.ai/redis-login"
 
 	redisUID       = 999     // the redis image's own user
 	redisContainer = "redis" // container and port name
+	// redisProbePassword is what the probes send as the probe user's password, which
+	// it does not have: redis-cli signs in only with one.
+	redisProbePassword = "unused"
 
 	volumeConfig = "config"
 	volumeData   = "data"
@@ -67,30 +76,40 @@ func RedisSelector(p *canyonosv1alpha1.CanyonProject) map[string]string {
 	return map[string]string{LabelName: RedisComponent, LabelProject: p.Name}
 }
 
-// RedisConfig is redis.conf: the password comes from this file, never a command
-// line; AOF on its disk; noeviction, since futures and routing must never be dropped
-// to make room; and TLS alone on its port, taking only clients with a certificate the
-// project's CA signed (RedisTLSName's, mounted at redisTLSPath).
-func RedisConfig(password string) string {
+// RedisConfig is redis.conf: the users and their passwords come from this file,
+// never a command line (two passwords a user while a rotation moves pods to the new
+// one), and the default user is off, so every client signs in as its own; AOF on its
+// disk; noeviction, since futures and routing must never be dropped to make room;
+// and TLS alone on its port, taking only clients with a certificate the project's CA
+// signed (RedisTLSName's, mounted at redisTLSPath).
+func RedisConfig(accepted RedisPasswordsByUser) string {
+	users := make([]string, 0, 2+len(RedisUsers))
+	users = append(users,
+		"user default reset off",
+		"user "+redisUserProbe+" reset on nopass -@all +ping",
+	)
+	for _, user := range RedisUsers {
+		users = append(users, "user "+strings.Join(RedisUserRule(user, accepted[user]...), " "))
+	}
 	return fmt.Sprintf(
-		"requirepass %s\nappendonly yes\ndir %s\nmaxmemory-policy noeviction\n"+
+		"%s\nappendonly yes\ndir %s\nmaxmemory-policy noeviction\n"+
 			"port 0\ntls-port %d\ntls-cert-file %s\ntls-key-file %s\ntls-ca-cert-file %s\n"+
 			"tls-auth-clients yes\n",
-		password, redisDataPath, RedisPort,
+		strings.Join(users, "\n"), redisDataPath, RedisPort,
 		redisTLSPath+"/"+TLSCertKey, redisTLSPath+"/"+TLSKeyKey, redisTLSPath+"/"+TLSCAKey,
 	)
 }
 
-// SecretVersion names one version of a Secret: a new Secret (the old one deleted to
-// rotate a password) or any change to it gets a new one. Taken from its metadata,
-// never its contents: an annotation is readable by anyone who may view the
-// workload, and a hash of a password would let them test guesses offline.
+// SecretVersion names one version of a Secret: a new Secret or any change to it
+// gets a new one. Taken from its metadata, never its contents: an annotation is
+// readable by anyone who may view the workload, and a hash of a password would let
+// them test guesses offline.
 func SecretVersion(secret *corev1.Secret) string {
 	return string(secret.UID) + "." + secret.ResourceVersion
 }
 
-// StampRedisLogin marks a pod template with the SecretVersion of the Redis login its
-// pods use (RedisLoginAnnotation); nothing when login is empty.
+// StampRedisLogin marks a pod template with the name of the Redis password its pods
+// use (RedisLoginAnnotation); nothing when login is empty.
 func StampRedisLogin(template *corev1.PodTemplateSpec, login string) {
 	if login == "" {
 		return
@@ -101,30 +120,35 @@ func StampRedisLogin(template *corev1.PodTemplateSpec, login string) {
 	template.Annotations[RedisLoginAnnotation] = login
 }
 
-// RedisSecret holds the generated password (for clients, as `password`) and the
-// redis.conf that sets it.
-func RedisSecret(p *canyonosv1alpha1.CanyonProject, password string) *corev1.Secret {
-	return &corev1.Secret{
+// RedisSecret holds each user's generated password (for clients, as
+// RedisPasswordKey(user); together named by `passwordID`) and the redis.conf that
+// sets them.
+func RedisSecret(p *canyonosv1alpha1.CanyonProject, passwords map[string]string, passwordID string) *corev1.Secret {
+	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      RedisName(p.Name),
-			Namespace: p.Namespace,
-			Labels:    ProjectLabels(p, RedisComponent),
+			Name:        RedisName(p.Name),
+			Namespace:   p.Namespace,
+			Labels:      ProjectLabels(p, RedisComponent),
+			Annotations: map[string]string{RedisPasswordIDAnnotation: passwordID},
 		},
 		Type: corev1.SecretTypeOpaque,
-		Data: map[string][]byte{
-			RedisPasswordKey: []byte(password),
-			RedisConfigKey:   []byte(RedisConfig(password)),
-		},
+		Data: map[string][]byte{},
 	}
+	for _, user := range RedisUsers {
+		secret.Data[RedisPasswordKey(user)] = []byte(passwords[user])
+	}
+	secret.Data[RedisConfigKey] = []byte(RedisConfig(RedisAccepted(secret)))
+	return secret
 }
 
 // RedisStatefulSet runs one Redis pod with its data on a persistent volume, under
 // the restricted Pod Security profile.
-func RedisStatefulSet(p *canyonosv1alpha1.CanyonProject, image, secretVersion string) *appsv1.StatefulSet {
+func RedisStatefulSet(p *canyonosv1alpha1.CanyonProject, image, secretUID string) *appsv1.StatefulSet {
 	labels := ProjectLabels(p, RedisComponent)
-	// Redis takes only TLS with a client certificate: the probes present its own.
+	// Redis takes only TLS with a client certificate: the probes present its own, and
+	// sign in as the probe user, which needs no password.
 	ping := &corev1.ExecAction{Command: []string{
-		"redis-cli", "--tls",
+		"redis-cli", "--tls", "--user", redisUserProbe,
 		"--cacert", redisTLSPath + "/" + TLSCAKey,
 		"--cert", redisTLSPath + "/" + TLSCertKey,
 		"--key", redisTLSPath + "/" + TLSKeyKey,
@@ -157,15 +181,7 @@ func RedisStatefulSet(p *canyonosv1alpha1.CanyonProject, image, secretVersion st
 			Image: image,
 			Args:  []string{"redis-server", redisConfPath + "/" + RedisConfigKey},
 			Ports: []corev1.ContainerPort{{Name: redisContainer, ContainerPort: RedisPort}},
-			// redis-cli reads the password from REDISCLI_AUTH, so the probes never
-			// put it on a command line.
-			Env: []corev1.EnvVar{{
-				Name: "REDISCLI_AUTH",
-				ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
-					LocalObjectReference: corev1.LocalObjectReference{Name: RedisName(p.Name)},
-					Key:                  RedisPasswordKey,
-				}},
-			}},
+			Env:   []corev1.EnvVar{{Name: "REDISCLI_AUTH", Value: redisProbePassword}},
 			VolumeMounts: []corev1.VolumeMount{
 				{Name: volumeData, MountPath: redisDataPath},
 				{Name: volumeConfig, MountPath: redisConfPath, ReadOnly: true},
@@ -206,7 +222,7 @@ func RedisStatefulSet(p *canyonosv1alpha1.CanyonProject, image, secretVersion st
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{
 					Labels:      labels,
-					Annotations: map[string]string{ConfigHashAnnotation: secretVersion},
+					Annotations: map[string]string{ConfigHashAnnotation: secretUID},
 				},
 				Spec: pod,
 			},

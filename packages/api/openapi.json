@@ -288,6 +288,24 @@
         "required": ["generation", "action", "ok", "error", "code"],
         "additionalProperties": false
       },
+      "RedisPasswordRotation": {
+        "type": "object",
+        "properties": {
+          "requested": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": ["rotating", "stalled", "rotated", "refused", "failed"]
+          },
+          "message": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": ["requested", "state", "message"],
+        "additionalProperties": false
+      },
       "WorkflowGroupStatus": {
         "type": "object",
         "properties": {
@@ -373,6 +391,14 @@
             },
             "nullable": true
           },
+          "redis_password_rotation": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RedisPasswordRotation"
+              }
+            ],
+            "nullable": true
+          },
           "generation": {
             "type": "integer"
           },
@@ -415,6 +441,7 @@
           "endpoint",
           "agents",
           "machine_errors",
+          "redis_password_rotation",
           "generation",
           "applied_generation",
           "applying",
@@ -822,6 +849,8 @@
               "workflow_groups.controller_failed",
               "workflow_groups.reupload_needed",
               "workflow_groups.registration_required",
+              "workflow_groups.rotation_unsupported",
+              "workflow_groups.rotation_running",
               "registry.registration_failed",
               "registry.workflow_taken",
               "database.unavailable",
@@ -4052,6 +4081,165 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Response for status 401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Response for status 403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Response for status 404",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Response for status 409",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Response for status 413",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Response for status 422",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Response for status 429",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Response for status 500",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Response for status 502",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Response for status 503",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Response for status 504",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workflow-groups/{workflow_group_id}/redis-password/rotate": {
+      "post": {
+        "tags": ["WorkflowGroups"],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "kubernetesToken": []
+          }
+        ],
+        "operationId": "rotateRedisPassword",
+        "summary": "Rotate the Redis password",
+        "description": "Asks for a new password for the Redis of the running deploy, and returns at once. Redis takes the new password beside the old one, the pods move to the new one a few at a time, then the old one stops working. Nothing restarts Redis and no call fails. The `redis_password_rotation` of the status reports how far it got.\n\nKubernetes only, for now. On Docker, returns 409 `rotation_unsupported`; stop the workflow group and deploy it again for a new password. Also returns 409 `rotation_unsupported` for a workflow group on an external Redis, 409 `rotation_running` while a rotation runs, and 409 `not_running` when the deploy is not running.",
+        "parameters": [
+          {
+            "name": "workflow_group_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Response for status 202",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RedisPasswordRotation"
                 }
               }
             }

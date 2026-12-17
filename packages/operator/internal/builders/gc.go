@@ -173,13 +173,14 @@ func gcEnv(p *canyonosv1alpha1.CanyonProject, dashboardNamespace string) []corev
 	}
 	env = append(env, secretEnv(EnvAPIKeyHash, APIKeyName(p.Name), APIKeyHashKey, false))
 	env = append(env, TLSEnv(p, GCTLSName(p.Name))...)
-	return append(env, RedisEnv(p)...)
+	return append(env, RedisEnv(p, RedisUserController)...)
 }
 
 // RedisEnv tells a CanyonOS process which Redis to use and how to log in to it
-// (the CANYONOS_REDIS_* variables the core reads); the password always comes from a
-// Secret, never the pod spec.
-func RedisEnv(p *canyonosv1alpha1.CanyonProject) []corev1.EnvVar {
+// (the CANYONOS_REDIS_* variables the core reads): as `user` on the project's own
+// Redis, as the customer's Secret says on an external one. The password always comes
+// from a Secret, never the pod spec.
+func RedisEnv(p *canyonosv1alpha1.CanyonProject, user string) []corev1.EnvVar {
 	host, port := RedisHostPort(p)
 	env := []corev1.EnvVar{
 		{Name: "CANYONOS_REDIS_HOST", Value: host},
@@ -191,13 +192,16 @@ func RedisEnv(p *canyonosv1alpha1.CanyonProject) []corev1.EnvVar {
 		}
 		if secret := p.Spec.Redis.PasswordSecretRef; secret != "" {
 			env = append(env,
-				secretEnv("CANYONOS_REDIS_PASSWORD", secret, RedisPasswordKey, false),
-				secretEnv("CANYONOS_REDIS_USERNAME", secret, "username", true),
+				secretEnv("CANYONOS_REDIS_PASSWORD", secret, ExternalRedisPasswordKey, false),
+				secretEnv("CANYONOS_REDIS_USERNAME", secret, ExternalRedisUsernameKey, true),
 			)
 		}
 		return env
 	}
-	return append(env, secretEnv("CANYONOS_REDIS_PASSWORD", RedisName(p.Name), RedisPasswordKey, false))
+	return append(env,
+		corev1.EnvVar{Name: "CANYONOS_REDIS_USERNAME", Value: user},
+		secretEnv("CANYONOS_REDIS_PASSWORD", RedisName(p.Name), RedisPasswordKey(user), false),
+	)
 }
 
 // appEnv gives a pod the project's environment Secret (API keys from its .env).

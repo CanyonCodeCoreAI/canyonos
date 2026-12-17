@@ -65,6 +65,10 @@ UTIL_COMMANDS = (
         "remove",
         "Remove one workflow from the workflow group; its other workflows keep running",
     ),
+    (
+        "rotate-redis-password",
+        "Give the workflow group's Redis a new password, with no downtime (Kubernetes)",
+    ),
     ("serve", "Start local CanyonOS dashboard"),
     ("status", "Check whether a workflow group is running and where it answers"),
     ("stop", "Stop the workflow group and remove its containers, keeping its images"),

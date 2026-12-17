@@ -166,7 +166,10 @@ The key itself never reaches the cluster. A CanyonProject without `spec.auth` ge
 empty hash, so the CanyonOS API lets anyone who reaches it call its workflows.
 
 The operator never adopts an object it did not create. Pods that sign in to Redis carry
-the login Secret's version, so a rotated password restarts them.
+the ID of the passwords they use (`canyonos.canyoncode.ai/redis-login`), so new
+passwords restart them. On an external Redis that ID is the password Secret's version.
+How a rotation runs is in
+[Redis users and passwords](../guides/KUBERNETES.md#redis-users-and-passwords).
 
 The operator also keeps each project's CA and signs every part's certificate, so Redis,
 gRPC between replicas and the dashboard's reads are mutual TLS; a project on an external

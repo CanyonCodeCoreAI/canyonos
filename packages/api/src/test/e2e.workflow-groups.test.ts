@@ -889,6 +889,22 @@ describe('canyonos deploy registers the workflow group with the dashboard, and t
       expect.stringMatching(/^Could not read the deploy's state in Redis: /),
     ]);
   }, 60_000);
+
+  test('refuses a Redis password rotation on Docker, saying how to get a new password', async () => {
+    const group_id = crypto.randomUUID();
+    await create_up_controller(group_id);
+    expect(await group_status_when(group_id, ({ phase }) => phase === 'up')).toMatchObject({
+      redis_password_rotation: null,
+    });
+
+    const refused = await v1(`/${group_id}/redis-password/rotate`, { method: 'POST' });
+
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({
+      error: 'workflow_groups.rotation_unsupported',
+      message: expect.stringContaining('`canyonos stop`'),
+    });
+  }, 60_000);
 });
 
 describe("the API's container joins the network of a workflow group's Global Controller container", () => {

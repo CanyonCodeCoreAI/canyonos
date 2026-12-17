@@ -126,7 +126,7 @@ func listable(project *canyonosv1alpha1.CanyonProject) bool {
 func (r *DashboardRegistryReconciler) entry(
 	ctx context.Context, project *canyonosv1alpha1.CanyonProject,
 ) (registeredProject, error) {
-	options, certificate, err := r.Redis.options(ctx, project)
+	options, certificate, err := r.Redis.options(ctx, project, builders.RedisUserDashboard)
 	if err != nil {
 		return registeredProject{}, err
 	}
@@ -189,13 +189,26 @@ func listChanged(e event.TypedUpdateEvent[client.Object]) bool {
 	return listable(old) != listable(updated) ||
 		old.Spec.ProjectID != updated.Spec.ProjectID ||
 		old.Spec.DisplayName != updated.Spec.DisplayName ||
-		!equality.Semantic.DeepEqual(old.Spec.Redis, updated.Spec.Redis)
+		!equality.Semantic.DeepEqual(old.Spec.Redis, updated.Spec.Redis) ||
+		rotationMoved(old, updated)
 }
 
-// passwordRotated is a project's Redis rolling to a new password: its config-hash
-// annotation (its Secret's version) changes, while the project itself stays ready
-// throughout. An external Redis has no StatefulSet; the minute's resync picks up a
-// password changed in the customer's Secret.
+// rotationMoved is a Redis password rotation changing state: it starts with the new
+// password in the Secret, which the list must carry before the old one stops working,
+// and Redis does not restart for it. A rotation moving between Rotating and Stalled
+// lists the projects again too, which changes nothing.
+func rotationMoved(old, updated *canyonosv1alpha1.CanyonProject) bool {
+	before, after := old.Status.RedisPasswordRotation, updated.Status.RedisPasswordRotation
+	if before == nil || after == nil {
+		return (before == nil) != (after == nil)
+	}
+	return before.Request != after.Request || before.State != after.State
+}
+
+// passwordRotated is a project's Redis restarting on a new Secret (the old one
+// deleted): its config-hash annotation (the Secret's UID) changes, while the project
+// itself stays ready throughout. An external Redis has no StatefulSet; the minute's
+// resync picks up a password changed in the customer's Secret.
 func passwordRotated(e event.TypedUpdateEvent[client.Object]) bool {
 	old, oldOK := e.ObjectOld.(*appsv1.StatefulSet)
 	updated, newOK := e.ObjectNew.(*appsv1.StatefulSet)

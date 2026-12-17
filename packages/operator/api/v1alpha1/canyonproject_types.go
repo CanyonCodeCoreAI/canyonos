@@ -194,9 +194,42 @@ type CanyonProjectSpec struct {
 	Auth *AuthSpec `json:"auth,omitempty"`
 }
 
+// RedisPasswordRotationState is how far a Redis password rotation got.
+// +kubebuilder:validation:Enum=Rotating;Stalled;Rotated;Refused;Failed
+type RedisPasswordRotationState string
+
+const (
+	// RedisPasswordRotating: Redis accepts the new passwords beside the old ones
+	// while the project's pods move to the new ones.
+	RedisPasswordRotating RedisPasswordRotationState = "Rotating"
+	// RedisPasswordStalled: a pod that would move has no node to run on.
+	RedisPasswordStalled RedisPasswordRotationState = "Stalled"
+	// RedisPasswordRotated: the old passwords no longer work.
+	RedisPasswordRotated RedisPasswordRotationState = "Rotated"
+	// RedisPasswordRefused: the operator does not rotate this Redis's passwords (an
+	// external Redis, or a Redis Secret CanyonOS did not make).
+	RedisPasswordRefused RedisPasswordRotationState = "Refused"
+	// RedisPasswordFailed: the last step failed; the operator tries it again.
+	RedisPasswordFailed RedisPasswordRotationState = "Failed"
+)
+
+// RedisPasswordRotationStatus reports one Redis password rotation.
+type RedisPasswordRotationStatus struct {
+	// request is the rotate-redis-password annotation value this reports on.
+	Request string `json:"request"`
+
+	// state is how far the operator got with it.
+	State RedisPasswordRotationState `json:"state"`
+
+	// message says more, empty when there is nothing to add.
+	// +optional
+	Message string `json:"message,omitempty"`
+}
+
 // CanyonProjectStatus is what the operator last observed of the project.
 type CanyonProjectStatus struct {
-	// conditions: Ready, RedisReady, ControllerReady, EndpointReady.
+	// conditions: Ready, RedisReady, ControllerReady, EndpointReady, and
+	// RedisPasswordRotated once a rotation was asked for.
 	// +listType=map
 	// +listMapKey=type
 	// +optional
@@ -205,6 +238,12 @@ type CanyonProjectStatus struct {
 	// redisAddress is host:port of the project's Redis.
 	// +optional
 	RedisAddress string `json:"redisAddress,omitempty"`
+
+	// redisPasswordRotation is how far the last Redis password rotation asked for
+	// (the canyonos.canyoncode.ai/rotate-redis-password annotation) got; unset
+	// until one is asked for.
+	// +optional
+	RedisPasswordRotation *RedisPasswordRotationStatus `json:"redisPasswordRotation,omitempty"`
 
 	// observedGeneration is the spec generation the status describes.
 	// +optional

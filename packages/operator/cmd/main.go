@@ -164,6 +164,7 @@ func main() {
 		ControllerImage:    controllerImage,
 		RedisFor:           projectRedis.For,
 		RedisLogin:         projectRedis.Login,
+		RedisAdmin:         projectRedis,
 		PlatformUsers:      !fixedUsers,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "canyonproject")

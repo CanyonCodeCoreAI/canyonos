@@ -508,19 +508,60 @@ stays until you delete it.
 Never delete a CRD: Kubernetes then deletes every resource of that kind in the cluster.
 Deleting the CanyonProject CRD takes down every workflow on it.
 
-## Rotating the Redis password
+## Redis users and passwords
 
-The operator makes each workflow group's Redis password once, in the Secret
-`<project>-canyonos-redis`. Deleting the Secret rotates the password:
+A workflow group's Redis has one user for each kind of client, each with its own
+password in the Secret `<project>-canyonos-redis`:
+
+| User         | Used by                     | Can                                                                        |
+| ------------ | --------------------------- | -------------------------------------------------------------------------- |
+| `controller` | The Global Controller       | Read and write every key                                                   |
+| `agent`      | The agents and the endpoint | Read every key; write only requests' keys and replicas' status and metrics |
+| `dashboard`  | The CanyonOS API            | Read and write every key                                                   |
+| `operator`   | The operator                | Read and write every key; check and change passwords; close connections    |
+
+So the `agent` user, the one your code runs as, can't change routing, budget settings,
+governance or scaling. It can change a request's own budget, such as its max cost,
+because the LLM gateway in the agent's pod keeps it with that user. Apart from the
+operator's `ACL SETUSER`, `ACL GETUSER` and `CLIENT KILL`, no user can run admin or
+dangerous commands such as `CONFIG`, `KEYS` or `FLUSHALL`. The `default` user is off. Each pod gets its user and password
+in `CANYONOS_REDIS_USERNAME` and `CANYONOS_REDIS_PASSWORD`.
+
+To give every user a new password:
 
 ```bash
-kubectl -n <namespace> delete secret <project>-canyonos-redis
+canyonos rotate-redis-password
 ```
 
-The operator makes a new password, restarts Redis with it, then restarts the Global
-Controller, the endpoint and the agents, one pod at a time, so they sign in with it.
-Until a pod restarts it can't reach Redis, so requests fail for the minute or two this
-takes.
+Redis doesn't restart and no request fails:
+
+1. Redis accepts each user's new password beside the old one.
+2. The Global Controller, the endpoint and the agents restart on the new passwords,
+   rolling as they do for an update.
+3. Once no pod uses an old password, and at least 3 minutes have passed so the
+   dashboard has its new one, Redis stops accepting the old passwords and closes every connection opened
+   before the rotation started, and every dashboard connection. Should Redis restart
+   before its pod sees the new passwords, the operator removes the old ones again.
+
+The command follows the rotation until it ends; `canyonos status` shows it too. A
+rotation is `stalled` while a pod has no node to run on, and `failed`, with the error,
+when a step fails. The operator retries both, and the workflow group keeps running on
+the passwords Redis accepts. A new rotation can't start until the running one ends.
+
+Without the CLI, set the annotation `canyonos.canyoncode.ai/rotate-redis-password` on
+the CanyonProject to any new value, and read `status.redisPasswordRotation`:
+
+```bash
+kubectl -n <namespace> annotate cproj <project> --overwrite \
+  canyonos.canyoncode.ai/rotate-redis-password="$(date +%s)"
+kubectl -n <namespace> get cproj <project> -o jsonpath='{.status.redisPasswordRotation}'
+```
+
+A project on an external Redis is refused: change that password in its own Secret.
+
+Deleting `<project>-canyonos-redis` also gives every user a new password, but Redis
+restarts with only the new ones, and requests fail until every pod has restarted on
+them.
 
 ## OpenShift
 
@@ -576,8 +617,9 @@ has credentials for the built-in registry itself.
 - A replica that stops, on a scale-down, an update or `canyonos stop`, leaves routing,
   then finishes the calls it holds. It has 180 seconds from when it starts stopping; a
   call still running after that fails.
-- The dashboard's namespace holds every workflow's Redis password, in
-  `canyonos-dashboard-projects`. Let only cluster admins read Secrets there.
+- The dashboard's namespace holds the `dashboard` user's Redis password for every
+  workflow, in `canyonos-dashboard-projects`. That user reads and writes every key.
+  Let only cluster admins read Secrets there.
 - The builder admits any pod labeled as a CanyonOS build, and the dashboard's API takes
   telemetry from any pod labeled as a workflow's Global Controller. Labels are not proof
   of identity.

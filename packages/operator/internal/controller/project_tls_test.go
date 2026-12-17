@@ -23,7 +23,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	canyonosv1alpha1 "github.com/CanyonCodeCoreAI/canyonos-internal/packages/operator/api/v1alpha1"
@@ -221,33 +220,6 @@ var _ = Describe("CanyonProject controller: internal TLS", func() {
 		gc := &appsv1.Deployment{}
 		get(gc, builders.GCName(testProjectName))
 		Expect(gc.Spec.Template.Annotations[builders.TLSAnnotation]).NotTo(Equal(gcVersion))
-	})
-
-	It("brings the redis.conf of an earlier release up to date, keeping its password", func() {
-		project := validProject(testProjectName)
-		project.Namespace = namespace
-		Expect(k8sClient.Create(ctx, project)).To(Succeed())
-		earlier := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Name: builders.RedisName(testProjectName), Namespace: namespace},
-			Data: map[string][]byte{
-				builders.RedisPasswordKey: []byte("kept"),
-				builders.RedisConfigKey:   []byte("requirepass kept\nappendonly yes\n"),
-			},
-		}
-		Expect(controllerutil.SetControllerReference(project, earlier, k8sClient.Scheme())).To(Succeed())
-		Expect(k8sClient.Create(ctx, earlier)).To(Succeed())
-
-		reconcileProject()
-
-		secret := &corev1.Secret{}
-		get(secret, builders.RedisName(testProjectName))
-		Expect(string(secret.Data[builders.RedisPasswordKey])).To(Equal("kept"))
-		Expect(string(secret.Data[builders.RedisConfigKey])).To(Equal(builders.RedisConfig("kept")))
-		redisSet := &appsv1.StatefulSet{}
-		get(redisSet, builders.RedisName(testProjectName))
-		Expect(redisSet.Spec.Template.Annotations).To(
-			HaveKeyWithValue(builders.ConfigHashAnnotation, builders.SecretVersion(secret)),
-			"the new config rolls Redis")
 	})
 
 	It("gives each agent a certificate of its own, gone with the agent", func() {
