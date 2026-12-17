@@ -44,7 +44,15 @@ try:
     )
     from canyonos_core.controller.utils.gpu_metrics import read_gpu_percent
     from canyonos_core.controller.utils.redis_client import (
+        OUTAGE_WAIT_SECONDS,
+        REQUEST_ENDED_REPLY,
         RedisClient,
+        RESULT_DROPPED_MESSAGE,
+        RESULTS_DROPPED_METRIC,
+        VALUE_TOO_LARGE,
+        count_dropped,
+        is_impatient,
+        mark_impatient,
         write_unless_locked,
     )
     from canyonos_core.controller.utils import replica_identity
@@ -65,7 +73,18 @@ except ImportError:
     from gpu_metrics import read_gpu_percent
     from local_controller_frontend import STARTED_AT_METADATA, start_server
     from log_handler import LogHandler
-    from redis_client import RedisClient, write_unless_locked
+    from redis_client import (
+        OUTAGE_WAIT_SECONDS,
+        REQUEST_ENDED_REPLY,
+        RedisClient,
+        RESULT_DROPPED_MESSAGE,
+        RESULTS_DROPPED_METRIC,
+        VALUE_TOO_LARGE,
+        count_dropped,
+        is_impatient,
+        mark_impatient,
+        write_unless_locked,
+    )
     import canyonos_replica_identity as replica_identity
     from grpc_options import call_with_retry, open_channel
     from log_entry import build_failure_entry, logs_with_entry
@@ -141,6 +160,19 @@ UNKNOWN_METHOD = "UnknownMethod"
 RESULT_NOT_DELIVERED = "ResultNotDelivered"
 REPLICA_REMOVED_ERROR = "ReplicaRemovedError"
 
+# Counts, in the replica's metrics hash, each result or failure not stored because
+# cleanup had already locked its request.
+# Redis errors that pass with time: an outage, a restart's load, a full memory or a
+# failover. _retry_redis waits these out.
+_PASSING_REDIS_ERRORS = (
+    redis.ConnectionError,
+    redis.TimeoutError,
+    redis.exceptions.OutOfMemoryError,
+    redis.exceptions.ReadOnlyError,
+    redis.exceptions.MasterDownError,
+    redis.exceptions.TryAgainError,
+)
+
 ROUTING_ADDRESSES_KEY = "routing_table:addresses"
 ROUTING_STATEFUL_KEY = "routing_table:stateful"
 # The endpoint's controller publishes each budget question here as it arrives, for the CanyonOS API.
@@ -157,10 +189,26 @@ FORWARD_RETRIES = 8
 # Heartbeats a replica may miss before the calls it took are failed: it was killed and
 # nothing has replaced it yet.
 HEARTBEAT_MISSED_LIMIT = 6
+# Heartbeat intervals a replica must stay out of routing_table:replicas, with Redis
+# reachable and no new heartbeat from it, before the calls it took fail as gone. A table
+# republished without a replica that still runs, as around a Redis restart, fails nothing.
+GONE_AFTER_HEARTBEATS = 3
+# A replica whose heartbeat loop has not finished a pass for this long is stuck, so it
+# fails its liveness check and is restarted. A pass that ends in a Redis error still
+# counts as finished, so a Redis outage alone restarts nothing.
+HEARTBEAT_STUCK_SECONDS = 60
+# How long one send of a result to its caller may take. The caller stores it in its own
+# Redis, which may wait out an outage of up to OUTAGE_WAIT_SECONDS first.
+RESULT_SEND_TIMEOUT_SECONDS = OUTAGE_WAIT_SECONDS + 30
+# Threads that fail calls for the heartbeat loop (lost replicas, a drain's leftovers),
+# so a slow caller or Redis never holds up the heartbeat.
+FAILURE_SENDERS = 4
 # How long a channel to a restarted replica stays open for the calls still on it.
 RETIRED_CHANNEL_CLOSE_SECONDS = 60
-# One question's wait plus 5 minutes; a call that asks several can still outrun it.
-FUTURE_RESULT_TIMEOUT_SECONDS = human_input.QUESTION_TIMEOUT_SECONDS + 300
+# How much longer than its workflow's max running time a call waits on another call's
+# result, so the Global Controller ends the request first. Time the request spends
+# waiting on a person does not count (wait_for_result's `running_time`).
+RESULT_WAIT_MARGIN_SECONDS = 300
 ENDPOINT_LOG_SOURCE = "Endpoint"
 # Every outbound call goes through the gateway, so a gateway that keeps dying fails the replica.
 MAX_GATEWAY_RESTARTS = 3
@@ -203,16 +251,40 @@ def _arg_label(path):
     return str(path[0]) + "".join(f"[{step!r}]" for step in path[1:])
 
 
-def _resolved(value):
-    """Wait on every Future in `value`, at any depth of dicts, lists and tuples, and
-    return a copy with each one replaced by its result, as its declared type."""
+def _resolved(value, timeout):
+    """Wait on every Future in `value`, at any depth of dicts, lists and tuples, for up
+    to `timeout` seconds of running time each, and return a copy with each one replaced
+    by its result, as its declared type."""
     if isinstance(value, Future):
-        return value.resolved(timeout=FUTURE_RESULT_TIMEOUT_SECONDS)
+        return value.resolved(timeout=timeout, running_time=True)
     if isinstance(value, dict):
-        return {k: _resolved(v) for k, v in value.items()}
+        return {k: _resolved(v, timeout) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
-        return type(value)(_resolved(v) for v in value)
+        return type(value)(_resolved(v, timeout) for v in value)
     return value
+
+
+class ResultDropped(AgentCallError):
+    """A call finished after cleanup locked its request, so its result was not stored."""
+
+    def __init__(self):
+        super().__init__(RESULT_DROPPED_MESSAGE)
+
+
+def _store_refusal_text(what, error):
+    """Why Redis did not store the call's `what` (input, result), for its caller."""
+    text = str(error)
+    if text.startswith(VALUE_TOO_LARGE):
+        return f"The call's {what} is too large to store. {text[len(VALUE_TOO_LARGE) :].strip()}"
+    return f"Redis did not store the call's {what}. {text}"
+
+
+class ResultNotStored(AgentCallError):
+    """Redis refused or missed a call's result past its outage wait. The call itself
+    worked, so this is not counted as the agent's failure."""
+
+    def __init__(self, error):
+        super().__init__(_store_refusal_text("result", error))
 
 
 def _log_budget_answer(reply, agent, more, limit, spent):
@@ -256,9 +328,12 @@ class LocalController(object):
         # agent has loaded successfully.
         redis_host = os.environ.get("CANYONOS_REDIS_HOST", "localhost")
         redis_port = int(os.environ.get("CANYONOS_REDIS_PORT", 6379))
-        self.redis = RedisClient(host=redis_host, port=redis_port)
+        self.redis = RedisClient(host=redis_host, port=redis_port, patient=True)
         self._budget = budget.Budget(
-            redis_host, redis_port, os.environ.get("CANYONOS_BUDGET_REDIS")
+            redis_host,
+            redis_port,
+            os.environ.get("CANYONOS_BUDGET_REDIS"),
+            patient=True,
         )
         self._metrics_interval = float(os.environ.get("CANYONOS_POLL_INTERVAL", 5))
         # Before the server serves, so no call arrives ahead of its admission check.
@@ -293,6 +368,9 @@ class LocalController(object):
         self._started_at_seen = {}
         # Addresses of forwards whose replica left routing_table:replicas, as of the last tick.
         self._gone = set()
+        # Each forward's address missing from routing_table:replicas: (since when, on the
+        # monotonic clock; _redis_reachable_since then; its heartbeat's observed_at then).
+        self._missing_since = {}
         # Cache for gRPC stubs to remote controllers
         self._remote_channels = {}  # address -> grpc.Channel
         self._remote_stubs = {}  # address -> LocalControllerStub
@@ -354,6 +432,7 @@ class LocalController(object):
         # Periodically publish replica metrics, on the same cadence
         # GlobalController polls with (via CANYONOS_POLL_INTERVAL).
         self._metrics_key = f"controller:{self.agent_host}:{self.public_port}:metrics"
+        self.servicer.metrics_key = self._metrics_key
         # Written by the reconciler when it starts draining this replica.
         self._draining_key = f"controller:{self.agent_host}:{self.public_port}:draining"
         self._draining = False
@@ -382,11 +461,21 @@ class LocalController(object):
                 "canyonos.agent.requests": 0,
                 "canyonos.agent.failures": 0,
                 "canyonos.agent.requests.completed": 0,
+                RESULTS_DROPPED_METRIC: 0,
                 "queue_time_ms_total": 0,
                 "execution_ms_total": 0,
             },
         )
         self._metrics_stop_event = threading.Event()
+        # Runs the failures the heartbeat loop decides on (_fail_in_background).
+        self._failure_sender = ThreadPoolExecutor(
+            max_workers=FAILURE_SENDERS, thread_name_prefix="fail-calls"
+        )
+        # When the heartbeat loop last finished a pass, for the liveness check.
+        self._loop_passed_at = time.monotonic()
+        # Since when this replica has reached Redis without a break, for judging other
+        # replicas' heartbeats (_fail_calls_to_lost_replicas). None while it cannot.
+        self._redis_reachable_since = None
         self._metrics_thread = threading.Thread(target=self._metrics_loop, daemon=True)
         self._status_lock = threading.Lock()
         # Before the agent loads, so a slow constructor reads as starting, not as a
@@ -497,6 +586,9 @@ class LocalController(object):
         Redis: a Redis outage must not make every replica look dead at once."""
         if not self._metrics_thread.is_alive():
             return self._status, False, "metrics thread stopped"
+        stuck = time.monotonic() - self._loop_passed_at
+        if stuck > max(HEARTBEAT_STUCK_SECONDS, 3 * self._metrics_interval):
+            return self._status, False, f"heartbeat loop stuck for {int(stuck)}s"
         gateway = getattr(self, "_gateway_process", None)
         if gateway is not None and gateway.poll() is not None:
             return (
@@ -699,7 +791,9 @@ class LocalController(object):
     def _metrics_loop(self):
         """Background thread: periodically publish replica metrics, refresh status, and
         lower how many calls this replica runs at once to what fits in its memory,
-        holding it while its CPU is full."""
+        holding it while its CPU is full. Never waits out a Redis outage: each pass
+        ends at the first command that cannot reach Redis."""
+        mark_impatient()
         while not self._metrics_stop_event.is_set():
             # First and on its own, so a failure later in the tick never leaves stale rules.
             self._refresh_rules()
@@ -724,7 +818,13 @@ class LocalController(object):
                     self._fail_unfinished()
                 self._release_cleaned_requests()
                 metrics = self._collect_metrics()
-                self.redis.hset_multiple(self._metrics_key, metrics)
+                # started_at on every heartbeat: a Redis that lost the hash, or the
+                # operator's cleanup of a gone pod's keys, must not leave it without one.
+                self.redis.hset_multiple(
+                    self._metrics_key, {**metrics, "started_at": self._started_at}
+                )
+                if self._redis_reachable_since is None:
+                    self._redis_reachable_since = time.time()
                 with self._status_lock:
                     if self._status == "healthy":
                         self.redis.set(self._status_key, "healthy")
@@ -742,7 +842,10 @@ class LocalController(object):
                         )
                     )
             except Exception as e:
+                if isinstance(e, (redis.ConnectionError, redis.TimeoutError)):
+                    self._redis_reachable_since = None
                 logger.warning("Metrics loop encountered an error: %s", e)
+            self._loop_passed_at = time.monotonic()
             # Outside the try, so an unreachable Redis cannot keep a stopping replica alive.
             if self._shutdown_at is not None and (
                 self._is_idle() or time.time() >= self._shutdown_at
@@ -883,7 +986,34 @@ class LocalController(object):
         agent's pausing spend rule (once per request), and when the call to `url` with
         `body` might take the request past its max cost, stop, ask, or switch the call's
         model as its workflow's on_max_cost says. Returns why the call is refused; None
-        sends it, with its new model and the id of what it reserved of the max cost in `headers`."""
+        sends it, with its new model and the id of what it reserved of the max cost in `headers`.
+        A call that needs its budget checked is refused while Redis, which holds the
+        budget, stays unreachable past its outage wait, or returns an error: sending it
+        would spend unchecked."""
+        try:
+            return self._spend_cap_and_max_cost_refusal(headers, url, body)
+        except redis.AuthenticationError as e:
+            logger.warning("Refusing an LLM call whose budget can't be checked: %s", e)
+            return (
+                "canyonos denied: this call's budget can't be checked. The workflow "
+                "group's Redis refused this agent's login."
+            )
+        except (redis.ConnectionError, redis.TimeoutError) as e:
+            logger.warning("Refusing an LLM call whose budget can't be checked: %s", e)
+            return (
+                "canyonos denied: this call's budget can't be checked because the "
+                "workflow group's Redis is not answering. Try again shortly."
+            )
+        except redis.RedisError as e:
+            # Full, loading, or refusing a command: the budget still can't be checked.
+            logger.warning("Refusing an LLM call whose budget can't be checked: %s", e)
+            return (
+                "canyonos denied: this call's budget can't be checked. The workflow "
+                "group's Redis returned an error."
+            )
+
+    def _spend_cap_and_max_cost_refusal(self, headers, url, body):
+        """_enforce_spend_cap_and_max_cost, without handling a Redis outage."""
         agent = canyonos_context.get_current_agent()
         request_id = canyonos_context.get_request_id()
         rule = governance.tripped_rule(self._rules, agent)
@@ -998,7 +1128,23 @@ class LocalController(object):
         if not agent_name or not function or not future_id:
             # Left to _process_request, which reports it as MalformedRequest.
             return None
-        refusal = governance.refuse_call(
+        # A root call's input is checked against its workflow's max input size. The
+        # CanyonOS API checks it first; this covers any other sender.
+        too_large = (
+            governance.input_refusal(
+                self.redis.client, agent_name, data.get("args") or {}
+            )
+            if not data.get("parent")
+            else None
+        )
+        if too_large is not None:
+            # Only the size and the reason are kept, not the input itself.
+            write_unless_locked(
+                self.redis.client,
+                data.get("request_id"),
+                ("HDEL", f"future:{future_id}", "args"),
+            )
+        refusal = too_large or governance.refuse_call(
             self._rules,
             agent_name,
             function,
@@ -1085,7 +1231,11 @@ class LocalController(object):
                 return existing
             # No existing binding — pick randomly and persist to Hash
             chosen = random.choice(available_addresses)
-            self.redis.hset(affinity_key, agent_name, chosen)
+            write_unless_locked(
+                self.redis.client,
+                request_id,
+                ("HSET", affinity_key, agent_name, chosen),
+            )
             logger.info(
                 "Affinity set: %s -> %s (request %s)", agent_name, chosen, request_id
             )
@@ -1146,17 +1296,24 @@ class LocalController(object):
         numbers of a call that ran, stored in that write too."""
         if not future_id:
             return
+        # A failure passed on from a called agent keeps that agent's wording.
+        prefixed = isinstance(error, BaseException) and not isinstance(
+            error, AgentCallError
+        )
+        message = str(error)
+        if prefixed:
+            message = f"{type(error).__name__}: {message}"
 
-        try:
+        def record_failure():
+            """Store the failure, and return the message it was stored with."""
             record = self.redis.hgetall(f"future:{future_id}")
-            message = str(error)
-            # A failure passed on from a called agent keeps that agent's wording.
-            if isinstance(error, BaseException) and not isinstance(
-                error, AgentCallError
-            ):
-                message = f"{record.get('service')}.{record.get('method')} failed: {type(error).__name__}: {message}"
+            stored_message = message
+            if prefixed:
+                stored_message = (
+                    f"{record.get('service')}.{record.get('method')} failed: {message}"
+                )
             failure = {
-                "error": message,
+                "error": stored_message,
                 "failed": 1,
                 # A call that already ended keeps its end time.
                 "finished_at": record.get("finished_at") or time.time_ns(),
@@ -1175,22 +1332,71 @@ class LocalController(object):
                     error_name=error_name,
                 )
                 failure["logs"] = logs_with_entry(record.get("logs"), entry)
-            # One write, so a reader never sees the failure without its log.
-            write_unless_locked(
-                self.redis.client, request_id, ("HSET", f"future:{future_id}", failure)
+            # One write, so a reader never sees the failure without its log. A request
+            # the Global Controller ended keeps the reason it gave, checked in the same step.
+            written = write_unless_locked(
+                self.redis.client,
+                request_id,
+                ("HSET", f"future:{future_id}", failure),
+                unless_ended=f"future:{future_id}",
             )
+            if written == REQUEST_ENDED_REPLY:
+                ended = self.redis.hget(f"future:{future_id}", "error")
+                return ended or stored_message, True, record
+            return stored_message, written is not None, record
 
+        def after_failure(stored_message, written, record):
+            if not written and not isinstance(error, ResultDropped):
+                logger.warning(
+                    "Request %s already finished, so the failure of future %s was "
+                    "dropped: %s",
+                    request_id,
+                    future_id,
+                    stored_message,
+                )
+                # Not retried, so a retry cannot count it twice.
+                self._quietly(
+                    lambda: count_dropped(
+                        self.redis.client, self._metrics_key, request_id, future_id
+                    ),
+                    "count a dropped failure",
+                )
             # A root call, one with no parent, rejected before it started still
             # needs its request cleaned up.
             if record.get("request_id") and not record.get("parent"):
-                self.redis.sadd("request:completed", record["request_id"])
+                self._retry_redis(
+                    lambda: self.redis.sadd("request:completed", record["request_id"]),
+                    f"the end of future {future_id}",
+                )
 
+        # The caller learns of the failure only from this write or the messages
+        # below, so a Redis that refuses it or is out gets OUTAGE_WAIT_SECONDS.
+        try:
+            stored = self._retry_redis(
+                record_failure, f"the failure of future {future_id}"
+            )
+            message = stored[0]
+            after_failure(*stored)
+        except Exception as e:
+            # Never let the failure-recording path itself raise -- callers rely on this being a safe sink.
+            logger.error("Failed to record failure for future %s: %s", future_id, e)
+
+        try:
             # Unblock any consumers waiting on this future so a failed dependency surfaces as an error.
             self._fan_out_to_consumers(
                 future_id, request_id, failed=1, error_message=message
             )
+        except Exception as e:
+            logger.error(
+                "Failed to send the failure of future %s to its consumers: %s",
+                future_id,
+                e,
+            )
 
-            if origin and origin != self._my_address:
+        # Needs no Redis, so a caller on another machine learns of the failure even
+        # when this Redis is out.
+        if origin and origin != self._my_address:
+            try:
                 self._send_result_callback(
                     origin,
                     future_id,
@@ -1198,9 +1404,49 @@ class LocalController(object):
                     failed=1,
                     error_message=message,
                 )
+            except Exception as e:
+                logger.error(
+                    "Failed to send the failure of future %s to %s: %s",
+                    future_id,
+                    origin,
+                    e,
+                )
+
+    def _quietly(self, action, what):
+        """Run `action` and return its result; log an error and return None if it
+        raises, so bookkeeping never stops a caller from hearing about its call."""
+        try:
+            return action()
         except Exception as e:
-            # Never let the failure-recording path itself raise -- callers rely on this being a safe sink.
-            logger.error("Failed to record failure for future %s: %s", future_id, e)
+            logger.error("Could not %s: %s", what, e)
+            return None
+
+    def _retry_redis(self, action, what):
+        """Run `action`, retrying for up to OUTAGE_WAIT_SECONDS while Redis cannot be
+        reached or refuses it for a while (full, loading, read-only); then raise the
+        last error. Other errors, such as a refused login or permission, are raised at
+        once. A thread marked impatient, such as the metrics loop, tries once."""
+        started = time.monotonic()
+        delay = 0.5
+        while True:
+            try:
+                return action()
+            except _PASSING_REDIS_ERRORS as error:
+                if (
+                    isinstance(error, redis.AuthenticationError)
+                    or is_impatient()
+                    or time.monotonic() - started >= OUTAGE_WAIT_SECONDS
+                ):
+                    raise
+                if delay == 0.5:
+                    logger.warning(
+                        "Redis did not store %s, retrying for up to %d s: %s",
+                        what,
+                        OUTAGE_WAIT_SECONDS,
+                        error,
+                    )
+                time.sleep(delay)
+                delay = min(delay * 2, 5)
 
     def _fail_waiting_questions(self, request_id):
         """Fail every question a finished request still has waiting, so each agent that
@@ -1266,7 +1512,11 @@ class LocalController(object):
         # 2. Unpack affinities from baggage into local Redis Hash
         affinities = baggage.get("affinities", {})
         if request_id and affinities:
-            self.redis.hset_multiple(f"affinity:{request_id}", affinities)
+            write_unless_locked(
+                self.redis.client,
+                request_id,
+                ("HSET", f"affinity:{request_id}", affinities),
+            )
 
         if not agent_name or not function or not future_id:
             logger.error("Malformed request, missing required fields: %s", data)
@@ -1467,14 +1717,26 @@ class LocalController(object):
             self._max_workers = max_workers
         self._drain()
 
-    def _resolve_future_args(
-        self, args, future_args, request_id, timeout=FUTURE_RESULT_TIMEOUT_SECONDS
-    ):
+    def _result_timeout(self, agent_name):
+        """How long a call to `agent_name` waits on another call's result, in running
+        time: its workflow's max running time plus RESULT_WAIT_MARGIN_SECONDS."""
+        return (
+            governance.workflow_limit(
+                self.redis.client,
+                governance.MAX_RUNNING_SECONDS_KEY,
+                agent_name.split(".", 1)[0],
+                governance.DEFAULT_MAX_RUNNING_SECONDS,
+            )
+            + RESULT_WAIT_MARGIN_SECONDS
+        )
+
+    def _resolve_future_args(self, args, future_args, request_id, timeout):
         """
         Replace each Future in the args with its result, waiting for it
-        (wait_for_result), as the type its function declares. `future_args` lists
-        each one as a top-level argument name or as a reference from _future_refs,
-        whose value at that path is the Future's id. Other args pass through.
+        (wait_for_result) up to `timeout` seconds of running time, as the type its
+        function declares. `future_args` lists each one as a top-level argument name
+        or as a reference from _future_refs, whose value at that path is the Future's
+        id. Other args pass through.
         """
         resolved = dict(args)
         copied = set()
@@ -1492,7 +1754,9 @@ class LocalController(object):
                 "Arg '%s' is Future %s, waiting for result...", label, future_id
             )
             try:
-                text = wait_for_result(self.redis, future_id, request_id, timeout)
+                text = wait_for_result(
+                    self.redis, future_id, request_id, timeout, running_time=True
+                )
             except TimeoutError:
                 # Another machine's Redis has no record of a producer that ran elsewhere.
                 producer = self.redis.hgetall(f"future:{future_id}")
@@ -1502,7 +1766,7 @@ class LocalController(object):
                     else ""
                 )
                 raise TimeoutError(
-                    f"Timed out after {timeout}s waiting for argument '{label}'{source}."
+                    f"Timed out after {timeout}s of running time waiting for argument '{label}'{source}."
                 ) from None
             holder[path[-1]] = convert_result(text, ref.get("returns"))
             logger.info("Future %s resolved for arg '%s'", future_id, label)
@@ -1553,7 +1817,30 @@ class LocalController(object):
         commands = [("HSET", f"future:{future_id}", initial_fields)]
         if request_id:
             commands.append(("SADD", f"request:{request_id}:futures", future_id))
-        if write_unless_locked(self.redis.client, request_id, *commands) is None:
+        try:
+            written = self._retry_redis(
+                lambda: write_unless_locked(self.redis.client, request_id, *commands),
+                f"the start of future {future_id}",
+            )
+        except redis.RedisError as error:
+            # Without this record the call can't run. Its caller gets the reason
+            # instead of waiting until its timeout.
+            logger.error(
+                "Not running %s.%s (future=%s): %s",
+                agent_name,
+                function,
+                future_id,
+                error,
+            )
+            self._mark_future_failed(
+                future_id,
+                request_id,
+                AgentCallError(_store_refusal_text("input", error)),
+                origin,
+                log_entry=False,
+            )
+            return
+        if written is None:
             logger.warning(
                 "Not running %s.%s (future=%s): request %s already finished",
                 agent_name,
@@ -1601,7 +1888,10 @@ class LocalController(object):
         failure = None
         try:
             # Resolve any Future IDs in the args before executing
-            args = self._resolve_future_args(args, future_args, request_id)
+            result_timeout = self._result_timeout(agent_name)
+            args = self._resolve_future_args(
+                args, future_args, request_id, result_timeout
+            )
             # Once its arguments resolved, so the reviewer sees what the call runs with.
             gate = governance.review_for(self._rules, agent_name)
             if request_id and gate is not None:
@@ -1626,7 +1916,7 @@ class LocalController(object):
             started = True
             returned = result = method(**args)
             if is_root:
-                returned = result = _resolved(result)
+                returned = result = _resolved(result, result_timeout)
                 if not isinstance(result, dict):
                     result = {"value": result}
 
@@ -1657,24 +1947,65 @@ class LocalController(object):
 
             if future_id in self._cut_off:
                 return
-            # Write result to local Redis
-            write_unless_locked(
-                self.redis.client,
-                request_id,
-                ("HSET", f"future:{future_id}", "result", serialized, "failed", 0),
-            )
-            succeeded = True
+            # Write result to local Redis. A Redis that is out or full gets
+            # OUTAGE_WAIT_SECONDS, as a failure does. When the Global Controller ended
+            # the request, its failure stays the outcome: checked in the same step.
+            try:
+                written = self._retry_redis(
+                    lambda: write_unless_locked(
+                        self.redis.client,
+                        request_id,
+                        (
+                            "HSET",
+                            f"future:{future_id}",
+                            "result",
+                            serialized,
+                            "failed",
+                            0,
+                        ),
+                        unless_ended=f"future:{future_id}" if is_root else None,
+                    ),
+                    f"the result of future {future_id}",
+                )
+            except redis.RedisError as store_error:
+                raise ResultNotStored(store_error) from None
+            if written == REQUEST_ENDED_REPLY:
+                logger.info(
+                    "Not storing the result of %s.%s: request %s already ended",
+                    agent_name,
+                    function,
+                    request_id,
+                )
+                return
+            if written is None:
+                # Cleanup locked the request while the call ran: nothing was stored.
+                logger.warning(
+                    "Dropped the result of %s.%s (future=%s): request %s already finished",
+                    agent_name,
+                    function,
+                    future_id,
+                    request_id,
+                )
+                self._quietly(
+                    lambda: count_dropped(
+                        self.redis.client, self._metrics_key, request_id, future_id
+                    ),
+                    "count a dropped result",
+                )
+                failure = ResultDropped()
+            else:
+                succeeded = True
 
-            # Push the result to any consumers registered on this machine.
-            self._fan_out_to_consumers(future_id, request_id, result=serialized)
+                # Push the result to any consumers registered on this machine.
+                self._fan_out_to_consumers(future_id, request_id, result=serialized)
 
-            logger.info(
-                "Completed %s.%s (future=%s) -> %s",
-                agent_name,
-                function,
-                future_id,
-                serialized,
-            )
+                logger.info(
+                    "Completed %s.%s (future=%s) -> %s",
+                    agent_name,
+                    function,
+                    future_id,
+                    serialized,
+                )
         except Exception as e:
             logger.error("Failed to execute %s.%s: %s", agent_name, function, e)
 
@@ -1710,10 +2041,13 @@ class LocalController(object):
                 **({"queue_time": queue_time} if queue_time is not None else {}),
             }
             if failure is None:
-                write_unless_locked(
-                    self.redis.client,
-                    request_id,
-                    ("HSET", f"future:{future_id}", final),
+                self._quietly(
+                    lambda: write_unless_locked(
+                        self.redis.client,
+                        request_id,
+                        ("HSET", f"future:{future_id}", final),
+                    ),
+                    f"store the final numbers of future {future_id}",
                 )
             elif isinstance(failure, human_input.ReviewRefused):
                 # The reviewer's decision, not the agent's failure: the call never ran.
@@ -1724,6 +2058,16 @@ class LocalController(object):
                     error_name=failure.error_name,
                     final=final,
                 )
+            elif isinstance(failure, ResultDropped):
+                # Not the agent's failure. Its caller, if still waiting, gets the error.
+                self._mark_future_failed(
+                    future_id,
+                    request_id,
+                    failure,
+                    error_name=REQUEST_FINISHED,
+                    log_entry=False,
+                    final=final,
+                )
             else:
                 # A call whose arguments never arrived, or that only passed on a called agent's failure, is not this agent's failure.
                 own_failure = started and not isinstance(failure, AgentCallError)
@@ -1732,17 +2076,28 @@ class LocalController(object):
                     future_id, request_id, failure, log_entry=own_failure, final=final
                 )
                 if own_failure:
-                    self.redis.hincrby(self._metrics_key, "canyonos.agent.failures", 1)
-            self.redis.hincrby(
-                self._metrics_key, "canyonos.agent.requests.completed", 1
-            )
-            self.redis.hincrby(
-                self._metrics_key, "execution_ms_total", round(wall_duration * 1000)
-            )
-            if queue_time is not None:
+                    self._quietly(
+                        lambda: self.redis.hincrby(
+                            self._metrics_key, "canyonos.agent.failures", 1
+                        ),
+                        "count a failure",
+                    )
+
+            def count_call():
                 self.redis.hincrby(
-                    self._metrics_key, "queue_time_ms_total", round(queue_time * 1000)
+                    self._metrics_key, "canyonos.agent.requests.completed", 1
                 )
+                self.redis.hincrby(
+                    self._metrics_key, "execution_ms_total", round(wall_duration * 1000)
+                )
+                if queue_time is not None:
+                    self.redis.hincrby(
+                        self._metrics_key,
+                        "queue_time_ms_total",
+                        round(queue_time * 1000),
+                    )
+
+            self._quietly(count_call, "store the call's metrics")
 
             # Send the completion callback only now that every final metric
             # has been written, so the snapshot sent to origin is complete.
@@ -1757,17 +2112,26 @@ class LocalController(object):
                         error_message="",
                     )
                 else:
-                    error_message = self.redis.hget(f"future:{future_id}", "error")
+                    error_message = self._quietly(
+                        lambda: self.redis.hget(f"future:{future_id}", "error"),
+                        f"read the error of future {future_id}",
+                    )
                     self._send_result_callback(
                         origin,
                         future_id,
                         request_id,
                         failed=1,
-                        error_message=error_message or "",
+                        error_message=error_message or str(failure),
                     )
 
             if is_root:
-                self.redis.sadd("request:completed", request_id)
+                self._quietly(
+                    lambda: self._retry_redis(
+                        lambda: self.redis.sadd("request:completed", request_id),
+                        f"the end of request {request_id}",
+                    ),
+                    f"store the end of request {request_id}",
+                )
 
             canyonos_context.set_current_future_id(parent or "")
 
@@ -1899,7 +2263,14 @@ class LocalController(object):
             )
 
         stub = self._get_remote_stub(origin)
-        snapshot = self.redis.hgetall(f"future:{future_id}")
+        # Without the record, the caller still gets the outcome.
+        snapshot = (
+            self._quietly(
+                lambda: self.redis.hgetall(f"future:{future_id}"),
+                f"read future {future_id}",
+            )
+            or {}
+        )
         snapshot.update(
             {
                 "future_id": future_id,
@@ -1915,7 +2286,10 @@ class LocalController(object):
         logger.info("Payload: Future %s,Sent %s ", future_id, payload)
         request = local_controller_pb2.JsonResponse(response=payload)
         try:
-            call_with_retry(lambda: stub.WriteResult(request), origin)
+            call_with_retry(
+                lambda: stub.WriteResult(request, timeout=RESULT_SEND_TIMEOUT_SECONDS),
+                origin,
+            )
             logger.info(
                 "Sent result callback to %s for future %s, result %s",
                 origin,
@@ -1926,7 +2300,10 @@ class LocalController(object):
         except Exception as e:
             logger.error("Failed to send result callback to %s: %s", origin, e)
             # Otherwise marking it failed sends to the same unreachable consumer again.
-            self.redis.srem(f"future:{future_id}:consumers", origin)
+            self._quietly(
+                lambda: self.redis.srem(f"future:{future_id}:consumers", origin),
+                f"remove a consumer of future {future_id}",
+            )
             # A failed call keeps its own error; only an undeliverable result becomes one.
             if not failed:
                 reason = e.details() if isinstance(e, grpc.Call) else e
@@ -1950,7 +2327,10 @@ class LocalController(object):
                 }
             )
             try:
-                stub.WriteResult(local_controller_pb2.JsonResponse(response=note))
+                stub.WriteResult(
+                    local_controller_pb2.JsonResponse(response=note),
+                    timeout=RESULT_SEND_TIMEOUT_SECONDS,
+                )
             except Exception as note_error:
                 logger.error(
                     "Could not tell %s that future %s failed: %s",
@@ -1968,6 +2348,7 @@ class LocalController(object):
         if not published:
             # Nothing has published the table (every writer lists each agent, even one
             # with no replica): failing every call as gone would be the wrong answer.
+            self._gone, self._missing_since = set(), {}
             return
         known = {
             address
@@ -1975,41 +2356,98 @@ class LocalController(object):
             for address in json.loads(addresses)
         }
         forwarded = list(self._forwarded.items())
-        self._gone = {address for _, address in forwarded if address not in known}
         with self._remote_stubs_lock:
             connected = set(self._remote_stubs)
-        heartbeats = self._heartbeats(
-            {address for _, address in forwarded if address in known} | connected
-        )
+        heartbeats = self._heartbeats({address for _, address in forwarded} | connected)
         for address, (started_at, _) in heartbeats.items():
             self._note_started_at(address, started_at)
+        self._gone = self._gone_from_routing(
+            {address for _, address in forwarded if address not in known}, heartbeats
+        )
         stale_before = time.time() - HEARTBEAT_MISSED_LIMIT * self._metrics_interval
+        reachable_since = self._redis_reachable_since or time.time()
         for future_id, address in forwarded:
+            started_at, observed_at = heartbeats.get(address, (None, None))
+            if observed_at is not None:
+                # Time Redis was down doesn't count: no replica could report then.
+                observed_at = max(observed_at, reachable_since)
             why = self._why_lost(
-                future_id, address, heartbeats.get(address, (None, None)), stale_before
+                future_id, address, (started_at, observed_at), stale_before
             )
             if why is None:
                 continue
-            call = self.redis.hgetall(f"future:{future_id}")
+            # Out of the forwards now, so the next pass does not fail it again.
+            self._forwarded.pop(future_id, None)
+            self._taken_started_at.pop(future_id, None)
             logger.warning("Failing %s: %s at %s.", future_id, why, address)
-            self._mark_future_failed(
-                future_id,
-                call.get("request_id"),
-                f"{call.get('service')}.{call.get('method')} stopped before it "
-                f"finished: {why}.",
-                error_name=REPLICA_REMOVED_ERROR,
-            )
+            self._fail_in_background(self._fail_lost_call, future_id, why)
+
+    def _fail_lost_call(self, future_id, why):
+        """Fail the call `future_id` a lost replica took, saying `why`."""
+        call = self.redis.hgetall(f"future:{future_id}")
+        self._mark_future_failed(
+            future_id,
+            call.get("request_id"),
+            f"{call.get('service')}.{call.get('method')} stopped before it "
+            f"finished: {why}.",
+            error_name=REPLICA_REMOVED_ERROR,
+        )
+
+    def _fail_in_background(self, fail, *args, **kwargs):
+        """Run `fail` on a FAILURE_SENDERS thread, not the heartbeat loop: it writes to
+        Redis and sends to callers, each of which may wait out an outage."""
+
+        def run():
+            try:
+                fail(*args, **kwargs)
+            except Exception as e:
+                logger.error("Could not fail a call: %s", e)
+
+        self._failure_sender.submit(run)
+
+    def _gone_from_routing(self, missing, heartbeats):
+        """The addresses in `missing`, those not in routing_table:replicas this pass,
+        whose replicas are gone: missing on every pass for GONE_AFTER_HEARTBEATS
+        heartbeat intervals, with Redis reachable all that time, and with no new
+        heartbeat from them meanwhile. A replica that still reports runs, so the calls
+        it took still finish whatever one read of the table says. `heartbeats` is
+        _heartbeats' answer; a replica whose heartbeat is in another machine's Redis has
+        none here and is judged by the table alone."""
+        now = time.monotonic()
+        tracked = {}
+        for address in missing:
+            observed_at = heartbeats.get(address, (None, None))[1]
+            first = (now, self._redis_reachable_since, observed_at)
+            since, reachable_since, seen = self._missing_since.get(address, first)
+            # Count again from now after a Redis outage or a new heartbeat.
+            if reachable_since != self._redis_reachable_since or seen != observed_at:
+                since, reachable_since, seen = first
+            if since == now:
+                logger.info(
+                    "The replica at %s is not in routing_table:replicas; its calls "
+                    "fail if it stays out and stops reporting.",
+                    address,
+                )
+            tracked[address] = (since, reachable_since, seen)
+        self._missing_since = tracked
+        wait = GONE_AFTER_HEARTBEATS * self._metrics_interval
+        return {
+            address for address, (since, _, _) in tracked.items() if now - since >= wait
+        }
 
     def _why_lost(self, future_id, address, heartbeat, stale_before):
         """Why the replica at `address` can no longer finish the call `future_id` it
         took, or None when it still can or never took it. `heartbeat` is that
         address's (started_at, observed_at), both None without one here. Lost when
         the replica:
-        - left the routing table without draining, such as one on a machine that died;
+        - left the routing table without draining and stopped reporting, such as one
+          on a machine that died (_gone_from_routing);
         - restarted: another process runs at its address, as when Kubernetes restarts
           an OOM-killed container or recreates a pod under the same name;
         - last reported before `stale_before` (HEARTBEAT_MISSED_LIMIT missed
-          heartbeats): it was killed and nothing has replaced it yet."""
+          heartbeats while Redis was reachable: the caller passes the later of its
+          last heartbeat and when this replica reached Redis again, so a Redis outage
+          fails no call): it was killed and nothing has replaced it yet."""
         if future_id not in self._taken_started_at:
             return None
         taken_by = self._taken_started_at.get(future_id)
@@ -2134,7 +2572,8 @@ class LocalController(object):
         self._cut_off.update(future_id for future_id, *_ in unfinished)
         for future_id, origin, agent_name, function, request_id in unfinished:
             logger.warning("Failing %s: its replica's drain timed out.", future_id)
-            self._mark_future_failed(
+            self._fail_in_background(
+                self._mark_future_failed,
                 future_id,
                 request_id,
                 f"{agent_name}.{function} stopped before it finished: its replica "
@@ -2147,7 +2586,14 @@ class LocalController(object):
         """When a call on this replica's agent finishes, free its slot, stop waiting on
         it at shutdown, and start the next waiting call."""
         with self._executor_futures_lock:
-            self._executor_futures.pop(executor_future, None)
+            call_info = self._executor_futures.pop(executor_future, None)
+        # The pool keeps an error raised past _execute_locally to itself; log it.
+        if not executor_future.cancelled() and executor_future.exception():
+            logger.error(
+                "Call %s ended with an error CanyonOS did not handle: %r",
+                call_info[0] if call_info else "?",
+                executor_future.exception(),
+            )
         self._drain()
 
     def stop(self):

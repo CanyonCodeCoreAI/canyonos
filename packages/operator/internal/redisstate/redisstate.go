@@ -74,6 +74,16 @@ func StatusKey(address string) string {
 	return "controller:" + address + ":status"
 }
 
+// ControllerKeys are every key a replica writes about itself, by its address: its
+// status, metrics and drain flag (core's local_controller.py).
+func ControllerKeys(address string) []string {
+	return []string{
+		StatusKey(address),
+		"controller:" + address + ":metrics",
+		"controller:" + address + ":draining",
+	}
+}
+
 // host is a replica's pod's stable DNS name, the pod's CANYONOS_AGENT_HOST.
 func (r Replica) host() string {
 	return fmt.Sprintf("%s.%s.%s.svc", r.PodName, r.ResourceName, r.Namespace)

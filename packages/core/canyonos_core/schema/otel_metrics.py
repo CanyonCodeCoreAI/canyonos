@@ -42,4 +42,21 @@ AGENT_SUMS = {
     "canyonos.agent.requests": "{request}",
     "canyonos.agent.requests.completed": "{request}",
     "canyonos.agent.failures": "{failure}",
+    # Results and failures not stored because their request had already finished.
+    "canyonos.agent.results.dropped": "{result}",
+}
+
+# Per-Redis samples, one for each machine's Redis, from the Global Controller
+# (controller/utils/redis_memory.py): gauges, and counters that only ever grow.
+REDIS_GAUGES = {
+    "canyonos.redis.memory.used": "By",
+    "canyonos.redis.memory.limit": "By",
+    "canyonos.redis.memory.utilization": "1",
+}
+REDIS_SUMS = {
+    "canyonos.redis.calls.refused": "{call}",
+    "canyonos.redis.dropped.results": "{result}",
+    "canyonos.redis.dropped.inputs": "{input}",
+    "canyonos.redis.dropped.log_lines": "{line}",
+    "canyonos.redis.dropped.bytes": "By",
 }

@@ -30,9 +30,10 @@ from canyonos_core.controller.controller_context import (
     list_replicas,
 )
 from canyonos_core.auth import API_KEY_HASH_KEY, api_key_hash_from_env
-from canyonos_core.controller import governance, scaling
+from canyonos_core.controller import governance, request_deadlines, scaling
 from canyonos_core.controller.orchestrator import Orchestrator, orchestrator_for
 from canyonos_core.endpoint import (
+    ENDPOINT_AGENT_NAME,
     ADDRESS_KEY,
     IDENTITY_KEY,
     WEBHOOKS_KEY,
@@ -57,6 +58,7 @@ from canyonos_core.llm_gateway import llms, pricing
 from canyonos_core.llm_gateway.budget import MAX_COST_PER_REQUEST_KEY, ON_MAX_COST_KEY
 from canyonos_core.llm_gateway.routing import ROUTER_URLS_KEY
 from canyonos_core.reconciler import state
+from canyonos_core.reconciler.routing import ROUTING_ADDRESSES_KEY
 from canyonos_core.reconciler.replicas import (
     machine_metrics_key,
     private_ip_for_other_machines,
@@ -83,10 +85,15 @@ from canyonos_core.controller.utils.redis_container import (
     remove_redis_volume,
 )
 from canyonos_core.controller.utils.redis_client import (
+    REQUEST_ENDED_FIELD,
     RedisClient,
     connection_options,
+    holds_functions,
+    load_functions,
 )
-from canyonos_core.controller.utils import redis_upgrade
+from canyonos_core.controller.utils import postgres_writer, redis_upgrade
+from canyonos_core.controller.utils.redis_memory import RedisMemoryGuard
+from canyonos_core.controller.utils.grpc_options import open_channel
 from canyonos_core.controller.utils.request_cleanup import cleanup_requests
 from canyonos_core.schema import (
     SchemaError,
@@ -101,7 +108,16 @@ from canyonos_core.schema.otel_destinations import (
 )
 from canyonos_core.schema.yaml_lines import parse_failure
 
+sys.path.insert(0, os.path.abspath("grpc_stubs"))
+import local_controller_pb2  # noqa: E402
+import local_controller_pb2_grpc  # noqa: E402
+
 logging.basicConfig(level=logging.INFO)
+# How long a finished request may wait for its telemetry to be delivered before cleanup
+# goes on without it (see _clean_undelivered).
+TELEMETRY_WAIT_SECONDS = 600
+# How long the Global Controller waits for the runtime to take a request's end.
+END_REQUEST_TIMEOUT_SECONDS = 10
 
 logger = logging.getLogger(__name__)
 
@@ -235,6 +251,7 @@ class GlobalController(ControllerContext):
         self._stopping = False
         self._metrics_collectors = {}  # host -> collector container name (one per host)
         self._last_status = {}  # address -> last known status
+        self._lc_stubs = {}  # address -> gRPC stub
         # Clean up anything a previous run left behind
         self.orchestrator.remove_stale_containers()
 
@@ -242,6 +259,8 @@ class GlobalController(ControllerContext):
         try:
             # Start what the replicas need, then write routing table and policies
             self.orchestrator.start_support_services()
+            # Before any replica starts: agents may run only these functions, never a script.
+            load_functions(self.redis.client)
             # Fetched before any replica starts, so every gateway finds them in Redis at startup.
             self.llm_prices = {
                 **pricing_refresh.litellm_prices(),
@@ -280,6 +299,13 @@ class GlobalController(ControllerContext):
                 target=self._cleanup_loop, daemon=True
             )
             self._cleanup_thread.start()
+
+            # On its own thread, so making room in Redis never holds up a poll.
+            self._memory_guards = {}
+            self._memory_thread = threading.Thread(
+                target=self._memory_loop, daemon=True
+            )
+            self._memory_thread.start()
         except Exception:
             try:
                 self.process_supervisor.terminate_all()
@@ -421,6 +447,7 @@ class GlobalController(ControllerContext):
         prompts = None
         governance_seed = None
         budgets = {MAX_COST_PER_REQUEST_KEY: {}, ON_MAX_COST_KEY: {}}
+        limits = {key: {} for key, _ in governance.LIMIT_SETTINGS.values()}
         router_urls = {}
         for workflow_name in workflow_names(self.workspace):
 
@@ -431,6 +458,12 @@ class GlobalController(ControllerContext):
             policy, path = _read_config_file(config_dir, "policy")
             if policy is not None:
                 rules[workflow_name] = _policy_rules(policy, path, qualify)
+                try:
+                    workflow_limits = governance.parse_limits(policy, path)
+                except ValueError as exc:
+                    raise RuntimeError(str(exc)) from exc
+                for key, value in workflow_limits.items():
+                    limits[key][workflow_name] = value
             scaling, _ = _read_config_file(config_dir, "scaling")
             if scaling and scaling.get("scaling") is not None:
                 scaling_policies[workflow_name] = scaling["scaling"]
@@ -526,13 +559,15 @@ class GlobalController(ControllerContext):
             # prompts.yaml only seeds the prompts the dashboard API stores and publishes.
             payloads["prompts:yaml"] = json.dumps(prompts, default=str)
             live_prompts = _live_prompts(prompts, "prompts.yaml")
-        return rules, payloads, live_prompts, governance_seed, budgets
+        return rules, payloads, live_prompts, governance_seed, budgets, limits
 
-    def _write_policies(self, rules, payloads, live_prompts, governance_seed, budgets):
-        """Publish each workflow's policy rules, LiteLLM's prices, and each config file
-        under its key, to every host Redis, and seed each workflow's max cost per
-        request and on_max_cost here where the dashboard has not set one; the poll copies
-        them to the other machines."""
+    def _write_policies(
+        self, rules, payloads, live_prompts, governance_seed, budgets, limits
+    ):
+        """Publish each workflow's policy rules and request limits, LiteLLM's prices,
+        and each config file under its key, to every host Redis, and seed each
+        workflow's max cost per request and on_max_cost here where the dashboard has not
+        set one; the poll copies them to the other machines."""
         targets = list(self.machine_redis.values()) or [self.redis]
         rules_json = json.dumps(rules)
         prices_json = json.dumps(self.llm_prices)
@@ -548,6 +583,13 @@ class GlobalController(ControllerContext):
                 redis_client.set(key, payload)
             redis_client.delete(self.CONFIG_FILES_KEY)
             redis_client.sadd(self.CONFIG_FILES_KEY, *payloads)
+            # The files decide the limits: a workflow that sets none gets the default.
+            pipe = redis_client.client.pipeline(transaction=True)
+            for key, values in limits.items():
+                pipe.delete(key)
+                if values:
+                    pipe.hset(key, mapping=values)
+            pipe.execute()
         for key, values in budgets.items():
             for workflow_name, value in values.items():
                 self.redis.client.hsetnx(key, workflow_name, value)
@@ -1196,6 +1238,9 @@ class GlobalController(ControllerContext):
         )
         try:
             while self.running:
+                # First, so a Redis that came back empty gets the functions agents call
+                # before the slower steps below run (redis_client.FUNCTION_WAIT_SECONDS).
+                self._keep_functions_loaded()
                 try:
                     self._poll_controllers()
                 except Exception as e:
@@ -1219,6 +1264,27 @@ class GlobalController(ControllerContext):
                 time.sleep(self.poll_interval)
         except KeyboardInterrupt:
             self.stop()
+
+    def _keep_functions_loaded(self):
+        """Load the function library agents call (redis_client.FUNCTION_LIBRARY) into
+        each machine's Redis that lacks it, such as one that came back empty."""
+        clients = {id(c): c for c in (self.redis, *self.machine_redis.values()) if c}
+        # Redis clients known to hold this code: each poll only checks that the
+        # library is still there, without reading its code.
+        current = self.__dict__.setdefault("_functions_current", set())
+        for key, redis_client in clients.items():
+            try:
+                if key in current and holds_functions(redis_client.client):
+                    continue
+                current.discard(key)
+                if load_functions(redis_client.client):
+                    logger.info(
+                        "Loaded the function library into a Redis that lacked it."
+                    )
+                current.add(key)
+            except Exception as e:
+                current.discard(key)
+                logger.warning("Could not load the Redis function library: %s", e)
 
     def _sync_dashboard_edits(self):
         """Copy dashboard edits to prompts:config, max cost per request and on_max_cost
@@ -1617,15 +1683,203 @@ class GlobalController(ControllerContext):
     #  Cleanup                                                            #
     # ------------------------------------------------------------------ #
 
+    def _get_lc_stub(self, address):
+        """Get or create a cached gRPC stub for a local controller address."""
+        if address not in self._lc_stubs:
+            channel = open_channel(address)
+            self._lc_stubs[address] = local_controller_pb2_grpc.LocalControllerStub(
+                channel
+            )
+        return self._lc_stubs[address]
+
+    def _memory_loop(self):
+        """Background thread: every poll, watch each machine's Redis memory and make room
+        in it when it fills up (redis_memory.py)."""
+        while True:
+            try:
+                self._watch_redis_memory()
+            except Exception as e:
+                logger.warning("Watching Redis memory encountered an error: %s", e)
+            time.sleep(self.poll_interval)
+
+    def _watch_redis_memory(self):
+        """Read, publish and record the memory of each machine's Redis, and make room in
+        any that is filling up. A span counts as stored once the telemetry poll wrote it
+        to the CanyonOS API's database; on Kubernetes, which has none here, only once its
+        request is delivered."""
+        # No machine Redis (Kubernetes: every replica writes to the workflow group's): this one.
+        hosts = dict(self.machine_redis) or {"workflow_group": self.redis}
+        finished = self.__dict__.setdefault("_finished_futures", {})
+        samples = []
+        for host, redis_client in hosts.items():
+            guard = self._memory_guards.get(host)
+            if guard is None or guard.redis is not redis_client:
+                stored = None
+                if postgres_writer.API_DATABASE_URL:
+
+                    def stored(host=host):
+                        return finished.get(host, set())
+
+                guard = RedisMemoryGuard(
+                    host, redis_client, self.poll_interval, stored_futures=stored
+                )
+                self._memory_guards[host] = guard
+            try:
+                memory = guard.check()
+                if memory is None:
+                    continue
+                samples.append(
+                    {
+                        "kind": "redis",
+                        "host": host,
+                        "workflow_group_id": self.config.get("workflow_group_id"),
+                        "metrics": guard.metrics(memory),
+                    }
+                )
+            except Exception as e:
+                logger.warning(
+                    "Failed to watch the memory of Redis on %s (non-fatal): %s", host, e
+                )
+        for host in set(self._memory_guards) - set(hosts):
+            del self._memory_guards[host]
+        if samples:
+            try:
+                otel_writer.store_metrics(samples)
+            except Exception as e:
+                logger.warning("Failed to record Redis memory (non-fatal): %s", e)
+
     def _cleanup_loop(self):
-        """Background thread: clean up right after each poll tick, or every cleanup_interval as a fallback."""
+        """Background thread: check open requests against their time limits, then
+        clean up, right after each poll tick, or every cleanup_interval as a fallback."""
         while True:
             self._cleanup_ready.wait(timeout=self.cleanup_interval)
             self._cleanup_ready.clear()
             try:
+                request_deadlines.check_open_requests(
+                    self.redis,
+                    list(self.machine_redis.values()) or [self.redis],
+                    self._end_request,
+                )
+            except Exception as e:
+                logger.warning("Request time check encountered an error: %s", e)
+            try:
                 self._trigger_cleanup()
             except Exception as e:
                 logger.warning("Cleanup loop encountered an error: %s", e)
+
+    def _end_request(self, request_id, root_id, message):
+        """End a request past one of its time limits: hand the runtime a failure of its
+        root call, as an answer is handed over. The runtime stores it, closes the
+        request's waiting questions and tells their askers. True once it took it."""
+        payload = json.dumps(
+            {
+                "future_id": root_id,
+                "request_id": request_id,
+                "parent": "",
+                "failed": 1,
+                "error": message,
+                "error_name": governance.REQUEST_TIMED_OUT,
+                REQUEST_ENDED_FIELD: 1,
+                "finished_at": time.time_ns(),
+            }
+        )
+        addresses = json.loads(
+            self.redis.hget(ROUTING_ADDRESSES_KEY, ENDPOINT_AGENT_NAME) or "[]"
+        )
+        for address in addresses:
+            try:
+                self._get_lc_stub(address).WriteResult(
+                    local_controller_pb2.JsonResponse(response=payload),
+                    timeout=END_REQUEST_TIMEOUT_SECONDS,
+                )
+            except Exception as e:
+                logger.warning(
+                    "Could not end request %s through %s: %s", request_id, address, e
+                )
+                continue
+            self.redis.sadd("request:completed", request_id)
+            return True
+        return False
+
+    def _clean_undelivered(self, redis_clients, undelivered, stored):
+        """Requests whose telemetry has not been delivered for TELEMETRY_WAIT_SECONDS,
+        so Redis does not fill up while the OTel Collector is out. Nothing is removed
+        before it is stored.
+
+        Where the Global Controller writes the dashboard's database itself (Docker and
+        EC2), a request whose records that database already stored (`stored`, from
+        deliver_completed_requests) is cleaned up anyway: only the export to the
+        collector is missing. It is returned, to be marked delivered. While the database
+        does not answer, nothing is cleaned up: the requests stay in Redis, and the
+        memory guard (redis_memory.py) frees what is already stored when Redis fills up.
+
+        Where the dashboard gets data only through the collector (Kubernetes), each
+        call's input and logs are dropped and its result and other fields kept until
+        delivery: returns none."""
+        # The database answered: a later outage gets its own warning.
+        if stored:
+            self._unstored_logged = False
+        waiting_since = self.__dict__.setdefault("_undelivered_since", {})
+        now = time.monotonic()
+        for request_id in list(waiting_since):
+            if request_id not in undelivered:
+                del waiting_since[request_id]
+        overdue = set()
+        for request_id in undelivered:
+            if (
+                now - waiting_since.setdefault(request_id, now)
+                >= TELEMETRY_WAIT_SECONDS
+            ):
+                overdue.add(request_id)
+        if not overdue:
+            return set()
+        if not self.orchestrator.telemetry_only_through_collector:
+            cleaned = overdue & stored
+            unstored = overdue - stored
+            # One warning per database outage, not one per request per poll.
+            if unstored and not getattr(self, "_unstored_logged", False):
+                logger.warning(
+                    "Keeping %d finished request(s) in Redis: their telemetry was not "
+                    "delivered in %ds and the dashboard's database does not answer, so "
+                    "it is not stored yet.",
+                    len(unstored),
+                    TELEMETRY_WAIT_SECONDS,
+                )
+                self._unstored_logged = True
+            if cleaned:
+                logger.warning(
+                    "Cleaning up %d request(s) whose telemetry is stored in the "
+                    "dashboard's database but was not sent to the OTel Collector in %ds",
+                    len(cleaned),
+                    TELEMETRY_WAIT_SECONDS,
+                )
+                for client in redis_clients:
+                    for request_id in cleaned:
+                        client.set(f"telemetry:delivered:{request_id}", "1")
+            return cleaned
+        trimmed = self.__dict__.setdefault("_trimmed_requests", set())
+        trimmed &= undelivered
+        for request_id in overdue - trimmed:
+            for client in redis_clients:
+                future_ids = list(client.smembers(f"request:{request_id}:futures"))
+                pipe = client.client.pipeline(transaction=False)
+                for fid in future_ids:
+                    pipe.hexists(f"future:{fid}", "finished_at")
+                finished = pipe.execute()
+                pipe = client.client.pipeline(transaction=False)
+                # A call still running keeps its input and logs.
+                for fid, done in zip(future_ids, finished):
+                    if done:
+                        pipe.hdel(f"future:{fid}", "args", "logs")
+                pipe.execute()
+            trimmed.add(request_id)
+            logger.warning(
+                "Telemetry of request %s was not delivered in %ds: dropped its "
+                "inputs and logs from Redis, kept its result",
+                request_id,
+                TELEMETRY_WAIT_SECONDS,
+            )
+        return set()
 
     def _trigger_cleanup(self):
         """Drain completed requests whose futures are gone, and delete every delivered
@@ -1645,7 +1899,7 @@ class GlobalController(ControllerContext):
         if not all_completed:
             return
 
-        delivered, gone = otel_writer.deliver_completed_requests(
+        delivered, gone, stored = otel_writer.deliver_completed_requests(
             redis_clients,
             all_completed,
             self.config.get("workflow_group_id"),
@@ -1660,6 +1914,9 @@ class GlobalController(ControllerContext):
                 client.srem("request:completed", *to_remove)
         if gone:
             logger.info("Drained %d cleaned-up request(s)", len(gone))
+        delivered |= self._clean_undelivered(
+            redis_clients, all_completed - delivered - gone, stored
+        )
         if not delivered:
             return
 

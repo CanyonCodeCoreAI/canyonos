@@ -29,6 +29,10 @@ date in the reconciler's format:
 - `agent_instance:<replica_id>`: one hash per running replica. `address` is written
   last: a record without it is a replica still starting.
 
+Each orchestrator also says, as `telemetry_only_through_collector`, whether the
+dashboard gets telemetry only through the OTel Collector. Then a request whose telemetry
+is not delivered keeps its result in Redis until it is.
+
 On Docker and EC2 the reconciler writes them; on Kubernetes the operator does. Which
 fields a record has, the replica's ID, and the env each replica starts with are the
 replica contract, replica_contract.json beside this file; the E2E suites check both
@@ -43,6 +47,8 @@ TARGET_ENV = "CANYONOS_TARGET"
 
 class Orchestrator(Protocol):
     """The methods every orchestrator has, and the only ones the Global Controller may call."""
+
+    telemetry_only_through_collector: bool
 
     def remove_stale_containers(self): ...
     def start_support_services(self): ...

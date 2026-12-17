@@ -42,6 +42,9 @@ export const PROMPTS_CONFIG_KEY = 'prompts:config';
 export const PROMPTS_YAML_KEY = 'prompts:yaml';
 export const MAX_COST_PER_REQUEST_KEY = 'budget:max_cost_per_request';
 export const ON_MAX_COST_KEY = 'budget:on_max_cost';
+/** Each workflow's largest input of a call, in bytes, by workflow name, from its policy.yaml
+ * `limits:` (controller/governance.py MAX_INPUT_BYTES_KEY). */
+export const MAX_INPUT_BYTES_KEY = 'limits:max_input_bytes';
 /** The channel the endpoint's controller publishes each request waiting for approval on. */
 export const REQUEST_EVENTS_CHANNEL = 'request:events';
 

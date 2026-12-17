@@ -15,14 +15,16 @@ import logging
 import uuid
 
 from canyonos_core.controller.utils import otel_collector, postgres_writer
-from canyonos_core.controller.utils.log_entry import build_log_entry
+from canyonos_core.controller.utils.log_entry import build_log_entry, sequence
 from canyonos_core.llm_gateway import pricing
 
 
 logger = logging.getLogger(__name__)
 
 DELIVERED_MARKER_TTL_SECONDS = 24 * 3600
-
+# How many of its own log rows the Global Controller keeps while the CanyonOS API's
+# database does not answer.
+MAX_KEPT_ROWS = 10_000
 # Cost lookups can fail on every row of every poll, so each kind is reported once.
 _cost_failures_logged = set()
 
@@ -160,13 +162,20 @@ def _span_row(raw, redis_client, workflow_group_id):
         "name": name or replica_id or "unknown_agent",
         "gen_ai.prompt": _normalize_json_text(raw.get("args")),
         "gen_ai.completion": _normalize_json_text(result),
+        # What the Global Controller removed from the call's record to free memory in
+        # Redis (redis_memory.py), so a span without its input says why.
+        "canyonos.redis.dropped.input_bytes": (
+            int(raw.get("args_bytes") or 0) if raw.get("args_dropped") else None
+        ),
+        "canyonos.redis.dropped.log_lines": int(raw.get("logs_dropped") or 0) or None,
     }
     return row
 
 
 def _log_rows(rows, workflow_group_id):
     """One log row per entry in each future row's `logs` field. `log_id` is
-    `{future_id}:{index}`, so a future read again yields the same ids."""
+    `{future_id}:{sequence}`, the entry's sequence number (log_entry.sequence), so a
+    future read again yields the same ids, also after the cap dropped older entries."""
     log_rows = []
     for raw in rows:
         fid = raw.get("future_id")
@@ -184,7 +193,7 @@ def _log_rows(rows, workflow_group_id):
             log_rows.append(
                 _log_params(
                     entry,
-                    f"{fid}:{index}",
+                    f"{fid}:{sequence(entry, index)}",
                     fid,
                     raw.get("request_id"),
                     workflow_group_id,
@@ -248,12 +257,13 @@ class ProcessLogHandler(logging.Handler):
 
     def store(self):
         """Store the collected rows in the CanyonOS API's database and forward them to the
-        external destinations."""
-        records = [
-            postgres_writer.log_record(self._rows.popleft())
-            for _ in range(len(self._rows))
-        ]
-        postgres_writer.write_logs(records)
+        external destinations. While the database does not answer, the newest
+        MAX_KEPT_ROWS rows are kept for the next call."""
+        rows = [self._rows.popleft() for _ in range(len(self._rows))]
+        records = [postgres_writer.log_record(row) for row in rows]
+        if not postgres_writer.write_logs(records):
+            self._rows.extendleft(reversed(rows[-MAX_KEPT_ROWS:]))
+            return
         otel_collector.send_logs(records)
 
 
@@ -331,9 +341,11 @@ def send_telemetry(redis_client, workflow_group_id, workflow_ids, finished=None)
     """
     rows = _pull_telemetry(redis_client, finished)
     spans, logs = _records(rows, redis_client, workflow_group_id, workflow_ids)
-    postgres_writer.write_spans(spans)
-    postgres_writer.write_logs(logs)
-    if finished is not None:
+    stored = postgres_writer.write_spans(spans)
+    stored = postgres_writer.write_logs(logs) and stored
+    # Only calls whose spans and logs the database took count as finished: the next
+    # poll sends the others again, and the memory guard drops only what is stored.
+    if finished is not None and stored:
         finished.update(row["future_id"] for row in rows if row.get("finished_at"))
     return rows
 
@@ -347,14 +359,18 @@ def deliver_completed_requests(
     Completion is authoritative in ``request:completed``. The expected future set is
     the union across every machine, while terminal rows are collected from every machine. A
     marker is written to every machine only after the snapshot was stored and forwarded.
+    While the CanyonOS API's database does not answer, no request is marked, so cleanup
+    keeps every record in Redis until it is stored.
 
-    Returns ``(delivered, gone)``: ``delivered`` requests have every expected future
-    terminal and are now marked; ``gone`` requests have no futures left on any machine --
-    already cleaned up -- so they can leave ``request:completed``.
+    Returns ``(delivered, gone, stored)``: ``delivered`` requests have every expected
+    future terminal and are now marked; ``gone`` requests have no futures left on any
+    machine -- already cleaned up -- so they can leave ``request:completed``; ``stored``
+    requests are those not yet marked whose calls have all finished and whose records
+    this call stored in the CanyonOS API's database (none while it does not answer).
     """
     request_ids = set(request_ids)
     if not request_ids:
-        return set(), set()
+        return set(), set(), set()
 
     def futures_of(requests):
         expected = {request_id: set() for request_id in requests}
@@ -393,8 +409,10 @@ def deliver_completed_requests(
             request_id = row.get("request_id")
             if request_id in pending and row.get("finished_at"):
                 terminal_by_request[request_id].add(row["future_id"])
-    postgres_writer.write_spans(list(spans.values()))
-    postgres_writer.write_logs(list(logs.values()))
+    # A request is marked delivered only once its records are in the CanyonOS API's
+    # database. While it does not answer, they stay in Redis and are read again.
+    stored = postgres_writer.write_spans(list(spans.values()))
+    stored = postgres_writer.write_logs(list(logs.values())) and stored
     # Read again after writing, so a future added meanwhile, unread, is still expected
     # and holds its request back.
     expected_by_request = futures_of(request_ids)
@@ -409,6 +427,9 @@ def deliver_completed_requests(
         or expected_by_request[request_id] <= terminal_by_request[request_id]
     }
     newly_delivered = delivered - marked
+    if not stored:
+        delivered -= newly_delivered
+        newly_delivered = set()
     sent = otel_collector.send_spans(
         [span for span in spans.values() if span["trace_id"] in newly_delivered]
     ) and otel_collector.send_logs(
@@ -424,4 +445,11 @@ def deliver_completed_requests(
                 "1",
                 ex=DELIVERED_MARKER_TTL_SECONDS,
             )
-    return delivered, gone
+    # Only a request whose calls have all finished counts as stored: one with a call
+    # still running has records to come.
+    complete = {
+        request_id
+        for request_id in pending - gone
+        if expected_by_request[request_id] <= terminal_by_request[request_id]
+    }
+    return delivered, gone, complete if stored else set()

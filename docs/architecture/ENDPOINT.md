@@ -84,7 +84,9 @@ The endpoint's Local Controller forwards each call with the retries described in
 The API records each request it submits, with its workflow and workflow group, in its
 Postgres table `workflow_requests`, which `GET /status` reads to find the request's
 workflow group. When a request's keys are gone from Redis, or the workflow group's
-Redis can't be read, `GET /status` reads its root span from the same Postgres. Those
+Redis can't be read, `GET /status` reads its root span from the same Postgres. So it
+does an hour after cleanup, when the request's outcome expires, and at once for a
+result over 1 MB, which cleanup does not keep in Redis. Those
 records are pruned with the metrics' rollup retention.
 
 ## API key
@@ -109,6 +111,7 @@ The endpoint's Local Controller does not run it. It pushes the question on `requ
 - `POST .../requests/<request_id>/answers` takes the oldest question off the list and hands the body to the endpoint with `WriteResult`, which returns it to the asking replica as that call's result. With `?question=<id>` it takes that one, removed with `LREM` so two answers at once can't both take it. Either answers `409` `requests.not_waiting` when no such question waits; a question the endpoint could not be handed goes back on the list, with a `503`.
 - `GET .../questions` answers `{"questions": [...]}`: the questions the workflow's requests wait on, oldest first, each as in `questions` plus its `request_id`. It reads every `request:*:waiting` list it finds with `SCAN` and lists the oldest 1,000 questions.
 - A question past its `expires_at` is no longer waited for: none of the three lists or answers it. Its entry stays until its request finishes.
+- While a live question waits, the request's running clock stops, and the expiry of its keys is renewed. The Global Controller ends a request whose waits add up to its workflow's max waiting time, 7 days by default, and closes its waiting questions. See [Time limits](CONTROLLER.md#time-limits).
 
 See [Asking the person](../guides/RUNTIME_CONTRACT.md#asking-the-person) for the caller's side.
 

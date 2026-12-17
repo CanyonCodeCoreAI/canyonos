@@ -4,9 +4,10 @@
 """The LLM gateway and proxy inside an agent replica, checked from inside its
 container against a fake provider: calls reach the gateway, streams arrive chunk
 by chunk, a child process is caught, other calls pass through, a call or log line
-after its future was deleted leaves no key behind, published prices load, and a killed
-gateway comes back. It kills a gateway, so it runs after the
-queries.
+after its future was deleted leaves no key behind, published prices load, calls whose cost
+can't be recorded are counted, and a killed gateway comes back. Then, with Redis paused, a call's tokens are kept
+by the gateway and arrive once Redis is back. It kills a gateway and pauses Redis, so it
+runs after the queries.
 
 The check runs as its own process in the replica, outside the agent's, so it sets
 the future-id header itself; that the agent's own calls carry it is shown by the
@@ -14,6 +15,7 @@ tokens the query's model calls record (test_3, `llm` trait). It changes the LLM 
 and routing, then puts them back, as the Global Controller's Redis user: the replica's own
 may write only a request's keys."""
 
+import time
 from pathlib import Path
 
 from ..fleet import routed_replicas, store
@@ -41,8 +43,10 @@ def test_gateway_inside_a_replica(recorder, deployed):
     assert state.strip() == "running", f"{replica} is {state.strip()}"
     docker(recorder, ["cp", str(GATEWAY_CHECK), f"{replica}:{IN_REPLICA}"])
     docker(recorder, ["cp", str(REQUEST_CLEANUP), f"{replica}:{CLEANUP_IN_REPLICA}"])
-    try:
-        docker(
+    password = {"CANYONOS_REDIS_PASSWORD": redis_password(recorder, deployed.dir)}
+
+    def run_check(*args, timeout=300):
+        return docker(
             recorder,
             [
                 "exec",
@@ -53,10 +57,32 @@ def test_gateway_inside_a_replica(recorder, deployed):
                 replica,
                 "python",
                 IN_REPLICA,
+                *args,
             ],
-            timeout=300,
-            env={"CANYONOS_REDIS_PASSWORD": redis_password(recorder, deployed.dir)},
+            timeout=timeout,
+            env=password,
         )
+
+    try:
+        run_check()
+        # A Redis that stops answering, as one that is slow or full would: the call
+        # waits out the gateway's short retries, then the gateway keeps its tokens.
+        redis_container = f"{deployed.group}-redis-localhost"
+        paused_at = time.time()
+        docker(recorder, ["pause", redis_container])
+        try:
+            future = (
+                run_check("outage-call", timeout=180).stdout.strip().splitlines()[-1]
+            )
+        finally:
+            docker(recorder, ["unpause", redis_container], check=False)
+        logs = docker(
+            recorder, ["logs", "--since", str(int(paused_at) - 5), replica]
+        ).output
+        assert f"Redis did not take the tokens of future:{future}" in logs, (
+            "the gateway did not keep the tokens written while Redis was paused"
+        )
+        run_check("outage-check", future)
     finally:
         docker(
             recorder,

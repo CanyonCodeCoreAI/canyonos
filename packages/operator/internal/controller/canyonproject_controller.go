@@ -509,7 +509,9 @@ func (r *CanyonProjectReconciler) reconcilePodsPolicy(
 // deleting it makes a new one, and Redis and the pods then restart on new passwords.
 // A Secret from before Redis had a user for each component (one password, and a
 // redis.conf with requirepass) is replaced the same way: Redis keeps its data on its
-// disk, and restarts with the users.
+// disk, and restarts with the users. A redis.conf an older operator wrote gets this
+// one's settings and permissions, with the same passwords; Redis restarts once to read
+// it (builders.RedisSettingsAnnotation).
 func (r *CanyonProjectReconciler) ensureRedisSecret(
 	ctx context.Context, project *canyonosv1alpha1.CanyonProject,
 ) (*corev1.Secret, error) {
@@ -517,7 +519,19 @@ func (r *CanyonProjectReconciler) ensureRedisSecret(
 	err := r.APIReader.Get(ctx, client.ObjectKey{Namespace: project.Namespace, Name: builders.RedisName(project.Name)}, secret)
 	switch {
 	case err == nil && len(builders.RedisCurrent(secret)) == len(builders.RedisUsers):
-		return secret, nil
+		want := builders.RedisConfig(builders.RedisAccepted(secret))
+		if !metav1.IsControlledBy(secret, project) || string(secret.Data[builders.RedisConfigKey]) == want {
+			return secret, nil
+		}
+		updated := secret.DeepCopy()
+		if updated.Data == nil {
+			updated.Data = map[string][]byte{}
+		}
+		updated.Data[builders.RedisConfigKey] = []byte(want)
+		if err := r.Update(ctx, updated); err != nil {
+			return nil, err
+		}
+		return updated, nil
 	case err == nil:
 		if !metav1.IsControlledBy(secret, project) {
 			return nil, fmt.Errorf("the Redis Secret %q already exists and is not managed by CanyonOS; rename or remove it",

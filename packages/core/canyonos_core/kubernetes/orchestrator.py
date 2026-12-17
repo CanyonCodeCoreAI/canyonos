@@ -32,6 +32,10 @@ class KubernetesOrchestrator:
     each CanyonAgent's /scale subresource. It starts nothing and removes nothing: when
     it stops the agents keep running, and removing a project is the operator's job."""
 
+    # The dashboard gets telemetry only through the collector, so a request keeps its
+    # result in Redis until its telemetry is delivered.
+    telemetry_only_through_collector = True
+
     def __init__(self, gc, api=None, project=None):
         self.gc = gc
         self.api = api if api is not None else KubernetesApi.from_environment()

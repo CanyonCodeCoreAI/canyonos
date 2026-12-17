@@ -1075,7 +1075,7 @@ export interface paths {
     put?: never;
     /**
      * Receive a webhook event
-     * @description Takes no key: the provider's signature is checked with the webhook's secret, 401 when it does not match. Answers a setup challenge, skips (200) an event type the webhook does not take and an event already queued, and queues a call to its agent method with `{"event": {provider, type, id, data}}` (202). 400 for an unreadable event, 404 for a webhook the workflow does not serve, 413 past 25 MiB.
+     * @description Takes no key: the provider's signature is checked with the webhook's secret, 401 when it does not match. Answers a setup challenge, skips (200) an event type the webhook does not take and an event already queued, and queues a call to its agent method with `{"event": {provider, type, id, data}}` (202). 400 for an unreadable event, 404 for a webhook the workflow does not serve, 413 past 25 MiB or past the workflow's max input size.
      */
     post: operations['receiveWebhook'];
     delete?: never;
@@ -1155,7 +1155,7 @@ export interface paths {
     put?: never;
     /**
      * Call a workflow
-     * @description Queues a call to the workflow's route with the body's keyword arguments, a JSON object, and its optional `_context` object, and answers 202 with its request id. A workflow with several routes takes `?agent=<agent>&method=<method>`; without them, its first. Takes its workflow group's key. 400 for a body that is no JSON object, or lacks one of the method's arguments; 404 for a workflow or route this API does not serve; 403 with the request id when governance refuses the call; 502 `registry.controller_unreachable` when the workflow group's Redis cannot be reached; 503 when the workflow group's runtime is not running or did not take the call. An error is `{error: <message>, error_name: <code>}`.
+     * @description Queues a call to the workflow's route with the body's keyword arguments, a JSON object, and its optional `_context` object, and answers 202 with its request id. A workflow with several routes takes `?agent=<agent>&method=<method>`; without them, its first. Takes its workflow group's key. 400 for a body that is no JSON object, or lacks one of the method's arguments; 404 for a workflow or route this API does not serve; 403 with the request id when governance refuses the call; 413 with the request id for an input over the workflow's max input size, 20 MB unless its policy.yaml sets `limits.max_input_mb`; 502 `registry.controller_unreachable` when the workflow group's Redis cannot be reached; 503 when the workflow group's runtime is not running or did not take the call. An error is `{error: <message>, error_name: <code>}`.
      */
     post: operations['callWorkflow'];
     delete?: never;
@@ -4523,6 +4523,8 @@ export interface operations {
                 | 'InvalidFutureArg'
                 | 'NoEndpointFound'
                 | 'ResultCallbackFailed'
+                | 'InputTooLarge'
+                | 'RequestTimedOut'
                 | null;
               error_message: string | null;
             }[];
@@ -8981,6 +8983,20 @@ export interface operations {
                   )
                 | null;
             }[];
+            cost_gaps: {
+              no_usage: number;
+              no_price: number;
+              no_future_id: number;
+              no_future_id_cost: number;
+              late_calls: number;
+              late_cost: number;
+              lost_writes: number;
+              lost_cost: number;
+              unknown_host: number;
+              unknown_hosts: {
+                [key: string]: number;
+              };
+            };
           };
         };
       };
@@ -9165,6 +9181,20 @@ export interface operations {
                   )
                 | null;
             }[];
+            cost_gaps: {
+              no_usage: number;
+              no_price: number;
+              no_future_id: number;
+              no_future_id_cost: number;
+              late_calls: number;
+              late_cost: number;
+              lost_writes: number;
+              lost_cost: number;
+              unknown_host: number;
+              unknown_hosts: {
+                [key: string]: number;
+              };
+            };
           };
         };
       };
@@ -9385,6 +9415,20 @@ export interface operations {
                   )
                 | null;
             }[];
+            cost_gaps: {
+              no_usage: number;
+              no_price: number;
+              no_future_id: number;
+              no_future_id_cost: number;
+              late_calls: number;
+              late_cost: number;
+              lost_writes: number;
+              lost_cost: number;
+              unknown_host: number;
+              unknown_hosts: {
+                [key: string]: number;
+              };
+            };
           };
         };
       };
@@ -9570,6 +9614,20 @@ export interface operations {
                   )
                 | null;
             }[];
+            cost_gaps: {
+              no_usage: number;
+              no_price: number;
+              no_future_id: number;
+              no_future_id_cost: number;
+              late_calls: number;
+              late_cost: number;
+              lost_writes: number;
+              lost_cost: number;
+              unknown_host: number;
+              unknown_hosts: {
+                [key: string]: number;
+              };
+            };
           };
         };
       };

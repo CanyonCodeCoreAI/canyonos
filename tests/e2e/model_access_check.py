@@ -63,6 +63,12 @@ BASE_ENV = dict(os.environ)
 PRICES_PICKED_UP_SECONDS = 7
 
 REDIS = redis.Redis(host=os.environ["REDIS_HOST"], port=6379, decode_responses=True)
+# The gateway writes through the canyonos Redis functions, which the Global Controller
+# loads in a deploy. Here no controller runs, so the check loads them.
+sys.path.insert(0, "/gateway")
+from redis_client import load_functions  # noqa: E402
+
+load_functions(REDIS)
 
 
 def recorder(calls):

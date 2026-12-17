@@ -23,12 +23,16 @@ const MAX_BACKOFF_MS = 8_000;
 /** The runtimes the API keeps a connection to; the oldest is closed past this. */
 const MAX_OPEN_CLIENTS = 64;
 
-// As core's GRPC_CHANNEL_OPTIONS, so an idle connection that died is noticed.
+// As core's GRPC_CHANNEL_OPTIONS, so an idle connection that died is noticed, and a call's
+// input up to a workflow's largest `max_input_mb` fits in one message (core's MAX_MESSAGE_BYTES).
+const MAX_MESSAGE_BYTES = 64 * 1024 * 1024;
 const CHANNEL_OPTIONS: grpc.ChannelOptions = {
   'grpc.keepalive_time_ms': 30_000,
   'grpc.keepalive_timeout_ms': 10_000,
   'grpc.keepalive_permit_without_calls': 1,
   'grpc.http2.max_pings_without_data': 0,
+  'grpc.max_receive_message_length': MAX_MESSAGE_BYTES,
+  'grpc.max_send_message_length': MAX_MESSAGE_BYTES,
 };
 
 /** The codes a call is sent again on: the runtime did not answer, as while it restarts. Its

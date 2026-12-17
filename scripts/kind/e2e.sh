@@ -54,6 +54,9 @@
 #     crashes and restarts in its pod, when its pod is deleted at once and recreated
 #     under the same name, and, with the operator's maxDrainSeconds, when its pod is
 #     deleted and drains; requests work again once the replica is back;
+#   - when the workflow group's Redis pod is deleted and recreated, a call running
+#     meanwhile still finishes, requests work within a minute of Redis being back, Redis
+#     keeps its data, and no other pod restarts;
 #   - `canyonos stop <name>`, from another folder, stops it on the cluster and closes both
 #     forwards, and `canyonos clean` removes the project and
 #     leaves the namespace;
@@ -143,6 +146,7 @@ EOF
   printf 'EXAMPLE=1\n' > /hw/helloworld/.env
   # For the replica-loss checks: "crash" ends the replica's process in the middle of
   # the call, with no cleanup, as an OOM kill does; "sleep" keeps the call running.
+  # For the Redis restart check: "nap" answers after 40 seconds.
   cat >> /hw/helloworld/agents/hello_agent.py <<'PY'
 
 
@@ -158,6 +162,8 @@ def _hello_or_stop(self, name: str) -> str:
         _os._exit(1)
     if name == "sleep":
         _time.sleep(600)
+    if name == "nap":
+        _time.sleep(40)
     return _hello(self, name)
 
 
@@ -514,6 +520,53 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
   replaced "${uid}" || fail "the drained HelloAgent pod was not recreated"
   requests || fail "requests after a HelloAgent pod drained"
 
+  log "Agents ride out a restart of the workflow group's Redis"
+  others() {  # every pod of the project but Redis, with its UID and restarts
+    as_admin kubectl -n "${NS}" get pods -l "canyonos.canyoncode.ai/project=${project}" \
+      -o jsonpath='{range .items[*]}{.metadata.name} {.metadata.uid} {.status.containerStatuses[*].restartCount}{"\n"}{end}' \
+      | grep -v -- '-canyonos-redis-' | sort
+  }
+  before="$(others)"
+  redis_uid="$(as_admin kubectl -n "${NS}" get pod "${project}-canyonos-redis-0" -o jsonpath='{.metadata.uid}')"
+  id="$(call_hello nap)" || fail "the nap call was not taken"
+  sleep 5
+  as_admin kubectl -n "${NS}" delete pod "${project}-canyonos-redis-0" >/dev/null \
+    || fail "could not delete the Redis pod"
+  for _ in $(seq 90); do
+    new_uid="$(as_admin kubectl -n "${NS}" get pod "${project}-canyonos-redis-0" \
+      -o jsonpath='{.metadata.uid}' 2>/dev/null || true)"
+    [ -n "${new_uid}" ] && [ "${new_uid}" != "${redis_uid}" ] && break
+    sleep 2
+  done
+  [ -n "${new_uid}" ] && [ "${new_uid}" != "${redis_uid}" ] || fail "the Redis pod was not recreated"
+  as_admin kubectl -n "${NS}" wait "pod/${project}-canyonos-redis-0" --for=condition=Ready \
+    --timeout=3m >/dev/null || fail "the recreated Redis pod is not ready"
+  # Redis replays its append-only file as its default user: one without the rights to
+  # run a transaction drops every one, the operator's replica records and routing included.
+  as_admin kubectl -n "${NS}" logs "${project}-canyonos-redis-0" | grep -q "AOF-loading-client" \
+    && fail "Redis dropped writes from its append-only file: $(as_admin kubectl -n "${NS}" logs "${project}-canyonos-redis-0" | grep -m 1 AOF-loading-client)"
+  back=${SECONDS}
+  answer=""
+  for _ in $(seq 120); do
+    answer="$(curl -s -m 5 -H "Authorization: Bearer ${api_key}" "${api}/status/${id}" || true)"
+    # On the request's status only: while Redis restarts the API answers "Request not
+    # found" with an "error" field, which is not the call's end.
+    case "${answer}" in
+      *'"status":"done"'* | *'"status": "done"'* | *'"status":"error"'* | *'"status": "error"'*) break ;;
+    esac
+    sleep 1
+  done
+  echo "${answer}" | grep -Eq '"status": ?"done"' \
+    || fail "the call running while Redis restarted did not finish: ${answer}"
+  until requests; do
+    [ $((SECONDS - back)) -lt 60 ] || fail "requests did not work within a minute of Redis being back"
+    sleep 5
+  done
+  [ "$(others)" = "${before}" ] || fail "pods restarted with Redis: before
+${before}
+after
+$(others)"
+
   log "Two workflow groups share a namespace: the second runs beside the first, which keeps running"
   first() {  # the first workflow group's CanyonProject and Redis pod, and its config's version
     as_deployer kubectl -n "${NS}" get "canyonproject/${project}" "pod/${project}-canyonos-redis-0" \
@@ -708,21 +761,39 @@ print((status["last_apply"] or {}).get("action"))'
   agent_password="$(password agent)"
   [ "$(as_user agent "${agent_password}" set future:e2e-acl ok)" = OK ] || fail "the agent user cannot write a future"
   as_user agent "${agent_password}" del future:e2e-acl >/dev/null
-  as_user agent "${agent_password}" get auth:api_key_hash | grep -q NOPERM \
+  as_user agent "${agent_password}" hgetall routing_table:addresses | grep -q NOPERM \
     && fail "the agent user cannot read the keys it routes by"
-  for refused in "set routing_table:up x" "hset governance:config x y" "set auth:api_key_hash x" "flushall" \
-    "config get maxmemory" "acl list"; do
+  # Keys outside its own and the configuration it reads, admin commands, and scripts:
+  # an endless one would block Redis for the whole project.
+  for refused in "set routing_table:up x" "hset governance:config x y" "set auth:api_key_hash x" \
+    "get auth:api_key_hash" "get endpoint:webhooks" "flushall" "config get maxmemory" "acl list" \
+    "info memory" "eval return 0" "script load return" "function load x" "function delete canyonos"; do
     # shellcheck disable=SC2086 # the command's words
     said="$(as_user agent "${agent_password}" ${refused})"
     echo "${said}" | grep -q NOPERM || fail "the agent user may run '${refused}': ${said}"
   done
+  # It writes through the function library the Global Controller loads, which refuses a
+  # value over 64 MB, the largest gRPC message (made in Redis's pod: too long for a
+  # command line). The workflow's 20 MB input limit is the CanyonOS API's check.
+  [ "$(as_user agent "${agent_password}" fcall write_unless_locked 1 request:e2e-acl:locked 60 3 set future:e2e-acl ok)" = OK ] \
+    || fail "the agent user cannot call the canyonos function library"
+  said="$(as_deployer kubectl -n "${NS}" exec "${project}-canyonos-redis-0" -- env REDISCLI_AUTH="${agent_password}" \
+    sh -c 'head -c 67108865 /dev/zero | tr "\0" x | redis-cli --tls --cacert /etc/redis-tls/ca.crt \
+      --cert /etc/redis-tls/tls.crt --key /etc/redis-tls/tls.key --user agent \
+      -x fcall write_unless_locked 1 request:e2e-acl:locked 60 3 set future:e2e-acl' 2>&1)"
+  echo "${said}" | grep -q VALUE_TOO_LARGE || fail "the agent user may write a value over 64 MB: ${said:0:200}"
+  as_user agent "${agent_password}" del future:e2e-acl >/dev/null
   for user in controller dashboard operator; do
     said="$(as_user "${user}" "$(password "${user}")" flushall)"
     echo "${said}" | grep -q NOPERM || fail "the ${user} user may run FLUSHALL: ${said}"
   done
+  said="$(as_user dashboard "$(password dashboard)" info memory)"
+  echo "${said}" | grep -q NOPERM || fail "the dashboard user may run INFO: ${said}"
+  as_user controller "$(password controller)" info memory | grep -q '^maxmemory:314572800' \
+    || fail "the controller user cannot read Redis's memory, or Redis's limit is not 300 MB"
   [ "$(as_user probe anything ping)" = PONG ] || fail "Redis's probe user cannot PING"
   as_user probe anything get x | grep -q NOPERM || fail "Redis's probe user may read keys"
-  echo "the agent writes only its own keys; no user runs admin commands; the probe user only pings"
+  echo "the agent writes only its own keys, reads only what it needs and runs no script of its own; no user runs admin commands; only the controller reads INFO; the probe user only pings"
 
   log "A Redis password rotation moves every pod to the new password, without restarting Redis"
   login() {

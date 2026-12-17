@@ -10,6 +10,7 @@ import type {
   BudgetQuestion,
   BudgetRequest,
   BudgetResponse,
+  CostGaps as CostGapsData,
   OnMaxCost,
 } from '@canyonos/api/budget';
 
@@ -88,7 +89,72 @@ export function BudgetScreen({ workflow_id }: { readonly workflow_id: string }) 
         />
       ) : null}
       <BudgetBody workflow_id={workflow_id} query={query} />
+      {query.data ? <CostGaps cost_gaps={query.data.cost_gaps} /> : null}
     </main>
+  );
+}
+
+// The most hosts listed for connections the gateway does not check.
+const LISTED_HOSTS = 5;
+
+const COST_GAP_COLUMNS = ['Missing cost', 'Count', 'Cost'];
+
+/** One row per kind of model call whose cost was not fully recorded; nothing when none was. */
+function CostGaps({ cost_gaps }: { readonly cost_gaps: CostGapsData }) {
+  const hosts = Object.entries(cost_gaps.unknown_hosts)
+    .sort(([, a], [, b]) => b - a)
+    .slice(0, LISTED_HOSTS)
+    .map(([host, count]) => `${host} (${count})`)
+    .join(', ');
+  const rows: [string, number, number | null][] = [
+    ['No token usage in the response. Recorded with 0 tokens.', cost_gaps.no_usage, null],
+    ['The model has no price. Counted as $0.', cost_gaps.no_price, null],
+    [
+      'Sent without a call ID. The cost is not shown on any call.',
+      cost_gaps.no_future_id,
+      cost_gaps.no_future_id_cost,
+    ],
+    [
+      "Ended after the request finished. Not in the request's cost.",
+      cost_gaps.late_calls,
+      cost_gaps.late_cost,
+    ],
+    ['Not recorded. Redis did not accept the write.', cost_gaps.lost_writes, cost_gaps.lost_cost],
+    [
+      hosts
+        ? `Encrypted connections to hosts not checked for model calls: ${hosts}.`
+        : 'Encrypted connections to hosts not checked for model calls.',
+      cost_gaps.unknown_host,
+      null,
+    ],
+  ];
+  const shown = rows.filter(([, count]) => count > 0);
+  if (shown.length === 0) return null;
+  return (
+    <Card className="max-w-5xl overflow-hidden">
+      <table className="w-full text-sm" data-testid="budget-cost-gaps">
+        <thead>
+          <tr className="text-muted-foreground border-border/60 border-b text-left text-[0.6875rem] font-semibold tracking-wide uppercase">
+            {COST_GAP_COLUMNS.map((label) => (
+              <th key={label} scope="col" className="px-4 py-2.5 font-semibold">
+                {label}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {shown.map(([label, count, cost]) => (
+            <tr key={label} className="border-border/50 border-b last:border-b-0">
+              <td className="text-foreground px-4 py-2.5 text-xs text-pretty">{label}</td>
+              <td className="px-4 py-2.5 font-mono text-xs tabular-nums">{count}</td>
+              <td className="px-4 py-2.5 font-mono text-xs tabular-nums">
+                {cost === null ? '' : formatMoneyValue(cost)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Card>
   );
 }
 

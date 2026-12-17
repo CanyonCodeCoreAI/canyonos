@@ -23,6 +23,12 @@ ACL_FILE = f"{DATA_DIR}/users.acl"
 # The container that wrote ACL_FILE from its ACL_ENV, by its hostname: Docker's
 # container ID.
 ACL_WRITER_FILE = f"{DATA_DIR}/users.acl.written-by"
+# Redis's own memory limit: 60% of its container's 512 MiB (resource_limit_args gives
+# every container 512 MiB, Redis included), as on Kubernetes. The rest is headroom for
+# the copy Redis makes when it rewrites its AOF. At this limit Redis refuses writes and
+# never evicts a key (noeviction): a future or a route must never be dropped to make room.
+# The Global Controller frees memory well before that (redis_memory.py).
+MAXMEMORY = "300mb"
 # Where it keeps the certificate it was given.
 SERVER_TLS_DIR = "/tmp/canyonos-tls"
 _SERVER_TLS_FILES = (
@@ -62,11 +68,13 @@ def redis_server_command(port, tls=False):
     """The command a Redis container runs on `port`, through the image's entrypoint, which
     starts Redis as its own user, not root. Its users and their passwords come from
     ACL_FILE (_acl_setup); none is ever on its command line. Every write is appended to
-    its disk (as on Kubernetes), so a restart loses nothing.
+    its disk (as on Kubernetes), so a restart loses nothing. Its memory is limited to
+    MAXMEMORY, with no eviction.
 
     With `tls`, Redis serves `port` over TLS alone and takes only clients with a
     certificate the workflow group's CA signed (_tls_setup)."""
     command = ["redis-server", "--appendonly", "yes", "--dir", DATA_DIR]
+    command += ["--maxmemory", MAXMEMORY, "--maxmemory-policy", "noeviction"]
     command += ["--aclfile", ACL_FILE]
     if tls:
         command += [

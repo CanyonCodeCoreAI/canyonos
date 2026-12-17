@@ -497,6 +497,15 @@ requests fail for about a minute. Don't roll the operator back past this release
 older operator keeps the TLS-only `redis.conf` but doesn't mount Redis's certificate,
 so Redis can't start.
 
+An upgrade from a release whose Redis has no memory limit gives every workflow group's
+Redis a limit of 300 MB, 60% of its pod's 512 MiB, and lets the Global Controller run
+`INFO` to watch it (see [Redis memory](../architecture/CONTROLLER.md#redis-memory)).
+The operator writes the new `redis.conf` to the Secret `<project>-canyonos-redis`,
+with the same passwords, and Redis restarts once to read it. Its data stays on its
+disk. Calls running at that moment wait out the restart, as for any Redis restart.
+Later, any change to Redis's settings or permissions restarts it once the same way.
+A password rotation restarts nothing.
+
 An upgrade from a release with `type: database` agents leaves each one running as it was:
 the operator no longer runs databases, so it leaves the agent's StatefulSet, Service and
 disk alone, and its CanyonAgent reports `DatabaseAgentRemoved`. Move the data to a
@@ -513,21 +522,30 @@ Deleting the CanyonProject CRD takes down every workflow on it.
 A workflow group's Redis has one user for each kind of client, each with its own
 password in the Secret `<project>-canyonos-redis`:
 
-| User         | Used by                     | Can                                                                        |
-| ------------ | --------------------------- | -------------------------------------------------------------------------- |
-| `controller` | The Global Controller       | Read and write every key                                                   |
-| `agent`      | The agents and the endpoint | Read every key; write only requests' keys and replicas' status and metrics |
-| `dashboard`  | The CanyonOS API            | Read and write every key                                                   |
-| `operator`   | The operator                | Read and write every key; check and change passwords; close connections    |
+| User         | Used by                     | Can                                                                                                                                                                        |
+| ------------ | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `controller` | The Global Controller       | Read and write every key; run `INFO` to watch Redis's memory                                                                                                               |
+| `agent`      | The agents and the endpoint | Write only requests' keys and replicas' status and metrics; read only those and the configuration agents act on; call the `canyonos` functions but run no script |
+| `dashboard`  | The CanyonOS API            | Read and write every key                                                                                                                                                   |
+| `operator`   | The operator                | Read and write every key; check and change passwords; close connections                                                                                                             |
 
-So the `agent` user, the one your code runs as, can't change routing, budget settings,
-governance or scaling. It can change a request's own budget, such as its max cost,
-because the LLM gateway in the agent's pod keeps it with that user, and any replica's
-status. So your code can get around a request's max cost and a pausing spend rule, as it
-can without Redis: they are a safety net, not a hard limit. Apart from the
-operator's `ACL SETUSER`, `ACL GETUSER` and `CLIENT KILL`, no user can run admin or
-dangerous commands such as `CONFIG`, `KEYS` or `FLUSHALL`. The `default` user is off. Each pod gets its user and password
-in `CANYONOS_REDIS_USERNAME` and `CANYONOS_REDIS_PASSWORD`.
+So the `agent` user, the one your code runs as, can't change routing, governance,
+workflow budgets or scaling. It can still write the keys of any request in the
+workflow group, including a request's max cost, and any replica's status. So your code
+can get around a request's max cost and a pausing spend rule: they are a safety net, not
+a hard limit. It can't read API key hashes, webhook secrets or replica
+records. It can't run `EVAL`, `SCRIPT LOAD` or `FUNCTION LOAD`, so your code can't
+block Redis with a script that never ends. It writes through the functions of the
+`canyonos` library, which the Global Controller loads, and these refuse a value over
+64 MB. The keys it reads and writes are listed in
+[The agent user](../architecture/CONTROLLER.md#the-agent-user). Apart from the
+operator's `ACL SETUSER`, `ACL GETUSER` and `CLIENT KILL`, and the Global Controller's `INFO`, no user
+can run admin or dangerous commands such as `CONFIG`, `KEYS` or `FLUSHALL`. The
+`default` user is off. Each pod gets its user and password in `CANYONOS_REDIS_USERNAME`
+and `CANYONOS_REDIS_PASSWORD`.
+
+The operator rewrites the Redis config when these rules change, so an existing project
+gets them too.
 
 To give every user a new password:
 

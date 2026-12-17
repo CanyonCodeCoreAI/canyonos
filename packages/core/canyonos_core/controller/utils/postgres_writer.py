@@ -5,7 +5,8 @@
 and writes them there.
 
 The dashboard is optional, so a write never raises: a database that cannot be reached
-is reported once and tried again later.
+is reported once and tried again later. Each write returns whether its records are
+stored, so a caller can keep them until they are.
 """
 
 import logging
@@ -20,6 +21,8 @@ from canyonos_core.schema.otel_metrics import (
     AGENT_GAUGES,
     AGENT_SUMS,
     MACHINE_GAUGES,
+    REDIS_GAUGES,
+    REDIS_SUMS,
     SCOPE_NAME,
 )
 
@@ -29,6 +32,14 @@ logger = logging.getLogger(__name__)
 API_DATABASE_URL = os.environ.get("DATABASE_URL")
 # How long a database that did not answer is left alone before the next attempt.
 RETRY_SECONDS = 30
+# Errors that pass once the API finishes an upgrade or a failover: a missing table or
+# column, a missing grant, or a read-only database. Records are kept for these.
+_NOT_READY_ERRORS = (
+    psycopg.errors.UndefinedTable,
+    psycopg.errors.UndefinedColumn,
+    psycopg.errors.InsufficientPrivilege,
+    psycopg.errors.ReadOnlySqlTransaction,
+)
 ROLLUP_NANOS = 300 * 1_000_000_000
 
 # Columns of a span row that are not attributes.
@@ -154,19 +165,36 @@ _last_sample_time = {}
 def _write(records, *statements):
     """Run each SQL statement with the JSON array of `records` as its one parameter, all
     in one transaction on the shared connection, for one caller at a time. A database
-    that does not answer is tried three times before the records are dropped."""
+    that does not answer is tried three times, then left alone for RETRY_SECONDS.
+
+    Returns False when the database did not answer, so the records are not stored and
+    the caller still has them. Returns True when they are stored, when there is no
+    database to store them in, and when the database refused them: sending the same
+    records again would be refused again."""
     global _connection, _reachable, _retry_at
     # No address means no CanyonOS API database to write to: the operator sets it empty on
     # Kubernetes, whose dashboard gets telemetry from the collector over OTLP.
     if not API_DATABASE_URL:
-        return
+        return True
     with _lock:
         if time.monotonic() < _retry_at:
-            return
+            return False
+        stored = True
         for attempts_left in (2, 1, 0):
             try:
                 if _connection is None or _connection.closed:
-                    _connection = psycopg.connect(API_DATABASE_URL, connect_timeout=2)
+                    # A database that stops answering mid-connection fails a write
+                    # within about 10 s, instead of holding the Global Controller's
+                    # poll loop for the kernel's 15 minutes.
+                    _connection = psycopg.connect(
+                        API_DATABASE_URL,
+                        connect_timeout=2,
+                        keepalives=1,
+                        keepalives_idle=10,
+                        keepalives_interval=5,
+                        keepalives_count=3,
+                        tcp_user_timeout=10_000,
+                    )
                 with _connection.transaction():
                     for sql in statements:
                         _connection.execute(sql, [Jsonb(records)])
@@ -176,11 +204,22 @@ def _write(records, *statements):
                 _retry_at = time.monotonic() + RETRY_SECONDS
                 if _reachable:
                     logger.warning(
-                        "The CanyonOS API's database is not answering, so telemetry is "
-                        "dropped until it does: %s",
+                        "The CanyonOS API's database is not answering. Spans and logs "
+                        "of finished requests stay in Redis until it answers: %s",
                         error,
                     )
                 _reachable = False
+                stored = False
+            except _NOT_READY_ERRORS as error:
+                # The table is missing or read-only for now, as during an upgrade or
+                # a failover. The records stay in Redis and are sent again later.
+                _retry_at = time.monotonic() + RETRY_SECONDS
+                logger.warning(
+                    "The CanyonOS API's database can't take telemetry yet. Spans and "
+                    "logs of finished requests stay in Redis until it can: %s",
+                    error,
+                )
+                stored = False
             except psycopg.Error as error:
                 logger.warning(
                     "The CanyonOS API's database refused telemetry, so it is dropped: %s",
@@ -191,6 +230,7 @@ def _write(records, *statements):
                     logger.info("The CanyonOS API's database is answering again.")
                 _reachable = True
             break
+        return stored
 
 
 def span_record(row):
@@ -278,6 +318,12 @@ def _sample_records(sample):
         metrics = [(name, unit, "gauge") for name, unit in AGENT_GAUGES.items()] + [
             (name, unit, "sum_cumulative") for name, unit in AGENT_SUMS.items()
         ]
+    elif sample["kind"] == "redis":
+        resource = {"service.name": f"canyonos-redis-{host}", "host.name": host}
+        point_attributes = {"host.name": host}
+        metrics = [(name, unit, "gauge") for name, unit in REDIS_GAUGES.items()] + [
+            (name, unit, "sum_cumulative") for name, unit in REDIS_SUMS.items()
+        ]
     else:
         resource = {"service.name": f"canyonos-machine-{host}", "host.name": host}
         point_attributes = {"host.name": host}
@@ -328,17 +374,18 @@ def metric_records(samples):
 
 
 def write_spans(records):
-    """Insert span records into `otel_spans`; one already stored is left as it is."""
-    _write(records, _INSERT_SPANS)
+    """Insert span records into `otel_spans`; one already stored is left as it is.
+    False when the database did not answer (see _write)."""
+    return _write(records, _INSERT_SPANS)
 
 
 def write_logs(records):
     """Insert log records into `otel_logs`; one already stored only gains a missing
-    service name."""
-    _write(records, _INSERT_LOGS)
+    service name. False when the database did not answer (see _write)."""
+    return _write(records, _INSERT_LOGS)
 
 
 def write_metrics(records):
     """Insert metric records into `otel_metrics` and add them to their five-minute
-    rollups in the same transaction."""
-    _write(records, _INSERT_METRICS, _UPSERT_ROLLUPS)
+    rollups in the same transaction. False when the database did not answer."""
+    return _write(records, _INSERT_METRICS, _UPSERT_ROLLUPS)

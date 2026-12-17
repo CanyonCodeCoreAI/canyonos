@@ -137,17 +137,11 @@ the CanyonOS API has the client certificate; see
 ## Redis users and passwords
 
 A workflow group's Redis has one user for each kind of client, each with its own
-password and only the access it needs. The `agent` user, which the agents run your code
-as, reads every key but writes only requests' keys and replicas' status and metrics, so
-it can't change routing, budget settings, governance or scaling. It can change a
-request's own budget, such as its max cost, because the LLM gateway in the agent's
-container keeps it with that user, and any replica's status, because Redis can't limit
-a user to its own replica's keys. So your code can get around a request's max cost and
-a pausing spend rule, as it can without Redis: they are a
-[safety net, not a hard limit](../guides/RUNTIME_CONTRACT.md). No user can run admin or dangerous commands such as
-`CONFIG`, `KEYS` or `FLUSHALL`, except the few a rotation needs, and the `default` user
-is off. An agent's code gets its user and
-password in `CANYONOS_REDIS_USERNAME` and `CANYONOS_REDIS_PASSWORD`.
+password and only the access it needs. No user can run admin or dangerous commands such
+as `CONFIG`, `KEYS` or `FLUSHALL`, except the few a rotation needs, and the `default`
+user is off. The `controller` user may also run `INFO`, to watch Redis's memory (see
+[Redis memory](#redis-memory)). An agent's code gets its user and password in
+`CANYONOS_REDIS_USERNAME` and `CANYONOS_REDIS_PASSWORD`.
 
 `canyonos rotate-redis-password` gives every user a new password. Redis doesn't
 restart: it accepts the new passwords beside the old ones, the containers move to the
@@ -155,6 +149,46 @@ new ones, then Redis stops accepting the old ones and closes the connections ope
 before. `canyonos status` reports the rotation as `rotating`, `stalled`, `failed` or
 `rotated`, and a new one can't start until the running one ends. A workflow group on an
 external Redis can't be rotated this way.
+
+### The agent user
+
+The agents run your code as the `agent` user, so it gets the least access:
+
+- It writes only requests' keys and replicas' status and metrics: `future:*`, `request:*`, `affinity:*`, `execute:*`, `telemetry:delivered:*`,
+  `controller:*:status` and `controller:*:metrics`. It can't change routing,
+  governance, workflow budgets or scaling.
+- It can still write the keys of any request in the workflow group, and any replica's
+  status. That includes a request's max cost and its lock, because the LLM gateway in
+  the agent's container keeps the budget with this user. So your code can get around a
+  request's max cost and a pausing spend rule, as it can without Redis: they are a
+  [safety net, not a hard limit](../guides/RUNTIME_CONTRACT.md). All agents of a
+  workflow group run code from the same owner, so this is not a boundary between
+  customers.
+- It reads only those keys and the configuration agents act on: `routing_table:*`,
+  `controller:*:draining`, `controller:identity`, `policy:rules`, `governance:config`,
+  `governance:spend`, `budget:on_max_cost`, `limits:*`, `llms:config`,
+  `llm_prices:models`, `prompts:config` and `router:urls`. It can't read replica records, API key hashes or
+  webhook secrets.
+- It publishes only to `request:events`.
+- It can't run scripts: `EVAL`, `SCRIPT LOAD` and `FUNCTION LOAD` are refused. A
+  script that never ends would block Redis for the whole workflow group. The agent user
+  can only call (`FCALL`) the functions of the `canyonos` library. These functions do
+  the writes that must be atomic, such as a request write that stops once cleanup has
+  locked the request, and the budget check before a model call.
+- The `canyonos` functions refuse a value over 64 MB (`MAX_VALUE_BYTES` in
+  `controller/utils/redis_client.py`) and write nothing. The error starts with `VALUE_TOO_LARGE`.
+
+The Global Controller loads the `canyonos` library as the `controller` user, at start
+and before the Reconciler starts a replica on a machine. Redis keeps the library on its
+disk. When a Redis comes back without it, the Global Controller loads it again on its
+next poll. Until then, a call to a function waits up to 60 seconds.
+
+The `agent` user's access is in `controller/utils/redis_users.py`, and on Kubernetes in
+the operator's `redis_acl.go`. Keep the two the same. On Docker and EC2, Redis gets
+these rules when it is created and at each password rotation. A Redis created by an
+earlier version keeps its earlier rules until you run `canyonos rotate-redis-password`.
+On Kubernetes, the operator rewrites the Redis config when the rules change, so an
+existing project gets them too.
 
 ### On Docker
 
@@ -209,6 +243,89 @@ deploy again.
 The operator gives the Redis an `operator` user instead of `metrics`, and runs the
 rotation itself; see
 [Redis users and passwords](../guides/KUBERNETES.md#redis-users-and-passwords).
+
+## Redis outages
+
+A workflow group's Redis can stop for a while: it restarts after a crash, or its pod
+moves to another node. Agents wait it out, then reconnect. The settings are in
+`controller/utils/redis_client.py`.
+
+- **Timeouts.** Every runtime client, the LLM gateway's included, gives a connect or a
+  command 5 seconds (`SOCKET_TIMEOUT_SECONDS`). Without one, a command sent to a Redis
+  that moved waits for the kernel to give up, about 15 minutes.
+- **Idle connections.** TCP keepalive is on, and a connection idle for 15 seconds is
+  pinged before it is used again.
+- **Work a caller waits on.** The Local Controller, its gRPC server, `Future` and the
+  budget check use patient clients. These retry for up to 180 seconds
+  (`OUTAGE_WAIT_SECONDS`), counted from when Redis stopped answering. A call running
+  during a shorter outage still finishes. A caller waiting on a result keeps waiting
+  until its own timeout.
+- **The heartbeat loop.** It never waits: each pass ends at the first command that
+  can't reach Redis. A replica fails its liveness check (`/livez`) when no pass has
+  finished for 60 seconds (`HEARTBEAT_STUCK_SECONDS`). A pass that ends in a Redis error
+  still counts, so an outage alone restarts nothing.
+- **Other clients.** The Global Controller and the gateway retry twice, then report the
+  error. The gateway then keeps its cost and token writes and sends them again for up to
+  5 minutes. See [Missing cost](LLM_GATEWAY.md#missing-cost). `Execute`'s duplicate check gives Redis 1 second, within the sender's 2 second
+  forward timeout. When Redis doesn't answer, the call is queued anyway.
+- **Never retried.** A refused login, and a pop from a list. A pop that reached Redis but
+  lost its answer must not be sent again.
+- **Model calls with a budget.** A call that needs a max cost or a pausing spend rule
+  checked is refused when Redis stays out past the outage wait. Sending it would spend
+  with no check.
+- **A failure the caller must hear about.** Writing a call's failure is retried for up to
+  180 seconds when Redis refuses it, such as when it is out of memory, as well as when it
+  is out. The failure goes to a caller on another replica over gRPC even if Redis never
+  takes it. A Redis error in the bookkeeping after a call (metrics, final numbers) is
+  logged and never stops the caller from getting the outcome.
+- **Heartbeats after an outage.** No replica can report while Redis is down. A replica
+  judges another's heartbeat only from when it reached Redis again. The reconciler counts
+  a heartbeat as stale once it has stayed stale for 3 poll intervals by its own clock.
+  See [Health and liveness](RECONCILER.md#health-and-liveness).
+
+## Redis memory
+
+A workflow group's Redis has a memory limit, so it can't grow until its container is
+killed. The code is in `controller/utils/redis_memory.py`.
+
+- **The limit.** Redis's `maxmemory` is 300 MB, 60% of its container's 512 MiB, on
+  Docker, EC2 and Kubernetes. The rest is headroom for the copy Redis makes when it
+  rewrites its AOF. At the limit Redis refuses writes and never evicts a key
+  (`noeviction`). Persistence stays on.
+- **Watching it.** Every poll, the Global Controller reads `INFO memory` and writes
+  the hash `redis:memory`. It also records it as the metrics
+  `canyonos.redis.memory.used`, `.limit` and `.utilization`. The `controller` user is
+  the only one that may run `INFO`.
+- **At 80%.** The Global Controller logs a warning and removes data that is already
+  stored elsewhere, until Redis is under 75%. It logs again when Redis is back under
+  80%. It works on its own thread, so polling and calls go on.
+- **At 85%.** The CanyonOS API refuses new calls with `503` and the error
+  `runtime.redis_full`: "Redis is 87% full. New calls are refused. Try again in a few
+  minutes." Running calls and the calls they make are never refused. The API
+  ignores a reading older than 3 polls, so a Global Controller that stopped never
+  blocks calls. Each refusal is logged and counted.
+
+What the Global Controller removes, in this order:
+
+1. The result in `request:<request_id>:result` of a request already cleaned up. `GET
+   /status` then reads the result from the request's root span in the CanyonOS API's
+   database.
+2. The input (`args`) of a finished call whose span is already stored.
+3. The oldest log lines of a finished call past 100, once stored. Each one removed
+   becomes a `0`, so the others keep their ids.
+4. Requests past their deadline. Not done yet: requests have no deadline.
+
+It never removes anything of a request that waits on a person (`request:<id>:waiting`
+not empty). It keeps the status, error, times and sizes, and notes what it removed in
+the record (`result_dropped`, `args_dropped`, `logs_dropped`) and on the span. It counts
+what it removed in `redis:memory` and in the metrics `canyonos.redis.dropped.*`. A span
+counts as stored once the Global Controller wrote it to the CanyonOS API's database. On
+Kubernetes, which has no such database here, it counts only once its request is
+delivered.
+
+A Redis started before this limit existed has none until its container is made again.
+On Docker, run `canyonos stop`, then deploy. The Global Controller logs a warning until
+then. On Kubernetes, the new operator restarts Redis once to give it the limit.
 
 ## Global Controller
 
@@ -447,17 +564,25 @@ Forwarding failures:
   After that the call fails with `SendFailed`.
 - A call that a replica took fails with `ReplicaRemovedError` when the caller's replica
   sees one of these at its next heartbeat:
-  - The replica left `routing_table:replicas` without draining.
+  - The replica left `routing_table:replicas` without draining and stayed out for 3
+    heartbeats (15 s by default). Redis was reachable that whole time, and the replica
+    sent no new heartbeat. A replica that still sends heartbeats keeps its calls, so a
+    routing table written without it for a moment fails nothing.
   - The replica restarted. Each replica sends its process start time with every
     `Execute` answer (`canyonos-started-at` trailing metadata) and in its heartbeat
-    (`started_at`). A different start time at the same address means a new process.
+    (`started_at`, written with every heartbeat). A different start time at the same
+    address means a new process.
     This happens on Kubernetes, where a restarted container or a recreated pod keeps
     its address.
-  - The replica missed 6 heartbeats (30 s by default).
+  - The replica missed 6 heartbeats (30 s by default) while Redis was reachable. Time
+    Redis was down doesn't count, so an outage fails no call. See
+    [Redis outages](#redis-outages).
 
-  The caller also drops its cached channel to a restarted replica, so the next call
-  looks up its address again. A replica whose heartbeat is in another machine's Redis
-  is checked by its routing entry only.
+  The caller fails these calls on a small pool of threads, not in its heartbeat loop, so
+  a slow caller or Redis never holds up its heartbeat. Each send of a result to a caller
+  has a deadline of 210 seconds. The caller also drops its cached channel to a restarted
+  replica, so the next call looks up its address again. A replica whose heartbeat is in
+  another machine's Redis is checked by its routing entry only.
 - The `error_name` values are constants in `controller/local_controller.py`,
   `controller/future.py`, `controller/governance.py` and `controller/utils/human_input.py`.
   The CanyonOS API's `FAILURE_CODES` (`modules/requests/requests.types.ts`) lists them
@@ -474,11 +599,85 @@ the path writes into. Its fields are in `controller/FUTURE_SCHEMA.md`.
 - The Global Controller's cleanup thread collects those, stores their telemetry in the
   CanyonOS API's database and hands it to the OTel Collector, then cleans each one up in
   every machine's Redis itself (`controller/utils/request_cleanup.py`), in one round trip per
-  machine: a script per request locks it against writes, keeps its root result and replica for
-  a day, and deletes its other keys.
+  machine.
+- The Global Controller marks a request delivered (`telemetry:delivered:<request_id>`)
+  only after the CanyonOS API's database stored its spans and logs. While that database
+  does not answer, the request stays in Redis and is tried again each cycle. A database
+  that refuses the records, rather than not answering, is logged and the request is
+  delivered anyway: the same records would be refused again. On Kubernetes there is no
+  such database (`DATABASE_URL` is empty) and records go to the collector only.
+- A script per request locks it against writes for an hour, keeps its root result and
+  replica for an hour, and deletes its other keys. A result over 1 MB is not kept:
+  `GET /status` then reads it from the root span in the CanyonOS API's database.
 - A stateful agent's replica holds each request it ran a call of (`open_requests` in its
   heartbeat), which keeps its drain waiting, until its metrics thread finds the request's
   `request:<request_id>:locked`.
+- A call that finishes after its request was locked stores nothing. Its result is
+  dropped, and the call is reported failed to its caller: "Request already finished, so
+  this call's result was dropped" (`RequestFinished`). The replica logs a warning and
+  counts it in `canyonos.agent.results.dropped` in its metrics hash. A result or failure
+  that arrives by `WriteResult` for a locked request is dropped and counted the same way.
+- A request whose telemetry is not delivered within 10 minutes, as when the OTel
+  Collector is down, does not wait forever, but nothing is removed before it is
+  stored. On Docker and EC2, where the Global Controller writes the CanyonOS API's
+  database itself, a request whose spans and logs that database already stored is
+  cleaned up anyway, with a warning: only the export to the collector is missing.
+  While the database does not answer, nothing is lost: the request stays in Redis, one
+  warning is logged per outage, and Redis grows until the memory guard frees what is
+  already stored ([Redis memory](#redis-memory)). On Kubernetes, where the dashboard
+  gets data only through the collector, each call's `args` and `logs` are dropped from
+  Redis, and its result and other fields stay until delivery. The orchestrator's
+  `telemetry_only_through_collector` says which applies.
+
+### Time limits
+
+Each request may run for its workflow's max running time, 1 hour by default. Time while
+a question waits on a person does not count: `input()`, a review gate, or a budget
+approval. Each question keeps its own wait limit. All the time a request waits on a
+person may add up to its workflow's max waiting time, 7 days by default. A workflow sets
+both in the `limits:` of its `policy.yaml`
+([Request limits](../guides/RUNTIME_CONTRACT.md#request-limits)).
+
+- The CanyonOS API adds each request to `request:open` when it sends it.
+- At each poll, the Global Controller's cleanup thread checks every open request
+  (`controller/request_deadlines.py`). A question waits while it is in
+  `request:<request_id>:waiting` and its `expires_at` has not passed. The clock is kept in
+  `request:<request_id>:clock` on every machine's Redis: `waited_ms` and `waiting`.
+- Past a limit, the Global Controller hands the runtime a failure of the root call
+  through `WriteResult`, with `error_name` `RequestTimedOut` and an error such as
+  `Request ran over 1 hour` or `Request waited for an answer for over 7 days`. The
+  runtime closes the request's waiting questions (`_fail_waiting_questions`), so each
+  agent that asked stops waiting. The root call's hash gets `request_ended`, so a result
+  that arrives later does not replace the failure. A replica writes a root call's
+  outcome with the `write_unless_ended` Redis function, which checks `request_ended` and
+  writes in one step.
+- A call that waits on another call's result (a Future argument, or a Future a root
+  call returns) waits up to its workflow's max running time plus 5 minutes. Time the
+  request waits on a person does not count there either: the wait reads the request's
+  clock, and never times out while a question waits.
+- While a request is open, the Global Controller renews the expiry of its keys every
+  hour. A long review keeps its data, and so does a request allowed to run over a day.
+
+### Key lifetimes
+
+A workflow group's Redis keeps persistence on, so nothing a request writes may live
+forever:
+
+- Every key a request writes expires 24 hours after its first write.
+  `write_unless_locked`, the budget's reserve script and the CanyonOS API set it. A later
+  write does not extend it, so a call that keeps writing cannot keep its keys alive.
+  Only the Global Controller renews it, while the request is open.
+- A root call's input over its workflow's max input size, 20 MB by default, is refused
+  with 413 before anything else is written. Its id, size, time and reason are kept as
+  a failed root call with `error_name` `InputTooLarge`, without the input. A Local
+  Controller checks a root call's input again when it admits it.
+- A call keeps its newest 1,000 log entries, up to 512 KB, in its `logs` field. Older
+  entries are dropped and counted in `logs_dropped`. Each entry has a `Sequence` number
+  that never changes, which the Global Controller uses as the log row's id, so the lines
+  it already stored at earlier polls stay in the dashboard.
+- When a replica is removed, the Reconciler (on Kubernetes, the operator) deletes its
+  `controller:<host>:<port>:status`, `:metrics` and `:draining` keys, and its
+  `agent:<replica_id>:hourly_cost` expires a day later.
 
 ### Results and `.value()`
 
@@ -502,18 +701,25 @@ The keys another component or a contributor needs. The Reconciler's are in
 | `agent:<name>:desired_replicas`, `agent_instance:<replica_id>`    | the orchestrator contract above                                 | no expiry                                          |
 | `agents:stopped`                                                  | agents stopped in the dashboard, which the Global Controller holds at 0 replicas | no expiry; a reload drops removed agents |
 | `<file>:config`, `policy:rules`, `llm_prices:models`              | config published to every machine's Redis                       | rewritten on each config publish                   |
-| `prompts:config`, `governance:config`, `governance:spend`         | live prompt and governance state, also edited in the dashboard  | no expiry; a config publish keeps dashboard edits to prompts, and only seeds governance for agents it lacks |
+| `prompts:config`, `governance:config`, `governance:spend`         | live prompt and governance state, also edited in the dashboard. `governance:spend` is a copy: the CanyonOS API rebuilds it from the span costs in its database every tick ([CONFIG](CONFIG.md)) | no expiry; a config publish keeps dashboard edits to prompts, and only seeds governance for agents it lacks |
 | `endpoint:address`, `endpoint:webhooks`                           | the routes and webhooks the CanyonOS API serves ([ENDPOINT](ENDPOINT.md#where-callers-find-it)) | deleted at teardown |
 | `router:urls`                                                     | each workflow's `router:`, which its LLM gateways ask before each model call | rewritten on each config publish |
 | `routing_table:addresses`, `:stateful`, `:replicas`, `:up`        | where each agent's replicas are                                 | kept current by the Reconciler or operator         |
-| `controller:<host>:<port>:status`, `:metrics`, `:draining`        | replica status, heartbeat, drain flag                           | no expiry on status; heartbeat every `CANYONOS_POLL_INTERVAL` (5 s) |
-| `future:<future_id>`, `:consumers`                                | one call's record, and the replicas waiting on it               | deleted at cleanup |
-| `request:<request_id>:futures`, `:context`, `:future`, `:waiting` | a request's futures, context, root future and open questions; each `:waiting` entry is `{"future_id", "question", "asked_at", "expires_at", "agent"}`, times in epoch ms ([ENDPOINT](ENDPOINT.md#answering-a-question)) | deleted at cleanup                         |
-| `request:<request_id>:max_cost`, `:cost`, `:reserved`, `:switched_to`, `:spend_approved` | the request's budget, in the main machine's Redis, which other machines reach at `CANYONOS_BUDGET_REDIS`: its max cost, LLM cost, the most each of its calls in flight can cost (a hash by call), the model on_max_cost switched it to, and the answer to going past a pausing spend rule | deleted at cleanup |
-| `request:<request_id>:result`                                     | the root future's outcome and replica, read by the CanyonOS API's `GET /status` | 1 day                                          |
-| `request:<request_id>:locked`                                     | set on every machine by cleanup; while it exists, writes to the request's keys are skipped, and a stateful replica stops holding the request | 1 day |
-| `telemetry:delivered:<request_id>` | the Global Controller has delivered the request's telemetry | deleted at cleanup or expires a day after its last write |
+| `controller:<host>:<port>:status`, `:metrics`, `:draining`        | replica status, heartbeat and counters (`canyonos.agent.results.dropped` among them), drain flag | deleted when the replica is removed; heartbeat every `CANYONOS_POLL_INTERVAL` (5 s) |
+| `limits:max_input_bytes`, `limits:max_running_seconds`, `limits:max_waiting_seconds` | each workflow's request limits from the `limits:` of its `policy.yaml`, by workflow name, on every machine's Redis | rewritten on each config publish |
+| `future:<future_id>`, `:children`, `:consumers`                   | one call's record, and the replicas waiting on it               | deleted at cleanup; expires 24 h after its first write |
+| `request:<request_id>:futures`, `:context`, `:future`, `:waiting` | a request's futures, context, root future and open questions; each `:waiting` entry is `{"future_id", "question", "asked_at", "expires_at", "agent"}`, times in epoch ms ([ENDPOINT](ENDPOINT.md#answering-a-question)) | deleted at cleanup; expires 24 h after its first write, renewed while the request is open |
+| `request:<request_id>:max_cost`, `:cost`, `:reserved`, `:switched_to`, `:spend_approved` | the request's budget, in the main machine's Redis, which other machines reach at `CANYONOS_BUDGET_REDIS`: its max cost, LLM cost, the most each of its calls in flight can cost (a hash by call, each `<usd> <expires at>`), the model on_max_cost switched it to, and the answer to going past a pausing spend rule | deleted at cleanup; expires 24 h after its first write; a reservation expires after 15 minutes, and so does `:reserved` after its newest one |
+| `request:cost_gaps:<workflow>`, `:hosts`                          | in the main machine's Redis, the workflow's model calls whose cost was not fully recorded, by reason, and the hosts the proxy did not check ([LLM Gateway](LLM_GATEWAY.md#missing-cost)) | no expiry |
+| `request:written:<id>`                                            | marks one gateway write as done, so a write sent again is not counted twice | 15 minutes |
+| `affinity:<request_id>`                                           | the replica each stateful agent of the request is bound to      | deleted at cleanup; expires 24 h after its first write |
+| `request:<request_id>:clock`                                      | the request's time spent waiting on a person (`waited_ms`), and `waiting`, written by the Global Controller to every machine's Redis | deleted at cleanup; expires 24 h after its last write |
+| `request:<request_id>:result`                                     | the root future's outcome and the replica that ran it, read by the CanyonOS API's `GET /status`. Without its result when it was over 1 MB at cleanup (`result_omitted`), or when the Global Controller removed it to free memory (`result_dropped`, `result_bytes`) | 1 hour                                          |
+| `request:<request_id>:locked`                                     | set on every machine by cleanup; while it exists, writes to the request's keys are skipped, a late result is dropped and counted, and a stateful replica stops holding the request | 1 hour |
+| `telemetry:delivered:<request_id>`                                | set by the Global Controller once the request's spans and logs are stored; cleanup runs only after it | deleted at cleanup or expires a day after its last write |
+| `request:open`                                                    | requests not finished yet, scored by when they were sent, for the [time limits](#time-limits) | removed once the root call has an outcome, or at cleanup |
 | `request:completed`                                               | requests whose root call finished                               | removed once no machine holds a future of the request |
+| `redis:memory`                                                    | how full Redis is, from the Global Controller every poll: `used`, `max`, `ratio`, `observed_at`, `poll_interval`, and the counters `refused_calls`, `dropped_results`, `dropped_inputs`, `dropped_log_lines`, `dropped_bytes` ([Redis memory](#redis-memory)) | rewritten every poll; the counters are kept |
 | `reconciler:wake`, `:stopping`, `:images_ready`                   | signals from the Global Controller to the Reconciler            | `:stopping` expires after 60 s; the rest cleared at startup |
 
 ## Config reload
@@ -559,8 +765,10 @@ All paths are under `packages/core/canyonos_core/`.
 | `controller/local_controller_frontend.py` | The gRPC server: admission, deduplication                                |
 | `controller/utils/request_cleanup.py`     | Delivered requests' cleanup, run by the Global Controller                |
 | `controller/future.py`                    | `Future` and its results                                                 |
+| `controller/request_deadlines.py`         | The Global Controller's check of each open request's [time limits](#time-limits) |
 | `controller/lazy_values.py`               | The rewrite that lets agent code skip `.value()`                         |
 | `controller/proto/`                       | The gRPC definitions                                                     |
+| `controller/utils/redis_memory.py`      | [Redis memory](#redis-memory): watching it, and making room in it        |
 | `controller/utils/internal_ca.py`, `internal_tls.py`, `grpc_options.py` | [Internal TLS](#internal-tls): signing, reading a certificate, mTLS channels and ports |
 | `controller/` (rest)                      | Governance, Kubernetes probes, the process supervisor, shared config     |
 

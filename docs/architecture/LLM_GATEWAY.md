@@ -27,6 +27,7 @@ All under `packages/core/canyonos_core/llm_gateway/`:
 | `prompts.py`                    | The live prompt version per `<workflow>.<agent>.<function>`       |
 | `hooks.py`                      | Usage extraction, and the telemetry each response writes to Redis |
 | `budget.py`                     | Each request's budget: reserving a call's worst case, settling it |
+| `ledger.py`                     | Writes kept while Redis is out, and counts of calls with missing cost |
 | `proxy.py`                      | The mitmproxy addon on `127.0.0.1:8082` that catches LLM calls    |
 
 Pieces that live elsewhere, under `packages/core/canyonos_core/` unless noted:
@@ -152,9 +153,43 @@ The gateway ties each call to the future that made it:
 - It records `gen_ai.request.model` and `price_prefix`, and `prompt_name` and `prompt_version` when a prompt was applied.
 - It records `gen_ai.provider.name`, the provider that answered, when an LLM marketplace such as OpenRouter names one in its reply or stream chunks.
 - It counts `error_count`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `token_count`, and the cache read and write tokens. Input counts include cache tokens.
-- A call without a future id is not recorded. A caller that disconnects mid-stream records no usage.
-- A call that ends after cleanup has locked its request (`request:<request_id>:locked`, kept a day) records nothing, its cost included.
+- A call without a future id is on no future. Its cost still goes to its request when it names one. A caller that disconnects mid-stream records no usage.
+- A call that ends after cleanup has locked its request (`request:<request_id>:locked`, kept an hour) records nothing on the request. Its cost goes to the late cost instead. See [Missing cost](#missing-cost).
 - On each poll, the Global Controller scans `future:*` and sends the rows to the dashboard; `otel_writer.py` prices them. See [Controller](CONTROLLER.md).
+
+## Missing cost
+
+Every model call's cost is either recorded or counted as missing. `ledger.py` counts the missing ones per workflow in `request:cost_gaps:<workflow>`, in the main machine's Redis. The keys are under `request:` because the `agent` Redis user may write there. The CanyonOS API returns them as `cost_gaps` in the workflow's budget, and the dashboard's Budget page lists them.
+
+| Field                                 | What it counts                                                                    |
+| ------------------------------------- | --------------------------------------------------------------------------------- |
+| `no_usage`                            | Calls whose `200` response had no token usage. They are recorded with 0 tokens.   |
+| `no_price`                            | Calls to a model with no price. They cost $0 in every total.                      |
+| `no_future_id`, `no_future_id_cost`   | Calls without `x-canyonos-future-id`, and their cost.                             |
+| `late_calls`, `late_cost`             | Calls that ended after cleanup locked their request, and their cost.              |
+| `lost_writes`, `lost_cost`            | Cost and token writes the gateway dropped, and the cost they carried.             |
+| `unknown_host`                        | TLS connections to hosts the proxy does not decrypt. `:hosts` counts them by host. |
+
+The gateway adds the counts up in memory and sends them every 2 seconds. A host the proxy does not decrypt may carry no model call at all, so `unknown_host` counts connections, not calls. Only the host name is seen.
+
+### Writes while Redis is out
+
+The gateway's Redis clients retry twice. When a cost or token write still fails because Redis is down, slow, loading, full or read-only, the gateway keeps it in memory. It sends kept writes again every 2 seconds, oldest first, for up to 5 minutes. While any write waits, new ones wait behind it. This covers the machine's Redis and, on EC2, the main machine's Redis for the budget.
+
+- At most 10,000 writes wait. Past that, the oldest is dropped.
+- A write dropped after 5 minutes, past 10,000, or because Redis refused it is logged and counted in `lost_writes`.
+- Kept writes live only in the gateway's memory. They are lost if the gateway exits, and are not counted in `lost_writes`.
+- The counts of missing cost carry a key of their own too, so a send whose reply was lost is not counted twice.
+- Each write carries a key of its own (`request:written:<id>`, kept 15 minutes). A write that reached Redis but lost its reply is not applied twice when sent again.
+
+### Reservations
+
+The Local Controller reserves a call's worst case in `request:<request_id>:reserved` before it sends the call. The gateway settles it when the call ends. Two things free a reservation that never settles:
+
+- Each reservation expires after 15 minutes (`budget.RESERVATION_SECONDS`). The next reservation on the request deletes expired ones and does not count them. The hash itself expires with its newest reservation.
+- The gateway writes one empty file per reservation it holds in `/tmp/canyonos-gateway/reservations`, and deletes it once the call settles. When the gateway starts again after an exit, it frees every reservation still listed there.
+
+A stream that runs longer than 15 minutes stops holding its reservation early. Its cost is still added when it ends.
 
 ## Changing it
 

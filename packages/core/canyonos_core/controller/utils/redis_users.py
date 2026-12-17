@@ -33,10 +33,13 @@ LOGIN_DIR = "/run/canyonos/redis"
 ACL_ENV = "CANYONOS_REDIS_ACL"
 
 # The Global Controller and its reconciler: every key, and the passwords themselves, for a
-# rotation (ACL SAVE keeps them in the ACL file).
+# rotation (ACL SAVE keeps them in the ACL file). INFO too, to read how full Redis is
+# (redis_memory.py). It loads redis_client.FUNCTION_LIBRARY (FUNCTION LOAD is in
+# @scripting, not @admin or @dangerous).
 CONTROLLER = "controller"
-# Agents and the endpoint, where the customer's code runs: they read every key but write
-# only requests' keys and replicas' status and metrics, and publish only request events.
+# Agents and the endpoint, where the customer's code runs: they write only requests' keys
+# and replicas' status and metrics, read only those and the configuration they act on
+# (AGENT_READ_KEYS), and publish only request events.
 # A request's own budget (`request:<id>:max_cost`, `:cost`, ...) is among those keys: the
 # LLM gateway and the Local Controller in the agent's container keep it with this user.
 # So the customer's code can change it, and any replica's status: Redis has no rule for
@@ -53,29 +56,58 @@ METRICS = "metrics"
 USERS = (CONTROLLER, AGENT, DASHBOARD, METRICS)
 
 # Every command but admin and dangerous ones (FLUSHALL, CONFIG, KEYS, INFO, ...), which
-# no CanyonOS process runs.
+# no CanyonOS process runs, except INFO for the controller user.
 _COMMANDS = ("+@all", "-@admin", "-@dangerous")
+# The keys an agent may write, and so read: requests' keys (futures, requests, affinity,
+# executions, delivered telemetry) and each replica's status and metrics (the
+# heartbeat check reads other replicas' metrics). Kept in step with
+# redisAgentWriteKeys in the operator's redis_acl.go.
+AGENT_WRITE_KEYS = (
+    "future:*",
+    "request:*",
+    "affinity:*",
+    "execute:*",
+    "telemetry:delivered:*",
+    "controller:*:status",
+    "controller:*:metrics",
+)
+# The keys an agent may only read: routing, a replica's drain flag, the group's
+# identity, policy and governance, budget actions, each workflow's request limits, LLM
+# config, prices, prompts and router addresses (local_controller.py, governance.py, llm_gateway/). Kept in step
+# with redisAgentReadKeys in the operator's redis_acl.go.
+AGENT_READ_KEYS = (
+    "routing_table:*",
+    "controller:*:draining",
+    "controller:identity",
+    "policy:rules",
+    "governance:config",
+    "governance:spend",
+    "budget:on_max_cost",
+    "limits:*",
+    "llms:config",
+    "llm_prices:models",
+    "prompts:config",
+    "router:urls",
+)
+# Agents run no script of their own (EVAL, SCRIPT LOAD, FUNCTION LOAD): only the
+# functions of redis_client.FUNCTION_LIBRARY, which the Global Controller loads.
+_AGENT_COMMANDS = (*_COMMANDS, "-@scripting", "+fcall", "+fcall_ro")
 PERMISSIONS = {
     CONTROLLER: (
         "~*",
         "&*",
         *_COMMANDS,
+        "+info",
         "+acl|setuser",
         "+acl|save",
         "+client|kill",
     ),
     AGENT: (
-        "%R~*",
-        "~future:*",
-        "~request:*",
-        "~affinity:*",
-        "~execute:*",
-        "~telemetry:delivered:*",
-        "~controller:*:status",
-        "~controller:*:metrics",
+        *(f"%R~{pattern}" for pattern in AGENT_READ_KEYS),
+        *(f"~{pattern}" for pattern in AGENT_WRITE_KEYS),
         "resetchannels",
         "&request:events",
-        *_COMMANDS,
+        *_AGENT_COMMANDS,
     ),
     DASHBOARD: ("~*", "&*", *_COMMANDS),
     METRICS: (
@@ -99,10 +131,17 @@ def user_rule(user, *passwords):
     return [user, "reset", "on", *hashes, *PERMISSIONS[user]]
 
 
+# The default user's line: off, so no client can sign in as it, but allowed every
+# command and key. Redis replays the append-only file as the default user and checks
+# each transaction's commands against its rules: a default user with no rights drops
+# every MULTI/EXEC block on a restart. The operator's RedisDefaultUser is the same line.
+DEFAULT_USER = "user default reset off ~* &* +@all"
+
+
 def acl_file_text(accepted):
     """The ACL file's text for `accepted`, {user: [password, ...]}: the default user off,
     so every client signs in as its own."""
-    lines = ["user default reset off"]
+    lines = [DEFAULT_USER]
     lines += [
         "user " + " ".join(user_rule(user, *accepted.get(user, ()))) for user in USERS
     ]

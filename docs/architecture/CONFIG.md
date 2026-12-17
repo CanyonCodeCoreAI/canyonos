@@ -134,6 +134,7 @@ deploy, so it stays the same across reloads and redeploys.
 | Every other YAML file in each workflow's `config/`, on every machine's Redis  | `<file>:config`, `prompts:yaml`      | `_write_policies`            |
 | Each workflow's `router:`, with the workflow group's id, on every machine's Redis | `router:urls`                     | `_write_policies`            |
 | Each workflow's `max_cost_per_request` and `on_max_cost` from `llms.yaml`, where the dashboard has none | `budget:max_cost_per_request`, `budget:on_max_cost` | `_write_policies` |
+| Each workflow's request limits from the `limits:` of `policy.yaml`, on every machine's Redis | `limits:max_input_bytes`, `limits:max_running_seconds`, `limits:max_waiting_seconds` | `_write_policies` |
 | Governance rules from `governance.yaml`, for agents the dashboard hasn't set | `governance:config`                  | `_seed_governance`           |
 | The workflow group's id, and each workflow's name by its id                  | `controller:identity`                | `_write_identity`            |
 | The routes the CanyonOS API serves, and every webhook with its secret        | `endpoint:address`, `endpoint:webhooks` | `_apply_config`           |
@@ -141,6 +142,12 @@ deploy, so it stays the same across reloads and redeploys.
 Each governed agent's USD spend since its `spend.since` (`governance:spend`) is not
 config: the CanyonOS API writes it, every minute by default. Every key is listed in
 [Redis keys](CONTROLLER.md#redis-keys).
+
+The spend itself is kept in the CanyonOS API's database, as the cost of each stored span.
+`governance:spend` is a copy, so a Redis that loses it gets it back on the API's next
+tick. Until then, a replica or gateway that already read the spend keeps it. What can be
+lost with Redis's disk is the cost of calls that finished in the last few seconds,
+before the Global Controller's next poll (5 s by default) stored their spans.
 
 On Docker and EC2, the YAML always wins: every load overwrites replica counts changed at
 runtime, and the Reconciler converges running replicas onto the new desired counts (see

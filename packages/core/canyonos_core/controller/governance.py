@@ -33,7 +33,105 @@ REVIEW_TIMEOUT_MIN_SECONDS = 60
 REVIEW_TIMEOUT_MAX_SECONDS = 3600
 REVIEWERS_MAX_LENGTH = 100
 
+# Each workflow's request limits, by workflow name, from the `limits:` of its
+# policy.yaml. A workflow that sets none gets the default.
+MAX_INPUT_BYTES_KEY = "limits:max_input_bytes"
+MAX_RUNNING_SECONDS_KEY = "limits:max_running_seconds"
+MAX_WAITING_SECONDS_KEY = "limits:max_waiting_seconds"
+DEFAULT_MAX_INPUT_BYTES = 20 * 1024 * 1024
+# The largest `max_input_mb` a workflow may set. A call travels between controllers in one
+# gRPC message, which is capped at grpc_options.MAX_MESSAGE_BYTES (64 MB).
+MAX_INPUT_MB_CEILING = 50
+DEFAULT_MAX_RUNNING_SECONDS = 3600
+DEFAULT_MAX_WAITING_SECONDS = 7 * 24 * 3600
+# Each `limits:` setting: its Redis hash and what one unit of the setting is in bytes or
+# seconds.
+LIMIT_SETTINGS = {
+    "max_input_mb": (MAX_INPUT_BYTES_KEY, 1024 * 1024),
+    "max_running_seconds": (MAX_RUNNING_SECONDS_KEY, 1),
+    "max_waiting_seconds": (MAX_WAITING_SECONDS_KEY, 1),
+}
+# The codes of a request a limit stopped. The dashboard API's FAILURE_CODES lists them too.
+INPUT_TOO_LARGE = "InputTooLarge"
+REQUEST_TIMED_OUT = "RequestTimedOut"
+
 logger = logging.getLogger(__name__)
+
+
+def parse_limits(document, path):
+    """The `limits:` of a workflow's policy.yaml as {Redis hash: value}, in bytes or
+    seconds. Raises ValueError naming the setting when one is unknown or not a positive
+    number."""
+    limits = document.get("limits") if isinstance(document, dict) else None
+    if limits is None:
+        return {}
+    if not isinstance(limits, dict):
+        raise ValueError(f"{path}: limits must be a mapping")
+    parsed = {}
+    for name, value in limits.items():
+        if name not in LIMIT_SETTINGS:
+            raise ValueError(
+                f"{path}: limits.{name} is not a setting; use "
+                f"{', '.join(LIMIT_SETTINGS)}"
+            )
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+            raise ValueError(f"{path}: limits.{name} must be a positive number")
+        if name == "max_input_mb" and value > MAX_INPUT_MB_CEILING:
+            raise ValueError(
+                f"{path}: limits.max_input_mb can be at most {MAX_INPUT_MB_CEILING}"
+            )
+        key, unit = LIMIT_SETTINGS[name]
+        parsed[key] = max(1, round(value * unit))
+    return parsed
+
+
+def workflow_limit(redis, key, workflow, default):
+    """The limit in hash `key` for `workflow`, read with the redis-py client `redis`, or
+    `default` when the workflow sets none or it can't be read."""
+    try:
+        value = redis.hget(key, workflow)
+        return int(float(_text(value))) if value is not None else default
+    except Exception as exc:
+        logger.warning("Using the default for %s: %s", key, exc)
+        return default
+
+
+def size_text(size_bytes):
+    """A size in megabytes as a person reads it, rounded up to a tenth: `20 MB`,
+    `20.1 MB`. Rounding up keeps a size just over a limit from reading as the limit."""
+    tenths = -(-size_bytes * 10 // (1024 * 1024))
+    megabytes = f"{tenths / 10:.1f}".rstrip("0").rstrip(".")
+    return f"{megabytes} MB"
+
+
+def duration_text(seconds):
+    """A duration as a person reads it, in its largest whole unit: `1 hour`,
+    `90 minutes`, `7 days`, `15 seconds`."""
+    for unit, size in (("day", 86400), ("hour", 3600), ("minute", 60)):
+        if seconds >= size and seconds % size == 0:
+            count = seconds // size
+            return f"{count} {unit}{'s' if count != 1 else ''}"
+    return f"{seconds} second{'s' if seconds != 1 else ''}"
+
+
+def input_refusal(redis, agent, args):
+    """A Refusal when the arguments of a request's root call to `agent` are larger than
+    its workflow's max input size; None otherwise. `redis` is a redis-py client."""
+    # Measured as the CanyonOS API measures it (runtime.requests.ts): compact UTF-8 JSON.
+    size_bytes = len(
+        json.dumps(args, separators=(",", ":"), ensure_ascii=False).encode()
+    )
+    workflow = agent.split(".", 1)[0]
+    limit = workflow_limit(
+        redis, MAX_INPUT_BYTES_KEY, workflow, DEFAULT_MAX_INPUT_BYTES
+    )
+    if size_bytes <= limit:
+        return None
+    return Refusal(
+        INPUT_TOO_LARGE,
+        f"The input is {size_text(size_bytes)}. Workflow {workflow} accepts at most "
+        f"{size_text(limit)}.",
+    )
 
 
 @dataclass(frozen=True)
@@ -237,7 +335,11 @@ def load(redis, previous=None):
     """One snapshot of every rule, the published spend, and the agents with a replica
     up (`routing_table:up`; one missing from it is down), from a redis-py client. An
     unreadable `governance:config` keeps `previous`'s agent rules; an unreadable
-    `policy:rules` raises ValueError, and the caller keeps its previous snapshot."""
+    `policy:rules` raises ValueError, and the caller keeps its previous snapshot.
+
+    A missing `governance:spend` keeps `previous`'s spend. The CanyonOS API rebuilds the
+    key from the span costs in its database on its next tick, so a Redis that lost its
+    data does not reset spend rules in between."""
     pipe = redis.pipeline(transaction=False)
     pipe.get(POLICY_RULES_KEY)
     pipe.get(CONFIG_KEY)
@@ -248,7 +350,11 @@ def load(redis, previous=None):
     return Rules(
         policy=json.loads(policy_raw) if policy_raw else {},
         agents=_agents(config_raw, previous),
-        spend=_spend(spend_raw),
+        spend=(
+            previous.spend
+            if spend_raw is None and previous is not None
+            else _spend(spend_raw)
+        ),
         up=frozenset(_text(agent) for agent in up),
     )
 

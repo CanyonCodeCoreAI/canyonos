@@ -85,6 +85,56 @@ async function budget_workflow(): Promise<string> {
 describe('workflow budget', () => {
   beforeEach(reset_controller);
 
+  test("reports the workflow's model calls whose cost was not fully recorded, and no other workflow's", async () => {
+    const workflow_id = await budget_workflow();
+    const empty = await group_workflow(workflow_id).budget.get({ $headers: headers });
+    expect(empty.data!.cost_gaps).toEqual({
+      no_usage: 0,
+      no_price: 0,
+      no_future_id: 0,
+      no_future_id_cost: 0,
+      late_calls: 0,
+      late_cost: 0,
+      lost_writes: 0,
+      lost_cost: 0,
+      unknown_host: 0,
+      unknown_hosts: {},
+    });
+    // As the LLM gateway writes them (llm_gateway/ledger.py).
+    const seeded: Record<string, Record<string, string>> = {
+      [`request:cost_gaps:${TEST_WORKFLOW}`]: {
+        no_usage: '2',
+        no_price: '3',
+        late_calls: '1',
+        late_cost: '0.0125',
+        unknown_host: '4',
+      },
+      [`request:cost_gaps:${TEST_WORKFLOW}:hosts`]: { 'api.example.com': '4' },
+      'request:cost_gaps:other': { no_usage: '9' },
+    };
+    await with_test_redis(async (redis) => {
+      for (const [key, fields] of Object.entries(seeded)) {
+        for (const [field, value] of Object.entries(fields)) await redis.hset(key, field, value);
+      }
+    });
+
+    const res = await group_workflow(workflow_id).budget.get({ $headers: headers });
+
+    expect(res.error).toBeNull();
+    expect(res.data!.cost_gaps).toEqual({
+      no_usage: 2,
+      no_price: 3,
+      no_future_id: 0,
+      no_future_id_cost: 0,
+      late_calls: 1,
+      late_cost: 0.0125,
+      lost_writes: 0,
+      lost_cost: 0,
+      unknown_host: 4,
+      unknown_hosts: { 'api.example.com': 4 },
+    });
+  });
+
   test("lists the workflow's requests with a max cost and those paused on a budget question, and no other workflow's", async () => {
     const workflow_id = await budget_workflow();
     await seed_request('paused', {

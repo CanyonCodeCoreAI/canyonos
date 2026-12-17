@@ -1,0 +1,249 @@
+# SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""A workflow group's Redis stays bounded: a request ends after its workflow's max
+running time, but time spent waiting on a person does not count; an input over the max
+input size is refused and recorded without the input; every key a request writes
+expires on its own; and a request's outcome leaves Redis an hour after cleanup.
+
+The short running time comes from the workflow's own policy.yaml (`limits:`), the
+setting a workflow uses in production, so no environment override is needed."""
+
+from dataclasses import dataclass
+from pathlib import Path
+import json
+import time
+
+import pytest
+import redis
+
+from ..conftest import DEPLOY_TIMEOUT
+from ..harness import (
+    Endpoint,
+    answer,
+    canyonos,
+    deployed_endpoint,
+    finished,
+    http,
+    poll,
+    spans_of,
+    stage,
+    stop_workflow_group,
+    submit,
+    workflow_dir,
+    workflow_group_redis,
+)
+from ..workflows import load_workflow
+
+# The workflow's max running time, short so a test can wait it out.
+MAX_RUNNING_SECONDS = 20
+# How long the slow request runs: past MAX_RUNNING_SECONDS, then it would succeed.
+SLOW_SECONDS = 60
+# The default max input size, which this workflow does not change.
+MAX_INPUT_BYTES = 20 * 1024 * 1024
+# A day: the most any key a request writes lives (redis_client.REQUEST_KEY_TTL_SECONDS).
+KEY_TTL_SECONDS = 24 * 3600
+# An hour: how long a request's outcome stays in Redis after cleanup.
+RESULT_TTL_SECONDS = 3600
+CLEANUP_TIMEOUT = 240
+QUESTION = "What should the workflow remember?"
+WORKFLOW = f'''\
+import time
+
+
+class Workflow:
+    def main(self, query: str):
+        if query == "slow":
+            time.sleep({SLOW_SECONDS})
+            return {{"slept": True}}
+        if query == "pause":
+            return {{"answer": input("{QUESTION}")}}
+        return {{"size": len(query)}}
+'''
+POLICY = f"""\
+rules: []
+limits:
+  max_running_seconds: {MAX_RUNNING_SECONDS}
+"""
+
+
+@dataclass(frozen=True)
+class LimitsDeploy:
+    directory: Path
+    endpoint: Endpoint
+    store: redis.Redis
+
+
+@pytest.fixture(scope="module")
+def limits_deploy(recorder, images, tmp_path_factory):
+    """A minimal workflow whose policy.yaml sets a short max running time."""
+    directory = stage(
+        recorder,
+        load_workflow("helloworld"),
+        tmp_path_factory.mktemp("request-limits"),
+        {},
+    )
+    folder = workflow_dir(directory)
+    (folder / "agents" / "workflow.py").write_text(WORKFLOW)
+    (folder / "config" / "policy.yaml").write_text(POLICY)
+    try:
+        canyonos(
+            recorder, ["deploy", str(folder)], cwd=directory, timeout=DEPLOY_TIMEOUT
+        )
+        yield LimitsDeploy(
+            directory=directory,
+            endpoint=deployed_endpoint(recorder, directory),
+            store=workflow_group_redis(recorder, directory),
+        )
+    finally:
+        stop = stop_workflow_group(recorder, directory)
+        assert stop is None or stop.code == 0, stop.output[-2000:]
+
+
+def _status(recorder, deploy, request_id):
+    url = f"{deploy.endpoint.url}/status/{request_id}"
+    return http(recorder, "GET", url, headers=deploy.endpoint.headers).json()
+
+
+def _root(store, request_id):
+    """The request's root call's hash."""
+    return store.hgetall(f"future:{store.get(f'request:{request_id}:future')}")
+
+
+def _root_span(recorder, request_id):
+    """The request's root span in the dashboard's database, once stored."""
+    roots = [s for s in spans_of(recorder, request_id) if not s["parent_span_id"]]
+    return roots[0] if roots else None
+
+
+def _expires_within(store, key, seconds):
+    """Whether `key` exists and expires within `seconds`, but not more than five minutes
+    sooner: a key given a shorter expiry would leave Redis too early."""
+    ttl = store.ttl(key)
+    return seconds - 300 < ttl <= seconds
+
+
+def test_a_request_past_its_running_time_ends(recorder, limits_deploy):
+    store = limits_deploy.store
+    request_id = submit(recorder, limits_deploy.endpoint, "slow")
+    assert store.zscore("request:open", request_id) is not None
+    # The Global Controller ends the request and cleans it up in one poll, so the root
+    # call's record is read from the span it stored.
+    root = poll(
+        lambda: _root_span(recorder, request_id),
+        timeout=SLOW_SECONDS - 10,
+        interval=1,
+        what=f"the root span of {request_id}",
+    )
+    exceptions = [e for e in root["events"] if e["name"] == "exception"]
+    assert [e["attributes"].get("exception.type") for e in exceptions] == [
+        "RequestTimedOut"
+    ], root["events"]
+    status = finished(recorder, limits_deploy.endpoint, request_id, timeout=30)
+    assert status == {
+        "request_id": request_id,
+        "status": "error",
+        "error": f"Request ran over {MAX_RUNNING_SECONDS} seconds",
+    }, status
+
+    # The call itself finishes later; its result does not replace the failure.
+    time.sleep(SLOW_SECONDS)
+    assert _status(recorder, limits_deploy, request_id)["status"] == "error"
+
+
+def test_time_waiting_on_a_person_does_not_count(recorder, limits_deploy):
+    store = limits_deploy.store
+    endpoint = limits_deploy.endpoint
+    request_id = submit(recorder, endpoint, "pause")
+    poll(
+        lambda: (
+            _status(recorder, limits_deploy, request_id)["status"] == "input_required"
+        ),
+        timeout=120,
+        interval=1,
+        what=f"{request_id} to ask its question",
+    )
+
+    # Keys the request wrote expire on their own, within a day.
+    root_id = store.get(f"request:{request_id}:future")
+    for key in (
+        f"future:{root_id}",
+        f"request:{request_id}:futures",
+        f"request:{request_id}:waiting",
+    ):
+        assert _expires_within(store, key, KEY_TTL_SECONDS), (key, store.ttl(key))
+    for future_id in store.smembers(f"request:{request_id}:futures"):
+        key = f"future:{future_id}"
+        assert _expires_within(store, key, KEY_TTL_SECONDS), (key, store.ttl(key))
+
+    # Waiting past the max running time does not end the request.
+    time.sleep(MAX_RUNNING_SECONDS * 2)
+    assert _status(recorder, limits_deploy, request_id)["status"] == "input_required"
+    clock = store.hgetall(f"request:{request_id}:clock")
+    assert clock.get("waiting") == "1", clock
+    assert int(clock["waited_ms"]) >= MAX_RUNNING_SECONDS * 1000, clock
+
+    answered = answer(recorder, endpoint, request_id, {"input": "late"})
+    assert answered.code == 202, answered.output
+    status = finished(recorder, endpoint, request_id, timeout=120)
+    assert status == {
+        "request_id": request_id,
+        "status": "done",
+        "result": {"answer": "late"},
+    }, status
+
+    # Once cleaned up, the outcome stays an hour, then /status reads the dashboard.
+    result_key = f"request:{request_id}:result"
+    poll(
+        lambda: (
+            not store.exists(f"request:{request_id}:futures")
+            and store.exists(result_key)
+        ),
+        timeout=CLEANUP_TIMEOUT,
+        what=f"cleanup of {request_id}",
+    )
+    ttl = store.ttl(result_key)
+    assert RESULT_TTL_SECONDS - 300 < ttl <= RESULT_TTL_SECONDS, ttl
+    assert store.zscore("request:open", request_id) is None
+    assert not store.exists(f"request:{request_id}:clock")
+    assert _expires_within(store, f"request:{request_id}:locked", 3600)
+
+
+def test_an_input_over_the_max_input_size_is_refused_and_recorded(
+    recorder, limits_deploy
+):
+    store = limits_deploy.store
+    endpoint = limits_deploy.endpoint
+    query = "x" * (MAX_INPUT_BYTES + 1024)
+    call = http(
+        recorder,
+        "POST",
+        f"{endpoint.url}/{endpoint.route}",
+        data=json.dumps({endpoint.argument: query}).encode(),
+        headers={**endpoint.headers, "Content-Type": "application/json"},
+        timeout=120,
+        check=False,
+    )
+    assert call.code == 413, call.output[-500:]
+    refusal = call.json()
+    request_id = refusal["request_id"]
+    assert refusal["error_name"] == "InputTooLarge", refusal
+    assert refusal["error"].startswith("The input is 20.1 MB. Workflow "), refusal
+    assert refusal["error"].endswith(" accepts at most 20 MB."), refusal
+
+    # Its id, size, time and reason are kept; the input is not.
+    root = _root(store, request_id)
+    assert root.get("error_name") == "InputTooLarge", root
+    assert int(root["input_bytes"]) > MAX_INPUT_BYTES, root
+    assert root.get("created_at") and root.get("finished_at"), root
+    assert "args" not in root, root
+    status = _status(recorder, limits_deploy, request_id)
+    assert status == {
+        "request_id": request_id,
+        "status": "error",
+        "error": refusal["error"],
+    }, status
+
+    # A small input still runs.
+    small = submit(recorder, endpoint, "small")
+    assert finished(recorder, endpoint, small, timeout=120)["status"] == "done"

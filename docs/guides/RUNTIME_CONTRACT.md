@@ -224,8 +224,10 @@ method's `functions` entry, not from its signature.
   `its return value can't be converted to JSON`.
 - A `Future` left in the result, at any depth of a `dict`, `list` or `tuple`, is
   replaced by its result, as the type its function declares under `returns`.
-- CanyonOS waits up to 65 minutes for a `Future` passed as an argument or left in the
-  result, and fails the call if no result comes by then.
+- CanyonOS waits for a `Future` passed as an argument or left in the result up to the
+  workflow's max running time plus 5 minutes, 65 minutes by default, and fails the call
+  if no result comes by then. Time the request spends waiting on a person does not
+  count. See [Request limits](#request-limits).
 - Each request runs at most once, on the replica that accepts it. It is not retried
   elsewhere: if that replica dies mid-run, the call fails with `ReplicaRemovedError`.
 
@@ -273,7 +275,7 @@ a tool that answers them.
 | Order               | Without `?question=<id>`, questions waiting in one request are answered oldest first                                                                   |
 | Request ends first  | If the request finishes or fails before a question is answered, the waiting call raises                                                                |
 | No answer           | After an hour, the waiting call raises `TimeoutError`                                                                                                  |
-| Long waits          | The 65-minute wait for a `Future` still applies, so a call that asks two questions taking 40 minutes each makes its caller's wait raise `TimeoutError` |
+| Long waits          | Time waiting on a person does not count toward the request's max running time, or toward a caller's wait for a `Future`. All waits together may last the workflow's max waiting time, 7 days by default; then the request fails. See [Request limits](#request-limits) |
 | Slots               | The asking agent, and every call waiting on it, keep their thread slots until the answer comes                                                         |
 | Replica loss        | If the asking replica dies while it waits, its call fails with `ReplicaRemovedError` and an answer sent afterwards is lost                             |
 | Scale-down          | A scale-down that drains the asking replica fails the request once the drain's 180-second limit passes                                                 |
@@ -351,8 +353,9 @@ A Redis client in your code that defaults to `localhost` reaches the container's
 loopback, not the workflow group's Redis. Build it from `CANYONOS_REDIS_HOST`,
 `CANYONOS_REDIS_PORT`, `CANYONOS_REDIS_USERNAME` (redis-py's `username`) and
 `CANYONOS_REDIS_PASSWORD`. The `agent` user writes only requests' keys and replicas'
-status and metrics; see
-[Redis users and passwords](../architecture/CONTROLLER.md#redis-users-and-passwords). That Redis takes
+status and metrics, and reads only those and the configuration agents act on. It can't
+run scripts (`EVAL`, `SCRIPT LOAD`, `FUNCTION LOAD`). Keep your own data elsewhere; see
+[The agent user](../architecture/CONTROLLER.md#the-agent-user). That Redis takes
 only TLS with a client certificate (except a Kubernetes project's external Redis, which
 takes what you configured): before your code loads, the controller writes this replica's certificate to
 files and sets `CANYONOS_REDIS_TLS=true`, `CANYONOS_REDIS_CA_FILE`,
@@ -379,7 +382,38 @@ rules:
 | `access`         | `all` allows every agent; otherwise the agent must be listed                                                                     |
 | No matching rule | The call is denied                                                                                                               |
 | Questions        | Calls to `endpoint`, which asking the person makes, are always allowed                                                           |
-| Bad file         | An empty file, or `rules` that isn't a list of mappings, fails the deploy with an error naming the file. Nothing else is checked |
+| Bad file         | An empty file, `rules` that isn't a list of mappings, or a bad [`limits:`](#request-limits) setting fails the deploy with an error naming the file. Nothing else is checked |
+
+### Request limits
+
+The `limits:` of `config/policy.yaml` bound each request of the workflow, so a workflow
+group's Redis never fills up:
+
+```yaml
+rules: []
+limits:
+  max_input_mb: 20
+  max_running_seconds: 3600
+  max_waiting_seconds: 604800
+```
+
+| Setting               | What it does                                                                                                                                  | Default          |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| `max_input_mb`        | The largest input a call to the workflow's route or webhook takes, in MB (1,048,576 bytes), counting its JSON arguments and `_context`. At most 50 | 20               |
+| `max_running_seconds` | How long a request may run. Time while a question waits on a person does not count: `input()`, a review gate, or a budget approval           | 3600 (1 hour)    |
+| `max_waiting_seconds` | How long all of a request's waits on a person may add up to. Each question also keeps its own wait limit                                     | 604800 (7 days)  |
+
+- An input over `max_input_mb` is answered `413` with `{"request_id", "error",
+  "error_name": "InputTooLarge"}`. The call never runs. Its request id, size, time and
+  reason are kept, without the input, so `GET /status/<request_id>` and the dashboard
+  show it.
+- A request past `max_running_seconds` or `max_waiting_seconds` fails with
+  `error_name` `RequestTimedOut` and an error such as `Request ran over 1 hour` or
+  `Request waited for an answer for over 7 days`. Its waiting questions are closed, and
+  each waiting call raises.
+- Each setting is a positive number. Another key under `limits:` fails the deploy.
+- A request's outcome stays in Redis for an hour after it finishes. After that, and for
+  a result over 1 MB, `GET /status/<request_id>` reads it from the dashboard's database.
 
 ### Governance rules
 

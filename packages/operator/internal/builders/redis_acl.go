@@ -17,20 +17,23 @@ import (
 // The users of a project's internal Redis: one per kind of client, each with its own
 // password and only the access it needs. None may run admin or dangerous commands
 // (FLUSHALL, CONFIG, KEYS, INFO, ...); the operator alone may change passwords and
-// close connections, for a rotation.
+// close connections, for a rotation, and the Global Controller alone may run INFO, to
+// read how full Redis is.
 //
 // The Docker target gives its Redis the same users and permissions
 // (packages/core/canyonos_core/controller/utils/redis_users.py): keep them in step.
 const (
-	// RedisUserController is the Global Controller's: every key.
+	// RedisUserController is the Global Controller's: every key, and INFO.
 	RedisUserController = "controller"
 	// RedisUserAgent is the agents' and the endpoint's, where the customer's code
-	// runs: it reads every key but writes only requests' keys (futures, requests,
-	// affinity, executions, delivered telemetry) and replicas' status and metrics,
-	// and publishes only request events. Routing, governance, budget settings,
-	// scaling and replica records stay out of its reach; a request's own budget
-	// (`request:<id>:max_cost`, `:cost`, ...) does not, since the LLM gateway and the
-	// Local Controller in the agent's container write it with this user.
+	// runs: it writes only requests' keys (futures, requests, affinity, executions,
+	// delivered telemetry) and replicas' status and metrics, reads only those and the
+	// configuration it acts on (redisAgentReadKeys), publishes only request events,
+	// and runs no script of its own: only the functions the Global Controller loads.
+	// Replica records, passwords, API key hashes and webhook secrets stay out of its
+	// reach; a request's own budget (`request:<id>:max_cost`, `:cost`, ...) does not,
+	// since the LLM gateway and the Local Controller in the agent's container write it
+	// with this user.
 	RedisUserAgent = "agent"
 	// RedisUserDashboard is the cluster dashboard's API, which takes workflow calls
 	// and edits budgets, governance, prompts and scaling: every key.
@@ -68,17 +71,51 @@ var RedisUsers = []string{RedisUserController, RedisUserAgent, RedisUserDashboar
 // KEYS, INFO, ...), which no CanyonOS process runs.
 var redisCommands = []string{"+@all", "-@admin", "-@dangerous"}
 
-// redisPermissions is what each user may do, in ACL SETUSER's terms. The agent's keys
-// are the ones canyonos_core writes from a replica (local_controller.py,
-// local_controller_frontend.py, otel_writer.py). They include each request's budget
+// redisAgentWriteKeys are the keys an agent may write, and so read: the ones
+// canyonos_core writes from a replica (local_controller.py,
+// local_controller_frontend.py, llm_gateway/). They include each request's budget
 // and every replica's status, so the customer's code can change them: see AGENT in
-// canyonos_core's redis_users.py, which this must match.
+// canyonos_core's redis_users.py. AGENT_WRITE_KEYS there, which this must match.
+var redisAgentWriteKeys = []string{
+	"future:*", "request:*", "affinity:*", "execute:*", "telemetry:delivered:*",
+	"controller:*:status", "controller:*:metrics",
+}
+
+// redisAgentReadKeys are the keys an agent may only read: routing, a replica's drain
+// flag, the project's identity, policy and governance, budget actions, each
+// workflow's request limits, LLM config, prices, prompts and router addresses.
+// AGENT_READ_KEYS in redis_users.py.
+var redisAgentReadKeys = []string{
+	"routing_table:*", "controller:*:draining", "controller:identity", "policy:rules",
+	"governance:config", "governance:spend", "budget:on_max_cost", "limits:*", "llms:config",
+	"llm_prices:models", "prompts:config", "router:urls",
+}
+
+// redisAgentCommands are redisCommands without scripts: an agent may call the
+// functions of the canyonos library (FCALL), which the Global Controller loads,
+// never EVAL, SCRIPT LOAD or FUNCTION LOAD, so the customer's code cannot block
+// Redis with a script that never ends.
+var redisAgentCommands = slices.Concat(redisCommands, []string{"-@scripting", "+fcall", "+fcall_ro"})
+
+// redisAgentKeys are the agent's key rules: read only, then read and write.
+func redisAgentKeys() []string {
+	keys := make([]string, 0, len(redisAgentReadKeys)+len(redisAgentWriteKeys))
+	for _, pattern := range redisAgentReadKeys {
+		keys = append(keys, "%R~"+pattern)
+	}
+	for _, pattern := range redisAgentWriteKeys {
+		keys = append(keys, "~"+pattern)
+	}
+	return keys
+}
+
+// redisPermissions is what each user may do, in ACL SETUSER's terms. The controller
+// loads the canyonos function library: FUNCTION LOAD is in @scripting, not @admin or
+// @dangerous.
 var redisPermissions = map[string][]string{
-	RedisUserController: slices.Concat([]string{"~*", "&*"}, redisCommands),
-	RedisUserAgent: slices.Concat([]string{
-		"%R~*", "~future:*", "~request:*", "~affinity:*", "~execute:*", "~telemetry:delivered:*",
-		"~controller:*:status", "~controller:*:metrics", "resetchannels", "&request:events",
-	}, redisCommands),
+	RedisUserController: slices.Concat([]string{"~*", "&*"}, redisCommands, []string{"+info"}),
+	RedisUserAgent: slices.Concat(redisAgentKeys(), []string{"resetchannels", "&request:events"},
+		redisAgentCommands),
 	RedisUserDashboard: slices.Concat([]string{"~*", "&*"}, redisCommands),
 	RedisUserOperator: slices.Concat([]string{"~*", "&*"}, redisCommands,
 		[]string{"+acl|setuser", "+acl|getuser", "+client|kill"}),

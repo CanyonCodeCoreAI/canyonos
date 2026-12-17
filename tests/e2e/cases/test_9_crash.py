@@ -3,15 +3,25 @@
 
 """A Global Controller that crashes comes back: Docker starts its container again, even
 after the reloads of test_8_sync, the restarted controller is up again, and the deploy
-answers. So does a Redis that crashes, with every key it had (AOF on its data volume).
-test_9_teardown then checks its stop still removes everything, Redis and its data
-included."""
+answers. So does a Redis that crashes, with every key it had (AOF on its data volume),
+those written in a transaction included, and a request sent just before it crashed
+still finishes. test_9_teardown then checks its stop still removes everything, Redis
+and its data included."""
 
 import time
 
 import pytest
 
-from ..harness import canyonos, docker, greets, poll, workflow_group_redis
+from ..harness import (
+    canyonos,
+    docker,
+    finished,
+    greets,
+    poll,
+    submit,
+    workflow_group_containers,
+    workflow_group_redis,
+)
 
 pytestmark = pytest.mark.trait("lifecycle")
 
@@ -52,7 +62,13 @@ def test_a_crashed_redis_is_started_again_with_its_keys(recorder, deployed):
     restarts = docker(
         recorder, ["inspect", "-f", "{{.RestartCount}}", container]
     ).output.strip()
-    workflow_group_redis(recorder, deployed.dir).set("e2e:survives-a-crash", "yes")
+    redis = workflow_group_redis(recorder, deployed.dir)
+    redis.set("e2e:survives-a-crash", "yes")
+    # And one written in a transaction, as replica records and routing are: Redis
+    # replays a transaction from its disk only when its default user may run it.
+    transaction = redis.pipeline(transaction=True)
+    transaction.set("e2e:transaction-survives-a-crash", "yes")
+    transaction.execute()
     # Appended to its disk within a second (appendfsync everysec).
     time.sleep(2)
 
@@ -68,9 +84,54 @@ def test_a_crashed_redis_is_started_again_with_its_keys(recorder, deployed):
             return False
         try:
             redis = workflow_group_redis(recorder, deployed.dir)
-            return redis.get("e2e:survives-a-crash") == "yes"
+            return (
+                redis.get("e2e:survives-a-crash") == "yes"
+                and redis.get("e2e:transaction-survives-a-crash") == "yes"
+            )
         except Exception:
             return False
 
     poll(up_again, timeout=RESTART_TIMEOUT, what="Redis up again with its keys")
     greets(recorder, deployed.dir, "after Redis crashed")
+
+
+def test_a_request_running_while_redis_restarts_still_finishes(recorder, deployed):
+    """A request sent just before Redis crashes finishes: its replicas wait out the
+    restart (redis_client.OUTAGE_WAIT_SECONDS) instead of failing its calls, and none
+    of them restarts."""
+    container = f"{deployed.group}-redis-localhost"
+
+    def restarts():
+        names = workflow_group_containers(recorder, deployed.group)
+        return {
+            name: docker(
+                recorder, ["inspect", "-f", "{{.RestartCount}}", name]
+            ).output.strip()
+            for name in names
+            if name != container
+        }
+
+    before = restarts()
+    redis_restarts = docker(
+        recorder, ["inspect", "-f", "{{.RestartCount}}", container]
+    ).output.strip()
+    request_id = submit(recorder, deployed.endpoint, deployed.query)
+    docker(recorder, ["exec", container, "kill", "-SEGV", "1"], check=False)
+    poll(
+        lambda: (
+            docker(
+                recorder, ["inspect", "-f", "{{.RestartCount}}", container]
+            ).output.strip()
+            != redis_restarts
+        ),
+        timeout=RESTART_TIMEOUT,
+        what="Redis restarted",
+    )
+    status = finished(
+        recorder,
+        deployed.endpoint,
+        request_id,
+        timeout=deployed.workflow.timeout + RESTART_TIMEOUT,
+    )
+    assert status["status"] == "done", status
+    assert restarts() == before, "replicas restarted with Redis"

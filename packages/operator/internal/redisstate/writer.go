@@ -34,7 +34,7 @@ func TrackedKey(agentName string) string {
 // are ready and not terminating: each is written (or refreshed), every other record
 // of the agent is removed, and `desired` is mirrored for the global controller to
 // scale from. `present` are the addresses of every pod of the agent that still
-// exists, in any state; the status keys of any other are deleted, as the
+// exists, in any state; the controller keys (ControllerKeys) of any other are deleted, as the
 // provisioner deletes them with a replica.
 func SyncReplicas(
 	ctx context.Context, rdb redis.Cmdable, agentName string, replicas []Replica, present []string, desired int32,
@@ -71,7 +71,7 @@ func SyncReplicas(
 }
 
 // RemoveAgent deletes what the operator wrote for an agent being removed: its
-// replica records, replica set and desired count at once, and the status keys of
+// replica records, replica set and desired count at once, and the controller keys of
 // each pod that is no longer `present`. Called again once its pods
 // are gone, it leaves nothing. Routing drops the agent on the next PublishRouting
 // without it.
@@ -94,12 +94,12 @@ func RemoveAgent(ctx context.Context, rdb redis.Cmdable, agentName string, prese
 	return err
 }
 
-// forgetGone deletes the status keys of tracked addresses whose pod no longer
-// exists.
+// forgetGone deletes the status, metrics and drain keys of tracked addresses whose
+// pod no longer exists.
 func forgetGone(ctx context.Context, pipe redis.Pipeliner, agentName string, tracked, present []string) {
 	for _, address := range tracked {
 		if !slices.Contains(present, address) {
-			pipe.Del(ctx, StatusKey(address))
+			pipe.Del(ctx, ControllerKeys(address)...)
 			pipe.SRem(ctx, TrackedKey(agentName), address)
 		}
 	}

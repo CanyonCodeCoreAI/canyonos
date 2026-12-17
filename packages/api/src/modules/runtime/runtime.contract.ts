@@ -23,10 +23,14 @@ export const request_context_key = (request_id: string): string => `request:${re
 export const request_futures_key = (request_id: string): string => `request:${request_id}:futures`;
 /** The id of the request's root call. */
 export const request_root_key = (request_id: string): string => `request:${request_id}:future`;
-/** The root call's outcome, kept a day after the request's calls are cleaned up. */
+/** The root call's outcome, kept an hour after the request's calls are cleaned up. A result
+ * over 1 MB is left out and `result_omitted` set: the root span then has it. */
 export const request_result_key = (request_id: string): string => `request:${request_id}:result`;
 /** The Local Controller sets this before cleanup to stop writes from recreating keys. */
 export const request_locked_key = (request_id: string): string => `request:${request_id}:locked`;
+/** Every request not finished yet, scored by when it was sent in epoch milliseconds, for the
+ * Global Controller to check its time limits (controller/request_deadlines.py). */
+export const OPEN_REQUESTS_KEY = 'request:open';
 /** The questions the request waits on, newest first, each a JSON WaitingQuestion. */
 export const request_waiting_key = (request_id: string): string => `request:${request_id}:waiting`;
 /** Every request's waiting list, for SCAN; the request id is the key's second part. */
@@ -38,11 +42,26 @@ export const webhook_seen_key = (webhook_path: string, event_id: string): string
 /** The request id of a key ANY_REQUEST_WAITING matched. */
 export const waiting_request_id = (key: string): string => key.split(':')[1] ?? '';
 
-/** The fields of a future's hash the status reads. */
+/** How full the workflow group's Redis is, as its Global Controller writes it every poll
+ * (core's controller/utils/redis_memory.py MEMORY_KEY): `used` and `max` in bytes, `ratio`
+ * (none when Redis has no limit), `observed_at` in epoch seconds, `poll_interval` in seconds,
+ * and `refused_calls`, which the API adds to. */
+export const REDIS_MEMORY_KEY = 'redis:memory';
+
+export const RedisMemorySchema = z.object({
+  ratio: z.coerce.number().optional(),
+  observed_at: z.coerce.number().optional(),
+  poll_interval: z.coerce.number().optional(),
+});
+
+/** The fields of a future's hash the status reads. `result_dropped` is set when the Global
+ * Controller removed a cleaned-up request's result to free memory in Redis. */
 export const FutureOutcomeSchema = z.object({
   failed: z.string().optional(),
   error: z.string().optional(),
   result: z.string().optional(),
+  result_dropped: z.string().optional(),
+  result_omitted: z.string().optional(),
 });
 
 /** A question an agent asked a person, as its Local Controller lists it: the asking call's id,

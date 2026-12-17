@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import time
 from dataclasses import dataclass
@@ -19,8 +20,14 @@ from typing import TYPE_CHECKING, Any, Dict, Optional
 
 import redis
 
-from canyonos_core.llm_gateway import pricing
-from canyonos_core.llm_gateway.budget import RESERVATION_HEADER, Budget
+from canyonos_core.llm_gateway import ledger, pricing
+from canyonos_core.llm_gateway.budget import (
+    RESERVATION_HEADER,
+    Budget,
+    held,
+    release,
+)
+from canyonos_core.llm_gateway.ledger import LEDGER, workflow_of, written_key
 
 if TYPE_CHECKING:
     # Type only: the providers import this module.
@@ -36,6 +43,8 @@ except ImportError:
 
 log = logging.getLogger("llm_gateway")
 
+# The agent this replica runs as, which a call that names none of its agents counts as.
+REPLICA_AGENT = os.environ.get("CANYONOS_AGENT_NAME")
 FUTURE_ID_HEADER = "x-canyonos-future-id"
 # The request the call belongs to, whose cost the gateway adds the call's cost to.
 REQUEST_ID_HEADER = "x-canyonos-request-id"
@@ -98,6 +107,8 @@ class Ctx:
     prompt_version: Optional[str] = None
     # LiteLLM's price prefix for the host an OpenAI-format call went to, e.g. "together_ai".
     price_prefix: Optional[str] = None
+    # The agent making the call, as the gateway resolved it: one this replica runs.
+    agent: Optional[str] = None
 
     def elapsed_ms(self) -> float:
         """Return milliseconds since the request started."""
@@ -147,6 +158,9 @@ class Hooks:
                 self.budget = Budget(
                     config.redis_host, config.redis_port, config.budget_redis
                 )
+                # Counts go to the main machine's Redis, where the CanyonOS API reads them.
+                LEDGER.start(self.budget.redis)
+                self._free_held_reservations()
                 log.info(
                     "Redis telemetry enabled: %s:%s",
                     config.redis_host,
@@ -167,16 +181,19 @@ class Hooks:
         )
 
     def on_response(self, ctx: Ctx, resp: Any) -> None:
-        """Log the response and, when the request names a future, record its token usage
-        on that future in Redis."""
+        """Log the response, record its token usage on the calling future and its cost on
+        its request in Redis, and count it in the ledger when its cost can't be
+        recorded."""
         usage = ctx.provider.usage(ctx.subpath, resp)
         is_stream = getattr(resp, "stream", None) is not None
+        workflow = workflow_of(ctx.agent or REPLICA_AGENT)
         if usage is None and getattr(resp, "status", None) == 200:
             log.warning(
                 "No token usage found in the %s response to /%s; this call is recorded with 0 tokens",
                 ctx.provider.name,
                 ctx.subpath,
             )
+            LEDGER.count(workflow, ledger.NO_USAGE)
 
         status = getattr(resp, "status", "?")
         if is_stream and getattr(resp, "stream_error", False):
@@ -193,26 +210,56 @@ class Hooks:
         )
 
         future_id = ctx.headers.get(FUTURE_ID_HEADER)
+        request_id = ctx.headers.get(REQUEST_ID_HEADER)
+        call_id = ctx.headers.get(RESERVATION_HEADER)
         model_id = self._extract_model_id(ctx)
+        served_by = self._served_by(resp)
+        if served_by and ctx.price_prefix == pricing.LLM_HOSTS[pricing.OPENROUTER_HOST]:
+            # Priced at what the provider OpenRouter sent the call to charges.
+            ctx.price_prefix = f"{ctx.price_prefix}/{served_by}"
+        cost = 0.0
+        if usage:
+            if pricing.token_prices(model_id, ctx.price_prefix) is None:
+                LEDGER.count(workflow, ledger.NO_PRICE)
+            cost = pricing.compute_token_cost(
+                model_id,
+                usage.input_tokens,
+                usage.output_tokens,
+                usage.input_cache_tokens,
+                usage.input_cache_write_tokens,
+                prefix=ctx.price_prefix,
+            )
+        # A call that cost nothing, such as a refused one, is missing no cost.
+        if not future_id and (usage or cost):
+            log.warning(
+                "The %s call to %s has no %s header, so its tokens are on no future",
+                ctx.provider.name,
+                model_id,
+                FUTURE_ID_HEADER,
+            )
+            LEDGER.count(workflow, ledger.NO_FUTURE_ID)
+            LEDGER.count(workflow, ledger.NO_FUTURE_ID_COST, cost)
         if not self._redis:
             log.warning(
                 "Redis is not connected, so the tokens of this %s call to %s are not recorded",
                 ctx.provider.name,
                 model_id,
             )
-        elif not future_id:
-            log.warning(
-                "The %s call to %s has no %s header, so its tokens are not recorded",
-                ctx.provider.name,
-                model_id,
-                FUTURE_ID_HEADER,
+            return
+
+        try:
+            if call_id and request_id and self.budget:
+                self._settle(workflow, request_id, call_id, cost)
+            # The request's cost goes with the settle when the call reserved budget.
+            request_cost = (
+                [("INCRBYFLOAT", f"request:{request_id}:cost", cost)]
+                if request_id and usage and not call_id
+                else []
             )
-        else:
-            try:
+            if future_id:
                 is_error = resp.status >= 400 or (
                     is_stream and getattr(resp, "stream_error", False)
                 )
-
                 counts = {"error_count": 1 if is_error else 0}
                 if usage:
                     counts.update(
@@ -224,16 +271,8 @@ class Hooks:
                             "input_cache_write_tokens": usage.input_cache_write_tokens,
                         }
                     )
-
                 # A future can make several LLM calls, so each call adds to its totals.
                 key = f"future:{future_id}"
-                served_by = self._served_by(resp)
-                if (
-                    served_by
-                    and ctx.price_prefix == pricing.LLM_HOSTS[pricing.OPENROUTER_HOST]
-                ):
-                    # Priced at what the provider OpenRouter sent the call to charges.
-                    ctx.price_prefix = f"{ctx.price_prefix}/{served_by}"
                 fields = {
                     "gen_ai.request.model": model_id,
                     "price_prefix": ctx.price_prefix or "",
@@ -249,31 +288,100 @@ class Hooks:
                         ("HINCRBY", key, field, count)
                         for field, count in counts.items()
                     ),
+                    *request_cost,
                 ]
-                request_id = ctx.headers.get(REQUEST_ID_HEADER)
-                cost = (
-                    pricing.compute_token_cost(
-                        model_id,
-                        usage.input_tokens,
-                        usage.output_tokens,
-                        usage.input_cache_tokens,
-                        usage.input_cache_write_tokens,
-                        prefix=ctx.price_prefix,
-                    )
-                    if request_id and usage
-                    else 0.0
+                self._write_unless_locked(
+                    f"the tokens of {key}",
+                    workflow,
+                    request_id,
+                    commands,
+                    cost if request_cost else None,
                 )
-                if RESERVATION_HEADER in ctx.headers and self.budget:
-                    self.budget.settle(
-                        request_id, ctx.headers[RESERVATION_HEADER], cost
-                    )
-                elif request_id and usage:
-                    commands.append(("INCRBYFLOAT", f"request:{request_id}:cost", cost))
-                # A call that ends after cleanup locked its request records nothing.
-                write_unless_locked(self._redis, request_id, *commands)
                 log.info("Added telemetry to %s: model=%s %s", key, model_id, counts)
-            except Exception as e:
-                log.error("Failed to write telemetry: %s", e)
+            elif request_cost:
+                self._write_unless_locked(
+                    f"the cost of request {request_id}",
+                    workflow,
+                    request_id,
+                    request_cost,
+                    cost,
+                )
+        except Exception as e:
+            log.error("Failed to write telemetry: %s", e)
+
+    def _late(self, workflow, cost) -> None:
+        """Count a call that ended after cleanup locked its request, so its cost still
+        shows; the request's own keys stay gone."""
+        LEDGER.count(workflow, ledger.LATE_CALLS)
+        LEDGER.count(workflow, ledger.LATE_COST, cost)
+
+    def _write_unless_locked(self, what, workflow, request_id, commands, cost) -> None:
+        """Write `commands` unless cleanup locked the request, through the ledger. When
+        `cost` is not None the commands carry the call's cost, so a locked request counts
+        it as late."""
+
+        once_key = written_key()
+
+        def write():
+            written = write_unless_locked(
+                self._redis, request_id, *commands, once_key=once_key
+            )
+            if written is None:
+                if cost is not None:
+                    self._late(workflow, cost)
+
+        LEDGER.write(what, write, workflow, cost or 0.0)
+
+    def _settle(self, workflow, request_id, call_id, cost) -> None:
+        """Add the call's cost to its request and free its reservation, through the
+        ledger; a locked request counts the cost as late."""
+        budget = self.budget
+        if budget is None:
+            return
+        once_key = written_key()
+
+        def settle():
+            if budget.settle(request_id, call_id, cost, once_key) is None:
+                self._late(workflow, cost)
+            release(request_id, call_id)
+
+        LEDGER.write(f"the cost of request {request_id}", settle, workflow, cost)
+
+    def free(self, request_id, call_id) -> None:
+        """Free a reservation of a call that failed before it got a response, through the
+        ledger."""
+        budget = self.budget
+        if not budget or not request_id:
+            return
+
+        def free():
+            budget.free(request_id, call_id)
+            release(request_id, call_id)
+
+        LEDGER.write(
+            f"the release of reservation {call_id}",
+            free,
+            workflow_of(REPLICA_AGENT),
+        )
+
+    def _free_held_reservations(self) -> None:
+        """Free the reservations a gateway that exited held; sent in the background."""
+        budget = self.budget
+        if budget is None:
+            return
+        for request_id, call_id in held():
+
+            def free(request_id=request_id, call_id=call_id):
+                budget.free(request_id, call_id)
+                release(request_id, call_id)
+
+            log.info("Freeing reservation %s of request %s", call_id, request_id)
+            LEDGER.write(
+                f"the release of reservation {call_id}",
+                free,
+                workflow_of(REPLICA_AGENT),
+                later=True,
+            )
 
     def _extract_model_id(self, ctx: Ctx) -> str:
         """The model the call's body or path names, else "unknown"."""

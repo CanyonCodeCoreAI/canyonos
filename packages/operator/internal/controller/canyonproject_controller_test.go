@@ -126,7 +126,6 @@ var _ = Describe("CanyonProject controller: Redis", func() {
 			seen[password] = true
 		}
 		config := string(secret.Data[builders.RedisConfigKey])
-		Expect(config).To(ContainSubstring("user default reset off\n"))
 		Expect(config).NotTo(ContainSubstring(string(secret.Data[builders.RedisPasswordKey(builders.RedisUserAgent)])),
 			"redis.conf holds only each password's SHA-256")
 

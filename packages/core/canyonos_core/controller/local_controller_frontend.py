@@ -24,15 +24,26 @@ import local_controller_pb2
 import local_controller_pb2_grpc
 
 try:
-    from canyonos_core.controller.utils.redis_client import write_unless_locked
+    from canyonos_core.controller.utils.redis_client import (
+        REQUEST_ENDED_REPLY,
+        RESULT_DROPPED_MESSAGE,
+        count_dropped,
+        write_unless_locked,
+    )
 except ImportError:
-    from redis_client import write_unless_locked
+    from redis_client import (
+        REQUEST_ENDED_REPLY,
+        RESULT_DROPPED_MESSAGE,
+        count_dropped,
+        write_unless_locked,
+    )
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
 EXECUTE_DEDUP_TTL_SECONDS = 3600
+DEDUP_TIMEOUT_SECONDS = 1
 
 
 def _already_holds(redis, future_id, result, failed):
@@ -65,7 +76,12 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
             from canyonos_core.controller.utils.redis_client import RedisClient
         except ImportError:
             from redis_client import RedisClient
-        self.redis = RedisClient(host=redis_host, port=redis_port)
+        self.redis = RedisClient(host=redis_host, port=redis_port, patient=True)
+        # For Execute's duplicate check, which must answer within the sender's forward
+        # timeout (2 s), so it never waits out a Redis outage: it queues the call instead.
+        self._dedup_redis = RedisClient(
+            host=redis_host, port=redis_port, timeout=DEDUP_TIMEOUT_SECONDS
+        )
         # Set by LocalController: fans a just-arrived result out to this machine's
         # consumers. Signature: on_result(future_id, request_id, result, failed, error_message).
         self.on_result = None
@@ -79,6 +95,8 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
         # Requests with calls bound here by affinity, until the Global Controller's
         # cleanup locks them (LocalController._release_cleaned_requests).
         self.open_requests = set()
+        # Set by LocalController: the replica's metrics hash, where a dropped result is counted.
+        self.metrics_key = None
 
     def Execute(self, request, context):
         """Accept an Execute request and push it into the queue."""
@@ -135,7 +153,9 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
             return False
         key = f"execute:{self.my_address}:{future_id}:accepted"
         try:
-            if not self.redis.set(key, "1", nx=True, ex=EXECUTE_DEDUP_TTL_SECONDS):
+            if not self._dedup_redis.set(
+                key, "1", nx=True, ex=EXECUTE_DEDUP_TTL_SECONDS
+            ):
                 return True
         except Exception as e:
             logger.warning("Execute: dedup check failed, queueing anyway: %s", e)
@@ -163,12 +183,54 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
                 # this Redis already holds has been sent to all of them. Relaying it
                 # again would bounce it between two consumers of the same future.
                 repeat = _already_holds(self.redis, future_id, result, failed)
-                write_unless_locked(
-                    self.redis.client,
-                    data.get("request_id"),
-                    ("HSET", f"future:{future_id}", data),
+                request_id = data.get("request_id")
+                # On a consumer's machine this record is a copy of a future made
+                # elsewhere. Listing it under its request, in the same step, lets this
+                # machine's cleanup delete it with the rest of the request (CAN-1006).
+                listed = (
+                    [("SADD", f"request:{request_id}:futures", future_id)]
+                    if request_id
+                    else []
                 )
-                if failed:
+                # The check for a request the Global Controller ended is part of the
+                # write, so a result arriving as it ends the request cannot replace it.
+                written = write_unless_locked(
+                    self.redis.client,
+                    request_id,
+                    *listed,
+                    ("HSET", f"future:{future_id}", data),
+                    unless_ended=f"future:{future_id}",
+                )
+                if written == REQUEST_ENDED_REPLY:
+                    logger.info(
+                        "WriteResult: request %s already ended, keeping its failure",
+                        data.get("request_id"),
+                    )
+                    return local_controller_pb2.JsonResponse(response="Result written")
+                if written is None:
+                    # Cleanup locked the request: nothing was stored, and a consumer
+                    # still waiting gets the failure instead of a value no record holds.
+                    logger.warning(
+                        "WriteResult: request %s already finished, so the %s of future "
+                        "%s was dropped",
+                        data.get("request_id"),
+                        "failure" if failed else "result",
+                        future_id,
+                    )
+                    if self.metrics_key and request_id:
+                        try:
+                            count_dropped(
+                                self.redis.client,
+                                self.metrics_key,
+                                request_id,
+                                future_id,
+                            )
+                        except Exception as e:
+                            logger.warning("Could not count a dropped result: %s", e)
+                    if not failed:
+                        result, failed = None, 1
+                        error_message = RESULT_DROPPED_MESSAGE
+                elif failed:
                     logger.info("WriteResult: wrote error for future %s", future_id)
                 elif result is not None:
                     logger.info(

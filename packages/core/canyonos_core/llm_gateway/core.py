@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 
 from flask import Response, stream_with_context
 
-from canyonos_core.llm_gateway import pricing, prompts, routing
+from canyonos_core.llm_gateway import budget, pricing, prompts, routing
 from canyonos_core.llm_gateway.budget import MAX_COST_MODEL_HEADER, RESERVATION_HEADER
 from canyonos_core.llm_gateway.hooks import (
     AGENT_HEADER,
@@ -141,7 +141,12 @@ def proxy_request(hooks, provider: Provider, subpath, flask_request):
         prompt_name=prompt_name if prompt_version else None,
         prompt_version=prompt_version,
         price_prefix=pricing.LLM_HOSTS.get(pricing.llm_host(host)),
+        agent=agent_name,
     )
+    call_id = ctx.headers.get(RESERVATION_HEADER)
+    if call_id:
+        # Freed when the gateway starts again, if it exits before the call settles.
+        budget.hold(ctx.headers.get(REQUEST_ID_HEADER), call_id)
     attribution = (
         _attribution(agent_name, flask_request.headers)
         if pricing.is_model_access(host, f"/{subpath}")
@@ -164,10 +169,8 @@ def proxy_request(hooks, provider: Provider, subpath, flask_request):
                 )
                 pr = provider.forward(flask_request, subpath, body, attribution)
         except Exception:
-            if RESERVATION_HEADER in ctx.headers and hooks.budget:
-                hooks.budget.free(
-                    ctx.headers[REQUEST_ID_HEADER], ctx.headers[RESERVATION_HEADER]
-                )
+            if call_id:
+                hooks.free(ctx.headers.get(REQUEST_ID_HEADER), call_id)
             raise
 
     stream = pr.stream

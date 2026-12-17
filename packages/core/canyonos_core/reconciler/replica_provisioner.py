@@ -35,6 +35,8 @@ from canyonos_core.reconciler.routing import publish_routing_snapshot
 from canyonos_core.scaling import contract
 
 PORT_CLAIM_LOCK_SECONDS = 10
+# How long a removed replica's hourly cost stays, for pricing the spans of calls it ran.
+REPLICA_COST_TTL_SECONDS = 24 * 3600
 logger = logging.getLogger(__name__)
 
 
@@ -93,6 +95,7 @@ class ReplicaProvisioner(object):
                     logger.warning("Could not remove %s: %s", replica_id, e)
                     counted += 1
                     continue
+                self._delete_controller_keys(replica)
                 self._delete_replica_record(replica_id, replica)
             wanted += [agent_spec] * (int(agent_spec.get("replicas", 1)) - counted)
 
@@ -300,8 +303,9 @@ class ReplicaProvisioner(object):
         if drain and not self._drain(key, replica):
             return False
 
-        self._delete_controller_status(replica)
         replicas.remove_container(self.controller, replica)
+        # After the container is gone, so it cannot write them again.
+        self._delete_controller_keys(replica)
         self._delete_replica_record(replica_id, replica)
         self.controller.remove_unused_redis_clients(list_replicas(self.redis))
         publish_routing_snapshot(
@@ -346,24 +350,33 @@ class ReplicaProvisioner(object):
             == metrics.get("canyonos.agent.requests.completed")
         )
 
-    def _delete_controller_status(self, replica):
-        """Drop the status key belonging to this replica.
+    def _delete_controller_keys(self, replica):
+        """Delete the keys the removed replica wrote about itself: its status, metrics
+        and drain flag. Its hourly cost expires in a day instead, since the spans of
+        calls it ran are still priced with it.
 
-        Hygiene: a status key should not outlive the replica record it belongs
-        to. The guarantee that a stale one is never read lives at launch, where
-        `replicas.launch` clears the key, fail-closed, right before `docker run`.
-        Best effort here: a machine whose Redis is already gone must not stop the
-        removal.
+        Hygiene: these keys should not outlive the replica record they belong to. The
+        guarantee that a stale status is never read lives at launch, where
+        `replicas.launch` clears it, fail-closed, right before `docker run`. Best
+        effort here: a machine whose Redis is already gone must not stop the removal.
         """
+        address = replica["address"]
         try:
             machine_redis = (
                 self.controller.machine_redis.get(replica.get("private_host"))
                 or self.redis
             )
-            machine_redis.delete(f"controller:{replica['address']}:status")
+            machine_redis.delete(
+                f"controller:{address}:status",
+                f"controller:{address}:metrics",
+                f"controller:{address}:draining",
+            )
+            machine_redis.expire(
+                f"agent:{replica['replica_id']}:hourly_cost", REPLICA_COST_TTL_SECONDS
+            )
         except Exception as e:
             logger.warning(
-                "Could not clear the status of %s: %s", replica.get("container_name"), e
+                "Could not clear the keys of %s: %s", replica.get("container_name"), e
             )
 
     def _delete_replica_record(self, replica_id, replica):

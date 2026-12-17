@@ -4,7 +4,8 @@
 """The proxy every HTTP(S) call in an agent container leaves through: mitmproxy, run inside
 the gateway's process. It decrypts only calls to known LLM hosts and sends their
 OpenAI-format and Anthropic calls to the gateway, which forwards them to the host they were
-addressed to. Every other call passes through untouched."""
+addressed to. Every other call passes through untouched, and each TLS connection to a host
+it does not decrypt is counted (ledger.UNKNOWN_HOST)."""
 
 from __future__ import annotations
 
@@ -19,8 +20,10 @@ from canyonos_core.llm_gateway.hooks import (
     LLM_PATHS,
     PROXY_CA_BUNDLE,
     PROXY_PORT,
+    REPLICA_AGENT,
     UPSTREAM_HEADER,
 )
+from canyonos_core.llm_gateway.ledger import LEDGER, workflow_of
 from canyonos_core.llm_gateway.pricing import (
     MODEL_ACCESS_HOST,
     is_model_access,
@@ -52,8 +55,18 @@ class LlmCalls:
 
     def tls_clienthello(self, data):
         """Pass a connection to any other host through still encrypted, so its client keeps
-        its own TLS: fingerprint, pinned certificate, client certificate."""
-        data.ignore_connection = llm_host(data.client_hello.sni) is None
+        its own TLS: fingerprint, pinned certificate, client certificate. Count it by
+        host, since a model call in it is not seen."""
+        sni = data.client_hello.sni
+        data.ignore_connection = llm_host(sni) is None
+        if data.ignore_connection:
+            host = sni
+            if not host:
+                try:
+                    host = data.context.server.address[0]
+                except (AttributeError, IndexError, TypeError):
+                    host = "unknown"
+            LEDGER.count_host(workflow_of(REPLICA_AGENT), host)
 
     def requestheaders(self, flow):
         """Stream every request body except a possible LLM call's, which `request` reads."""

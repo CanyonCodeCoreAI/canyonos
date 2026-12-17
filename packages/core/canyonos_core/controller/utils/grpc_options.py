@@ -23,11 +23,22 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
+# The largest message a controller sends or takes. gRPC's default is 4 MB, which failed
+# any call with a larger input as unsent. It sits above the largest input a workflow may
+# allow (governance.MAX_INPUT_MB_CEILING), with room for the call's other fields. The
+# CanyonOS API's channel (runtime.grpc.ts) uses the same size.
+MAX_MESSAGE_BYTES = 64 * 1024 * 1024
+_MESSAGE_SIZE_OPTIONS = [
+    ("grpc.max_receive_message_length", MAX_MESSAGE_BYTES),
+    ("grpc.max_send_message_length", MAX_MESSAGE_BYTES),
+]
+
 GRPC_CHANNEL_OPTIONS = [
     ("grpc.keepalive_time_ms", 30000),
     ("grpc.keepalive_timeout_ms", 10000),
     ("grpc.keepalive_permit_without_calls", 1),
     ("grpc.http2.max_pings_without_data", 0),
+    *_MESSAGE_SIZE_OPTIONS,
 ]
 
 GRPC_SERVER_OPTIONS = [
@@ -36,6 +47,7 @@ GRPC_SERVER_OPTIONS = [
     ("grpc.keepalive_permit_without_calls", 1),
     ("grpc.http2.max_pings_without_data", 0),
     ("grpc.http2.min_ping_interval_without_data_ms", 10000),
+    *_MESSAGE_SIZE_OPTIONS,
 ]
 
 

@@ -9,7 +9,21 @@ import { parse_json } from '@core/json';
 import { MAX_COST_PER_REQUEST_KEY, ON_MAX_COST_KEY } from '../registry/registry.contract';
 import { future_key, request_root_key } from '../runtime/runtime.contract';
 import { BudgetQuestionSchema, OnMaxCostSchema } from './budget.types';
-import type { BudgetQuestion, BudgetRequest, OnMaxCost } from './budget.types';
+import type { BudgetQuestion, BudgetRequest, CostGaps, OnMaxCost } from './budget.types';
+
+/** Written by each replica's LLM gateway (llm_gateway/ledger.py), per workflow name. */
+const cost_gaps_key = (workflow: string) => `request:cost_gaps:${workflow}`;
+const COST_GAP_FIELDS = [
+  'no_usage',
+  'no_price',
+  'no_future_id',
+  'no_future_id_cost',
+  'late_calls',
+  'late_cost',
+  'lost_writes',
+  'lost_cost',
+  'unknown_host',
+] as const;
 
 // A `request:<id>:waiting` entry holding a budget question; any other question does not parse.
 const WaitingSchema = z.object({
@@ -59,6 +73,21 @@ export const budget_repo = {
     on_max_cost: OnMaxCost
   ): Promise<void> {
     await redis.hset(ON_MAX_COST_KEY, workflow, JSON.stringify(on_max_cost));
+  },
+
+  /** The workflow's model calls whose cost was not fully recorded; 0 for each count none wrote. */
+  async read_cost_gaps(redis: RedisClient, workflow: string): Promise<CostGaps> {
+    const [gaps, hosts] = await Promise.all([
+      redis.hgetall(cost_gaps_key(workflow)),
+      redis.hgetall(`${cost_gaps_key(workflow)}:hosts`),
+    ]);
+    const counts = Object.fromEntries(
+      COST_GAP_FIELDS.map((field) => [field, Number(gaps[field] ?? 0) || 0])
+    ) as Record<(typeof COST_GAP_FIELDS)[number], number>;
+    const unknown_hosts = Object.fromEntries(
+      Object.entries(hosts).map(([host, count]) => [host, Number(count) || 0])
+    );
+    return { ...counts, unknown_hosts };
   },
 
   /** The ids of the workflow's requests with a max cost or a question waiting. */

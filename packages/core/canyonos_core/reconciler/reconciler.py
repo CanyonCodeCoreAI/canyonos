@@ -63,6 +63,10 @@ class Reconciler(object):
         self.startup_grace = max(30, 3 * self.context.poll_interval)
 
         self._seen_healthy = set()  # replica_id, once it has answered at least once
+        # Address -> when this reconciler first saw that replica's heartbeat stale, so it
+        # counts as stale only after it stays so for stale_after. Right after a Redis
+        # outage every heartbeat is old until its replica writes the next one.
+        self._stale_since = {}
 
         # Agent -> (replicas to run, machines to keep) while it has replicas on old code.
         self._rollouts = {}
@@ -262,6 +266,7 @@ class Reconciler(object):
         """Remove a replica that can't drain, an unhealthy one or any of a toy workflow
         group's, at once, first copying an unhealthy one's last output into this log."""
         logger.info("Removing replica %s (%s)", replica_id, reason)
+        self._stale_since.pop(replica.get("address"), None)
         if reason == "unhealthy":
             dump_container_log(
                 replica, reason, partial(log_tail, self.context._run_cmd)
@@ -332,6 +337,7 @@ class Reconciler(object):
             return False
         logger.info("Removed replica %s (drained)", replica_id)
         self._seen_healthy.discard(replica_id)
+        self._stale_since.pop(replica.get("address"), None)
         return True
 
     # ------------------------------------------------------------------ #
@@ -363,7 +369,10 @@ class Reconciler(object):
             return False
 
     def _reports_are_fresh(self, replica):
-        """Whether the replica's metrics heartbeat is recent."""
+        """Whether the replica's metrics heartbeat is recent, or went stale less than
+        stale_after ago by this reconciler's clock. Judged from when it was first seen
+        stale, not from the heartbeat's own time, so a Redis outage, when no replica can
+        report, does not make every replica look dead once Redis is back."""
         machine_redis = self.context.machine_redis_for_replica(replica)
         # The agent writes this key from its own env, under its address.
         key = f"controller:{replica['address']}:metrics"
@@ -373,13 +382,16 @@ class Reconciler(object):
             logger.warning("Failed to read metrics for %s: %s", key, e)
             return True  # a Redis blip is not evidence the replica is unhealthy
 
-        observed_at = metrics.get("observed_at")
-        if not observed_at:
-            return False
+        address = replica.get("address")
         try:
-            return time.time() - float(observed_at) <= self.stale_after
-        except (TypeError, ValueError):
-            return False
+            fresh = time.time() - float(metrics["observed_at"]) <= self.stale_after
+        except (KeyError, TypeError, ValueError):
+            fresh = False
+        if fresh:
+            self._stale_since.pop(address, None)
+            return True
+        stale_since = self._stale_since.setdefault(address, time.monotonic())
+        return time.monotonic() - stale_since < self.stale_after
 
     def _publish_up_agents(self):
         """Publish, to every machine's Redis, the agents with a replica up: a routed one,

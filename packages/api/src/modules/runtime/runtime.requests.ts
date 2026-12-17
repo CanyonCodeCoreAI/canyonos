@@ -10,7 +10,7 @@ import { parse_json } from '@core/json';
 import { LOG_DOMAINS, logger } from '@core/logger';
 
 import { BudgetQuestionSchema } from '../budget/budget.types';
-import { MAX_COST_PER_REQUEST_KEY } from '../registry/registry.contract';
+import { MAX_COST_PER_REQUEST_KEY, MAX_INPUT_BYTES_KEY } from '../registry/registry.contract';
 import { internal_tls } from '../registry/registry.source';
 import {
   ANY_REQUEST_WAITING,
@@ -18,6 +18,9 @@ import {
   ExecuteRefusalSchema,
   future_key,
   FutureOutcomeSchema,
+  OPEN_REQUESTS_KEY,
+  REDIS_MEMORY_KEY,
+  RedisMemorySchema,
   request_context_key,
   request_futures_key,
   request_result_key,
@@ -46,6 +49,22 @@ const MAX_LISTED_QUESTIONS = 1000;
 const SCAN_COUNT = '1000';
 /** The `error_name` of a call the runtime never took, as core's SEND_FAILED. */
 const SEND_FAILED = 'SendFailed';
+/** The `error_name` of a call refused for its input size, as core's INPUT_TOO_LARGE. */
+const INPUT_TOO_LARGE = 'InputTooLarge';
+/** A workflow's largest input when its policy.yaml sets none, as core's
+ * DEFAULT_MAX_INPUT_BYTES. */
+const DEFAULT_MAX_INPUT_BYTES = 20 * 1024 * 1024;
+/** How long a key a request writes lives at most, as core's REQUEST_KEY_TTL_SECONDS. Cleanup
+ * deletes the keys long before. */
+const REQUEST_KEY_TTL_SECONDS = 24 * 60 * 60;
+
+/** New calls are refused from this share of Redis's memory limit (core's
+ * controller/utils/redis_memory.py REFUSE_RATIO). */
+const REFUSE_RATIO = 0.85;
+/** A memory reading older than this many of its Global Controller's polls is ignored, so a
+ * Global Controller that stopped never blocks calls. */
+const STALE_POLLS = 3;
+const DEFAULT_POLL_SECONDS = 5;
 
 const runtime_logger = logger.child({ domain: LOG_DOMAINS.RUNTIME });
 
@@ -62,12 +81,13 @@ export interface WorkflowCall {
   readonly context: Record<string, unknown>;
 }
 
-/** What became of a submitted call: queued, refused by governance, or never taken by the runtime;
- * the request is recorded either way and /status reports it. */
+/** What became of a submitted call: queued, refused by governance, refused for an input over its
+ * workflow's limit, or never taken by the runtime; the request is recorded either way and /status
+ * reports it. */
 export type Submitted =
   | { readonly outcome: 'queued'; readonly request_id: string }
   | {
-      readonly outcome: 'refused' | 'unsent';
+      readonly outcome: 'refused' | 'too_large' | 'unsent';
       readonly request_id: string;
       readonly error: string;
       readonly error_name: string;
@@ -118,25 +138,125 @@ async function record_unsent(
   );
 }
 
+/** 503 when the workflow group's Redis is at REFUSE_RATIO of its memory limit or more, as its
+ * Global Controller last read it, and that reading is fresh. The refusal is logged and counted
+ * in REDIS_MEMORY_KEY's `refused_calls`. */
+async function refuse_when_redis_is_full(redis: RedisClient, call: WorkflowCall): Promise<void> {
+  const memory = RedisMemorySchema.safeParse(await redis.hgetall(REDIS_MEMORY_KEY));
+  if (!memory.success) return;
+  const { ratio, observed_at, poll_interval } = memory.data;
+  if (ratio === undefined || observed_at === undefined || ratio < REFUSE_RATIO) return;
+  const stale_seconds = STALE_POLLS * Math.max(poll_interval ?? 0, DEFAULT_POLL_SECONDS);
+  if (Date.now() / 1000 - observed_at > stale_seconds) return;
+  const percent = Math.round(ratio * 100);
+  runtime_logger.warn("Refused a new call: the workflow group's Redis is nearly full", {
+    workflow_id: call.workflow_id,
+    agent: call.agent,
+    method: call.method,
+    redis_memory_percent: percent,
+  });
+  try {
+    await redis.send('HINCRBY', [REDIS_MEMORY_KEY, 'refused_calls', '1']);
+  } catch (error) {
+    runtime_logger.warn('Could not count a refused call', { error });
+  }
+  throw serviceUnavailable(
+    'runtime.redis_full',
+    `Redis is ${percent}% full. New calls are refused. Try again in a few minutes.`
+  );
+}
+
+/** A size in megabytes as a person reads it, rounded up to a tenth, as core's
+ * governance.size_text: a size just over a limit does not read as the limit. */
+const size_text = (size_bytes: number): string =>
+  `${(Math.ceil((size_bytes * 10) / (1024 * 1024)) / 10).toFixed(1).replace(/\.0$/, '')} MB`;
+
+/** Gives each of the request's keys the expiry core's write_unless_locked gives the keys it
+ * writes, so none lives forever. Sent together, so the client pipelines them in one round trip. */
+async function expire_request_keys(redis: RedisClient, keys: readonly string[]): Promise<void> {
+  await Promise.all(keys.map((key) => redis.expire(key, REQUEST_KEY_TTL_SECONDS)));
+}
+
+/** SET with the request keys' expiry in the same command, so the key never lives without one. */
+const set_request_key = (redis: RedisClient, key: string, value: string) =>
+  redis.send('SET', [key, value, 'EX', String(REQUEST_KEY_TTL_SECONDS)]);
+
+/** Records `call` as a request refused for its input of `size_bytes`, over `limit_bytes`: its
+ * root call failed, with its agent, method, time, size and reason but not the input, so /status
+ * and the dashboard show it. */
+async function refuse_input(
+  redis: RedisClient,
+  call: WorkflowCall,
+  request_id: string,
+  future_id: string,
+  size_bytes: number,
+  limit_bytes: number
+): Promise<Submitted> {
+  const workflow = call.agent.split('.')[0]!;
+  const reason =
+    `The input is ${size_text(size_bytes)}. ` +
+    `Workflow ${workflow} accepts at most ${size_text(limit_bytes)}.`;
+  const now = epoch_ns();
+  await hset(redis, future_key(future_id), {
+    id: future_id,
+    request_id,
+    parent: '',
+    service: call.agent,
+    method: call.method,
+    created_at: now,
+    finished_at: now,
+    input_bytes: String(size_bytes),
+    failed: '1',
+    error: reason,
+    error_name: INPUT_TOO_LARGE,
+  });
+  await redis.sadd(request_futures_key(request_id), future_id);
+  await set_request_key(redis, request_root_key(request_id), future_id);
+  await expire_request_keys(redis, [future_key(future_id), request_futures_key(request_id)]);
+  await runtime_repo.record_request(request_id, {
+    workflow_group_id: call.workflow_group_id,
+    workflow_id: call.workflow_id,
+  });
+  await redis.sadd(COMPLETED_REQUESTS_KEY, request_id);
+  runtime_logger.warn('Refused a call over its input limit', {
+    request_id,
+    agent: call.agent,
+    method: call.method,
+    input_bytes: size_bytes,
+    max_input_bytes: limit_bytes,
+  });
+  return { outcome: 'too_large', request_id, error: reason, error_name: INPUT_TOO_LARGE };
+}
+
 /** Queues `call` as a new request, with its workflow's default max cost when its `_context`
  * sets none: written to the workflow group's Redis, recorded here, then handed to its runtime,
- * retried while the runtime does not answer. */
+ * retried while the runtime does not answer. 503, with nothing written, while the group's
+ * Redis is nearly full (refuse_when_redis_is_full). */
 export async function submit_call(redis: RedisClient, call: WorkflowCall): Promise<Submitted> {
   const target = await runtime_target(redis, call.workflow_id);
+  await refuse_when_redis_is_full(redis, call);
   const request_id = crypto.randomUUID().replaceAll('-', '');
   // 64 bits: the id doubles as the root span's id.
   const future_id = randomBytes(8).toString('hex');
   const created_at = epoch_ns();
+  const workflow = call.agent.split('.')[0]!;
+  const size_bytes = Buffer.byteLength(JSON.stringify({ ...call.args, _context: call.context }));
+  const limit = Number(
+    (await redis.hget(MAX_INPUT_BYTES_KEY, workflow)) ?? DEFAULT_MAX_INPUT_BYTES
+  );
+  if (size_bytes > limit) {
+    return refuse_input(redis, call, request_id, future_id, size_bytes, limit);
+  }
   const context = { ...call.context };
   if (!('max_cost' in context)) {
-    const max_cost = await redis.hget(MAX_COST_PER_REQUEST_KEY, call.agent.split('.')[0]!);
+    const max_cost = await redis.hget(MAX_COST_PER_REQUEST_KEY, workflow);
     if (max_cost !== null) context.max_cost = Number(max_cost);
   }
   if (Object.keys(context).length > 0) {
-    await redis.set(request_context_key(request_id), JSON.stringify(context));
+    await set_request_key(redis, request_context_key(request_id), JSON.stringify(context));
   }
   if ('max_cost' in context) {
-    await redis.set(`request:${request_id}:max_cost`, String(context.max_cost));
+    await set_request_key(redis, `request:${request_id}:max_cost`, String(context.max_cost));
   }
   await hset(redis, future_key(future_id), {
     id: future_id,
@@ -149,7 +269,10 @@ export async function submit_call(redis: RedisClient, call: WorkflowCall): Promi
   });
   await redis.sadd(request_futures_key(request_id), future_id);
   // Before Execute, so a question the call asks at once finds its request's root.
-  await redis.set(request_root_key(request_id), future_id);
+  await set_request_key(redis, request_root_key(request_id), future_id);
+  await expire_request_keys(redis, [future_key(future_id), request_futures_key(request_id)]);
+  // The Global Controller checks its time limits from now on.
+  await redis.send('ZADD', [OPEN_REQUESTS_KEY, String(Date.now()), request_id]);
   await runtime_repo.record_request(request_id, {
     workflow_group_id: call.workflow_group_id,
     workflow_id: call.workflow_id,
@@ -225,7 +348,8 @@ const waiting_entries = (redis: RedisClient, request_id: string): Promise<string
   redis.send('LRANGE', [request_waiting_key(request_id), '0', '-1']);
 
 /** The root call's outcome: its hash while the request runs, the outcome kept after its cleanup,
- * or its root span here once that expired too; null when there is none. */
+ * or its root span here once that expired too, or when cleanup left out a large result; null
+ * when there is none. */
 async function request_outcome(
   redis: RedisClient | null,
   request_id: string
@@ -234,7 +358,14 @@ async function request_outcome(
     const root_id = await redis.get(request_root_key(request_id));
     for (const key of [...(root_id ? [future_key(root_id)] : []), request_result_key(request_id)]) {
       const record = await redis.hgetall(key);
-      if (Object.keys(record).length > 0) return FutureOutcomeSchema.parse(record);
+      if (Object.keys(record).length === 0) continue;
+      const outcome = FutureOutcomeSchema.parse(record);
+      // Its result was removed to free memory in Redis: the root span here still has it.
+      if (outcome.result_dropped === '1' && outcome.result === undefined) {
+        return (await runtime_repo.root_span_outcome(request_id)) ?? outcome;
+      }
+      if (outcome.result_omitted === '1') break;
+      return outcome;
     }
   }
   return runtime_repo.root_span_outcome(request_id);
@@ -257,6 +388,8 @@ export async function request_status(
   if (!outcome) return null;
   if (outcome.failed === '1') return { request_id, status: 'error', error: outcome.error ?? null };
   if (outcome.result) return { request_id, status: 'done', result: parsed_result(outcome.result) };
+  // Done, but its result was removed to free memory in Redis and is stored nowhere else.
+  if (outcome.result_dropped === '1') return { request_id, status: 'done', result: null };
   const waiting = redis ? live_questions(await waiting_entries(redis, request_id)) : [];
   if (waiting.length === 0) return { request_id, status: 'pending' };
   return {

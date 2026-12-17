@@ -43,12 +43,40 @@ export const OnMaxCostSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('switch_model'), model: z.string().min(1) }),
 ]);
 
+/**
+ * The workflow's model calls whose cost was not fully recorded, counted by each replica's LLM
+ * gateway since the workflow group started. Amounts are in USD.
+ */
+export const CostGapsSchema = z.object({
+  /** Calls whose response had no token usage, recorded as 0 tokens. */
+  no_usage: z.number(),
+  /** Calls to a model CanyonOS has no price for, which cost $0 in every total. */
+  no_price: z.number(),
+  /** Calls without a future id, whose tokens are on no call in the dashboard. */
+  no_future_id: z.number(),
+  /** What the calls without a future id cost. */
+  no_future_id_cost: z.number(),
+  /** Calls that ended after their request finished, so their cost is not in the request. */
+  late_calls: z.number(),
+  /** What the calls that ended after their request finished cost. */
+  late_cost: z.number(),
+  /** Cost or token writes the gateway dropped: Redis refused them, did not take them for 5 minutes, or too many waited. */
+  lost_writes: z.number(),
+  /** What the calls whose writes were dropped cost, where known. */
+  lost_cost: z.number(),
+  /** Encrypted connections to hosts the gateway does not check, so a model call in them is not seen. */
+  unknown_host: z.number(),
+  /** Those connections by host. */
+  unknown_hosts: z.record(z.string(), z.number()),
+});
+
 export const BudgetResponseSchema = z.object({
   /** In USD, the max cost of a request sent without its own `_context.max_cost`; null when none. */
   max_cost_per_request: z.number().nullable(),
   /** Ask when the workflow has none set. */
   on_max_cost: OnMaxCostSchema,
   requests: z.array(BudgetRequestSchema),
+  cost_gaps: CostGapsSchema,
 });
 
 export const BudgetAnswerSchema = z.object({ approve: z.boolean() });
@@ -63,3 +91,4 @@ export type BudgetQuestion = z.infer<typeof BudgetQuestionSchema>;
 export type BudgetRequest = z.infer<typeof BudgetRequestSchema>;
 export type BudgetResponse = z.infer<typeof BudgetResponseSchema>;
 export type BudgetAnswer = z.infer<typeof BudgetAnswerSchema>;
+export type CostGaps = z.infer<typeof CostGapsSchema>;

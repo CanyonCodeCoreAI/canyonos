@@ -21,6 +21,16 @@ try:
 except ImportError:
     from redis_client import write_unless_locked
 
+# A call keeps at most this many log entries and this many bytes of them in Redis, its
+# newest. Each entry has a sequence number that never changes, so the Global Controller,
+# which stores the logs of a running call at every poll, has most dropped lines already.
+MAX_LOG_ENTRIES = 1000
+MAX_LOG_BYTES = 512 * 1024
+# One entry's message is cut to this many characters.
+MAX_LOG_BODY_CHARACTERS = 16_000
+# The future's field that counts the entries the cap dropped.
+LOGS_DROPPED_FIELD = "logs_dropped"
+
 # Base OTel SeverityNumber per stdlib level's range: https://opentelemetry.io/docs/specs/otel/logs/data-model/
 _SEVERITY_NUMBER = {
     logging.DEBUG: 5,
@@ -113,21 +123,57 @@ def build_log_entry(record, replica_id=None, agent_name=None, address=None):
     )
 
 
-def logs_with_entry(existing, entry):
-    """A future's `logs` field with `entry` added, as JSON. Prior logs that can't be
-    read are dropped."""
+def sequence(entry, index):
+    """An entry's sequence number in its call's logs: the one it was given, or its
+    place in the list for an entry written before entries had one."""
+    number = entry.get("Sequence") if isinstance(entry, dict) else None
+    return number if isinstance(number, int) else index
+
+
+def capped_logs(existing, entry):
+    """A future's `logs` field with `entry` added, as JSON, and how many older entries
+    were dropped to keep it within MAX_LOG_ENTRIES and MAX_LOG_BYTES. The newest are
+    kept: a call's last lines, and its failure, say most about how it ended. Prior logs
+    that can't be read are dropped."""
     try:
         logs = json.loads(existing) if existing else []
     except (TypeError, ValueError):
         logs = []
-    logs.append(entry)
-    return json.dumps(logs)
+    if not isinstance(logs, list):
+        logs = []
+    body = entry.get("Body")
+    if isinstance(body, str) and len(body) > MAX_LOG_BODY_CHARACTERS:
+        entry = {
+            **entry,
+            "Body": f"{body[:MAX_LOG_BODY_CHARACTERS]}... "
+            f"({len(body) - MAX_LOG_BODY_CHARACTERS} more characters)",
+        }
+    last = sequence(logs[-1], len(logs) - 1) if logs else -1
+    logs.append({**entry, "Sequence": last + 1})
+    dropped = max(0, len(logs) - MAX_LOG_ENTRIES)
+    del logs[:dropped]
+    text = json.dumps(logs)
+    while len(text) > MAX_LOG_BYTES and len(logs) > 1:
+        # Drop about the share that is over, at least one entry.
+        over = max(1, len(logs) * (len(text) - MAX_LOG_BYTES) // len(text))
+        del logs[:over]
+        dropped += over
+        text = json.dumps(logs)
+    return text, dropped
+
+
+def logs_with_entry(existing, entry):
+    """A future's `logs` field with `entry` added, as JSON, kept within the cap
+    (capped_logs)."""
+    return capped_logs(existing, entry)[0]
 
 
 def append_log_entry(redis_client, request_id, future_key, entry):
-    """Append entry to the future's `logs` hash field, preserving prior entries; nothing
-    once cleanup has locked its request."""
-    logs = logs_with_entry(redis_client.hget(future_key, "logs"), entry)
-    write_unless_locked(
-        redis_client.client, request_id, ("HSET", future_key, "logs", logs)
-    )
+    """Append entry to the future's `logs` hash field, preserving prior entries up to
+    the cap (capped_logs) and counting dropped ones in its `logs_dropped` field;
+    nothing once cleanup has locked its request."""
+    logs, dropped = capped_logs(redis_client.hget(future_key, "logs"), entry)
+    commands = [("HSET", future_key, "logs", logs)]
+    if dropped:
+        commands.append(("HINCRBY", future_key, LOGS_DROPPED_FIELD, dropped))
+    write_unless_locked(redis_client.client, request_id, *commands)

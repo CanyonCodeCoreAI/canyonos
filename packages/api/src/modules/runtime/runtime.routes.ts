@@ -42,15 +42,15 @@ const call_errors = {
 type CallErrorStatus = keyof typeof call_errors;
 type Answering = Pick<Context, 'set'>;
 
-/** The answer to a call the API submitted: 202 queued, 403 refused by governance, 503 never
- * taken by the runtime. */
+/** The answer to a call the API submitted: 202 queued, 403 refused by governance, 413 refused
+ * for its input size, 503 never taken by the runtime. */
 function submitted_answer(set: Answering['set'], submitted: Submitted) {
   if (submitted.outcome === 'queued') {
     set.status = 202;
     return { request_id: submitted.request_id };
   }
   const { request_id, error, error_name } = submitted;
-  set.status = submitted.outcome === 'refused' ? 403 : 503;
+  set.status = { refused: 403, too_large: 413, unsent: 503 }[submitted.outcome];
   return { request_id, error, error_name };
 }
 
@@ -106,7 +106,7 @@ export const workflowCallRoutes = new Elysia({ name: 'runtime.call-routes' })
       params: CallParams,
       query: CallQuery,
       parse: 'none',
-      response: { 202: RequestAcceptedSchema, ...call_errors },
+      response: { 202: RequestAcceptedSchema, 413: CallErrorSchema, ...call_errors },
       detail: {
         ...doc,
         operationId: 'callWorkflow',
@@ -117,7 +117,9 @@ export const workflowCallRoutes = new Elysia({ name: 'runtime.call-routes' })
           'workflow with several routes takes `?agent=<agent>&method=<method>`; without them, ' +
           "its first. Takes its workflow group's key. 400 for a body that is no JSON object, " +
           "or lacks one of the method's arguments; 404 for a workflow or route this API does " +
-          'not serve; 403 with the request id when governance refuses the call; 502 ' +
+          'not serve; 403 with the request id when governance refuses the call; 413 with the ' +
+          "request id for an input over the workflow's max input size, 20 MB unless its " +
+          'policy.yaml sets `limits.max_input_mb`; 502 ' +
           "`registry.controller_unreachable` when the workflow group's Redis cannot be " +
           "reached; 503 when the workflow group's runtime is not running or did not take the " +
           'call. An error is ' +
@@ -234,7 +236,8 @@ export const runtimeRoutes = new Elysia({ name: 'runtime.routes' })
           'when it does not match. Answers a setup challenge, skips (200) an event type the ' +
           'webhook does not take and an event already queued, and queues a call to its agent ' +
           'method with `{"event": {provider, type, id, data}}` (202). 400 for an unreadable ' +
-          'event, 404 for a webhook the workflow does not serve, 413 past 25 MiB.',
+          'event, 404 for a webhook the workflow does not serve, 413 past 25 MiB or past the ' +
+          "workflow's max input size.",
       },
     }
   );

@@ -42,6 +42,18 @@ const BUDGET: BudgetResponse = {
     },
     { request_id: 'done', max_cost: 1, cost: 0.4, question: null },
   ],
+  cost_gaps: {
+    no_usage: 0,
+    no_price: 2,
+    no_future_id: 0,
+    no_future_id_cost: 0,
+    late_calls: 1,
+    late_cost: 0.25,
+    lost_writes: 0,
+    lost_cost: 0,
+    unknown_host: 3,
+    unknown_hosts: { 'api.example.com': 3 },
+  },
 };
 
 const ANSWERED: BudgetResponse = {
@@ -177,4 +189,15 @@ test('Switch model asks for a model, Ask for an optional amount, and Save sends 
       { action: 'stop' },
       { action: 'ask', approve_amount: 0.25 },
     ]);
+});
+
+test('the budget screen lists model calls whose cost was not fully recorded', async ({ page }) => {
+  await openBudget(page);
+  await page.goto(BUDGET_PATH);
+
+  const gaps = page.getByTestId('budget-cost-gaps');
+  await expect(gaps).toContainText('The model has no price');
+  await expect(gaps).toContainText('Ended after the request finished');
+  await expect(gaps).toContainText('api.example.com (3)');
+  await expect(gaps).not.toContainText('No token usage');
 });

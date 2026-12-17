@@ -12,16 +12,18 @@ import { budget_repo } from './budget.repo';
 import type { BudgetRequest, BudgetResponse, OnMaxCost } from './budget.types';
 
 async function read_budget(redis: RedisClient, workflow: string): Promise<BudgetResponse> {
-  const [max_cost_per_request, on_max_cost, ids] = await Promise.all([
+  const [max_cost_per_request, on_max_cost, ids, cost_gaps] = await Promise.all([
     budget_repo.read_max_cost_per_request(redis, workflow),
     budget_repo.read_on_max_cost(redis, workflow),
     budget_repo.request_ids(redis, workflow),
+    budget_repo.read_cost_gaps(redis, workflow),
   ]);
   const requests = await Promise.all(ids.map((id) => budget_repo.read_request(redis, id)));
   return {
     max_cost_per_request,
     on_max_cost,
     requests: requests.filter((request): request is BudgetRequest => request !== null),
+    cost_gaps,
   };
 }
 

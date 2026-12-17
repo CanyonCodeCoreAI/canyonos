@@ -6,6 +6,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 package builders
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"slices"
 	"strings"
@@ -42,6 +44,19 @@ const (
 	// Redis Secret's SecretVersion): their environment holds the password, so a new
 	// one must restart them too.
 	RedisLoginAnnotation = "canyonos.canyoncode.ai/redis-login"
+	// RedisSettingsAnnotation on Redis's pod template names its redis.conf without the
+	// passwords (RedisSettingsVersion). Redis reads redis.conf only when it starts, so
+	// new settings or permissions, such as a new operator's, restart it once. A
+	// rotation changes only the passwords, so it restarts nothing.
+	RedisSettingsAnnotation = "canyonos.canyoncode.ai/redis-settings"
+	// RedisMaxMemory is Redis's own memory limit: 60% of its container's limit
+	// (redisMemoryLimit). The rest is headroom for the copy Redis makes when it
+	// rewrites its AOF. At this limit Redis refuses writes and never evicts a key. The
+	// Global Controller frees memory well before that (core's
+	// controller/utils/redis_memory.py). Docker gives its Redis the same limit
+	// (core's controller/utils/redis_container.py).
+	RedisMaxMemory   = "300mb"
+	redisMemoryLimit = "512Mi"
 
 	redisUID       = 999     // the redis image's own user
 	redisContainer = "redis" // container and port name
@@ -76,28 +91,47 @@ func RedisSelector(p *canyonosv1alpha1.CanyonProject) map[string]string {
 	return map[string]string{LabelName: RedisComponent, LabelProject: p.Name}
 }
 
+// redisSettings are redis.conf's lines after its users: AOF on its disk; a memory
+// limit of RedisMaxMemory with noeviction, since futures and routing must never be
+// dropped to make room; and TLS alone on its port, taking only clients with a
+// certificate the project's CA signed (RedisTLSName's, mounted at redisTLSPath).
+var redisSettings = fmt.Sprintf(
+	"appendonly yes\ndir %s\nmaxmemory %s\nmaxmemory-policy noeviction\n"+
+		"port 0\ntls-port %d\ntls-cert-file %s\ntls-key-file %s\ntls-ca-cert-file %s\n"+
+		"tls-auth-clients yes\n",
+	redisDataPath, RedisMaxMemory, RedisPort,
+	redisTLSPath+"/"+TLSCertKey, redisTLSPath+"/"+TLSKeyKey, redisTLSPath+"/"+TLSCAKey,
+)
+
+// RedisSettingsVersion names redis.conf without its passwords: its users' permissions
+// and redisSettings (RedisSettingsAnnotation). It is the first 16 hex characters of
+// their SHA-256, and tells nothing about a password.
+func RedisSettingsVersion() string {
+	sum := sha256.Sum256([]byte(RedisConfig(RedisPasswordsByUser{})))
+	return hex.EncodeToString(sum[:8])
+}
+
+// RedisDefaultUser is the default user's line: off, so no client can sign in as it, but
+// allowed every command and key. Redis replays the append-only file as the default user
+// and checks each transaction's commands against its rules: a default user with no
+// rights drops every MULTI/EXEC block on a restart, the operator's replica records and
+// routing table included. Core's redis_users.DEFAULT_USER is the same line.
+const RedisDefaultUser = "user default reset off ~* &* +@all"
+
 // RedisConfig is redis.conf: the users and their passwords come from this file,
 // never a command line (two passwords a user while a rotation moves pods to the new
-// one), and the default user is off, so every client signs in as its own; AOF on its
-// disk; noeviction, since futures and routing must never be dropped to make room;
-// and TLS alone on its port, taking only clients with a certificate the project's CA
-// signed (RedisTLSName's, mounted at redisTLSPath).
+// one), and the default user is off, so every client signs in as its own; then
+// redisSettings.
 func RedisConfig(accepted RedisPasswordsByUser) string {
 	users := make([]string, 0, 2+len(RedisUsers))
 	users = append(users,
-		"user default reset off",
+		RedisDefaultUser,
 		"user "+redisUserProbe+" reset on nopass -@all +ping",
 	)
 	for _, user := range RedisUsers {
 		users = append(users, "user "+strings.Join(RedisUserRule(user, accepted[user]...), " "))
 	}
-	return fmt.Sprintf(
-		"%s\nappendonly yes\ndir %s\nmaxmemory-policy noeviction\n"+
-			"port 0\ntls-port %d\ntls-cert-file %s\ntls-key-file %s\ntls-ca-cert-file %s\n"+
-			"tls-auth-clients yes\n",
-		strings.Join(users, "\n"), redisDataPath, RedisPort,
-		redisTLSPath+"/"+TLSCertKey, redisTLSPath+"/"+TLSKeyKey, redisTLSPath+"/"+TLSCAKey,
-	)
+	return strings.Join(users, "\n") + "\n" + redisSettings
 }
 
 // SecretVersion names one version of a Secret: a new Secret or any change to it
@@ -196,7 +230,7 @@ func RedisStatefulSet(p *canyonosv1alpha1.CanyonProject, image, secretUID string
 					corev1.ResourceCPU:    resource.MustParse("100m"),
 					corev1.ResourceMemory: resource.MustParse("128Mi"),
 				},
-				Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("512Mi")},
+				Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse(redisMemoryLimit)},
 			},
 			SecurityContext: restrictedContainer(),
 		}},
@@ -221,8 +255,11 @@ func RedisStatefulSet(p *canyonosv1alpha1.CanyonProject, image, secretUID string
 			Selector:    &metav1.LabelSelector{MatchLabels: RedisSelector(p)},
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{
-					Labels:      labels,
-					Annotations: map[string]string{ConfigHashAnnotation: secretUID},
+					Labels: labels,
+					Annotations: map[string]string{
+						ConfigHashAnnotation:    secretUID,
+						RedisSettingsAnnotation: RedisSettingsVersion(),
+					},
 				},
 				Spec: pod,
 			},

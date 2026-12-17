@@ -9,12 +9,16 @@ hostname so calls go through the proxy, and checks that LLM calls reach the gate
 child process is caught too, that other calls pass through, that a call or log line that
 ends after its future expired leaves no key behind, that the prices the global controller
 published load, that the model and provider the workflow's router picks for
-an agent function replace the ones its calls ask for, and that a killed gateway comes
-back. The futures it records tokens on are deleted from Redis when it ends, whether it
-passed or not.
+an agent function replace the ones its calls ask for, that a future's copy is cleaned up
+with its request, that calls whose cost can't be recorded are counted with a reason, and
+that a killed gateway comes back. The futures it records tokens on are deleted from Redis
+when it ends, whether it passed or not.
 
 Usage (inside the replica, beside a copy of the Global Controller's
 controller/utils/request_cleanup.py, which no replica image carries): python gateway_check.py
+With `outage-call`, it makes one model call while the host has Redis paused and prints
+its future id; with `outage-check <future_id>`, after Redis is back, it checks the
+gateway delivered that call's tokens.
 """
 
 import json
@@ -52,6 +56,14 @@ ROUTES = {}
 ROUTED = {"workflow_group_id": "group", "picks": ["provider", "model"]}
 # A model the fake provider answers 400 for, as one that refuses what a call asks for.
 REFUSED_MODEL = "refused-model"
+# A model the fake provider answers with no token usage.
+NO_USAGE_MODEL = "no-usage-model"
+# A model CanyonOS has a price for, so a call to it has a cost.
+PRICED_MODEL = "gpt-5-nano"
+# Where the gateway's missing-cost counts are, by workflow name (llm_gateway/ledger.py).
+GAPS_KEY = "request:cost_gaps:{workflow}"
+# How long the gateway may take to send its counts (ledger.RETRY_SECONDS, plus margin).
+GAPS_TIMEOUT = 15
 WORDS = ("one", "two", "three")
 seen = []
 router_asks = []
@@ -89,14 +101,10 @@ class FakeProvider(BaseHTTPRequestHandler):
             self.send_json({"error": {"message": "this model refuses it"}}, 400)
             return
         if not body.get("stream"):
-            self.send_json(
-                {
-                    "model": body.get("model"),
-                    "provider": PROVIDER,
-                    "choices": [],
-                    "usage": USAGE,
-                }
-            )
+            reply = {"model": body.get("model"), "provider": PROVIDER, "choices": []}
+            if body.get("model") != NO_USAGE_MODEL:
+                reply["usage"] = USAGE
+            self.send_json(reply)
             return
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -125,12 +133,22 @@ def new_future():
     return created[-1]
 
 
-def post(path, body, future_id, function=None, request_id=None, reservation=None):
+def post(
+    path,
+    body,
+    future_id,
+    function=None,
+    request_id=None,
+    reservation=None,
+    timeout=30,
+):
     """POST through the container's proxy, as any agent code would: to a path of the
-    fake provider, or to a full address. `function` names the agent function calling,
-    `request_id` the request it serves, and `reservation` the call's reservation of
-    that request's budget."""
-    headers = {"Content-Type": "application/json", "x-canyonos-future-id": future_id}
+    fake provider, or to a full address. `future_id` names the calling future (none
+    when None), `function` the agent function calling, `request_id` the request it
+    serves, and `reservation` the call's reservation of that request's budget."""
+    headers = {"Content-Type": "application/json"}
+    if future_id:
+        headers["x-canyonos-future-id"] = future_id
     if function:
         headers["x-canyonos-function"] = function
     if request_id:
@@ -143,7 +161,7 @@ def post(path, body, future_id, function=None, request_id=None, reservation=None
         headers=headers,
         method="POST",
     )
-    return urllib.request.urlopen(request, timeout=30)
+    return urllib.request.urlopen(request, timeout=timeout)
 
 
 def tokens(future_id):
@@ -513,6 +531,22 @@ def check_late_writes():
         "a reserved call after cleanup recreates no budget key",
         not REDIS.exists(reserved_key, cost_key),
     )
+    before = gaps()
+    priced = {"model": PRICED_MODEL, "messages": []}
+    post("/v1/chat/completions", priced, future, request_id=request_id).read()
+    after = wait_for_gaps(
+        lambda now: now.get("late_cost", 0) > before.get("late_cost", 0)
+    )
+    check(
+        "a priced call after cleanup adds its cost to the late cost",
+        after.get("late_calls", 0) > before.get("late_calls", 0)
+        and after.get("late_cost", 0) > before.get("late_cost", 0),
+        (before, after),
+    )
+    check(
+        "a call after cleanup that adds to the late cost recreates no request key",
+        not REDIS.exists(future_key, cost_key, reserved_key),
+    )
     budget = Budget(
         os.environ["CANYONOS_REDIS_HOST"], os.environ["CANYONOS_REDIS_PORT"]
     )
@@ -548,6 +582,13 @@ def check_late_writes():
     waiter.start()
     waiter.join(5)
     check("a waiter on a finished request fails at once", waited)
+    # Cleanup deleted the request's keys: a late call and log line must not recreate them.
+    write_late("a line after the keys are gone")
+    post("/v1/chat/completions", priced, future, request_id=request_id).read()
+    check(
+        "a call and a log line after cleanup recreate no key",
+        not REDIS.exists(future_key, cost_key),
+    )
     peer = types.SimpleNamespace(peer=lambda: "gateway-check")
     for note in ({"result": "late"}, {"failed": 1, "error": "late"}):
         note.update(future_id=future, request_id=request_id)
@@ -556,6 +597,130 @@ def check_late_writes():
         "a result or failure after cleanup recreates no key",
         not REDIS.exists(future_key, cost_key),
     )
+
+
+def check_copied_futures_are_cleaned():
+    """A future's copy that WriteResult stores for a consumer, as on a machine other
+    than the one that ran the call, is listed under its request, so cleanup deletes it
+    and a late write can't recreate it (CAN-1006)."""
+    request_id, future = uuid.uuid4().hex, new_future()
+    future_key = f"future:{future}"
+    servicer = LocalControllerServicer(my_address="gateway-check")
+    peer = types.SimpleNamespace(peer=lambda: "gateway-check")
+
+    def write(result):
+        note = {"future_id": future, "request_id": request_id, "result": result}
+        servicer.WriteResult(JsonResponse(response=json.dumps(note)), peer)
+
+    # Nothing of this request is on this Redis yet: the copy is all there is.
+    write("copied")
+    check(
+        "a received copy is listed under its request",
+        REDIS.sismember(f"request:{request_id}:futures", future),
+    )
+    REDIS.set(f"telemetry:delivered:{request_id}", "1")
+    cleanup_requests(servicer.redis, [request_id])
+    check("cleanup deletes a received copy", not REDIS.exists(future_key))
+    write("late")
+    check("a late copy recreates nothing", not REDIS.exists(future_key))
+
+
+def gaps():
+    """The gateway's missing-cost counts for this replica's workflow, as numbers."""
+    workflow = os.environ["CANYONOS_AGENT_NAME"].partition(".")[0]
+    raw = REDIS.hgetall(GAPS_KEY.format(workflow=workflow))
+    return {field: float(value) for field, value in raw.items()}
+
+
+def unknown_hosts():
+    """The hosts the proxy passed connections to without looking inside, with counts."""
+    workflow = os.environ["CANYONOS_AGENT_NAME"].partition(".")[0]
+    return REDIS.hgetall(GAPS_KEY.format(workflow=workflow) + ":hosts")
+
+
+def wait_for_gaps(done):
+    """The counts once `done(counts)` holds, or the last ones after GAPS_TIMEOUT: the
+    gateway sends them every few seconds."""
+    deadline = time.monotonic() + GAPS_TIMEOUT
+    while True:
+        now = gaps()
+        if done(now) or time.monotonic() >= deadline:
+            return now
+        time.sleep(0.5)
+
+
+def check_cost_gaps():
+    """Prove the gateway counts, with a reason, a call to a model with no price, a
+    response with no token usage, a call without a future id, and a TLS connection to a
+    host it does not decrypt."""
+    before = gaps()
+
+    def more(field):
+        return lambda now: now.get(field, 0) > before.get(field, 0)
+
+    post(
+        "/v1/chat/completions", {"model": "fake-model", "messages": []}, new_future()
+    ).read()
+    check(
+        "a call to a model with no price is counted",
+        more("no_price")(wait_for_gaps(more("no_price"))),
+    )
+    future = new_future()
+    post(
+        "/v1/chat/completions", {"model": NO_USAGE_MODEL, "messages": []}, future
+    ).read()
+    check(
+        "a call whose response has no usage is counted",
+        more("no_usage")(wait_for_gaps(more("no_usage"))),
+    )
+    priced = {"model": PRICED_MODEL, "messages": []}
+    post("/v1/chat/completions", priced, None).read()
+    after = wait_for_gaps(more("no_future_id_cost"))
+    check(
+        "a call without a future id is counted with its cost",
+        more("no_future_id")(after) and more("no_future_id_cost")(after),
+        (before, after),
+    )
+    host = "unchecked-host.invalid"
+    try:
+        post(f"https://{host}/v1/chat/completions", priced, new_future(), timeout=10)
+    except OSError:
+        pass  # The host does not exist; the proxy still saw the connection.
+    after = wait_for_gaps(more("unknown_host"))
+    check(
+        "a TLS connection to a host the proxy does not check is counted by host",
+        more("unknown_host")(after) and host in unknown_hosts(),
+        unknown_hosts(),
+    )
+
+
+def outage_call():
+    """Make one call while the host has Redis paused; print its future id."""
+    threading.Thread(
+        target=ThreadingHTTPServer(("0.0.0.0", FAKE_PORT), FakeProvider).serve_forever,
+        daemon=True,
+    ).start()
+    # Not created in Redis first, which is paused: the gateway's write creates it.
+    future = uuid.uuid4().hex
+    body = {"model": "fake-model", "messages": []}
+    post("/v1/chat/completions", body, future, timeout=120).read()
+    print(future)
+
+
+def outage_check(future):
+    """Check the gateway delivered the call's tokens once Redis came back."""
+    try:
+        # tokens() waits up to 5 s each time; kept writes are sent every 2 s.
+        deadline = time.monotonic() + 30
+        while tokens(future) is None and time.monotonic() < deadline:
+            time.sleep(1)
+        check(
+            "a call's tokens written while Redis was down arrive once it is back",
+            tokens(future) == (3, 5),
+            tokens(future),
+        )
+    finally:
+        REDIS.delete(f"future:{future}")
 
 
 def gateway_pids():
@@ -665,6 +830,8 @@ def main():
         tokens(future) is None and REDIS.hkeys(f"future:{future}") == ["id"],
     )
     check_late_writes()
+    check_copied_futures_are_cleaned()
+    check_cost_gaps()
 
     prices = subprocess.run(
         [
@@ -720,7 +887,12 @@ def main():
 
 if __name__ == "__main__":
     try:
-        main()
+        if sys.argv[1:2] == ["outage-call"]:
+            outage_call()
+        elif sys.argv[1:2] == ["outage-check"]:
+            outage_check(sys.argv[2])
+        else:
+            main()
     finally:
         if created:
             REDIS.delete(*(f"future:{future}" for future in created))

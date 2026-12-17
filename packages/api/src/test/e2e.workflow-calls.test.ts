@@ -5,9 +5,12 @@ import { createHmac } from 'node:crypto';
 
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 
+import { MAX_INPUT_BYTES_KEY } from '@api/modules/registry/registry.contract';
 import {
   COMPLETED_REQUESTS_KEY,
   future_key,
+  OPEN_REQUESTS_KEY,
+  REDIS_MEMORY_KEY,
   request_context_key,
   request_futures_key,
   request_locked_key,
@@ -267,6 +270,120 @@ describe('POST /<workflow_id>', () => {
     expect(
       await with_test_redis((redis) => redis.sismember(COMPLETED_REQUESTS_KEY, request_id))
     ).toBe(false);
+  });
+
+  test("a Redis at 85% of its memory limit refuses a new call with 503 and counts it; a stale reading doesn't", async () => {
+    const { workflow_id } = await running_workflow();
+    const memory = (ratio: number, seconds_ago: number) =>
+      with_test_redis((redis) =>
+        redis.send('HSET', [
+          REDIS_MEMORY_KEY,
+          'ratio',
+          String(ratio),
+          'observed_at',
+          String(Date.now() / 1000 - seconds_ago),
+          'poll_interval',
+          '5',
+        ])
+      );
+    try {
+      await memory(0.87, 1);
+      const refused = await post_json(`/${workflow_id}`, { query: 'hi' }, keyed);
+      expect(refused.status).toBe(503);
+      expect(await refused.json()).toMatchObject({
+        error_name: 'runtime.redis_full',
+        error: 'Redis is 87% full. New calls are refused. Try again in a few minutes.',
+      });
+      expect(runtime.executed).toHaveLength(0);
+      expect(await with_test_redis((redis) => redis.hget(REDIS_MEMORY_KEY, 'refused_calls'))).toBe(
+        '1'
+      );
+
+      // Below the limit, or read more than 3 polls ago (a Global Controller that stopped).
+      await memory(0.84, 1);
+      await submit(workflow_id);
+      await memory(0.95, 60);
+      await submit(workflow_id);
+      expect(runtime.executed).toHaveLength(2);
+    } finally {
+      await with_test_redis((redis) => redis.del(REDIS_MEMORY_KEY));
+    }
+  });
+});
+
+describe('Redis memory stays bounded', () => {
+  test('every key the call writes expires within a day, and the request is open until it ends', async () => {
+    const { workflow_id } = await running_workflow();
+    const request_id = await submit(workflow_id, { query: 'hi', _context: { user: 'ada' } });
+    const future_id = String(runtime.executed[0]!.future_id);
+
+    const stored = await with_test_redis(async (redis) => ({
+      ttls: await Promise.all(
+        [
+          `future:${future_id}`,
+          request_futures_key(request_id),
+          request_root_key(request_id),
+          request_context_key(request_id),
+        ].map((key) => redis.ttl(key))
+      ),
+      open: await redis.send('ZSCORE', [OPEN_REQUESTS_KEY, request_id]),
+    }));
+    for (const ttl of stored.ttls) {
+      expect(ttl).toBeGreaterThan(24 * 60 * 60 - 60);
+      expect(ttl).toBeLessThanOrEqual(24 * 60 * 60);
+    }
+    expect(stored.open).not.toBeNull();
+  });
+
+  test("an input over the workflow's max input size is 413, recorded without the input, never sent", async () => {
+    const { workflow_id } = await running_workflow();
+    await with_test_redis((redis) => redis.hset(MAX_INPUT_BYTES_KEY, 'app', String(1024 * 1024)));
+
+    const response = await post_json(`/${workflow_id}`, { query: 'x'.repeat(1100 * 1024) }, keyed);
+
+    expect(response.status).toBe(413);
+    const body = (await response.json()) as Record<string, string> & {
+      request_id: string;
+      error: string;
+    };
+    expect(body).toEqual({
+      request_id: expect.stringMatching(/^[0-9a-f]{32}$/),
+      error: 'The input is 1.1 MB. Workflow app accepts at most 1 MB.',
+      error_name: 'InputTooLarge',
+    });
+    expect(runtime.executed).toEqual([]);
+    const future_id = await with_test_redis((redis) =>
+      redis.get(request_root_key(body.request_id))
+    );
+    const root = await read_future(future_id!);
+    expect(root).toMatchObject({
+      service: 'app.Alpha',
+      method: 'main',
+      failed: '1',
+      error: body.error,
+      error_name: 'InputTooLarge',
+      input_bytes: expect.stringMatching(/^\d+$/),
+      created_at: expect.stringMatching(/^\d+$/),
+      finished_at: expect.stringMatching(/^\d+$/),
+    });
+    // HGET, not the HGETALL above: this client reads an all-digit field of HGETALL as an
+    // object, not a string.
+    const input_bytes = await with_test_redis((redis) =>
+      redis.hget(future_key(future_id!), 'input_bytes')
+    );
+    expect(Number(input_bytes)).toBeGreaterThan(1024 * 1024);
+    expect(root).not.toHaveProperty('args');
+    expect(
+      await with_test_redis((redis) => redis.sismember(COMPLETED_REQUESTS_KEY, body.request_id))
+    ).toBe(true);
+    expect((await status_of(body.request_id)).body).toEqual({
+      request_id: body.request_id,
+      status: 'error',
+      error: body.error,
+    });
+
+    const small = await submit(workflow_id, { query: 'hi' });
+    expect(small).toMatch(/^[0-9a-f]{32}$/);
   });
 });
 

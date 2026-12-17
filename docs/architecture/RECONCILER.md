@@ -118,7 +118,10 @@ A replica is alive while it keeps writing a heartbeat.
   has no TTL, and is only set to `stopped` on a graceful exit. A killed container reads
   `healthy` forever.
 - **When a replica is dead.** When its address does not accept a TCP connection, or its
-  `observed_at` is older than 3 times `poll_interval`. Both checks must pass.
+  `observed_at` is older than 3 times `poll_interval` and has stayed that way for 3 times
+  `poll_interval` by the reconciler's clock. Both checks must pass. The second wait
+  covers a Redis outage: no replica can report then, so every heartbeat is old until
+  its replica writes the next one.
 - **Startup grace.** A replica that has never been seen healthy is forgiven for
   `max(30, 3 * poll_interval)` seconds from `created_at`.
 - **A Redis read error is not unhealthy.** An outage says nothing about the replica.

@@ -4,6 +4,7 @@
 """The Future that every agent function call returns in place of its result."""
 
 import ast
+from contextlib import nullcontext
 import asyncio
 import time
 import json
@@ -15,6 +16,7 @@ import threading
 import weakref
 
 import grpc
+import redis
 
 try:
     import canyonos_core.controller.canyonos_context as canyonos_context
@@ -37,6 +39,8 @@ except ImportError:
 # How often a wait reads Redis anyway, for a value written by another process. A value
 # this process's local controller writes wakes it at once (notify_result).
 RESULT_RECHECK_SECONDS = 1.0
+# How often a wait that counts running time reads its request's clock.
+CLOCK_RECHECK_SECONDS = 30.0
 
 # future_id -> one Event per call in this process waiting on it.
 _result_waiters = {}
@@ -133,11 +137,32 @@ def convert_result(text, declared):
     return text
 
 
-def wait_for_result(redis_client, future_id, request_id, timeout=None):
+def _request_clock(redis_client, request_id):
+    """How long `request_id` has waited on a person so far, in seconds, and whether a
+    question waits now, as the Global Controller's clock in this Redis has it. (0, False)
+    when it has none yet or Redis cannot be read."""
+    try:
+        with impatient():
+            waited_ms, waiting = redis_client.client.hmget(
+                request_clock_key(request_id), "waited_ms", "waiting"
+            )
+        return int(waited_ms or 0) / 1000, str(int(waiting or 0)) == "1"
+    except (redis.RedisError, ValueError):
+        return 0.0, False
+
+
+def wait_for_result(
+    redis_client, future_id, request_id, timeout=None, running_time=False
+):
     """Wait for a future's result in Redis and return it. Raises AgentCallError with the
     future's error once it failed, or once cleanup has locked `request_id` with no result
     written, and TimeoutError after `timeout` seconds (None: no limit). Reads Redis when
-    woken and once every RESULT_RECHECK_SECONDS otherwise."""
+    woken and once every RESULT_RECHECK_SECONDS otherwise. While Redis cannot be reached,
+    it keeps waiting until `timeout`, so an outage alone fails no call.
+
+    With `running_time`, `timeout` counts only the request's running time: time its
+    request spends waiting on a person, by the Global Controller's clock, is added back,
+    and it never times out while a question waits."""
     key = f"future:{future_id}"
     # Registered before the first read, so a value written in between still wakes it.
     arrived = threading.Event()
@@ -145,26 +170,69 @@ def wait_for_result(redis_client, future_id, request_id, timeout=None):
         _result_waiters.setdefault(future_id, set()).add(arrived)
     try:
         deadline = None if timeout is None else time.monotonic() + timeout
+        paused = running_time and deadline is not None and bool(request_id)
+        if paused:
+            waited, waiting = _request_clock(redis_client, request_id)
+            clock_read_at = time.monotonic()
+        unreachable = False
         while True:
-            error = redis_client.hget(key, "error")
-            if error or str(redis_client.hget(key, "failed")) == "1":
-                raise AgentCallError(
-                    error or redis_client.hget(key, "error") or "Unknown error"
-                )
-            result = redis_client.hget(key, "result")
-            if result is not None:
-                return result
-            if redis_client.client.exists(f"request:{request_id}:locked"):
-                raise AgentCallError(
-                    f"Request {request_id} already finished, so future {future_id} "
-                    "will get no result."
-                )
+            try:
+                # With a deadline, each read is tried once, so an outage cannot hold a
+                # read past the deadline. The loop itself waits the outage out.
+                with impatient() if deadline is not None else nullcontext():
+                    error = redis_client.hget(key, "error")
+                    failed = str(redis_client.hget(key, "failed")) == "1"
+                    if failed and not error:
+                        # The error may land just after the failed flag.
+                        error = redis_client.hget(key, "error")
+                    result = (
+                        None if error or failed else redis_client.hget(key, "result")
+                    )
+                    locked = (
+                        not error
+                        and not failed
+                        and result is None
+                        and redis_client.client.exists(f"request:{request_id}:locked")
+                    )
+                if error or failed:
+                    raise AgentCallError(error or "Unknown error")
+                if result is not None:
+                    return result
+                if locked:
+                    raise AgentCallError(
+                        f"Request {request_id} already finished, so future {future_id} "
+                        "will get no result."
+                    )
+                unreachable = False
+            except redis.AuthenticationError:
+                # A wrong password does not pass like an outage does.
+                raise
+            except (redis.ConnectionError, redis.TimeoutError) as e:
+                if not unreachable:
+                    logger.warning(
+                        "Redis is not answering, so future %s keeps waiting: %s",
+                        future_id,
+                        e,
+                    )
+                unreachable = True
             wait = RESULT_RECHECK_SECONDS
             if deadline is not None:
-                wait = min(wait, deadline - time.monotonic())
-                if wait <= 0:
+                now = time.monotonic()
+                if paused and (
+                    deadline - now <= CLOCK_RECHECK_SECONDS
+                    or now - clock_read_at >= CLOCK_RECHECK_SECONDS
+                ):
+                    waited_now, waiting = _request_clock(redis_client, request_id)
+                    # Time spent waiting on a person does not count.
+                    deadline += max(0.0, waited_now - waited)
+                    waited, clock_read_at = max(waited, waited_now), now
+                wait = min(wait, deadline - now)
+                if wait <= 0 and paused and waiting:
+                    wait = RESULT_RECHECK_SECONDS
+                elif wait <= 0:
                     raise TimeoutError(
                         f"Future {future_id} not available within {timeout} seconds"
+                        + (" of running time" if paused else "")
                     )
             if arrived.wait(wait):
                 arrived.clear()
@@ -184,10 +252,17 @@ sys.path.insert(0, os.path.abspath("grpc_stubs"))
 try:
     from canyonos_core.controller.utils.redis_client import (
         RedisClient,
+        impatient,
+        request_clock_key,
         write_unless_locked,
     )
 except ImportError:
-    from redis_client import RedisClient, write_unless_locked
+    from redis_client import (
+        RedisClient,
+        impatient,
+        request_clock_key,
+        write_unless_locked,
+    )
 import local_controller_pb2
 import local_controller_pb2_grpc
 
@@ -245,6 +320,7 @@ class Future(object):
     redis = RedisClient(
         host=os.environ.get("CANYONOS_REDIS_HOST", "localhost"),
         port=int(os.environ.get("CANYONOS_REDIS_PORT", 6379)),
+        patient=True,
     )
 
     # Defaults for a Future rebuilt without __init__, such as by a test.
@@ -439,12 +515,13 @@ class Future(object):
 
         return self.result
 
-    def value(self, timeout=None):
+    def value(self, timeout=None, running_time=False):
         """
         This method will block until the value is computed or the timeout is reached.
         Returns immediately if the result is already available locally.
-        Waits for the result in Redis (see wait_for_result). The first call records
-        its time on the parent's record, as `waited:<id>`, for the parent's span.
+        Waits for the result in Redis (see wait_for_result, which also says what
+        `running_time` does). The first call records its time on the parent's record,
+        as `waited:<id>`, for the parent's span.
         """
         if self.parent and self.waited_at is None:
             self.waited_at = time.time_ns()
@@ -463,7 +540,9 @@ class Future(object):
             return self.result
 
         try:
-            self.result = wait_for_result(self.redis, self.id, self.request_id, timeout)
+            self.result = wait_for_result(
+                self.redis, self.id, self.request_id, timeout, running_time
+            )
         except TimeoutError:
             raise TimeoutError(
                 f"{self.agent_name}.{self.method} did not finish within {timeout} seconds"
@@ -475,13 +554,15 @@ class Future(object):
         # is now purely a top-level pull for whoever holds the root future.
         return self.result
 
-    def resolved(self, timeout=None):
+    def resolved(self, timeout=None, running_time=False):
         """Wait like `value()`, but return the result as its declared type: a `dict`
         for a function declared to return `dict`, not its JSON text. Agent code reaches
         this without calling it: CanyonOS rewrites agent modules so any line that uses
         a Future uses this instead (see lazy_values)."""
         if self._typed is _NOT_RESOLVED:
-            self._typed = convert_result(self.value(timeout=timeout), self.returns)
+            self._typed = convert_result(
+                self.value(timeout=timeout, running_time=running_time), self.returns
+            )
         return self._typed
 
     def __await__(self):
@@ -555,6 +636,7 @@ def _reset_after_fork():
     Future.redis = RedisClient(
         host=os.environ.get("CANYONOS_REDIS_HOST", "localhost"),
         port=int(os.environ.get("CANYONOS_REDIS_PORT", 6379)),
+        patient=True,
     )
 
 

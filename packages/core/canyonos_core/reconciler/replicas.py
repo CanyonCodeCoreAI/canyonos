@@ -32,6 +32,7 @@ from canyonos_core.controller.utils import internal_ca, replica_identity
 from canyonos_core.controller.utils.env_file import env_file_args
 from canyonos_core.controller.utils.port_utils import is_port_conflict
 from canyonos_core.controller.utils import redis_upgrade, redis_users
+from canyonos_core.controller.utils.redis_client import load_functions
 from canyonos_core.controller.utils.redis_container import (
     REDIS_IMAGE,
     redis_run_args,
@@ -144,6 +145,8 @@ def launch(controller, machine, agent_spec, host_port, replica_id, replica_uid):
     )
     # Started with its machine; this restarts one that died since.
     start_redis(controller, host, user)
+    # The functions the replica calls, which a new or emptied Redis lacks.
+    load_functions(machine_redis.client)
 
     callback_host = _callback_host(controller, agent_spec)
     publish = publishes_port(controller, machine, agent_spec)
