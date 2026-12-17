@@ -11,6 +11,9 @@
 #   - `canyonos deploy --api-key` hands the CanyonBuild and the CanyonProject the key's
 #     sha256 and neither holds the key itself; `deploy --no-api-key` opens the workflow
 #     group's calls, and CANYONOS_API_KEY sets the key for one deploy;
+#   - the builds' core commands start in a namespace with a `canyonos-redis` Service, as
+#     an operator from before projects shared a namespace made, which makes their pods'
+#     CANYONOS_REDIS_PORT a `tcp://` link;
 #   - `deploy` refuses an empty kubernetes: block, saying what to add, and a config that is not valid YAML
 #     is refused rather than taken for a Docker deployment;
 #   - `deploy` refuses two agents whose images get one name on Kubernetes (`HelloAgent` and
@@ -123,6 +126,9 @@ inside() {
   as_admin kubectl create namespace "${NS}" >/dev/null
   as_admin kubectl -n "${NS}" create serviceaccount deployer >/dev/null
   as_admin kubectl -n "${NS}" create rolebinding deployer --clusterrole=edit --serviceaccount="${NS}:deployer" >/dev/null
+  # Kubernetes sets CANYONOS_REDIS_PORT=tcp://<its address> in every pod here that does
+  # not set it itself, as the builds do not: their core commands must still start.
+  as_admin kubectl -n "${NS}" create service clusterip canyonos-redis --tcp=6379:6379 >/dev/null
   server="$(as_admin kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')"
   ca="$(as_admin kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}')"
   token="$(as_admin kubectl -n "${NS}" create token deployer --duration=1h)"

@@ -19,6 +19,7 @@ import sys
 import threading
 from functools import partial
 
+from canyonos_core import controller_status, deploy_runner, job_worker, workspace_jobs
 from canyonos_core.controller.utils.config_env import resolve_env_file
 from canyonos_core.controller.utils.docker_utils import docker_available
 from canyonos_core.controller.utils.container_names import docker_name, image_name
@@ -542,8 +543,6 @@ def _cmd_run_deploy(args):
     """Run the deploy of the workflow group in the current folder as the Global
     Controller container's main process, keeping its progress in the container's
     progress file, and exit with its exit code."""
-    from canyonos_core import deploy_runner
-
     sys.exit(deploy_runner.run())
 
 
@@ -551,11 +550,9 @@ def _show_result(command, *command_args):
     """Run `command` with `command_args` and show its result on stdout as one JSON
     object; when it fails, show `{"error": ...}` there instead and exit non-zero. Logs
     go to stderr, so stdout holds only the JSON."""
-    from canyonos_core.workspace_jobs import CommandError
-
     try:
         result = command(*command_args)
-    except CommandError as e:
+    except workspace_jobs.CommandError as e:
         print(json.dumps({"error": str(e), **e.fields}))
         sys.exit(e.exit_code)
     except Exception as e:
@@ -565,55 +562,37 @@ def _show_result(command, *command_args):
     print(json.dumps(result))
 
 
-# The commands below import their module only when they run: the controller modules
-# read `CANYONOS_REDIS_PORT` on import, and in a Kubernetes build pod that variable can
-# be a `canyonos-redis` Service's `tcp://` link (an operator from before projects shared
-# a namespace named it so), which would break `receive` there.
-
-
 def _cmd_put_workflow(args):
     """Check an uploaded workflow and unpack it into the workspace in the current
     folder, for the CanyonOS API's upload of a workflow."""
-    from canyonos_core import workspace_jobs
-
     _show_result(workspace_jobs.put_workflow, os.getcwd(), args.name, args.archive)
 
 
 def _cmd_remove_workflows(args):
     """Remove uploaded workflows from the workspace in the current folder."""
-    from canyonos_core import workspace_jobs
-
     _show_result(workspace_jobs.remove_workflows, os.getcwd(), args.names)
 
 
 def _cmd_write_group_files(args):
     """Write `workflow_group.yaml` and its `.env` into the workspace in the current
     folder, from what the CanyonOS API put in `/tmp/group.json`."""
-    from canyonos_core import workspace_jobs
-
     _show_result(workspace_jobs.write_group_files, os.getcwd())
 
 
 def _cmd_check(args):
     """Check the workflow group in the current folder before the CanyonOS API has the
     running deploy reload it."""
-    from canyonos_core import controller_status
-
     _show_result(controller_status.check, os.getcwd())
 
 
 def _cmd_health(args):
     """Show the running deploy's health checks, for `canyonos doctor`."""
-    from canyonos_core import controller_status
-
     _show_result(controller_status.health, os.getcwd())
 
 
 def _cmd_agent_logs(args):
     """Show the last lines of the replicas of the agent, or of the replica, `args.name`
     names, for `canyonos logs <agent>`."""
-    from canyonos_core import controller_status
-
     _show_result(controller_status.agent_logs, os.getcwd(), args.name, args.tail)
 
 
@@ -621,8 +600,6 @@ def _cmd_job_worker(args):
     """Run the commands the CanyonOS API puts in the queue folder --queue, each in its
     workflow group's folder of the workspace in the current folder, until stopped
     (job_worker.py), then exit."""
-    from canyonos_core import job_worker
-
     sys.exit(job_worker.run(os.getcwd(), args.queue))
 
 
@@ -647,7 +624,8 @@ def main():
     )
     deploy.set_defaults(func=_cmd_deploy)
 
-    # The Kubernetes-only subcommands: build, apply-project, receive, run-gc
+    # The Kubernetes-only subcommands: build, apply-project, receive, run-gc. Imported
+    # here, as that module imports from this one.
     from canyonos_core.kubernetes import commands as kubernetes_commands
 
     kubernetes_commands.add_parsers(subparsers)
@@ -705,14 +683,14 @@ def main():
     )
     agent_logs.set_defaults(func=_cmd_agent_logs)
 
-    job_worker = subparsers.add_parser(
+    job_worker_parser = subparsers.add_parser(
         "job-worker",
         help="Run the CanyonOS API's jobs from a queue folder, on Kubernetes",
     )
-    job_worker.add_argument(
+    job_worker_parser.add_argument(
         "--queue", required=True, help="The folder the API puts its job requests in"
     )
-    job_worker.set_defaults(func=_cmd_job_worker)
+    job_worker_parser.set_defaults(func=_cmd_job_worker)
 
     args = parser.parse_args()
     if not args.command:

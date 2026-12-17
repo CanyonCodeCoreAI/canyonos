@@ -4,8 +4,7 @@
 """What the CanyonOS API reads from a running Docker workflow group, each run as a
 `canyonos_core.cli` command inside its Global Controller's container against the
 workspace at `/workspace`: the config check before a reload, health checks and replica
-logs. Imports the controller modules, which read `CANYONOS_REDIS_PORT` on import, so
-`canyonos_core.cli` imports it only inside these commands."""
+logs."""
 
 import os
 import re
@@ -15,8 +14,8 @@ import redis
 import yaml
 
 from canyonos_core.controller.controller_context import (
-    DEFAULT_REDIS_PORT,
     _redis_connect_host,
+    default_redis_port,
     list_replicas,
     run_on_machine,
 )
@@ -164,7 +163,7 @@ def _deploy_config(workspace):
 def _deploy_redis(config):
     """Return a client for the Redis the running deploy's Global Controller publishes
     to: this machine's Redis, on its config's `redis.port`."""
-    port = (config.get("redis") or {}).get("port", DEFAULT_REDIS_PORT)
+    port = (config.get("redis") or {}).get("port", default_redis_port())
     return RedisClient(host=_redis_connect_host("localhost"), port=port)
 
 

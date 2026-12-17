@@ -98,9 +98,13 @@ def run_on_machine(config, cmd, host, user=None):
         raise RuntimeError(f"Could not run command on {host}: {e}") from None
 
 
-# This machine's Redis port when the config sets no `redis.port`: the free port
-# `canyonos deploy` picked, or Redis's own default.
-DEFAULT_REDIS_PORT = int(os.environ.get("CANYONOS_REDIS_PORT") or 6379)
+def default_redis_port():
+    """This machine's Redis port when the config sets no `redis.port`: the free port
+    `canyonos deploy` picked, or Redis's own default. Read when a connection is made,
+    never on import: in a Kubernetes pod `CANYONOS_REDIS_PORT` can be a
+    `canyonos-redis` Service's `tcp://` link, and every `canyonos_core.cli` command
+    imports this module."""
+    return int(os.environ.get("CANYONOS_REDIS_PORT") or 6379)
 
 
 def _redis_connect_host(host):
@@ -137,7 +141,7 @@ class ControllerContext(object):
         redis_cfg = self.config.get("redis", {})
         self.redis = RedisClient(
             host=_redis_connect_host(redis_cfg.get("host", "localhost")),
-            port=redis_cfg.get("port", DEFAULT_REDIS_PORT),
+            port=redis_cfg.get("port", default_redis_port()),
             db=redis_cfg.get("db", 0),
         )
 
@@ -230,7 +234,7 @@ class ControllerContext(object):
 
     def attach_local_machine_redis(self):
         """Point self.redis at this machine's Redis without launching anything."""
-        port = self.config.get("redis", {}).get("port", DEFAULT_REDIS_PORT)
+        port = self.config.get("redis", {}).get("port", default_redis_port())
         self.redis_ports["localhost"] = port
         client = RedisClient(host=_redis_connect_host("localhost"), port=port)
         self.machine_redis["localhost"] = client

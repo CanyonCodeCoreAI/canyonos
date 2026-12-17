@@ -23,10 +23,10 @@ import redis
 import yaml
 from redis.exceptions import AuthenticationError
 from canyonos_core.controller.controller_context import (
-    DEFAULT_REDIS_PORT,
     ControllerContext,
     _is_local_host,
     _redis_connect_host,
+    default_redis_port,
     list_replicas,
 )
 from canyonos_core.auth import API_KEY_HASH_KEY, api_key_hash_from_env
@@ -837,7 +837,7 @@ class GlobalController(ControllerContext):
     def _launch_redis_container(self):
         """Launch this machine's Redis container, reusing one that's already healthy."""
         host = "localhost"
-        redis_port = self.config.get("redis", {}).get("port", DEFAULT_REDIS_PORT)
+        redis_port = self.config.get("redis", {}).get("port", default_redis_port())
         container_name = redis_container_name(host)
         connect_host = _redis_connect_host(host)
         # Agents on other machines keep each request's budget here.
