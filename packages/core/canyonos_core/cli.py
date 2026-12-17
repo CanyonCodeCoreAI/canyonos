@@ -118,21 +118,6 @@ def _write_bake_file(bake_targets, bake_file_path, platform, push_to=None):
     return bake_file_path
 
 
-def _ensure_grpc_stubs_importable(workspace):
-    grpc_stubs_dir = os.path.join(workspace, "grpc_stubs")
-    if grpc_stubs_dir not in sys.path:
-        sys.path.insert(0, grpc_stubs_dir)
-
-    try:
-        __import__("local_controller_pb2")
-        __import__("local_controller_pb2_grpc")
-    except ImportError as exc:
-        raise RuntimeError(
-            "Deploy failed: generated grpc_stubs are missing or not importable. "
-            "Run `canyonos deploy` again."
-        ) from exc
-
-
 # ------------------------------------------------------------------ #
 #  Image build (run by canyonos deploy)                              #
 # ------------------------------------------------------------------ #
@@ -201,6 +186,20 @@ def _generate_build_contexts(manifest, config, workspace):
                 proto_file,
             ],
             check=True,
+        )
+
+    # Every replica imports these, and generate_docker copies only what is here, so
+    # without them the images would build and every replica would crash on start.
+    missing_grpc_stubs = [
+        stub
+        for stub in ("local_controller_pb2.py", "local_controller_pb2_grpc.py")
+        if not os.path.isfile(os.path.join(grpc_stubs_dir, stub))
+    ]
+    if missing_grpc_stubs:
+        raise RuntimeError(
+            f"Build failed: compiling the protos in {proto_dir} wrote no "
+            f"{' or '.join(missing_grpc_stubs)}, which every replica imports. "
+            "This CanyonOS install is incomplete."
         )
 
     from canyonos_core.stub_generator import generate_stub, generate_docker
@@ -411,8 +410,6 @@ def _cmd_deploy(args):
     except ValueError as e:
         logger.error("%s", e)
         sys.exit(1)
-
-    _ensure_grpc_stubs_importable(workspace)
 
     providers.get(config.get("provider", providers.DEFAULT)).preflight()
 
