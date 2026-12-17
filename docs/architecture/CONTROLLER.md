@@ -247,7 +247,6 @@ replicas. `CANYONOS_TARGET` picks it once:
 | Support services (`start_`, `undo_`, `stop_support_services`, `remove_stale_containers`) | one Redis and one metrics collector per machine. Removes stopped leftovers first, and undoes it on a failed startup. At stop, removes the collectors, and Redis when everything went away cleanly | connects to the workflow group's Redis (`CANYONOS_REDIS_HOST`, `_PORT`); starts and removes nothing |
 | Background processes, images (`register_background_processes`, `mark_images_ready`) | the Reconciler under the process supervisor; `reconciler:images_ready` lets it launch | none: there is no Reconciler and no build                                       |
 | Replica counts (`set_replicas`, `apply_configured_replicas`, `forget_removed_agents`) | writes the desired count to Redis and wakes the Reconciler; a reload resets every agent to its configured count, except stopped and autoscaled ones | patches the CanyonAgent's `/scale`; the operator mirrors it into Redis. A restart keeps live scaling; the CLI removes unconfigured agents |
-| `replace_replica`                                                  | a replacement request the Reconciler acts on                                          | nothing: Kubernetes replaces failed pods                                         |
 | `poll_machine_metrics`, `machine_redis_for_replica`                | each machine's collector sample; the replica's machine's Redis                        | pod usage from the metrics API; the workflow group's Redis                    |
 | `replica_log_tail`                                                 | the replica container's last output, read on its machine                              | raises: use `kubectl logs`                                                       |
 | `remove_all_replicas`                                              | the Reconciler drains and removes every replica                                       | nothing: the agents keep running, and removing a workflow group is the operator's job |
@@ -435,7 +434,7 @@ The keys another component or a contributor needs. The Reconciler's are in
 | `request:<request_id>:locked`                                     | set on every machine by cleanup; while it exists, writes to the request's keys are skipped | 1 day                                   |
 | `telemetry:delivered:<request_id>` | the Global Controller has delivered the request's telemetry | deleted at cleanup or expires a day after its last write |
 | `request:completed`                                               | requests whose root call finished                               | removed once no machine holds a future of the request |
-| `reconciler:wake`, `:replace`, `:stopping`, `:images_ready`       | signals from the Global Controller to the Reconciler            | `:stopping` expires after 60 s; the rest cleared at startup |
+| `reconciler:wake`, `:stopping`, `:images_ready`                   | signals from the Global Controller to the Reconciler            | `:stopping` expires after 60 s; the rest cleared at startup |
 
 ## Config reload
 

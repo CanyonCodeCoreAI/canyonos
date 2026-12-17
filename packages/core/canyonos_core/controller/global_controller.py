@@ -62,6 +62,7 @@ from canyonos_core.reconciler.replicas import (
     start_local_metrics_collector,
 )
 from canyonos_core.controller.utils.config_specs import write_config_specs
+from canyonos_core.workspace_upload import code_fingerprints
 from canyonos_core.controller.utils.config_env import (
     expand_env_value,
     read_dotenv,
@@ -358,16 +359,20 @@ class GlobalController(ControllerContext):
             )
         return destinations
 
+    def parse_config(self):
+        """Parse the workflow group's config without applying it: returns (manifest,
+        config files, config). Raises SchemaError or RuntimeError when it is invalid."""
+        manifest, violations = check_deployment(self.workspace)
+        if violations:
+            raise SchemaError(violations)
+        return manifest, self._read_config_folder(), self._load_config(self.workspace)
+
     def reload_config(self):
         """Re-read the config, republish the spec, and let the reconciler converge.
         Raises SchemaError, changing nothing, when the edited config is invalid."""
         logger.info("Reloading the workflow group in %s", self.workspace)
-        manifest, violations = check_deployment(self.workspace)
-        if violations:
-            raise SchemaError(violations)
         # Parse every file before writing anything, so a broken one leaves Redis untouched.
-        config_files = self._read_config_folder()
-        self.config = self._load_config(self.workspace)
+        manifest, config_files, self.config = self.parse_config()
         previous = set(self.agent_specs_by_name)
         self._set_agent_specs(self.config.get("agents", []))
         self.poll_interval = self.config.get("poll_interval", 5)
@@ -386,6 +391,10 @@ class GlobalController(ControllerContext):
         """Publish the loaded config to Redis: agent specs, replica counts, policies,
         identity, and the routes and webhooks the CanyonOS API serves, read from the
         validated `manifest`."""
+        # In the spec, so the reconciler never sees a new code version with an old config.
+        code = code_fingerprints(self.workspace)
+        for agent_spec in self.agent_specs:
+            agent_spec["code_version"] = code.get(agent_spec.get("workflow"), "")
         write_config_specs(self.agent_specs, self.redis)
         # Overwrites any dashboard edits, except prompts: the dashboard API owns prompts:config.
         self._write_policies(*config_files)
@@ -1434,13 +1443,6 @@ class GlobalController(ControllerContext):
                 continue
             counts[agent_spec["name"]] = agent_spec["replicas"]
         self.orchestrator.apply_configured_replicas(counts)
-
-    def _replace_replica(self, agent_name, replica_id):
-        """Remove one replica; the desired count is unchanged, so a new one starts in its place."""
-        if agent_name not in self.agent_specs_by_name:
-            logger.warning("Cannot replace a replica of unknown agent %s", agent_name)
-            return None
-        return self.orchestrator.replace_replica(agent_name, replica_id)
 
     def _request_reconcile(self, agent_name):
         """Wake the reconciler, without letting a Redis failure break the caller."""

@@ -137,12 +137,6 @@ class CanyonOrchestrator:
         self.gc._request_reconcile(agent_name)
         return desired
 
-    def replace_replica(self, agent_name, replica_id):
-        """Destroy one replica; a new one starts in its place since the desired count stays."""
-        state.request_replace(self.gc.redis, replica_id)
-        self.gc._request_reconcile(agent_name)
-        return replica_id
-
     def apply_configured_replicas(self, counts):
         """Reset each agent in `counts`, {agent: count}, to its configured replica count."""
         for agent_name, count in counts.items():

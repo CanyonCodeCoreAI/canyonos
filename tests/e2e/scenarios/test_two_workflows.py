@@ -10,15 +10,19 @@ the other. Each workflow's `config/` is copied into the workflow group's record 
 first deploy, so that redeploy works with its own `config/` deleted from its folder.
 A folder deployed into a workflow group that lacks it, or with `--add` one it has, is
 added, restarting none of its containers; swapping one with new code replaces only
-its replicas, and removing one stops only its replicas; a folder it has twice asks
-which to replace or sync. Two folders of the same name are two workflows, each with
-its own workflow_id, kept across redeploys, and a redeploy of the same folders from
-another folder finds the same workflow group by their paths."""
+its replicas, one at a time with an extra one, so each agent keeps its replicas up,
+new code that never comes up leaves the old replicas serving, and removing one stops
+only its replicas; a folder it has twice asks which to replace or sync. Two folders
+of the same name are two workflows, each with its own workflow_id, kept across
+redeploys, and a redeploy of the same folders from another folder finds the same
+workflow group by their paths."""
 
 import shutil
 import time
+from collections import Counter
 
 import pytest
+import yaml
 
 from ..conftest import DEPLOY_TIMEOUT
 from ..harness import (
@@ -27,9 +31,11 @@ from ..harness import (
     deployment_group,
     docker,
     group_settings,
+    poll,
     record,
     stop_workflow_group,
     workflow_config_dir,
+    workflow_group_redis,
     workflow_name,
 )
 
@@ -37,8 +43,23 @@ WORKFLOWS = ("alpha", "beta")
 TEST_TIMEOUT = 300
 # Longer than a refusal takes: a menu waiting on a key no one can type runs out.
 CURL_TIMEOUT = 60
-# How long the replicas of a swapped workflow take to be replaced.
-SWAP_TIMEOUT = 120
+# How long the replicas of a swapped workflow take to be replaced, one at a time.
+SWAP_TIMEOUT = 240
+# Two replicas per agent of beta, so replacing them all at once would show.
+REPLICAS = 2
+SCALING = {
+    "scaling": {
+        "min_replicas": REPLICAS,
+        "max_replicas": REPLICAS,
+        "metric": "queue_length_total",
+        "scale_up_above": 10,
+        "scale_down_below": 1,
+    }
+}
+# The reconciler's: a replica whose heartbeat is older is not up.
+STALE_AFTER = 15
+# Long enough for new code that crashes to be started, and fail, more than once.
+BROKEN_WATCH = 60
 
 
 @pytest.fixture
@@ -157,11 +178,50 @@ def _containers(recorder, folder):
     return dict(line.split() for line in listed.output.splitlines() if line.strip())
 
 
+def _replica_counts(redis_client, workflow):
+    """For each agent of `workflow`: how many replicas are up, as the reconciler counts
+    them (started, not draining, healthy with a fresh heartbeat), and how many are live."""
+    up, live = Counter(), Counter()
+    for key in redis_client.scan_iter("agent_instance:*"):
+        replica = redis_client.hgetall(key)
+        agent = replica.get("agent_name", "")
+        started = replica.get("address") and "draining_at" not in replica
+        if not started or not agent.startswith(f"{workflow}."):
+            continue
+        live[agent] += 1
+        address = replica["address"]
+        observed = redis_client.hget(f"controller:{address}:metrics", "observed_at")
+        if (
+            redis_client.get(f"controller:{address}:status") == "healthy"
+            and time.time() - float(observed or 0) <= STALE_AFTER
+        ):
+            up[agent] += 1
+    return up, live
+
+
+def _keep_up(redis_client, workflow, agents, until, timeout):
+    """Poll twice a second until `until()`, failing if one of `agents` of `workflow` has
+    fewer than REPLICAS replicas up meanwhile; return the most live any of them had."""
+    most = 0
+    deadline = time.monotonic() + timeout
+    while not until():
+        up, live = _replica_counts(redis_client, workflow)
+        low = {agent: up[agent] for agent in agents if up[agent] < REPLICAS}
+        assert not low, f"fewer than {REPLICAS} replicas up: {low}"
+        most = max(most, *(live[agent] for agent in agents))
+        assert time.monotonic() < deadline, f"{until} still false after {timeout}s"
+        time.sleep(0.5)
+    return most
+
+
 def test_adding_a_workflow_restarts_none_of_the_others(recorder, deployment):
     canyonos(recorder, ["deploy", "alpha"], cwd=deployment, timeout=DEPLOY_TIMEOUT)
     group = record(deployment)
     before = _containers(recorder, deployment / "alpha")
 
+    (deployment / "beta" / "config" / "scaling.yaml").write_text(
+        yaml.safe_dump(SCALING)
+    )
     canyonos(
         recorder,
         ["deploy", "beta", "--workflow-group", group.name],
@@ -187,8 +247,20 @@ def test_adding_a_workflow_restarts_none_of_the_others(recorder, deployment):
     after = _containers(recorder, deployment / "alpha")
     assert {name: after.get(name) for name in before} == before
 
-    # Swapping beta with new code replaces only beta's replicas.
+    # Swapping beta with new code replaces only beta's replicas, one at a time with an
+    # extra one, so each of its agents keeps its replicas up.
     before = after
+    beta = workflow_name(deployment / "beta")
+    redis_client = workflow_group_redis(recorder, deployment / "alpha")
+
+    def all_up():
+        up, live = _replica_counts(redis_client, beta)
+        return live and all(up[agent] >= REPLICAS for agent in live)
+
+    poll(
+        all_up, timeout=SWAP_TIMEOUT, what=f"{REPLICAS} replicas of every beta agent up"
+    )
+    agents = set(_replica_counts(redis_client, beta)[1])
     agent = deployment / "beta" / "agents" / "my_agent.py"
     agent.write_text(agent.read_text() + "\n# changed\n")
     canyonos(
@@ -197,15 +269,57 @@ def test_adding_a_workflow_restarts_none_of_the_others(recorder, deployment):
         cwd=deployment,
         timeout=DEPLOY_TIMEOUT,
     )
-    beta = workflow_name(deployment / "beta").replace(".", "-")
-    deadline = time.monotonic() + SWAP_TIMEOUT
-    while True:
+    in_beta = beta.replace(".", "-")
+    beta_before = {name for name in before if in_beta in name}
+
+    def all_replaced():
         after = _containers(recorder, deployment / "alpha")
         replaced = {name for name in before if after.get(name) != before[name]}
-        if replaced and all(beta in name for name in replaced):
-            break
-        assert time.monotonic() < deadline, (beta, replaced)
-        time.sleep(2)
+        assert replaced <= beta_before, replaced
+        return replaced == beta_before
+
+    most = _keep_up(redis_client, beta, agents, all_replaced, SWAP_TIMEOUT)
+    assert most > REPLICAS, "no extra replica ran while beta's were replaced"
+
+    # New code that never comes up leaves the old replicas serving; putting the code
+    # back keeps them and removes the broken ones.
+    def beta_containers():
+        listed = _containers(recorder, deployment / "alpha")
+        return {name: id for name, id in listed.items() if in_beta in name}
+
+    serving = beta_containers()
+    # Each agent runs from its own file, so every one is broken.
+    files = [agent, agent.with_name("workflow.py")]
+    working = {path: path.read_text() for path in files}
+    for path in files:
+        path.write_text('raise RuntimeError("broken on purpose")\n' + working[path])
+    canyonos(
+        recorder,
+        ["deploy", "beta", "--workflow-group", group.name],
+        cwd=deployment,
+        timeout=DEPLOY_TIMEOUT,
+    )
+    watched = time.monotonic() + BROKEN_WATCH
+    _keep_up(
+        redis_client,
+        beta,
+        agents,
+        lambda: time.monotonic() > watched,
+        BROKEN_WATCH + SWAP_TIMEOUT,
+    )
+    still = beta_containers()
+    assert {name: still.get(name) for name in serving} == serving, still
+    for path, text in working.items():
+        path.write_text(text)
+    canyonos(
+        recorder,
+        ["deploy", "beta", "--workflow-group", group.name],
+        cwd=deployment,
+        timeout=DEPLOY_TIMEOUT,
+    )
+    _keep_up(
+        redis_client, beta, agents, lambda: beta_containers() == serving, SWAP_TIMEOUT
+    )
     assert _answered_routes(recorder, deployment) == routes
 
     ambiguous = canyonos(

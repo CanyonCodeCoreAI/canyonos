@@ -39,6 +39,15 @@ flowchart LR
 - **Scale-down drains the newest.** Replicas are sorted by `created_at`, so going from
   5 to 2 keeps the two oldest. A draining replica no longer counts, so its replacement
   starts in the same pass.
+- **New code rolls out one replica at a time.** Each agent's published spec carries its
+  workflow's code version, a hash of its code, and each replica records the version it
+  started from. While an agent has replicas on other code, it runs one extra replica,
+  and an old one drains only once every new one is up, one that isn't up first, so it
+  never has fewer replicas up than desired. New code that never comes up leaves the old
+  replicas serving. A scale-down meanwhile keeps the oldest old replicas, up to the
+  desired count, and new ones only for the rest and the extra one. With a machine per
+  replica, no machine with a replica on it is terminated until the last old replica
+  is gone.
 
 A pass wakes on one of three triggers: `"*"` on `reconciler:wake` (config reload, full
 pass), agent names on `reconciler:wake` (a pass over those agents), or the sweep
@@ -49,7 +58,8 @@ A full pass does this:
 1. Adopts the agent specs the Global Controller published, drops dead machines, and
    restarts a dead Redis on each other machine that is up and a dead metrics collector
    on every machine.
-2. Removes or drains replicas that are unwanted, unhealthy or unfinished.
+2. Removes or drains replicas that are unwanted, unhealthy, unfinished or next to move
+   to new code.
 3. Publishes which agents are up.
 4. Starts missing machines, terminates surplus ones, and launches missing replicas once
    `reconciler:images_ready` is set.
@@ -194,7 +204,7 @@ adopts them every pass, so a reload needs no signal handler there.
 | `reconciler/reconciler.py`                  | The loop, one pass, removal, drain steps, health           |
 | `reconciler/replica_provisioner.py`         | Launching replicas, the drain, unfinished launches         |
 | `reconciler/machine_provisioner.py`         | Machine records: start missing, find dead and surplus      |
-| `reconciler/state.py`                       | Desired counts, wake queue, replace and stopping flags     |
+| `reconciler/state.py`                       | Desired counts, wake queue, code versions, stopping flags  |
 
 ## Changing it
 

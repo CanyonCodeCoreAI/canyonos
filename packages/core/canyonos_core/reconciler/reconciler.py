@@ -60,6 +60,9 @@ class Reconciler(object):
 
         self._seen_healthy = set()  # replica_id, once it has answered at least once
 
+        # Agent -> (replicas to run, machines to keep) while it has replicas on old code.
+        self._rollouts = {}
+
     # ------------------------------------------------------------------ #
     #  Reconcile                                                         #
     # ------------------------------------------------------------------ #
@@ -123,13 +126,25 @@ class Reconciler(object):
         if agent_names is not None and not checked:
             return
         try:
-            # The whole spec list: ensure_replicas republishes routing from what it is handed.
-            agent_specs = state.desired_agent_specs(
+            desired_specs = state.desired_agent_specs(
                 self.context.redis, self.context.agent_specs
             )
+            # The whole spec list: ensure_replicas republishes routing from what it is handed.
+            agent_specs = [
+                {**spec, "replicas": self._rollouts[spec["name"]][0]}
+                if spec["name"] in self._rollouts
+                else spec
+                for spec in desired_specs
+            ]
+            machine_specs = [
+                {**spec, "replicas": self._rollouts[spec["name"]][1]}
+                if spec["name"] in self._rollouts
+                else spec
+                for spec in desired_specs
+            ]
             self.machine_provisioner.start_missing(agent_specs)
             # After start_missing, which records the machines replacing them.
-            surplus = self.machine_provisioner.find_surplus(agent_specs)
+            surplus = self.machine_provisioner.find_surplus(machine_specs)
             if surplus:
                 self._terminate_machines(surplus)
             machines = [
@@ -150,8 +165,9 @@ class Reconciler(object):
     # ------------------------------------------------------------------ #
 
     def _remove_unwanted(self, agent_name):
-        """Remove an agent's unhealthy replicas and drain its surplus and replaced ones.
-        Returns False when the agent is unknown."""
+        """Remove an agent's unhealthy replicas and drain its surplus ones. Moves it onto new
+        code one replica at a time: one extra runs, and an old one drains once every new
+        one is up. Returns False when the agent is unknown."""
         agent_spec = self.context.agent_specs_by_name.get(agent_name)
         if agent_spec is None:
             logger.warning(
@@ -163,47 +179,61 @@ class Reconciler(object):
 
         redis_client = self.context.redis
         desired = state.get_desired(redis_client, agent_name, agent_spec["replicas"])
-        replace_requested = state.replace_requests(redis_client, agent_name)
+        code_version = agent_spec["code_version"]
 
         replicas = list_replicas(redis_client, agent_name)
         for replica in replicas:
             # Routing republishes fan out to machine_redis, so every machine needs a client first.
             self.context.machine_redis_for_replica(replica)
 
-        # A request for a replica that no longer exists has nothing left to do.
-        existing_ids = {replica["replica_id"] for replica in replicas}
-        state.clear_replace_requests(redis_client, *(replace_requested - existing_ids))
-
-        # Scale-down drains the newest replicas; draining ones no longer count.
-        surplus = {
-            replica["replica_id"]
-            for replica in sorted(
-                (replica for replica in replicas if "draining_at" not in replica),
-                key=lambda replica: float(replica["created_at"]),
-            )[desired:]
-        }
+        live = sorted(
+            (replica for replica in replicas if "draining_at" not in replica),
+            key=lambda replica: float(replica["created_at"]),
+        )
+        old = [r for r in live if r.get("code_version", "") != code_version]
+        wanted = desired + 1 if old and desired else desired
+        kept_old = old[:desired]
+        new = [r for r in live if r not in old][: wanted - len(kept_old)]
+        surplus = {r["replica_id"] for r in live if r not in kept_old + new}
+        # Once the extra one runs and every new one is up: an old one not up, else the oldest.
+        if (
+            kept_old
+            and len(kept_old) + len(new) == wanted
+            and all(map(self._is_up, new))
+        ):
+            pick = next((r for r in kept_old if not self._is_up(r)), kept_old[0])
+            replace = pick["replica_id"]
+        else:
+            replace = None
+        if desired and any(
+            replica.get("code_version", "") != code_version for replica in replicas
+        ):
+            # One extra while an old one stays live; no machine with a replica on it is trimmed.
+            target = desired + (len(kept_old) > (replace is not None))
+            kept = len(kept_old) + len(new) - (replace is not None)
+            self._rollouts[agent_name] = (
+                target,
+                len(replicas) + max(0, target - kept),
+            )
+        else:
+            self._rollouts.pop(agent_name, None)
         for replica in replicas:
             replica_id = replica["replica_id"]
             reason = self._removal_reason(
-                replica, replica_id, desired, surplus, replace_requested
+                replica, replica_id, desired, surplus, replace
             )
-            if reason is None:
-                continue
             if reason == "unhealthy":
                 self._remove_without_draining(replica_id, replica, reason)
-            # Still draining: a replace request stays pending until the replica is gone.
-            elif not self._drain_replica(replica_id, replica, reason):
-                continue
-            if replica_id in replace_requested:
-                state.clear_replace_requests(redis_client, replica_id)
+            elif reason is not None:
+                self._drain_replica(replica_id, replica, reason)
         return True
 
-    def _removal_reason(self, replica, replica_id, desired, surplus, replace_requested):
+    def _removal_reason(self, replica, replica_id, desired, surplus, replace):
         # Once started, a drain runs to the end even if the replica is wanted again.
         if "draining_at" in replica:
             return "drain in progress"
-        if replica_id in replace_requested:
-            return "replacement requested"
+        if replica_id == replace:
+            return "code changed"
         if replica_id in surplus:
             return f"surplus to desired count {desired}"
         if not self._is_healthy(replica, replica_id):

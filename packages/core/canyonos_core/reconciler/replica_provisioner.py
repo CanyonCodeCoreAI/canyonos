@@ -149,6 +149,7 @@ class ReplicaProvisioner(object):
                     "machine": machine["launch_id"],
                     "cpu": str(new_replica["cpu"]),
                     "memory": str(new_replica["memory"]),
+                    "code_version": agent_spec["code_version"],
                 },
             )
 

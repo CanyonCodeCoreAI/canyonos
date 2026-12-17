@@ -14,8 +14,6 @@ WAKE_ALL = "*"
 # One read must not spin forever on a queue being written to concurrently.
 _WAKE_SIGNAL_LIMIT = 1000
 
-REPLACE_SET_KEY = "reconciler:replace"
-
 STOPPING_KEY = "reconciler:stopping"
 # Expires so a hard-killed controller cannot hold the fleet at zero forever.
 STOPPING_TTL_SECONDS = 60
@@ -102,31 +100,6 @@ def wait_for_wake_signals(redis_client, timeout=1):
             break
         signals.add(signal)
     return signals
-
-
-# ------------------------------------------------------------------ #
-#  Replacement requests                                              #
-# ------------------------------------------------------------------ #
-
-
-def request_replace(redis_client, replica_id):
-    """Mark one replica to be removed; the loop refills its slot afterwards."""
-    redis_client.sadd(REPLACE_SET_KEY, replica_id)
-
-
-def replace_requests(redis_client, agent_name):
-    """An agent's pending replace requests; they stay pending until cleared."""
-    return {
-        replica_id
-        for replica_id in redis_client.smembers(REPLACE_SET_KEY)
-        if replica_id.rsplit("-", 1)[0] == agent_name
-    }
-
-
-def clear_replace_requests(redis_client, *replica_ids):
-    """Mark replace requests as done."""
-    if replica_ids:
-        redis_client.srem(REPLACE_SET_KEY, *replica_ids)
 
 
 # ------------------------------------------------------------------ #

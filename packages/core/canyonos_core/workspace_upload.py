@@ -11,7 +11,7 @@ import hashlib
 import os
 from contextlib import suppress
 
-from canyonos_core.schema import DEPLOYMENT_CONFIG
+from canyonos_core.schema import DEPLOYMENT_CONFIG, workflow_names
 from canyonos_core.stub_generator import _SKIPPED_DIRS
 
 
@@ -62,6 +62,31 @@ def fingerprints(digests):
         )
         parts["config" if is_config else "code"].update(f"{path}\0{digest}\0".encode())
     return {part: digest.hexdigest() for part, digest in parts.items()}
+
+
+def code_fingerprints(workspace):
+    """Each workflow's `code` fingerprint in `workspace`, by workflow."""
+    code = {}
+    for workflow in workflow_names(workspace):
+        digests = {}
+        for directory, dirnames, filenames in os.walk(
+            os.path.join(workspace, workflow)
+        ):
+            # Skipped as archive_digests skips them: no upload changes what is there.
+            dirnames[:] = [
+                d
+                for d in dirnames
+                if not d.startswith(".")
+                and d not in _SKIPPED_DIRS
+                and not d.endswith(".egg-info")
+            ]
+            for filename in filenames:
+                path = os.path.join(directory, filename)
+                with open(path, "rb") as f:
+                    digest = hashlib.sha256(f.read()).hexdigest()
+                digests[os.path.relpath(path, workspace)] = digest
+        code[workflow] = fingerprints(digests)["code"]
+    return code
 
 
 def remove_stale_entries(root, previous, current):

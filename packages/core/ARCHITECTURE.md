@@ -60,7 +60,6 @@ CanyonOS API (packages/api), on Docker, through the Docker Engine API:
   YAML ─▶ write_config_specs ───────▶ agent:<n>:spec
                                        agents:active  ───────────────▶ refresh specs
           set_replicas ─────────────▶ agent:<n>:desired_replicas ───▶ get_desired
-          replace_replica ──────────▶ reconciler:replace ───────────▶ drain replica
           stop() ───────────────────▶ reconciler:stopping (TTL) ────▶ desired = 0
           _request_reconcile ─LPUSH─▶ reconciler:wake ─────BRPOP────▶ reconcile()
                                                                          │

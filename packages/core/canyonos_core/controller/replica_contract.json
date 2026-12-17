@@ -102,7 +102,7 @@
       "container_name",
       "created_at"
     ],
-    "docker": ["machine", "cpu", "memory"],
+    "docker": ["machine", "cpu", "memory", "code_version"],
     "kubernetes": [],
     "sometimes": { "docker": ["user", "draining_at"], "kubernetes": [] }
   },
@@ -119,7 +119,7 @@
     "Docker hands the endpoint container the same CANYONOS_* and LLM gateway variables as an agent's, from the one `docker run` every replica gets. Kubernetes gives the endpoint no LLM gateway variables (it runs no agent).",
     "Internal mutual TLS (CANYONOS_TLS_*) is on wherever CanyonOS runs the workflow group's Redis: on Docker and EC2 always, on Kubernetes unless the project uses an external Redis.",
     "Kubernetes adds CANYONOS_HEALTH_PORT for its probes, POD_NAME for the replica's address and HOME for a writable home on a read-only root.",
-    "Docker records carry where the reconciler placed the replica (machine, cpu, memory), the SSH user of a remote machine, and draining_at while it drains; on Kubernetes the scheduler places pods and a draining pod is one that is terminating.",
+    "Docker records carry where the reconciler placed the replica (machine, cpu, memory), the code version it was started from (code_version, empty for the endpoint), the SSH user of a remote machine, and draining_at while it drains; on Kubernetes the scheduler places pods and a draining pod is one that is terminating.",
     "Docker also writes agent:<replica_id>:hourly_cost, which prices each replica's compute."
   ]
 }

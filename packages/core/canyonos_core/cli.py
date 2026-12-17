@@ -10,7 +10,6 @@ that change a workspace, and the Kubernetes ones, for the API."""
 
 import argparse
 import glob
-import hashlib
 import json
 import logging
 import os
@@ -23,8 +22,6 @@ from canyonos_core.controller.utils.config_env import resolve_env_file
 from canyonos_core.controller.utils.docker_utils import docker_available
 from canyonos_core.controller.utils.container_names import docker_name, image_name
 from canyonos_core.reconciler import providers
-from canyonos_core.stub_generator import _SKIPPED_DIRS
-from canyonos_core.workspace_upload import fingerprints
 from canyonos_core.schema import (
     DEPLOYMENT_CONFIG,
     CONFIG_PATH,
@@ -417,7 +414,6 @@ def _cmd_deploy(args):
     builder = threading.Thread(target=_build, daemon=True)
     builder.start()
 
-    from canyonos_core.controller.controller_context import list_replicas
     from canyonos_core.controller.global_controller import GlobalController
 
     try:
@@ -437,49 +433,16 @@ def _cmd_deploy(args):
     signal.signal(signal.SIGTERM, _signal_handler)
     atexit.register(controller.cleanup)
 
-    def _code_by_workflow():
-        """Each workflow's `code` fingerprint in the workspace, by workflow."""
-        code = {}
-        for workflow in workflow_names(workspace):
-            digests = {}
-            for directory, dirnames, filenames in os.walk(
-                os.path.join(workspace, workflow)
-            ):
-                # Skipped as archive_digests skips them: no upload changes what is there.
-                dirnames[:] = [
-                    d
-                    for d in dirnames
-                    if not d.startswith(".")
-                    and d not in _SKIPPED_DIRS
-                    and not d.endswith(".egg-info")
-                ]
-                for filename in filenames:
-                    path = os.path.join(directory, filename)
-                    with open(path, "rb") as f:
-                        digest = hashlib.sha256(f.read()).hexdigest()
-                    digests[os.path.relpath(path, workspace)] = digest
-            code[workflow] = fingerprints(digests)["code"]
-        return code
-
-    deployed_code = _code_by_workflow()
-
     # SIGHUP reloads config in place without tearing down any agent. SIGUSR1 also
-    # builds the images first, then replaces the replicas of the workflows whose code
-    # changed; the others keep running.
+    # builds the images first, then the reconciler replaces the replicas of the
+    # workflows whose code changed; the others keep running.
     def _reload(rebuild):
-        nonlocal deployed_code
         try:
             if rebuild:
+                # First, so a config that won't load builds and rolls out nothing.
+                controller.parse_config()
                 _run_build(workspace)(build_processes)
             controller.reload_config()
-            if rebuild:
-                code = _code_by_workflow()
-                changed = {w for w, c in code.items() if deployed_code.get(w, c) != c}
-                for name in controller.agent_specs_by_name:
-                    if name.split(".", 1)[0] in changed:
-                        for replica in list_replicas(controller.redis, name):
-                            controller._replace_replica(name, replica["replica_id"])
-                deployed_code = code
             logger.info("Config reloaded.")
         except subprocess.CalledProcessError:
             logger.error("Reload failed: %s", BUILD_FAILED)
