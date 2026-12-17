@@ -7,6 +7,11 @@ from __future__ import annotations
 
 import json
 import logging
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    # Type only: the providers import this module through hooks and budget.
+    from canyonos_core.llm_gateway.providers.base import Provider
 
 log = logging.getLogger("llm_gateway")
 
@@ -27,7 +32,9 @@ def refresh_prompts(redis) -> None:
         )
 
 
-def apply(provider, name: str, subpath: str, body: bytes) -> tuple[bytes, str | None]:
+def apply(
+    provider: Provider, name: str, subpath: str, body: bytes
+) -> tuple[bytes, str | None]:
     """The request body with the named prompt as its system prompt, and the version used.
 
     Returns the body unchanged and no version when there is no such prompt, the request has

@@ -33,8 +33,13 @@ import yaml
 
 from canyonos import env, ui
 from canyonos.forwards import close_forwards_to
-from canyonos.targets.kubernetes import ADMIN_ACCOUNT, LOCAL_KUBERNETES, kubectl
+from canyonos.kubectl import ADMIN_ACCOUNT, kubectl
 
+# The `kubernetes:` block `deploy --target kubernetes` gives a workflow group without
+# one: the local cluster `canyonos cluster up` makes, and its registry. Its own namespace,
+# apart from those the platform's local stack deploys orgs' workflows to on the same k3d
+# cluster (`<org>-<6 hex>`).
+LOCAL_KUBERNETES = {"namespace": "canyonos-local-dev", "registry": "localhost:5001"}
 CLUSTER_ENV = "CANYONOS_KIND_CLUSTER"
 # What makes the cluster: kind by default, k3d with `cluster up --k3d`.
 KIND, K3D = "kind", "k3d"

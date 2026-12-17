@@ -55,9 +55,30 @@ ignore = ["E402"]
 python = ".venv"
 
 [tool.ty.src]
-include = ["packages/core/canyonos_core"]
+include = [
+    "packages/core/canyonos_core",
+    "packages/cli",
+]
 exclude = [
-    "packages/core/canyonos_core/stub_generator.py",
+    "packages/cli/tests",
+    # ty errors from before the CLI was checked: fix a file's, then take it off this list.
+    "packages/cli/canyonos/aws_provision.py",
+    "packages/cli/canyonos/clean.py",
+    "packages/cli/canyonos/cluster_provision.py",
+    "packages/cli/canyonos/config.py",
+    "packages/cli/canyonos/constants.py",
+    "packages/cli/canyonos/convert.py",
+    "packages/cli/canyonos/dashboard_stack.py",
+    "packages/cli/canyonos/environments.py",
+    "packages/cli/canyonos/keychain.py",
+    "packages/cli/canyonos/kubectl.py",
+    "packages/cli/canyonos/os_support/__init__.py",
+    "packages/cli/canyonos/os_support/_windows.py",
+    "packages/cli/canyonos/platform.py",
+    "packages/cli/canyonos/routers.py",
+    "packages/cli/canyonos/usage/outbox.py",
+    "packages/cli/canyonos/validate.py",
+    "packages/cli/utils/tui.py",
 ]
 
 [tool.ty.analysis]

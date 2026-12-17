@@ -8,13 +8,14 @@ from __future__ import annotations
 import json
 from urllib.parse import urlsplit
 
-from canyonos_core.llm_gateway.hooks import UPSTREAM_HEADER
+from canyonos_core.llm_gateway.hooks import UPSTREAM_HEADER, TokenUsage
 from canyonos_core.llm_gateway.pricing import OPENROUTER_HOST
 from canyonos_core.llm_gateway.providers.base import (
     HttpProvider,
     UpstreamRequest,
     _parse_llm_stream_line,
     client_headers,
+    usage_of,
 )
 
 # Hosts that reject unknown fields like stream_options and already send usage in the last chunk.
@@ -70,6 +71,9 @@ class OpenAIProvider(HttpProvider):
             return True
         return False
 
+    def usage(self, subpath, resp):
+        return usage_of(resp, _openai_usage)
+
     def merge_stream_usage(self, payload, usage):
         """Copy the token counts from a streamed OpenAI event into the running usage for
         the response. The Responses API carries them on the `response.completed` event's
@@ -78,6 +82,24 @@ class OpenAIProvider(HttpProvider):
         event_usage = payload.get("usage") or response.get("usage")
         if event_usage:
             usage.update(event_usage)
+
+
+def _openai_usage(usage: dict | None) -> TokenUsage | None:
+    """OpenAI's native usage schema: Chat Completions counts prompt/completion tokens,
+    the Responses API input/output tokens."""
+    if not usage:
+        return None
+    input_tokens = usage.get("prompt_tokens", usage.get("input_tokens", 0))
+    output_tokens = usage.get("completion_tokens", usage.get("output_tokens", 0))
+    details = (
+        usage.get("prompt_tokens_details") or usage.get("input_tokens_details") or {}
+    )
+    return TokenUsage(
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        total_tokens=usage.get("total_tokens", input_tokens + output_tokens),
+        input_cache_tokens=details.get("cached_tokens", 0),
+    )
 
 
 def _drop_usage_chunk(stream):

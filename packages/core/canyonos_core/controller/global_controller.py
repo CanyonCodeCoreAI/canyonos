@@ -30,7 +30,7 @@ from canyonos_core.controller.controller_context import (
 )
 from canyonos_core.auth import API_KEY_HASH_KEY, api_key_hash_from_env
 from canyonos_core.controller import governance, scaling
-from canyonos_core.controller.orchestrator import orchestrator_for
+from canyonos_core.controller.orchestrator import Orchestrator, orchestrator_for
 from canyonos_core.endpoint import (
     ADDRESS_KEY,
     IDENTITY_KEY,
@@ -292,7 +292,7 @@ class GlobalController(ControllerContext):
             raise
 
     @cached_property
-    def orchestrator(self):
+    def orchestrator(self) -> Orchestrator:
         """Who runs this workflow group's replicas (controller/orchestrator.py), picked on first use."""
         return orchestrator_for(self)
 

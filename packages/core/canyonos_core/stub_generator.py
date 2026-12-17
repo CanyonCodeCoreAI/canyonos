@@ -153,10 +153,12 @@ def _build_stub_method(function, agent_name):
     )
 
     # Build the function body
-    body = []
+    body: list[ast.stmt] = []
 
-    arg_dict_keys = [ast.Constant(value=a.name) for a in arguments]
-    arg_dict_values = [ast.Name(id=a.name) for a in arguments]
+    arg_dict_keys: list[ast.expr | None] = [
+        ast.Constant(value=a.name) for a in arguments
+    ]
+    arg_dict_values: list[ast.expr] = [ast.Name(id=a.name) for a in arguments]
 
     # args = {"ticker": ticker, ...}
     body.append(

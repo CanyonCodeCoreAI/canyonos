@@ -4,7 +4,7 @@
 """The one entry point callers use to reach the provider an agent runs on."""
 
 import importlib
-from typing import Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 # Each provider's package, and its schema module there. ec2-pool and ec2-assign share one
 # `_provider.py` and differ in their section and how it declares their machines.
@@ -23,6 +23,19 @@ SCHEMAS: dict[str, Any] = {
     for name, (package, schema) in _PACKAGES.items()
 }
 _controller = None
+
+
+class ReconcilerProvider(Protocol):
+    """The functions every provider module defines, and the only ones callers may use."""
+
+    def preflight(self): ...
+    def machine_platform(self): ...
+    def hourly_cost(self, machine_spec): ...
+    def machine_capacity(self, machine_spec): ...
+    def start_machine(self, machine_spec, launch_id): ...
+    def wait_for_machine(self, machine): ...
+    def machine_alive(self, machine): ...
+    def terminate_machine(self, machine): ...
 
 
 def canonical_name(name):
@@ -49,7 +62,7 @@ def schema(name):
     return SCHEMAS[_resolve(name)]
 
 
-def get(name):
+def get(name) -> ReconcilerProvider:
     """Return the provider module for a name in any casing, with this process's controller
     set on it. Each provider is imported only when first asked for, so an unused one's
     dependencies (boto3 for EC2) never load. A renamed provider's old name gives the new
@@ -59,6 +72,15 @@ def get(name):
     provider: Any = importlib.import_module(f"{_PACKAGES[canonical][0]}._provider")
     provider._controller = _controller
     return provider
+
+
+if TYPE_CHECKING:
+    from canyonos_core.reconciler.providers.EC2 import _provider as _ec2
+    from canyonos_core.reconciler.providers.Local import _provider as _local
+
+    # ty fails here when a provider module stops matching ReconcilerProvider.
+    _EC2: ReconcilerProvider = _ec2
+    _LOCAL: ReconcilerProvider = _local
 
 
 def bind(controller):

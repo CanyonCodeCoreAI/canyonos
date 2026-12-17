@@ -22,7 +22,6 @@ canyonos_core image ship separately and cannot share an import, so keep the
 two in step.
 """
 
-import importlib
 import os
 import re
 import uuid
@@ -39,7 +38,7 @@ from canyonos.constants import (
     write_config,
 )
 from canyonos.docker_cmd import DOCKER_QUICK_TIMEOUT, run_docker
-from canyonos.targets import TARGETS
+from canyonos.targets import TARGETS, target_named
 
 DOCKER_PROJECT_ENV = "CANYONOS_DOCKER_PROJECT"
 PROJECT_LABEL = "com.docker.compose.project"
@@ -115,7 +114,7 @@ def set_target(target, config_path=None):
     if not isinstance(data, dict):
         data = {}
     data["target"] = target
-    importlib.import_module(TARGETS[target]).add_default_settings(data)
+    target_named(target).add_default_settings(data)
     write_config(config_path, data, yaml_rt)
 
 

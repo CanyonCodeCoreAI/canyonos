@@ -76,6 +76,11 @@ def _stop_the_stack_it_started(started_api):
         dashboard_stack.stop_dashboard()
 
 
+def reachable_url(url, state):
+    """`url` as it is: the CanyonOS API here reports addresses this machine reaches."""
+    return url
+
+
 def dashboard_running():
     return dashboard_stack.running_web_port() is not None
 

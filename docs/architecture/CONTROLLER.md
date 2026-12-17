@@ -245,7 +245,7 @@ replicas. `CANYONOS_TARGET` picks it once:
 | Job                                                                | `CanyonOrchestrator`                                                                  | `KubernetesOrchestrator`                                                         |
 | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
 | Support services (`start_`, `undo_`, `stop_support_services`, `remove_stale_containers`) | one Redis and one metrics collector per machine. Removes stopped leftovers first, and undoes it on a failed startup. At stop, removes the collectors, and Redis when everything went away cleanly | connects to the workflow group's Redis (`CANYONOS_REDIS_HOST`, `_PORT`); starts and removes nothing |
-| Background processes, images (`register_background_processes`, `mark_images_ready`) | the Reconciler under the process supervisor; `reconciler:images_ready` lets it launch | none: there is no Reconciler and no build                                       |
+| Background processes (`register_background_processes`) | the Reconciler under the process supervisor; `reconciler:images_ready`, set by `canyonos_core.cli deploy` once the images are built, lets it launch | none: there is no Reconciler and no build                                       |
 | Replica counts (`set_replicas`, `apply_configured_replicas`, `forget_removed_agents`) | writes the desired count to Redis and wakes the Reconciler; a reload resets every agent to its configured count, except stopped and autoscaled ones | patches the CanyonAgent's `/scale`; the operator mirrors it into Redis. A restart keeps live scaling; the CLI removes unconfigured agents |
 | `poll_machine_metrics`, `machine_redis_for_replica`                | each machine's collector sample; the replica's machine's Redis                        | pod usage from the metrics API; the workflow group's Redis                    |
 | `replica_log_tail`                                                 | the replica container's last output, read on its machine                              | raises: use `kubectl logs`                                                       |
@@ -473,7 +473,8 @@ All paths are under `packages/core/canyonos_core/`.
 | `graph.py`                                | Which agents each agent of an upload can call, and where its code asks a person (`asks`), read from its code without running it; `put-workflow` keeps it for `GET .../workflows/<workflow_id>/graph` |
 | `job_worker.py`, `kubernetes/commands.py` | On Kubernetes, the CanyonOS API's `core` container: its job queue, and the Kubernetes-only commands it runs |
 | `controller/global_controller.py`         | `GlobalController`: config publishing, poll loop, cleanup, teardown      |
-| `controller/orchestrator.py`              | `CanyonOrchestrator`, and `orchestrator_for`                             |
+| `controller/orchestrator.py`              | The `Orchestrator` Protocol, and `orchestrator_for`                      |
+| `controller/canyon_orchestrator.py`       | `CanyonOrchestrator`                                                     |
 | `kubernetes/orchestrator.py`, `run_gc.py` | `KubernetesOrchestrator`, and the Global Controller as a pod             |
 | `controller/local_controller.py`          | `LocalController`: startup, routing, execution, forwarding, drain        |
 | `controller/local_controller_frontend.py` | The gRPC server: admission, deduplication, `Cleanup`                     |

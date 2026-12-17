@@ -27,12 +27,11 @@ from urllib.parse import unquote, urlsplit
 import grpc
 import redis
 
-from canyonos_core.llm_gateway import budget, llms, pricing
+from canyonos_core.llm_gateway import bedrock_paths, budget, llms, pricing
 from canyonos_core.llm_gateway.budget import MAX_COST_MODEL_HEADER, RESERVATION_HEADER
 from canyonos_core.llm_gateway.hooks import (
     PROXY_PORT,
     REQUEST_ID_HEADER,
-    Hooks,
     _guess_model,
 )
 
@@ -902,7 +901,7 @@ class LocalController(object):
             return None
         parts = urlsplit(url)
         bedrock_subpath = unquote(parts.path).removeprefix("/bedrock/")
-        model_id = _guess_model(body) or Hooks._bedrock_model_and_op(bedrock_subpath)[0]
+        model_id = _guess_model(body) or bedrock_paths.model_and_op(bedrock_subpath)[0]
         # Like the proxy: a call that names no model is not a model call.
         if not model_id:
             return None

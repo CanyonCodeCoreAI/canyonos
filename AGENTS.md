@@ -64,6 +64,33 @@ Run `bun run check` and the E2E suite that covers the change before calling it d
 - Name a variable for what it holds, with its subject: `memory_per_call`, not `per_call`. If the code already has a word for that thing, use it rather than a new one: the cap on one replica's calls is `max_workers`, not `replica_limit`.
 - Core modules are also imported as flat modules inside container images. Do not "fix" those fallback imports or the `E402` ignore in `pyproject.toml`.
 
+## Interfaces
+
+Each interface below has one entry point. Code outside an interface's package calls that entry point, and only the functions on its Protocol. It never imports an implementation directly. `bun run check` enforces this in CI: ruff's `TID251` rule bans importing an implementation from anywhere else, and ty checks every call against the Protocol.
+
+ty checks a call only when it knows the value's type. Give any parameter, return or variable that holds an implementation its Protocol (or `Provider`) as its type, as `machine_provisioner.py` does for providers. ty skips the files under `[tool.ty.src] exclude` in the root `pyproject.toml`: never add one, and fix a listed file's ty errors before it uses an interface.
+
+- Reconciler providers (Local, EC2): `providers.get()`, Protocol `ReconcilerProvider` in `packages/core/canyonos_core/reconciler/providers/__init__.py`. `boto3` and `botocore` are banned too, outside the EC2 provider and the Bedrock code.
+- Orchestrators (Docker and EC2, Kubernetes): `gc.orchestrator`, Protocol `Orchestrator` in `packages/core/canyonos_core/controller/orchestrator.py`.
+- LLM gateway providers (Anthropic, OpenAI, Bedrock): `build_registry()`, base class `Provider` in `packages/core/canyonos_core/llm_gateway/providers/base.py`.
+- CLI targets (Docker, Kubernetes): `target()`, Protocol `Target` in `packages/cli/canyonos/targets/__init__.py`.
+
+**These are hard rules. Never work around a failing interface check.** Every bypass makes the next one easier, and the interfaces stop meaning anything. Do not use any of these to make a check pass:
+
+- a new `per-file-ignores` entry, or a removed `banned-api` entry, in a `pyproject.toml`
+- `# noqa: TID251`
+- `# ty: ignore`, `# type: ignore`, `cast()` or `Any` on an interface call
+
+The only exception is code that truly cannot work any other way. Even then, stop and ask your user before adding the bypass, and say in the PR why the interface could not hold the code.
+
+When a check fails, put the code behind the interface instead:
+
+- A call the Protocol lacks: add the function to the Protocol and to every implementation.
+- A step only one implementation needs: keep it with the code that only runs there, never as a do-nothing method on the others. The Docker and EC2 Global Controller's start steps live next to `_cmd_deploy` in `canyonos_core/cli.py`, as Kubernetes' live in `kubernetes/run_gc.py`.
+- A helper inside an implementation that other code needs: move it to its own module, as `canyonos/kubectl.py` holds the kubectl helpers.
+- A new implementation: add it to the conformance lines under `if TYPE_CHECKING:` beside the Protocol, and to the ruff ban in its package's `pyproject.toml`.
+- A new interface: give it all three checks: a Protocol its entry point returns, a conformance line for each implementation, and a ruff ban on importing the implementations from outside their package.
+
 ## Reporting CanyonOS bugs
 
 When you hit a bug in CanyonOS itself (the `canyonos` CLI, the runtime or the dashboard), ask your user whether to report it. Only if they agree, run:

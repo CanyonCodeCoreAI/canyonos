@@ -13,11 +13,14 @@ from __future__ import annotations
 
 import json
 import logging
+from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
 
 import requests
 from requests.adapters import HTTPAdapter
+
+from canyonos_core.llm_gateway.hooks import TokenUsage, json_body
 
 log = logging.getLogger(__name__)
 
@@ -102,25 +105,70 @@ def _filter_response_headers(headers) -> List[Tuple[str, str]]:
     ]
 
 
-# TODO: a provider missing forward or set_system only errors on its first LLM call; make Python enforce both so it errors at startup.
-class Provider:
-    """Base class for an LLM provider the gateway forwards to; subclasses add forward."""
+class Provider(ABC):
+    """Base class for an LLM provider the gateway forwards to."""
 
     name = "base"
 
     def __init__(self, cfg):
         self.cfg = cfg
 
+    @abstractmethod
     def forward(
         self, req, subpath: str, body: bytes, added_headers: Dict[str, str]
     ) -> GatewayResponse:
         """Send the agent's request to the provider, with `added_headers` over the
         agent's own of the same name, and return its response."""
-        raise NotImplementedError
 
+    @abstractmethod
     def set_system(self, params: dict, subpath: str, text: str) -> bool:
         """Put text into the request as its system prompt; False when this call has no place for one."""
-        raise NotImplementedError
+
+    @abstractmethod
+    def usage(self, subpath: str, resp: GatewayResponse) -> Optional[TokenUsage]:
+        """The call's token usage, from the stream or the whole response; None if it has none."""
+
+    def model_from_path(self, subpath: str) -> Optional[str]:
+        """The model the call's subpath names; None when only its body names one."""
+        return None
+
+    def switch_model(self, subpath: str, body: bytes, model: str) -> Tuple[str, bytes]:
+        """The call's subpath and body asking for `model` instead, in the body's `model` field."""
+        try:
+            payload = json.loads(body)
+        except ValueError:
+            return subpath, body
+        if not isinstance(payload, dict) or payload.get("model") in (None, model):
+            return subpath, body
+        payload["model"] = model
+        return subpath, json.dumps(payload).encode("utf-8")
+
+
+def usage_of(resp: GatewayResponse, parse) -> Optional[TokenUsage]:
+    """`parse` applied to a stream's usage, or to a whole response's "usage" key."""
+    if resp.stream is not None:
+        return parse(resp.stream_usage)
+    data = json_body(resp)
+    return None if data is None else parse(data.get("usage"))
+
+
+def anthropic_usage(
+    usage: Optional[Dict[str, Any]],
+) -> Optional[TokenUsage]:
+    """Anthropic's native usage schema (snake_case, no total field); shared by direct Anthropic API calls and Bedrock invoke for anthropic.* models, since Bedrock returns Anthropic's own response body unchanged for that op."""
+    if not usage:
+        return None
+    cache_read = usage.get("cache_read_input_tokens", 0)
+    cache_write = usage.get("cache_creation_input_tokens", 0)
+    input_tokens = usage.get("input_tokens", 0) + cache_read + cache_write
+    output_tokens = usage.get("output_tokens", 0)
+    return TokenUsage(
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        total_tokens=input_tokens + output_tokens,
+        input_cache_tokens=cache_read,
+        input_cache_write_tokens=cache_write,
+    )
 
 
 def _parse_llm_stream_line(line: bytes) -> Optional[dict]:
@@ -139,10 +187,12 @@ def _parse_llm_stream_line(line: bytes) -> Optional[dict]:
 class HttpProvider(Provider):
     """Providers that are a straight HTTP reverse-proxy (OpenAI, Anthropic)."""
 
+    @abstractmethod
     def target(self, req, subpath: str, body: bytes) -> UpstreamRequest:
         """Return the upstream request; each HTTP provider sets its own URL and auth."""
         raise NotImplementedError
 
+    @abstractmethod
     def merge_stream_usage(self, payload: dict, usage: Dict[str, Any]) -> None:
         """
         Anthropic and OpenAI get their own versions of this, so if this gets called a non-supported provider got called, and should error as a result

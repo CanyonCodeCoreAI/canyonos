@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from canyonos_core.llm_gateway.providers.anthropic import AnthropicProvider
+from canyonos_core.llm_gateway.providers.base import Provider
 from canyonos_core.llm_gateway.providers.openai import OpenAIProvider
 
 # boto3 ships only in images whose agent declares it, so Bedrock is registered only when present.
@@ -15,9 +16,9 @@ except ImportError:
     BedrockProvider = None
 
 
-def build_registry(cfg):
+def build_registry(cfg) -> dict[str, Provider]:
     """Map the URL prefix -> provider instance."""
-    registry = {
+    registry: dict[str, Provider] = {
         "openai": OpenAIProvider(cfg),
         "anthropic": AnthropicProvider(cfg),
     }

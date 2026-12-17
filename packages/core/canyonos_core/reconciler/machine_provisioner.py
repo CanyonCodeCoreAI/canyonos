@@ -10,6 +10,7 @@ import logging
 import threading
 import time
 import uuid
+from collections.abc import Iterator
 from functools import partial
 
 from canyonos_core.controller.controller_context import _is_local_host
@@ -46,7 +47,9 @@ class MachineProvisioner(object):
         """The Global Controller's Redis client."""
         return self.controller.redis
 
-    def _declared(self, agent_specs):
+    def _declared(
+        self, agent_specs
+    ) -> Iterator[tuple[str, providers.ReconcilerProvider, dict, int, list]]:
         """For each machine spec the config declares for the providers the agent specs use:
         its provider name, provider, how many machines of it to run, and the records of
         the machines already started for it. A provider with a machine per replica
@@ -140,7 +143,13 @@ class MachineProvisioner(object):
                 daemon=True,
             ).start()
 
-    def _start_machine(self, provider, machine_spec, launch_id, machine_type):
+    def _start_machine(
+        self,
+        provider: providers.ReconcilerProvider,
+        machine_spec,
+        launch_id,
+        machine_type,
+    ):
         """Start one machine, wait for it and start its Redis and metrics collector,
         saving what the provider returns to its record. Runs in its own thread. A failed
         start saves its error by machine type until every machine of that type is up;

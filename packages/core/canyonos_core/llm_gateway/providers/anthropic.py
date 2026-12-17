@@ -9,7 +9,9 @@ from canyonos_core.llm_gateway.hooks import UPSTREAM_HEADER
 from canyonos_core.llm_gateway.providers.base import (
     HttpProvider,
     UpstreamRequest,
+    anthropic_usage,
     client_headers,
+    usage_of,
 )
 
 
@@ -34,6 +36,9 @@ class AnthropicProvider(HttpProvider):
             return False
         params["system"] = text
         return True
+
+    def usage(self, subpath, resp):
+        return usage_of(resp, anthropic_usage)
 
     def merge_stream_usage(self, payload, usage):
         # Input counts arrive on message_start and output counts on message_delta, so neither event alone is enough.

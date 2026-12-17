@@ -4,23 +4,20 @@
 """The Kubernetes target: the CLI's way into the cluster `kubectl` points at. Every
 command reaches the cluster's CanyonOS API through a port-forward, signed in with the
 user's kubectl login, workflow calls included, and `serve` and `deploy` forward the
-dashboard to this machine. See `canyonos.targets` for what each interface name answers;
-the kubectl helpers here also serve `canyonos cluster` and `canyonos provision`.
+dashboard to this machine. See `canyonos.targets` for what each interface name answers.
 """
 
-import contextlib
 import json
 import os
 import subprocess
-import threading
 from urllib.parse import urlsplit, urlunsplit
-
-import yaml
 
 from canyonos import env, records, ui
 from canyonos.constants import deployment_config_path, read_config
 from canyonos.deployment import deployment_name
 from canyonos.forwards import DASHBOARD, close_forward, forward_port, open_forward
+from canyonos.kubectl import kubectl
+from canyonos.kubernetes_local import LOCAL_KUBERNETES
 from canyonos.api import delete_workflow_group
 from canyonos.routers import tell_routers
 
@@ -37,23 +34,10 @@ DASHBOARD_PORT = 8080
 # dashboard take here.
 LOCAL_API_PORT = 8080
 LOCAL_DASHBOARD_PORT = 8081
-# The `kubernetes:` block `deploy --target kubernetes` gives a workflow group without
-# one: the local cluster `canyonos cluster up` makes, and its registry. Its own namespace,
-# apart from those the platform's local stack deploys orgs' workflows to on the same k3d
-# cluster (`<org>-<6 hex>`).
-LOCAL_KUBERNETES = {"namespace": "canyonos-local-dev", "registry": "localhost:5001"}
-# The cluster-admin ServiceAccount the CLI signs in as on a cluster it made.
-ADMIN_ACCOUNT = "canyonos-admin"
 # The fix when the cluster has no CanyonOS API there, or an older chart's.
 UPGRADE_CHART = (
     "Upgrade the CanyonOS operator chart: this CLI needs the CanyonOS API it installs"
 )
-# kubectl's options that take the next argument as their value, left out of the step a
-# failure names.
-_VALUED_OPTIONS = {
-    "--context", "-n", "--namespace", "-o", "--output", "-p", "--patch", "-f",
-    "--filename", "--type", "-l", "--selector", "-c", "--container", "--kubeconfig",
-}  # fmt: skip
 
 
 class CanyonOSMissingError(RuntimeError):
@@ -63,84 +47,11 @@ class CanyonOSMissingError(RuntimeError):
     error_code = "canyonos_missing"
 
 
-def describe_kubectl(args):
-    """The kubectl step `args` take, as a failure names it: its words without the options,
-    such as `rollout status deployment/metrics-server`."""
-    words, value_next = [], False
-    for arg in args:
-        if value_next:
-            value_next = False
-        elif arg in _VALUED_OPTIONS:
-            value_next = True
-        elif not arg.startswith("-"):
-            words.append(arg)
-    return " ".join(words[:3]) or " ".join(args[:3])
-
-
 # The cluster's dashboard is every workflow group's, and each one's routes take its key.
 KUBERNETES_DASHBOARD_KEY = (
     "The cluster's dashboard is shared by every workflow group: each one's workflows "
     "open with that workflow group's own API key (`canyonos deploy --api-key` sets it)."
 )
-
-
-def kubectl(args, *, input_text=None, check=True, timeout=120):
-    """Run kubectl with the current context and return the finished process. It gets
-    `input_text` as its input, else none: never this process's own stdin, which may be
-    a channel such as the MCP server's (on Windows a child given a pipe another thread
-    is reading from can hang)."""
-    try:
-        result = subprocess.run(
-            ["kubectl", *args],
-            **(
-                {"input": input_text}
-                if input_text is not None
-                else {"stdin": subprocess.DEVNULL}
-            ),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-        )
-    except FileNotFoundError:
-        raise RuntimeError(
-            "kubectl is not installed or not on PATH: https://kubernetes.io/docs/tasks/tools/"
-        ) from None
-    if check and result.returncode:
-        raise RuntimeError(
-            f"kubectl {describe_kubectl(args)} failed: "
-            f"{(result.stderr or result.stdout).strip()}"
-        )
-    return result
-
-
-def sign_in_as_admin_account(user):
-    """Give the cluster of the current context an admin ServiceAccount, and have the
-    kubeconfig user `user` sign in with its token, which canyonos can send and which
-    lasts ten years, in place of the credentials the cluster was made with."""
-    account = {
-        "apiVersion": "v1",
-        "kind": "ServiceAccount",
-        "metadata": {"name": ADMIN_ACCOUNT, "namespace": "kube-system"},
-    }
-    binding = {
-        "apiVersion": "rbac.authorization.k8s.io/v1",
-        "kind": "ClusterRoleBinding",
-        "metadata": {"name": ADMIN_ACCOUNT},
-        "roleRef": {
-            "apiGroup": "rbac.authorization.k8s.io",
-            "kind": "ClusterRole",
-            "name": "cluster-admin",
-        },
-        "subjects": [{"kind": "ServiceAccount", **account["metadata"]}],
-    }
-    kubectl(["apply", "-f", "-"], input_text=yaml.safe_dump_all([account, binding]))
-    token = kubectl(
-        ["-n", "kube-system", "create", "token", ADMIN_ACCOUNT, "--duration=87600h"]
-    ).stdout.strip()
-    kubectl(["config", "delete-user", user])
-    kubectl(["config", "set-credentials", user, f"--token={token}"])
 
 
 def current_context():
@@ -377,83 +288,16 @@ def _forward_dashboard(port=None):
     )
 
 
-def local_api_url(url, api_url):
-    """`url`, one the cluster's CanyonOS API reports, as reached from here: on `api_url`,
-    this machine's forward to the API, when it names the API's in-cluster Service,
-    which only the cluster resolves; as it is otherwise, such as at an Ingress."""
+def reachable_url(url, state):
+    """`url`, one the cluster's CanyonOS API reports, as reached from here: on `state`'s
+    `api_url`, this machine's forward to the API, when it names the API's in-cluster
+    Service, which only the cluster resolves; as it is otherwise, such as at an Ingress."""
     parts = urlsplit(url)
     labels = (parts.hostname or "").split(".")
     if labels[0] != API_SERVICE_NAME or not (len(labels) == 1 or "svc" in labels[1:]):
         return url
-    local = urlsplit(api_url)
+    local = urlsplit(state["api_url"])
     return urlunsplit((local.scheme, local.netloc, parts.path, parts.query, ""))
-
-
-class PortForward:
-    """A port-forward to a Service on one local port, started again when kubectl ends it
-    (it does when its connection to the pod drops, as on a busy laptop, or the pod is
-    replaced), so a long request can be polled to the end; until close(). `context`
-    pins the kubectl context."""
-
-    def __init__(self, namespace, port, service, remote_port, context=None):
-        self.namespace, self.port = namespace, port
-        self.service, self.remote_port, self.context = service, remote_port, context
-        self._closed = threading.Event()
-        # Every kubectl started and not seen to end, under the lock: close() ends them
-        # all, also one a restart is still starting, so none outlives the forward.
-        self._lock, self._started = threading.Lock(), []
-        self._process = self._start()
-        threading.Thread(target=self._keep_up, daemon=True).start()
-
-    def _start(self):
-        context = ["--context", self.context] if self.context else []
-        with self._lock:
-            if self._closed.is_set():
-                raise RuntimeError("the forward is closed")
-            process = subprocess.Popen(
-                ["kubectl", *context, "port-forward", "-n", self.namespace,
-                 self.service, f"{self.port}:{self.remote_port}"],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                # Started from a forward's detached process on Windows, kubectl would
-                # otherwise open a console window of its own.
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )  # fmt: skip
-            self._started = [p for p in self._started if p.poll() is None]
-            self._started.append(process)
-        line = process.stdout.readline()
-        # Not just the address: "Unable to listen on port N" names it too.
-        if not line.startswith(f"Forwarding from 127.0.0.1:{self.port} "):
-            process.terminate()
-            raise RuntimeError(
-                f"Could not reach {self.service} in {self.namespace}: "
-                f"{line.strip() or 'kubectl port-forward stopped'}"
-            )
-        # kubectl writes a line per connection: read them, or a long poll fills the pipe.
-        threading.Thread(target=process.stdout.read, daemon=True).start()
-        return process
-
-    def _keep_up(self):
-        while not self._closed.wait(1):
-            if self._process.poll() is not None and not self._closed.is_set():
-                with contextlib.suppress(RuntimeError, OSError):
-                    self._process = self._start()
-
-    @property
-    def pid(self):
-        """The pid of the kubectl forwarding now."""
-        return self._process.pid
-
-    def close(self):
-        with self._lock:
-            self._closed.set()
-            for process in self._started:
-                process.terminate()
-        # So the port is free once close() returns.
-        for process in self._started:
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                process.wait(timeout=5)
 
 
 def upload_warnings(config_text):

@@ -27,7 +27,14 @@ import zlib
 import boto3
 from botocore.exceptions import ClientError
 
-from canyonos_core.llm_gateway.providers.base import Provider, GatewayResponse
+from canyonos_core.llm_gateway import bedrock_paths
+from canyonos_core.llm_gateway.hooks import TokenUsage
+from canyonos_core.llm_gateway.providers.base import (
+    GatewayResponse,
+    Provider,
+    anthropic_usage,
+    usage_of,
+)
 
 _SUPPORTED_OPS = {
     "invoke",
@@ -249,12 +256,33 @@ class BedrockProvider(Provider):
             return False
         return True
 
+    def usage(self, subpath, resp):
+        """Converse's usage schema, or Anthropic's for invoke on an anthropic.* model,
+        whose body Bedrock returns unchanged; other invoke models' are unknown so far."""
+        model_id, op = bedrock_paths.model_and_op(subpath)
+        if (
+            resp.stream is None
+            and op == "invoke"
+            and (model_id or "").startswith("anthropic.")
+        ):
+            return usage_of(resp, anthropic_usage)
+        return usage_of(resp, _converse_usage)
+
+    def model_from_path(self, subpath):
+        return bedrock_paths.model_and_op(subpath)[0]
+
+    def switch_model(self, subpath, body, model):
+        """Bedrock names the model in the call's path, not its body."""
+        try:
+            _, op = self._parse(subpath)
+        except ValueError:
+            return subpath, body
+        return f"model/{model}/{op}", body
+
     @staticmethod
     def _parse(subpath):
-        # subpath looks like "model/<modelId>/<op>"; the modelId may itself
-        # contain "/" (inference-profile ARNs), so peel the op off the right.
-        model_id, sep, op = subpath[len("model/") :].rpartition("/")
-        if not subpath.startswith("model/") or not sep or op not in _SUPPORTED_OPS:
+        model_id, op = bedrock_paths.model_and_op(subpath)
+        if op not in _SUPPORTED_OPS:
             raise ValueError(
                 f"the CanyonOS LLM gateway does not support the Bedrock call /{subpath}; "
                 f"it supports only {', '.join(sorted(_SUPPORTED_OPS))}"
@@ -278,3 +306,18 @@ class BedrockProvider(Provider):
             headers=[("Content-Type", "application/json")],
             content=body,
         )
+
+
+def _converse_usage(usage: dict | None) -> TokenUsage | None:
+    """Bedrock Converse's usage schema (camelCase), used for both converse and converse-stream."""
+    if not usage:
+        return None
+    cache_read = usage.get("cacheReadInputTokens", 0)
+    cache_write = usage.get("cacheWriteInputTokens", 0)
+    return TokenUsage(
+        input_tokens=usage.get("inputTokens", 0) + cache_read + cache_write,
+        output_tokens=usage.get("outputTokens", 0),
+        total_tokens=usage.get("totalTokens", 0),
+        input_cache_tokens=cache_read,
+        input_cache_write_tokens=cache_write,
+    )

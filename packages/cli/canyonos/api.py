@@ -546,13 +546,13 @@ def reachable_endpoint(state, endpoint):
     `webhooks` and the `status_url` a request's status is read under, as the CanyonOS
     API reports them, with every URL reachable from here: on Kubernetes the ones that
     name the cluster's in-cluster API Service point at this machine's forward to it."""
-    if not _api_elsewhere(state):
-        return endpoint
-    # Imported here: canyonos.targets.kubernetes imports this module.
-    from canyonos.targets.kubernetes import local_api_url
+    # Imported here: the targets import this module.
+    from canyonos.targets import target
+
+    where = target()
 
     def reachable(url):
-        return local_api_url(url, state["api_url"])
+        return where.reachable_url(url, state)
 
     return {
         **endpoint,

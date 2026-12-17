@@ -5,10 +5,9 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import time
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 from urllib.parse import urlsplit
 
 from flask import Response, stream_with_context
@@ -38,29 +37,13 @@ try:
 except ImportError:
     import canyonos_governance as governance
 
+if TYPE_CHECKING:
+    from canyonos_core.llm_gateway.providers.base import Provider
+
 log = logging.getLogger("llm_gateway")
 
 # Under boto3's 60s read timeout.
 PAUSE_SECONDS = 55
-
-
-def _switch_model(provider, subpath: str, body: bytes, model: str) -> tuple[str, bytes]:
-    """The call's subpath and body asking for `model` instead: Bedrock names the model in
-    the path, every other provider in the body's `model` field."""
-    if provider.name == "bedrock":
-        try:
-            _, op = provider._parse(subpath)
-        except ValueError:
-            return subpath, body
-        return f"model/{model}/{op}", body
-    try:
-        payload = json.loads(body)
-    except ValueError:
-        return subpath, body
-    if not isinstance(payload, dict) or payload.get("model") in (None, model):
-        return subpath, body
-    payload["model"] = model
-    return subpath, json.dumps(payload).encode("utf-8")
 
 
 def _wait_while_paused(agent_name) -> Optional[str]:
@@ -99,7 +82,7 @@ def _attribution(agent_name, headers) -> dict[str, str]:
     return {name: value for name, value in values.items() if value}
 
 
-def proxy_request(hooks, provider, subpath, flask_request):
+def proxy_request(hooks, provider: Provider, subpath, flask_request):
     """Forward one agent request to its LLM provider, on the model its request's max cost,
     governance or its workflow's router switched it to if any and, for an OpenRouter call,
     with the provider the router picked, and record its token usage on the calling
@@ -118,7 +101,7 @@ def proxy_request(hooks, provider, subpath, flask_request):
         else _wait_while_paused(agent_name)
     )
     prompt_name = f"{agent_name}.{flask_request.headers.get(FUNCTION_HEADER)}"
-    model = _guess_model(body) or hooks._bedrock_model_and_op(subpath)[0]
+    model = _guess_model(body) or provider.model_from_path(subpath)
     routed = (
         routing.ask_router(
             prompt_name,
@@ -136,7 +119,7 @@ def proxy_request(hooks, provider, subpath, flask_request):
     target = imposed or routed.get("model")
     routed_away = False
     if target:
-        switched = _switch_model(provider, subpath, body, target)
+        switched = provider.switch_model(subpath, body, target)
         if switched != (subpath, body):
             routed_away = not imposed
             subpath, body = switched
@@ -148,7 +131,7 @@ def proxy_request(hooks, provider, subpath, flask_request):
             prompt_name, body, routed.get("provider")
         )
     ctx = Ctx(
-        provider=provider.name,
+        provider=provider,
         method=flask_request.method,
         subpath=subpath,
         body=body,
@@ -173,8 +156,8 @@ def proxy_request(hooks, provider, subpath, flask_request):
     else:
         try:
             pr = provider.forward(flask_request, subpath, body, attribution)
-            if routed_away and 400 <= pr.status < 500:
-                subpath, body = _switch_model(provider, subpath, body, model)
+            if routed_away and model and 400 <= pr.status < 500:
+                subpath, body = provider.switch_model(subpath, body, model)
                 ctx.subpath, ctx.body, ctx.model = subpath, body, _guess_model(body)
                 log.info(
                     "%s refused %s's call; sending it on %s", target, agent_name, model

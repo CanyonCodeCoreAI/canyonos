@@ -17,6 +17,7 @@ Each module provides:
 | `add_default_settings(config)` | When `deploy --target` sets it: adds what the workflow group's settings `config` lack, the local cluster's `kubernetes:` block on Kubernetes; nothing on Docker |
 | `ensure_ready()` | Before `deploy` changes anything: starts Docker here unless it runs, and raises `DockerUnavailableError` when it can't, or when the workflow group's Redis outlived its internal CA; nothing on Kubernetes |
 | `bring_up(key, banner)` | Before `deploy` uploads: starts the CanyonOS API here, creates the Global Controller with the API key `key`, and registers the workflow group with the dashboard; nothing on Kubernetes |
+| `reachable_url(url, state)` | `url`, one the CanyonOS API reports, as `canyonos.api` reaches it from this machine: on Kubernetes through this machine's forward when it names the cluster's in-cluster API Service; unchanged on Docker |
 | `router_api_url()` | The address of the CanyonOS API a router reads the workflow group through, which `deploy` registers with each router its workflows name after the upload |
 | `dashboard_running()` | Whether the dashboard runs, for `deploy`, which starts it or, in toy mode, leaves it to `canyonos serve` when it doesn't: on Docker here, always on Kubernetes |
 | `start_dashboard_in_background()` | Starts the dashboard while `deploy` waits for the deploy, when it isn't running: on Docker; nothing on Kubernetes |
@@ -40,6 +41,8 @@ done.
 """
 
 import importlib
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Protocol, cast
 
 # Keep in sync with canyonos_core/schema/manifest.py.
 TARGETS = {
@@ -48,13 +51,41 @@ TARGETS = {
 }
 
 
-def target(config_path=None):
+class Target(Protocol):
+    """The functions every target module defines, and the only ones commands may call."""
+
+    def state(self): ...
+    def add_default_settings(self, config): ...
+    def ensure_ready(self): ...
+    def bring_up(self, key, banner): ...
+    def reachable_url(self, url, state): ...
+    def router_api_url(self): ...
+    def dashboard_running(self): ...
+    def start_dashboard_in_background(self): ...
+    def stop(self, refs, from_folder): ...
+    def clean(self, refs): ...
+    def serve(self): ...
+    def open_dashboard(self): ...
+    def start_dashboard(self): ...
+    def dashboard_url(self): ...
+    def upload_warnings(self, config_text): ...
+    def doctor_before_deploy(self): ...
+    def doctor_after_deploy(self): ...
+    def place(self): ...
+
+
+def target(config_path=None) -> Target:
     """The target module of this folder's workflow group, or of the one whose
     workflow_group.yaml is at `config_path`. Imported only when asked for, so a command
     on Docker never loads the cluster's modules."""
     from canyonos.deployment import configured_target
 
-    return importlib.import_module(TARGETS[configured_target(config_path)])
+    return target_named(configured_target(config_path))
+
+
+def target_named(name) -> Target:
+    """The module of the target `name`, one of TARGETS."""
+    return cast(Target, importlib.import_module(TARGETS[name]))
 
 
 def stop(all_deployments, refs, from_folder):
@@ -80,7 +111,7 @@ def clean(all_deployments, refs, from_folder, yes):
     return _run_on_each_target(lambda where, refs: where.clean(refs), refs, from_folder)
 
 
-def _run_on_each_target(command, refs, from_folder):
+def _run_on_each_target(command: Callable[[Target, list], bool], refs, from_folder):
     """Run `command(target, refs)` with this folder's target when `refs` names no
     workflow group or names this folder's (`from_folder`); else once for each target
     the named workflow groups run on, with their names. A name that matches no record
@@ -104,9 +135,16 @@ def _run_on_each_target(command, refs, from_folder):
     for named_target, target_refs in refs_by_target.items():
         ui.json_result.pop("workflow_groups", None)
         try:
-            where = importlib.import_module(TARGETS[named_target])
-            ok = command(where, target_refs) and ok
+            ok = command(target_named(named_target), target_refs) and ok
         finally:
             listed.extend(ui.json_result.get("workflow_groups", []))
             ui.json_result["workflow_groups"] = listed
     return ok
+
+
+if TYPE_CHECKING:
+    from canyonos.targets import docker, kubernetes
+
+    # ty fails here when a target module stops matching Target.
+    _DOCKER: Target = docker
+    _KUBERNETES: Target = kubernetes

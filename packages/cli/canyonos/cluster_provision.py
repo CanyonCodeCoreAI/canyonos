@@ -41,7 +41,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from canyonos import env, tools, ui
-from canyonos.targets.kubernetes import kubectl
+from canyonos.kubectl import kubectl
 from canyonos.os_support import make_private_dir, write_private_file
 from canyonos.provision import CREATED_BY, PROVISION_ID_TAG, Cancelled, pick
 

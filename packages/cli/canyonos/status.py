@@ -70,7 +70,8 @@ def _read_status():
     }
     try:
         state = require_state()
-        report.update(workflow_group_status(state) or {})
+        status = workflow_group_status(state) or {}
+        report.update(status)
     except NoDeployError as e:
         ui.warn(e)
         return report, None
@@ -79,7 +80,7 @@ def _read_status():
         report["errors"].append(str(e))
         report["failure_code"] = getattr(e, "error_code", None) or "failed"
         return report, e
-    if not report["running"]:
+    if not status.get("running"):
         ui.warn("No workflow group is currently running.")
         return report, None
 

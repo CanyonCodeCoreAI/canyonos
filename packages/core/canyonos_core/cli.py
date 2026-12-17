@@ -13,6 +13,7 @@ import glob
 import json
 import logging
 import os
+import socket
 import subprocess
 import sys
 import threading
@@ -21,7 +22,7 @@ from functools import partial
 from canyonos_core.controller.utils.config_env import resolve_env_file
 from canyonos_core.controller.utils.docker_utils import docker_available
 from canyonos_core.controller.utils.container_names import docker_name, image_name
-from canyonos_core.reconciler import providers
+from canyonos_core.reconciler import providers, state
 from canyonos_core.schema import (
     DEPLOYMENT_CONFIG,
     CONFIG_PATH,
@@ -347,6 +348,28 @@ def _build_images(workspace, bake_targets, platform, processes):
 # ------------------------------------------------------------------ #
 
 
+def _mark_images_ready(controller):
+    """Let the reconciler launch replicas, once this deploy's images are built, and
+    wake it to do so."""
+    state.set_images_ready(controller.redis)
+    controller._request_reconcile(state.WAKE_ALL)
+
+
+def _restart_on_failure(controller):
+    """Have Docker start this Global Controller's container again when it crashes. Set
+    once the deploy is live, so a deploy that fails to start is not retried forever."""
+    # Docker names a container's host after its ID.
+    container = socket.gethostname()
+    result = controller._run_cmd(
+        ["docker", "update", "--restart", "on-failure", container], "localhost"
+    )
+    if result.returncode != 0:
+        logger.warning(
+            "Docker will not restart this Global Controller if it crashes: %s",
+            result.stderr.strip(),
+        )
+
+
 def _cmd_deploy(args):
     """
     Launch the Global Controller, which starts Redis containers,
@@ -465,7 +488,7 @@ def _cmd_deploy(args):
     if build_failures:
         logger.critical("%s", build_failures[0])
         sys.exit(1)
-    controller.orchestrator.mark_images_ready()
+    _mark_images_ready(controller)
 
     logger.info("Deploying %s", workspace)
     try:
@@ -476,7 +499,7 @@ def _cmd_deploy(args):
         # the container logs dumped just above it.
         logger.critical("%s", e)
         sys.exit(1)
-    controller.orchestrator.restart_on_failure()
+    _restart_on_failure(controller)
     controller.run()
 
 

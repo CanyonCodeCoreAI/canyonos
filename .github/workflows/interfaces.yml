@@ -1,0 +1,81 @@
+# SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
+# SPDX-License-Identifier: AGPL-3.0-only
+
+name: Interfaces
+
+# Runs main's copy of this workflow and its check on the PR's files, which it reads but never runs, so a PR can't change the check.
+on:
+  pull_request_target:
+
+
+permissions:
+  contents: read
+
+
+jobs:
+  implementations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout main's check
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Safe: the PR's files are only parsed, never run, with a read-only token and no secrets.
+      # nosemgrep: yaml.github-actions.security.pull-request-target-code-checkout.pull-request-target-code-checkout
+      - name: Checkout the PR's files
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: pr
+          persist-credentials: false
+
+      - name: Check every implementation is banned from direct import and checked against its Protocol
+        run: python3 -I scripts/interfaces-check.py pr
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.12.15"
+          enable-cache: false
+
+      # Main's ruff config, so nothing in the PR (its config files, ignore files or noqa comments) can lift a ban.
+      - name: Check the PR's imports against main's bans
+        run: |
+          uv tool install --no-config "ruff==$(sed -n '/^name = "ruff"$/{n;s/^version = "\(.*\)"$/\1/p;}' uv.lock)"
+          ruff="$(uv tool dir --bin)/ruff"
+          status=0
+          for package in core cli; do
+            # From the package's folder: ruff reads --config's per-file-ignores paths from where it runs.
+            (cd "pr/packages/$package" && "$ruff" check --config "$GITHUB_WORKSPACE/packages/$package/pyproject.toml" \
+              --select TID251 --ignore-noqa --no-respect-gitignore --exclude .git --no-cache .) || status=1
+          done
+          exit $status
+
+  bypasses:
+    # Warns only: a bypass is sometimes truly needed, so this never fails the PR.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+
+    steps:
+      - name: Checkout main's script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Safe: the PR's files are only parsed, never run, with a read-only token and no secrets.
+      # nosemgrep: yaml.github-actions.security.pull-request-target-code-checkout.pull-request-target-code-checkout
+      - name: Checkout the PR merged into main, and main before it
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/pull/${{ github.event.pull_request.number }}/merge
+          fetch-depth: 2
+          path: pr
+          persist-credentials: false
+
+      - name: Warn about changes that could get around the interface checks
+        working-directory: pr
+        run: python3 -I ../scripts/interface-bypasses-check.py HEAD^1
