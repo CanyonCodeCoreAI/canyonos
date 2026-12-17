@@ -63,7 +63,7 @@ try:
     from canyonos_core.controller.utils.log_handler import LogHandler
     from canyonos_core.controller.utils.log_entry import (
         build_failure_entry,
-        logs_with_entry,
+        log_commands,
     )
     from canyonos_core.controller.utils.worker_controller import WorkerLimit
 except ImportError:
@@ -87,7 +87,7 @@ except ImportError:
     )
     import canyonos_replica_identity as replica_identity
     from grpc_options import call_with_retry, open_channel
-    from log_entry import build_failure_entry, logs_with_entry
+    from log_entry import build_failure_entry, log_commands
     from worker_controller import WorkerLimit
 
 try:
@@ -1318,6 +1318,7 @@ class LocalController(object):
                 failure["error_name"] = error_name
             # logs_enabled only gates this richer entry -- the error/failed fields and
             # the fan-out/relay below must never be made conditional on it.
+            logs = []
             if log_entry and getattr(self, "logs_enabled", True):
                 entry = build_failure_entry(
                     error,
@@ -1326,12 +1327,13 @@ class LocalController(object):
                     address=self._my_address,
                     error_name=error_name,
                 )
-                failure["logs"] = logs_with_entry(record.get("logs"), entry)
+                logs = log_commands(future_id, entry)
             # One write, so a reader never sees the failure without its log. A request
             # the Global Controller ended keeps the reason it gave, checked in the same step.
             written = write_unless_locked(
                 self.redis.client,
                 request_id,
+                *logs,
                 ("HSET", f"future:{future_id}", failure),
                 unless_ended=f"future:{future_id}",
             )

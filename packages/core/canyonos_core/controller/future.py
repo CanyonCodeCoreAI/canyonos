@@ -31,9 +31,12 @@ except ImportError:
     from grpc_options import call_with_retry, open_channel
 
 try:
-    from canyonos_core.controller.utils.log_entry import build_failure_entry
+    from canyonos_core.controller.utils.log_entry import (
+        build_failure_entry,
+        log_commands,
+    )
 except ImportError:
-    from log_entry import build_failure_entry
+    from log_entry import build_failure_entry, log_commands
 
 # How often a wait reads Redis anyway, for a value written by another process. A value
 # this process's local controller writes wakes it at once (notify_result).
@@ -458,15 +461,15 @@ class Future(object):
                     "failed": 1,
                     "error_name": SEND_FAILED,
                     "finished_at": time.time_ns(),
-                    # The future is new, so this is its only log.
-                    "logs": json.dumps(
-                        [build_failure_entry(message, error_name=SEND_FAILED)]
-                    ),
                 }
                 write_unless_locked(
                     self.redis.client,
                     self.request_id,
                     ("HSET", f"future:{self.id}", failure),
+                    # The future is new, so this is its only log.
+                    *log_commands(
+                        self.id, build_failure_entry(message, error_name=SEND_FAILED)
+                    ),
                 )
                 # A root call that was never sent still needs its request cleaned up.
                 if self.request_id and not self.parent:

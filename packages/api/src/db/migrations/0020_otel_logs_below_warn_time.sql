@@ -1,0 +1,1 @@
+CREATE INDEX "idx_otel_logs_below_warn_time" ON "otel_logs" USING btree ("time_unix_nano") WHERE "otel_logs"."severity_number" IS NULL OR "otel_logs"."severity_number" < 13;

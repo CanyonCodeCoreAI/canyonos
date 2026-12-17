@@ -6,7 +6,9 @@ import { eq } from 'drizzle-orm';
 
 import { db } from '@api/db/client';
 import { WORKFLOW_GROUP_ID_ATTRIBUTE } from '@api/modules/telemetry/telemetry.contract';
+import { prune_expired_logs } from '@api/modules/telemetry/telemetry.retention';
 import { otelLogs } from '@api/modules/telemetry/telemetry.schema';
+import { config } from '@core/env';
 
 import { setupE2ETests } from './e2e.setup';
 import {
@@ -31,6 +33,7 @@ const OBSERVED_ONLY_SERVICE = 'otlp-logs-observed-only';
 const UNCORRELATED_SERVICE = 'otlp-logs-uncorrelated';
 const RESENT_SERVICE = 'otlp-logs-resent';
 const FOREIGN_GROUP_SERVICE = 'otlp-logs-foreign-group';
+const RETENTION_SERVICE = 'otlp-logs-retention';
 
 const TIME_UNIX_NANO = 1_788_000_000_123_456_789n;
 const TIME_TEXT = String(TIME_UNIX_NANO);
@@ -227,5 +230,50 @@ describe('otlp log ingest', () => {
 
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({ error: 'telemetry.invalid_payload' });
+  });
+});
+
+describe('log retention', () => {
+  // A `now` long before every other test's logs, so this prune deletes only its own rows.
+  const now = new Date('2001-01-01T00:00:00Z');
+  const NANOS_PER_DAY = 86_400n * 1_000_000_000n;
+  const days_ago = (days: number) =>
+    BigInt(now.getTime()) * 1_000_000n - BigInt(days) * NANOS_PER_DAY;
+  const recent = days_ago(1);
+  const past_logs = days_ago(config.logs.retentionDays + 1);
+  const past_warnings = days_ago(config.logs.warningRetentionDays + 1);
+
+  const record = (time: bigint, severityNumber: number | undefined, body: string) => ({
+    timeUnixNano: String(time),
+    ...(severityNumber === undefined ? {} : { severityNumber }),
+    body: { stringValue: body },
+  });
+
+  test('drops logs below WARN past the log retention, and every log past the warning retention', async () => {
+    const response = await post_otlp(
+      WORKFLOW_GROUP_ID,
+      'logs',
+      encode_logs_export(
+        logs_export(WORKFLOW_GROUP_ID, RETENTION_SERVICE, SCOPE, [
+          record(recent, 9, 'recent info'),
+          record(recent, 17, 'recent error'),
+          record(past_logs, 9, 'old info'),
+          record(past_logs, undefined, 'old unset'),
+          record(past_logs, 13, 'old warning'),
+          record(past_logs, 17, 'old error'),
+          record(past_warnings, 17, 'older error'),
+        ])
+      )
+    );
+    expect(response.status).toBe(200);
+
+    const result = await prune_expired_logs(now);
+
+    const bodies = (await stored_logs(RETENTION_SERVICE))
+      .map((row) => String(row.body))
+      .sort((a, b) => a.localeCompare(b));
+    expect(bodies).toEqual(['old error', 'old warning', 'recent error', 'recent info']);
+    expect(result).toEqual({ logs_deleted: 2, warnings_deleted: 1 });
+    expect(await prune_expired_logs(now)).toEqual({ logs_deleted: 0, warnings_deleted: 0 });
   });
 });

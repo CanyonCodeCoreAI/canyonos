@@ -287,6 +287,8 @@ spec:
             - {name: CANYONOS_PROJECTS_FILE, value: /etc/canyonos/projects/projects.json}
             - {name: METRICS_RAW_RETENTION_DAYS, value: {{ .Values.dashboard.metricsRawRetentionDays | quote }}}
             - {name: METRICS_ROLLUP_RETENTION_DAYS, value: {{ .Values.dashboard.metricsRollupRetentionDays | quote }}}
+            - {name: LOGS_RETENTION_DAYS, value: {{ .Values.dashboard.logsRetentionDays | quote }}}
+            - {name: LOGS_WARNING_RETENTION_DAYS, value: {{ .Values.dashboard.logsWarningRetentionDays | quote }}}
           ports: [{name: http, containerPort: 8080}]
           readinessProbe:
             httpGet: {path: /v1/readyz, port: 8080}

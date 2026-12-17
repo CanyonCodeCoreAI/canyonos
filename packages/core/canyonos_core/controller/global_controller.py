@@ -1367,6 +1367,13 @@ class GlobalController(ControllerContext):
                 del finished[host]
         for host in hosts:
             finished.setdefault(host, set())
+        # The last log entry stored of each running call, per host (see send_telemetry).
+        log_cursors = self.__dict__.setdefault("_log_cursors", {})
+        for host in list(log_cursors):
+            if host not in hosts:
+                del log_cursors[host]
+        for host in hosts:
+            log_cursors.setdefault(host, {})
         if not hosts:
             return
 
@@ -1377,6 +1384,7 @@ class GlobalController(ControllerContext):
                     self.config.get("workflow_group_id"),
                     self._workflow_ids(),
                     finished=finished[host],
+                    log_cursors=log_cursors[host],
                 )
             except Exception as e:
                 logger.warning(
@@ -1866,10 +1874,11 @@ class GlobalController(ControllerContext):
                     pipe.hexists(f"future:{fid}", "finished_at")
                 finished = pipe.execute()
                 pipe = client.client.pipeline(transaction=False)
-                # A call still running keeps its input and logs.
+                # A call still running keeps its input and its live log buffer.
                 for fid, done in zip(future_ids, finished):
                     if done:
-                        pipe.hdel(f"future:{fid}", "args", "logs")
+                        pipe.hdel(f"future:{fid}", "args", "logs", "logs_bytes")
+                        pipe.delete(f"future:{fid}:logs")
                 pipe.execute()
             trimmed.add(request_id)
             logger.warning(

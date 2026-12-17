@@ -123,6 +123,9 @@ dashboard:
   # less) and five-minute rollups (read for longer ranges).
   metricsRawRetentionDays: 3
   metricsRollupRetentionDays: 120
+  # Days of logs below WARN, and of WARN and above. OTel export is the long-term store.
+  logsRetentionDays: 7
+  logsWarningRetentionDays: 30
   # Postgres's, the API's (its api and core containers) and the web front end's CPU and
   # memory.
   resources:

@@ -19,7 +19,10 @@ import { registry_source } from '@api/modules/registry/registry.source';
 import { resourcesRoutes } from '@api/modules/resources/resources.routes';
 import { start_requests_retention } from '@api/modules/runtime/runtime.retention';
 import { workflowCallRoutes } from '@api/modules/runtime/runtime.routes';
-import { start_metrics_retention } from '@api/modules/telemetry/telemetry.retention';
+import {
+  start_logs_retention,
+  start_metrics_retention,
+} from '@api/modules/telemetry/telemetry.retention';
 import { resume_apply_loops } from '@api/modules/workflow-groups/workflow-groups.apply';
 import {
   noCorsOnWorkflowGroups,
@@ -317,6 +320,7 @@ async function prepare_database(signal: AbortSignal): Promise<void> {
   if (signal.aborted) return;
   keep(start_registered_workflows_tick(config.registry.tickIntervalMs));
   keep(start_metrics_retention());
+  keep(start_logs_retention());
   keep(start_requests_retention());
   set_database_state('ready');
   database_logger.info('Database ready', { env: config.environment });

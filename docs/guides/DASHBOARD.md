@@ -119,6 +119,19 @@ The values are not saved. Each `canyonos serve`, and each `canyonos deploy` that
 the dashboard, uses the values its shell sets and the defaults for any it doesn't. A
 `canyonos deploy` while the dashboard is already running leaves it as it is.
 
+## How long logs are kept
+
+The dashboard keeps logs for a short time. Warnings and errors are kept longer than other
+logs. To keep logs for longer, send them to your own
+[OpenTelemetry receiver](WORKFLOW_CONFIG.md#oteldestinations).
+
+| Setting                       | Default | What it keeps                      |
+| ----------------------------- | ------- | ---------------------------------- |
+| `LOGS_RETENTION_DAYS`         | `7`     | Days of DEBUG and INFO logs        |
+| `LOGS_WARNING_RETENTION_DAYS` | `30`    | Days of WARN, ERROR and FATAL logs |
+
+Set them the same way as the metrics settings above.
+
 ## Use your own Postgres
 
 `DATABASE_URL` is the CanyonOS API's database: the CanyonOS API's data and the metrics,

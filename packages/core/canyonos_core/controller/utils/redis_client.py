@@ -353,6 +353,42 @@ local function reserve_budget(keys, args)
     return {}
 end
 
+-- Unless the request lock keys[1] exists, appends args[2], a log entry as JSON, to the
+-- call's log stream keys[2] and adds its bytes to the call's `logs_bytes` (keys[3]).
+-- Then drops the oldest entries until the stream holds at most args[3] entries and
+-- args[4] bytes, keeping at least the new one, and adds how many to `logs_dropped`.
+-- Each key with no expiry yet gets args[1] seconds, as in write_unless_locked. Returns
+-- the new entry's id, or nil when locked (controller/utils/log_entry.py).
+local function append_log(keys, args)
+    if redis.call('EXISTS', keys[1]) == 1 then
+        return false
+    end
+    local refused = too_large(args)
+    if refused then
+        return refused
+    end
+    local id = redis.call('XADD', keys[2], '*', 'e', args[2])
+    local bytes = redis.call('HINCRBY', keys[3], 'logs_bytes', #args[2])
+    local count = redis.call('XLEN', keys[2])
+    local dropped = 0
+    while count > 1 and (count > tonumber(args[3]) or bytes > tonumber(args[4])) do
+        local oldest = redis.call('XRANGE', keys[2], '-', '+', 'COUNT', 1)[1]
+        redis.call('XDEL', keys[2], oldest[1])
+        bytes = redis.call('HINCRBY', keys[3], 'logs_bytes', -#oldest[2][2])
+        count = count - 1
+        dropped = dropped + 1
+    end
+    if dropped > 0 then
+        redis.call('HINCRBY', keys[3], 'logs_dropped', dropped)
+    end
+    for _, key in ipairs({keys[2], keys[3]}) do
+        if redis.call('TTL', key) == -1 then
+            redis.call('EXPIRE', key, args[1])
+        end
+    end
+    return id
+end
+
 -- write_unless_locked, unless the hash keys[2] has REQUEST_ENDED_FIELD: the Global
 -- Controller ended the request, and its failure stays the outcome. Then returns
 -- 'request ended'. keys[3] is write_unless_locked's keys[2].
@@ -365,6 +401,7 @@ end
 
 redis.register_function('write_unless_locked', write_unless_locked)
 redis.register_function('write_unless_ended', write_unless_ended)
+redis.register_function('append_log', append_log)
 redis.register_function('reserve_budget', reserve_budget)
 """
 for _name, _value in (

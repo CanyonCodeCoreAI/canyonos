@@ -212,10 +212,15 @@ def _keep_futures(store, request_id):
 
 
 def _calls(store, request_id):
-    return {
-        future: store.hgetall(f"future:{future}")
-        for future in store.smembers(f"request:{request_id}:futures")
-    }
+    """The hash of each future `request_id` made, by future id, with its log stream's
+    entries as `logs`, a JSON array."""
+    calls = {}
+    for future in store.smembers(f"request:{request_id}:futures"):
+        record = store.hgetall(f"future:{future}")
+        entries = store.xrange(f"future:{future}:logs")
+        record["logs"] = "[" + ",".join(fields["e"] for _, fields in entries) + "]"
+        calls[future] = record
+    return calls
 
 
 def _send(recorder, governed: Governed) -> tuple[str, dict, dict]:

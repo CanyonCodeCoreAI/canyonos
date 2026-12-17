@@ -139,6 +139,10 @@ export const otelLogs = pgTable(
   },
   (table) => [
     index('idx_otel_logs_time').on(table.time_unix_nano),
+    // Logs below WARN by time, so retention deletes them without reading the warnings it keeps.
+    index('idx_otel_logs_below_warn_time')
+      .on(table.time_unix_nano)
+      .where(sql`${table.severity_number} IS NULL OR ${table.severity_number} < 13`),
     uniqueIndex('uq_otel_logs_log_id').on(table.log_id),
   ]
 );

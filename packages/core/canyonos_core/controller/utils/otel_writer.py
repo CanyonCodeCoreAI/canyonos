@@ -15,7 +15,13 @@ import logging
 import uuid
 
 from canyonos_core.controller.utils import otel_collector, postgres_writer
-from canyonos_core.controller.utils.log_entry import build_log_entry, sequence
+from canyonos_core.controller.utils.log_entry import (
+    ENTRY_FIELD,
+    LOGS_BYTES_FIELD,
+    build_log_entry,
+    log_stream_key,
+    sequence,
+)
 from canyonos_core.llm_gateway import pricing
 
 
@@ -172,28 +178,84 @@ def _span_row(raw, redis_client, workflow_group_id):
     return row
 
 
-def _log_rows(rows, workflow_group_id):
-    """One log row per entry in each future row's `logs` field. `log_id` is
-    `{future_id}:{sequence}`, the entry's sequence number (log_entry.sequence), so a
-    future read again yields the same ids, also after the cap dropped older entries."""
+def _text(value):
+    """A Redis reply as text."""
+    return value.decode("utf-8") if isinstance(value, bytes) else value
+
+
+def _stream_entries(redis_client, rows, log_cursors=None):
+    """The entries of each call's log stream, oldest first, as `{future_id: [(log_id,
+    entry), ...]}`, and the id of the last entry read of each, as `{future_id: stream
+    id}`. With `log_cursors`, only the entries after the one it holds for the call. The
+    caller moves `log_cursors` on only once the entries are stored.
+
+    Only calls with a `logs_bytes` field are read, since every call with a stream has
+    one, and all streams in one round trip. `log_id` is `{future_id}:{stream id}`, so an
+    entry read again yields the same id."""
+    future_ids = [
+        row["future_id"]
+        for row in rows
+        if row.get("future_id") and row.get(LOGS_BYTES_FIELD) is not None
+    ]
+    if not future_ids:
+        return {}, {}
+    pipe = redis_client.client.pipeline(transaction=False)
+    for future_id in future_ids:
+        after = log_cursors.get(future_id) if log_cursors is not None else None
+        pipe.xrange(log_stream_key(future_id), f"({after}" if after else "-", "+")
+    entries_by_future, read_to = {}, {}
+    for future_id, stream in zip(future_ids, pipe.execute()):
+        entries = []
+        for stream_id, fields in stream:
+            stream_id = _text(stream_id)
+            read_to[future_id] = stream_id
+            text = fields.get(ENTRY_FIELD.encode()) or fields.get(ENTRY_FIELD)
+            try:
+                entry = json.loads(_text(text))
+            except (json.JSONDecodeError, TypeError):
+                logger.warning(
+                    "Dropping an unreadable log entry of future %s", future_id
+                )
+                continue
+            entries.append((f"{future_id}:{stream_id}", entry))
+        entries_by_future[future_id] = entries
+    return entries_by_future, read_to
+
+
+def _field_entries(raw):
+    """The entries of a call's `logs` field, written before logs were a stream, as
+    (log_id, entry). `log_id` is `{future_id}:{sequence}` (log_entry.sequence)."""
+    fid = raw.get("future_id")
+    try:
+        entries = json.loads(raw.get("logs") or "[]")
+    except (json.JSONDecodeError, TypeError):
+        logger.warning("Dropping unparseable logs field for future %s", fid)
+        return []
+    if not isinstance(entries, list):
+        return []
+    return [
+        (f"{fid}:{sequence(entry, index)}", entry)
+        for index, entry in enumerate(entries)
+    ]
+
+
+def _log_rows(rows, workflow_group_id, stream_entries):
+    """One log row per log entry of each future row: those in its log stream, given as
+    `stream_entries` (_stream_entries), and those in its `logs` field from before logs
+    were a stream."""
     log_rows = []
     for raw in rows:
         fid = raw.get("future_id")
-        logs_json = raw.get("logs")
-        if not fid or not logs_json:
+        if not fid:
             continue
-        try:
-            entries = json.loads(logs_json)
-        except (json.JSONDecodeError, TypeError):
-            logger.warning("Dropping unparseable logs field for future %s", fid)
-            continue
-        for index, entry in enumerate(entries):
+        entries = _field_entries(raw) + stream_entries.get(fid, [])
+        for log_id, entry in entries:
             if not isinstance(entry, dict):
                 continue
             log_rows.append(
                 _log_params(
                     entry,
-                    f"{fid}:{sequence(entry, index)}",
+                    log_id,
                     fid,
                     raw.get("request_id"),
                     workflow_group_id,
@@ -278,7 +340,7 @@ def _pull_telemetry(redis_client, finished=None):
     rows = []
     present = set()
     for key in redis_client.scan_keys("future:*"):
-        if key.endswith(":children") or key.endswith(":consumers"):
+        if key.endswith((":children", ":consumers", ":logs")):
             continue
         future_id = key.split(":")[1]
         # A Redis scan can return the same key twice.
@@ -307,10 +369,11 @@ def _read_futures(redis_client, future_ids):
     return rows
 
 
-def _records(rows, redis_client, workflow_group_id, workflow_ids):
+def _records(rows, redis_client, workflow_group_id, workflow_ids, log_cursors=None):
     """The span and log records of these future rows, in the shape of the dashboard's
-    tables: a span for each finished future, and every log. Each gets its agent's
-    workflow_id from `workflow_ids`, by workflow name."""
+    tables, and the log cursors past the logs read (_stream_entries): a span for each
+    finished future, and every log, or with `log_cursors` only the logs not read before.
+    Each gets its agent's workflow_id from `workflow_ids`, by workflow name."""
     for row in rows:
         # A future's service is its agent, named `<workflow>.<agent>`.
         row["workflow_id"] = workflow_ids.get(row.get("service", "").partition(".")[0])
@@ -320,10 +383,12 @@ def _records(rows, redis_client, workflow_group_id, workflow_ids):
         if raw.get("finished_at")
         and (span := _span_row(raw, redis_client, workflow_group_id))
     ]
+    stream_entries, read_to = _stream_entries(redis_client, rows, log_cursors)
     logs = [
-        postgres_writer.log_record(row) for row in _log_rows(rows, workflow_group_id)
+        postgres_writer.log_record(row)
+        for row in _log_rows(rows, workflow_group_id, stream_entries)
     ]
-    return spans, logs
+    return spans, logs, read_to
 
 
 def store_metrics(samples):
@@ -334,19 +399,34 @@ def store_metrics(samples):
     otel_collector.send_metrics(records)
 
 
-def send_telemetry(redis_client, workflow_group_id, workflow_ids, finished=None):
+def send_telemetry(
+    redis_client, workflow_group_id, workflow_ids, finished=None, log_cursors=None
+):
     """Pull per-execution future rows from Redis and store their spans and logs. The GC
     calls this once per poll for each machine's Redis, keeping `finished` (see
-    _pull_telemetry) between polls. Returns the rows it read.
+    _pull_telemetry) and `log_cursors` (see _stream_entries) between polls, so a poll
+    reads only the log entries written since the last one. Returns the rows it read.
     """
     rows = _pull_telemetry(redis_client, finished)
-    spans, logs = _records(rows, redis_client, workflow_group_id, workflow_ids)
+    spans, logs, read_to = _records(
+        rows, redis_client, workflow_group_id, workflow_ids, log_cursors
+    )
     stored = postgres_writer.write_spans(spans)
     stored = postgres_writer.write_logs(logs) and stored
-    # Only calls whose spans and logs the database took count as finished: the next
-    # poll sends the others again, and the memory guard drops only what is stored.
-    if finished is not None and stored:
+    # Only calls whose spans and logs the database took count as finished, and only
+    # stored log entries move a cursor: the next poll sends the others again, and the
+    # memory guard drops only what is stored.
+    if not stored:
+        return rows
+    if finished is not None:
         finished.update(row["future_id"] for row in rows if row.get("finished_at"))
+    if log_cursors is not None:
+        log_cursors.update(read_to)
+        # A finished call is not read again, and a cleaned up one is gone.
+        running = {row["future_id"] for row in rows if not row.get("finished_at")}
+        for future_id in list(log_cursors):
+            if future_id not in running:
+                del log_cursors[future_id]
     return rows
 
 
@@ -400,7 +480,7 @@ def deliver_completed_requests(
     spans, logs = {}, {}
     for redis_client in redis_clients:
         rows = _read_futures(redis_client, wanted)
-        client_spans, client_logs = _records(
+        client_spans, client_logs, _ = _records(
             rows, redis_client, workflow_group_id, workflow_ids
         )
         spans.update((record["span_id"], record) for record in client_spans)

@@ -38,18 +38,21 @@ Fields currently written into `future:{future_id}`, and where:
 | `error_count`               | `llm_gateway/hooks.py` (Bedrock call error flag) |
 | `gen_ai.usage.cache_read.input_tokens` | `llm_gateway/hooks.py` |
 | `input_cache_write_tokens`  | `llm_gateway/hooks.py` |
-| `logs`                      | `future.py`, `local_controller.py` (`_mark_future_failed`), `log_handler.py` (`LogHandler`) -- JSON-encoded array of OTel Log Data Model entries; see below. A log line written after cleanup has locked the request adds nothing |
+| `logs`                      | none any more -- a JSON-encoded array of log entries, from before a call's logs were a stream. The Global Controller still reads it; see below |
+| `logs_bytes`                | `log_entry.py` (`append_log_entry`, `log_commands`), `controller/utils/redis_memory.py` -- the bytes of the entries in the call's log stream |
 | `args_dropped`, `args_bytes` | `controller/utils/redis_memory.py` -- set when the Global Controller removed `args` of a finished call to free memory in Redis; `args_bytes` is its size |
-| `logs_dropped`              | `controller/utils/redis_memory.py` and `log_entry.py` (`append_log_entry`) -- how many of the oldest log lines were removed: by the Global Controller to free memory in Redis, each one a `0` in `logs` so the other lines keep their place, or by the per-call cap on `logs`, which deletes them; absent when none |
+| `logs_dropped`              | `log_entry.py` (`append_log_entry`) and `controller/utils/redis_memory.py` -- how many of the oldest entries were trimmed from the call's log stream: by the per-call cap, or by the Global Controller to free memory in Redis; absent when none |
 | `request_ended`             | the Global Controller (`_end_request`, through `WriteResult`) -- on a root call whose request it ended past a time limit; a later outcome of the call does not replace that failure |
 | `input_bytes`               | the CanyonOS API -- on a root call refused because its input was over the workflow's max input size, which then has no `args` |
 
-## The `logs` field
+## The log stream
 
-`logs` holds a JSON-encoded array of OTel Log Data Model dicts (`Timestamp`, `SeverityNumber`,
-`SeverityText`, `Body`, `Attributes`, `Resource`), appended to (never overwritten) via
-`append_log_entry` and `logs_with_entry` in `controller/utils/log_entry.py`. Two writers feed
-it, split strictly by severity, and neither is optional for the range it covers:
+A call's logs are in the Redis stream `future:<future_id>:logs`. Each stream entry has one
+field, `e`, an OTel Log Data Model dict as JSON (`Timestamp`, `SeverityNumber`,
+`SeverityText`, `Body`, `Attributes`, `Resource`). `append_log_entry` and `log_commands` in
+`controller/utils/log_entry.py` add entries. A line written after cleanup has locked the
+request adds nothing. Two writers feed it, split strictly by severity, and neither is
+optional for the range it covers:
 
 - **WARNING and above** (failures): written by `_mark_future_failed` and
   `Future._submit_request`'s gRPC-failure handler, via `build_failure_entry`, in the same
@@ -63,13 +66,21 @@ it, split strictly by severity, and neither is optional for the range it covers:
   `logs:` key in `workflow_group.yaml`, on by default -- set `logs: false` to opt out).
   `LogHandler` explicitly refuses to handle WARNING and above so it can never duplicate what the
   failure path already wrote, and skips the Local Controller's own lines, which go only to the
-  container's stdout.
+  container's stdout. It also skips the lines of the HTTP and model clients (`httpx`,
+  `httpcore`, `openai`, `anthropic`, `litellm`, `urllib3`), which write one per model call.
+  Set `CANYONOS_MODEL_CALL_LOGS=true` in the agent's environment to keep them.
 
-A call keeps its newest 1,000 entries, up to 512 KB, and cuts one entry's `Body` at 16,000
-characters (`capped_logs`). The newest are kept because a call's last lines, and its
-failure, say most about how it ended. Each entry carries a `Sequence` number that never
-changes; the Global Controller uses it in the log row's id (`<future_id>:<Sequence>`), so
-lines it stored at an earlier poll stay in the dashboard after the cap drops them.
+A call keeps its newest 1,000 entries, up to 512 KB (`logs_bytes`), and cuts one entry's
+`Body` at 16,000 characters. The newest are kept because a call's last lines, and its
+failure, say most about how it ended. A failure's entry is written in one step with the
+failure, so it skips the cap. The Global Controller reads only the entries added since its
+last poll, and uses the stream entry's id in the log row's id
+(`<future_id>:<stream entry id>`), so lines it stored at an earlier poll stay in the
+dashboard after the cap drops them.
+
+A call written before its logs were a stream keeps them in the `logs` field, a JSON array of
+the same dicts, each with a `Sequence` number. The Global Controller reads that field too,
+with `<future_id>:<Sequence>` as the log row's id.
 
 When `logs_enabled` is false, only the WARNING-and-above writer ever runs, so a failed future
 still gets `error`/`failed` set and consumers/origin still get notified -- it just has no `logs`

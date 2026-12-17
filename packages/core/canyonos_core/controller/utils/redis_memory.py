@@ -21,8 +21,9 @@ and notes the drop in the record:
 1. The result of a request already cleaned up (`request:<id>:result`). Its result is in
    the CanyonOS API's database, which `GET /status` reads instead.
 2. The input (`args`) of a finished call whose span is already stored.
-3. The oldest log lines of a finished call past LOG_LINES_PER_CALL, once stored. Each
-   one dropped becomes a 0 in its place, so the others keep their ids.
+3. The oldest log lines of a finished call past LOG_LINES_PER_CALL, once stored, trimmed
+   from its log stream `future:<id>:logs`. The others keep their stream ids, and so
+   their ids in the dashboard.
 4. Requests past their deadline: nothing here. The Global Controller ends such a
    request (controller/request_deadlines.py), and its keys leave by the usual cleanup
    or expire 24 hours after their first write (_drop_requests_past_deadline).
@@ -31,7 +32,6 @@ It never drops anything of a request with a question waiting on a person
 (`request:<id>:waiting` not empty). It only uses SCAN, never KEYS.
 """
 
-import json
 import logging
 import time
 
@@ -63,7 +63,8 @@ REFUSE_RATIO = 0.85
 TARGET_RATIO = 0.75
 # The log lines a finished call keeps in Redis when room is needed.
 LOG_LINES_PER_CALL = 100
-# A log line takes at least this many bytes, so a shorter `logs` field is never read.
+# A log line takes at least this many bytes, so a call with fewer bytes of logs
+# (`logs_bytes`) is never read.
 _MIN_LOG_LINE_BYTES = 64
 # Keys looked at between two reads of INFO.
 _BATCH = 200
@@ -329,22 +330,27 @@ class RedisMemoryGuard:
             sizes = [int(size or 0) for size in pipe.execute()]
             yield sum(1 for size in sizes if size), sum(sizes)
 
-    def _finished_calls(self, field, min_bytes):
+    def _finished_calls(self, field, min_bytes, counted=False):
         """Batches of (future key, request id) of the finished calls whose `field` holds
-        at least `min_bytes` and is already stored: the call's span is in the CanyonOS
-        API's database (stored_futures), or its request is delivered."""
+        at least `min_bytes`, or with `counted` is a number of at least `min_bytes`, and
+        is already stored: the call's span is in the CanyonOS API's database
+        (stored_futures), or its request is delivered."""
         for keys in self._scan("future:*"):
             # A call's hash, not its `:children` or `:consumers`.
             keys = [key for key in keys if key.count(":") == 1]
             pipe = self._client.pipeline(transaction=False)
             for key in keys:
                 pipe.hmget(key, ("request_id", "finished_at"))
-                pipe.hstrlen(key, field)
+                if counted:
+                    pipe.hget(key, field)
+                else:
+                    pipe.hstrlen(key, field)
             replies = pipe.execute()
             candidates = []
             for index, key in enumerate(keys):
                 request_id, finished_at = replies[2 * index]
-                if request_id and finished_at and replies[2 * index + 1] >= min_bytes:
+                size = int(replies[2 * index + 1] or 0)
+                if request_id and finished_at and size >= min_bytes:
                     candidates.append((key, _decode(request_id)))
             if not candidates:
                 continue
@@ -378,7 +384,7 @@ class RedisMemoryGuard:
         """Step 3: the oldest log lines of each finished call already stored, past
         LOG_LINES_PER_CALL."""
         min_bytes = LOG_LINES_PER_CALL * _MIN_LOG_LINE_BYTES
-        for calls in self._finished_calls("logs", min_bytes):
+        for calls in self._finished_calls("logs_bytes", min_bytes, counted=True):
             count = size = 0
             for key, request_id in calls:
                 lines, freed = self._trim_logs(key, request_id)
@@ -388,36 +394,32 @@ class RedisMemoryGuard:
                 yield count, size
 
     def _trim_logs(self, key, request_id):
-        """Replace the oldest log lines of call `key` past LOG_LINES_PER_CALL with 0, and
-        add how many to its `logs_dropped`. Skipped when its request waits on a person, or
-        when the call's hash changes meanwhile. Returns (lines, bytes) dropped."""
+        """Trim the log stream of call `key` to its newest LOG_LINES_PER_CALL entries,
+        take their bytes off its `logs_bytes` and add how many to its `logs_dropped`.
+        Skipped when its request waits on a person, or when the call or its stream
+        changes meanwhile. Returns (lines, bytes) dropped."""
         waiting_key = _waiting_key(request_id)
+        stream = f"{key}:logs"
         with self._client.pipeline(transaction=True) as pipe:
             try:
-                pipe.watch(key, waiting_key)
+                pipe.watch(key, stream, waiting_key)
                 if pipe.llen(waiting_key):
                     return 0, 0
-                raw = pipe.hget(key, "logs")
-                if not raw:
-                    return 0, 0
-                entries = json.loads(raw)
-                lines = [
-                    i for i, entry in enumerate(entries) if isinstance(entry, dict)
-                ]
-                extra = len(lines) - LOG_LINES_PER_CALL
+                extra = pipe.xlen(stream) - LOG_LINES_PER_CALL
                 if extra <= 0:
                     return 0, 0
-                for index in lines[:extra]:
-                    entries[index] = 0
-                trimmed = json.dumps(entries)
+                oldest = pipe.xrange(stream, "-", "+", count=extra)
+                freed = sum(
+                    len(fields.get(b"e") or fields.get("e") or b"")
+                    for _, fields in oldest
+                )
                 pipe.multi()
-                pipe.hset(key, "logs", trimmed)
+                pipe.xtrim(stream, maxlen=LOG_LINES_PER_CALL, approximate=False)
+                pipe.hincrby(key, "logs_bytes", -freed)
                 pipe.hincrby(key, "logs_dropped", extra)
                 pipe.execute()
-                return extra, len(raw) - len(trimmed.encode())
+                return extra, freed
             except redis.exceptions.WatchError:
-                return 0, 0
-            except (TypeError, ValueError):
                 return 0, 0
 
     def _drop_requests_past_deadline(self):

@@ -97,6 +97,16 @@ const metrics = {
   ),
 };
 
+/** How long the dashboard keeps logs. OTel export is the long-term store. */
+const logs = {
+  retentionDays: resolveRetentionDays('LOGS_RETENTION_DAYS', env.LOGS_RETENTION_DAYS, 7),
+  warningRetentionDays: resolveRetentionDays(
+    'LOGS_WARNING_RETENTION_DAYS',
+    env.LOGS_WARNING_RETENTION_DAYS,
+    30
+  ),
+};
+
 const docker = {
   // The Docker Engine socket /v1/workflow-groups drives each workflow group's Global Controller container
   // through; empty runs the API without Docker, and every /v1/workflow-groups route answers 503.
@@ -157,6 +167,7 @@ export const config = {
   canyonos,
   registry,
   metrics,
+  logs,
   docker,
   workflowGroups,
   runtime,

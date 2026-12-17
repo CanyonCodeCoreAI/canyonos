@@ -479,6 +479,7 @@ def check_late_writes():
     new call and a waiter on the finished request change nothing or fail at once."""
     request_id, future = uuid.uuid4().hex, new_future()
     future_key, cost_key = f"future:{future}", f"request:{request_id}:cost"
+    log_key = f"{future_key}:logs"
     reserved_key = f"request:{request_id}:reserved"
     REDIS.sadd(f"request:{request_id}:futures", future)
     client = RedisClient(
@@ -497,7 +498,7 @@ def check_late_writes():
 
     write_late("a line while the request runs")
     check("a call records its request's cost", REDIS.exists(cost_key))
-    check("a log line reaches its running future", REDIS.hexists(future_key, "logs"))
+    check("a log line reaches its running future", REDIS.exists(log_key))
     # A call still in flight when the request finishes.
     REDIS.hset(reserved_key, "late-call", 1)
     marker = f"telemetry:delivered:{request_id}"
@@ -518,13 +519,13 @@ def check_late_writes():
     check(
         "cleanup deletes the request keys and refuses a future registered after it",
         not REDIS.exists(
-            future_key, cost_key, reserved_key, marker, futures_key, late_key
+            future_key, log_key, cost_key, reserved_key, marker, futures_key, late_key
         ),
     )
     write_late("a line after cleanup")
     check(
         "a call and a log line after cleanup recreate no key",
-        not REDIS.exists(future_key, cost_key),
+        not REDIS.exists(future_key, log_key, cost_key),
     )
     post("/v1/chat/completions", body, future, None, request_id, "late-call").read()
     check(
@@ -587,7 +588,7 @@ def check_late_writes():
     post("/v1/chat/completions", priced, future, request_id=request_id).read()
     check(
         "a call and a log line after cleanup recreate no key",
-        not REDIS.exists(future_key, cost_key),
+        not REDIS.exists(future_key, log_key, cost_key),
     )
     peer = types.SimpleNamespace(peer=lambda: "gateway-check")
     for note in ({"result": "late"}, {"failed": 1, "error": "late"}):

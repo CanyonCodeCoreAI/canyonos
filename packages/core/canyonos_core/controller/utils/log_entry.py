@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Build and accumulate the OTel Log Data Model-shaped records kept in a future's `logs` field.
+"""Build the OTel Log Data Model-shaped records of a call's logs, and append them to its log
+stream in Redis, `future:{id}:logs`.
 
 `build_failure_entry` and `build_log_entry` are a matched pair with a fixed boundary between
 them: `build_failure_entry` covers every WARNING-and-above failure and is always invoked by
@@ -9,6 +10,10 @@ them: `build_failure_entry` covers every WARNING-and-above failure and is always
 covers ambient DEBUG/INFO records only, captured by `LogHandler` and gated by a config flag off
 by default. Nothing may widen `LogHandler` to WARNING-and-above -- that range is exclusively
 `build_failure_entry`'s, and overlap means the same event gets recorded twice.
+
+A line is appended with one stream entry, so writing it costs the same however long the
+call has run. A call written before its logs were a stream keeps them in its hash's `logs`
+field, a JSON list; the Global Controller still reads that field.
 """
 
 import json
@@ -17,19 +22,26 @@ import time
 import traceback
 
 try:
-    from canyonos_core.controller.utils.redis_client import write_unless_locked
+    from canyonos_core.controller.utils.redis_client import (
+        REQUEST_KEY_TTL_SECONDS,
+        call_function,
+    )
 except ImportError:
-    from redis_client import write_unless_locked
+    from redis_client import REQUEST_KEY_TTL_SECONDS, call_function
 
 # A call keeps at most this many log entries and this many bytes of them in Redis, its
-# newest. Each entry has a sequence number that never changes, so the Global Controller,
-# which stores the logs of a running call at every poll, has most dropped lines already.
+# newest. The Global Controller stores the new entries of a running call at every poll, so
+# it has most dropped lines already.
 MAX_LOG_ENTRIES = 1000
 MAX_LOG_BYTES = 512 * 1024
 # One entry's message is cut to this many characters.
 MAX_LOG_BODY_CHARACTERS = 16_000
 # The future's field that counts the entries the cap dropped.
 LOGS_DROPPED_FIELD = "logs_dropped"
+# The future's field that holds the bytes of the entries in its log stream.
+LOGS_BYTES_FIELD = "logs_bytes"
+# The field of a stream entry that holds the log record, as JSON.
+ENTRY_FIELD = "e"
 
 # Base OTel SeverityNumber per stdlib level's range: https://opentelemetry.io/docs/specs/otel/logs/data-model/
 _SEVERITY_NUMBER = {
@@ -123,24 +135,21 @@ def build_log_entry(record, replica_id=None, agent_name=None, address=None):
     )
 
 
+def log_stream_key(future_id):
+    """The Redis stream that holds a call's log entries."""
+    return f"future:{future_id}:logs"
+
+
 def sequence(entry, index):
-    """An entry's sequence number in its call's logs: the one it was given, or its
-    place in the list for an entry written before entries had one."""
+    """An entry's sequence number in a call's `logs` field, from before logs were a
+    stream: the one it was given, or its place in the list."""
     number = entry.get("Sequence") if isinstance(entry, dict) else None
     return number if isinstance(number, int) else index
 
 
-def capped_logs(existing, entry):
-    """A future's `logs` field with `entry` added, as JSON, and how many older entries
-    were dropped to keep it within MAX_LOG_ENTRIES and MAX_LOG_BYTES. The newest are
-    kept: a call's last lines, and its failure, say most about how it ended. Prior logs
-    that can't be read are dropped."""
-    try:
-        logs = json.loads(existing) if existing else []
-    except (TypeError, ValueError):
-        logs = []
-    if not isinstance(logs, list):
-        logs = []
+def entry_text(entry):
+    """`entry` as the JSON a stream entry holds, its message cut to
+    MAX_LOG_BODY_CHARACTERS."""
     body = entry.get("Body")
     if isinstance(body, str) and len(body) > MAX_LOG_BODY_CHARACTERS:
         entry = {
@@ -148,32 +157,38 @@ def capped_logs(existing, entry):
             "Body": f"{body[:MAX_LOG_BODY_CHARACTERS]}... "
             f"({len(body) - MAX_LOG_BODY_CHARACTERS} more characters)",
         }
-    last = sequence(logs[-1], len(logs) - 1) if logs else -1
-    logs.append({**entry, "Sequence": last + 1})
-    dropped = max(0, len(logs) - MAX_LOG_ENTRIES)
-    del logs[:dropped]
-    text = json.dumps(logs)
-    while len(text) > MAX_LOG_BYTES and len(logs) > 1:
-        # Drop about the share that is over, at least one entry.
-        over = max(1, len(logs) * (len(text) - MAX_LOG_BYTES) // len(text))
-        del logs[:over]
-        dropped += over
-        text = json.dumps(logs)
-    return text, dropped
+    return json.dumps(entry)
 
 
-def logs_with_entry(existing, entry):
-    """A future's `logs` field with `entry` added, as JSON, kept within the cap
-    (capped_logs)."""
-    return capped_logs(existing, entry)[0]
+def log_commands(future_id, entry):
+    """The write_unless_locked commands that append `entry` to a call's log stream. For
+    a call's failure, written in the same step as the failure itself. It is one entry,
+    so these skip the cap."""
+    text = entry_text(entry)
+    return [
+        ("XADD", log_stream_key(future_id), "*", ENTRY_FIELD, text),
+        ("HINCRBY", f"future:{future_id}", LOGS_BYTES_FIELD, len(text)),
+    ]
 
 
-def append_log_entry(redis_client, request_id, future_key, entry):
-    """Append entry to the future's `logs` hash field, preserving prior entries up to
-    the cap (capped_logs) and counting dropped ones in its `logs_dropped` field;
-    nothing once cleanup has locked its request."""
-    logs, dropped = capped_logs(redis_client.hget(future_key, "logs"), entry)
-    commands = [("HSET", future_key, "logs", logs)]
-    if dropped:
-        commands.append(("HINCRBY", future_key, LOGS_DROPPED_FIELD, dropped))
-    write_unless_locked(redis_client.client, request_id, *commands)
+def append_log_entry(redis_client, request_id, future_id, entry):
+    """Append `entry` to the call's log stream, keeping it within MAX_LOG_ENTRIES and
+    MAX_LOG_BYTES and counting dropped entries in the future's `logs_dropped` field. The
+    newest are kept: a call's last lines say most about how it ended. Nothing is written
+    once cleanup has locked the request. Runs as the `append_log` function of the
+    `canyonos` Redis function library (redis_client.FUNCTION_LIBRARY)."""
+    call_function(
+        redis_client.client,
+        "append_log",
+        [
+            f"request:{request_id}:locked",
+            log_stream_key(future_id),
+            f"future:{future_id}",
+        ],
+        [
+            REQUEST_KEY_TTL_SECONDS,
+            entry_text(entry),
+            MAX_LOG_ENTRIES,
+            MAX_LOG_BYTES,
+        ],
+    )

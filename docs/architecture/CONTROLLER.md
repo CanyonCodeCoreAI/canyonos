@@ -311,8 +311,8 @@ What the Global Controller removes, in this order:
    /status` then reads the result from the request's root span in the CanyonOS API's
    database.
 2. The input (`args`) of a finished call whose span is already stored.
-3. The oldest log lines of a finished call past 100, once stored. Each one removed
-   becomes a `0`, so the others keep their ids.
+3. The oldest log lines of a finished call past 100, once stored. They are trimmed from
+   its log stream, and the others keep their ids.
 4. Requests past their deadline. Not done yet: requests have no deadline.
 
 It never removes anything of a request that waits on a person (`request:<id>:waiting`
@@ -671,10 +671,12 @@ forever:
   with 413 before anything else is written. Its id, size, time and reason are kept as
   a failed root call with `error_name` `InputTooLarge`, without the input. A Local
   Controller checks a root call's input again when it admits it.
-- A call keeps its newest 1,000 log entries, up to 512 KB, in its `logs` field. Older
-  entries are dropped and counted in `logs_dropped`. Each entry has a `Sequence` number
-  that never changes, which the Global Controller uses as the log row's id, so the lines
-  it already stored at earlier polls stay in the dashboard.
+- A call keeps its newest 1,000 log entries, up to 512 KB, in its log stream
+  `future:<future_id>:logs`. Older entries are dropped and counted in `logs_dropped`.
+  Adding a line is one stream entry, so it costs the same however long the call runs.
+  At each poll the Global Controller stores only the entries written since its last
+  poll. The stream entry's id is part of the log row's id, so lines it already stored
+  stay in the dashboard after the cap drops them.
 - When a replica is removed, the Reconciler (on Kubernetes, the operator) deletes its
   `controller:<host>:<port>:status`, `:metrics` and `:draining` keys, and its
   `agent:<replica_id>:hourly_cost` expires a day later.
@@ -707,7 +709,7 @@ The keys another component or a contributor needs. The Reconciler's are in
 | `routing_table:addresses`, `:stateful`, `:replicas`, `:up`        | where each agent's replicas are                                 | kept current by the Reconciler or operator         |
 | `controller:<host>:<port>:status`, `:metrics`, `:draining`        | replica status, heartbeat and counters (`canyonos.agent.results.dropped` among them), drain flag | deleted when the replica is removed; heartbeat every `CANYONOS_POLL_INTERVAL` (5 s) |
 | `limits:max_input_bytes`, `limits:max_running_seconds`, `limits:max_waiting_seconds` | each workflow's request limits from the `limits:` of its `policy.yaml`, by workflow name, on every machine's Redis | rewritten on each config publish |
-| `future:<future_id>`, `:children`, `:consumers`                   | one call's record, and the replicas waiting on it               | deleted at cleanup; expires 24 h after its first write |
+| `future:<future_id>`, `:children`, `:consumers`, `:logs`          | one call's record, the replicas waiting on it, and its logs      | deleted at cleanup; expires 24 h after its first write |
 | `request:<request_id>:futures`, `:context`, `:future`, `:waiting` | a request's futures, context, root future and open questions; each `:waiting` entry is `{"future_id", "question", "asked_at", "expires_at", "agent"}`, times in epoch ms ([ENDPOINT](ENDPOINT.md#answering-a-question)) | deleted at cleanup; expires 24 h after its first write, renewed while the request is open |
 | `request:<request_id>:max_cost`, `:cost`, `:reserved`, `:switched_to`, `:spend_approved` | the request's budget, in the main machine's Redis, which other machines reach at `CANYONOS_BUDGET_REDIS`: its max cost, LLM cost, the most each of its calls in flight can cost (a hash by call, each `<usd> <expires at>`), the model on_max_cost switched it to, and the answer to going past a pausing spend rule | deleted at cleanup; expires 24 h after its first write; a reservation expires after 15 minutes, and so does `:reserved` after its newest one |
 | `request:cost_gaps:<workflow>`, `:hosts`                          | in the main machine's Redis, the workflow's model calls whose cost was not fully recorded, by reason, and the hosts the proxy did not check ([LLM Gateway](LLM_GATEWAY.md#missing-cost)) | no expiry |
