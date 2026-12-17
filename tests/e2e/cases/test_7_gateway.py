@@ -15,10 +15,15 @@ tokens the query's model calls record (test_3, `llm` trait)."""
 from pathlib import Path
 
 from ..fleet import routed_replicas, store
-from ..harness import docker, manifest, qualified
+from ..harness import REPO_ROOT, docker, manifest, qualified
 
 GATEWAY_CHECK = Path(__file__).parent.parent / "gateway_check.py"
 IN_REPLICA = "/tmp/gateway_check.py"
+# The Global Controller's cleanup, which no replica image carries, beside the check that runs it.
+REQUEST_CLEANUP = (
+    REPO_ROOT / "packages/core/canyonos_core/controller/utils/request_cleanup.py"
+)
+CLEANUP_IN_REPLICA = "/tmp/request_cleanup.py"
 
 
 def test_gateway_inside_a_replica(recorder, deployed):
@@ -33,7 +38,12 @@ def test_gateway_inside_a_replica(recorder, deployed):
     state = docker(recorder, ["inspect", "-f", "{{.State.Status}}", replica]).output
     assert state.strip() == "running", f"{replica} is {state.strip()}"
     docker(recorder, ["cp", str(GATEWAY_CHECK), f"{replica}:{IN_REPLICA}"])
+    docker(recorder, ["cp", str(REQUEST_CLEANUP), f"{replica}:{CLEANUP_IN_REPLICA}"])
     try:
         docker(recorder, ["exec", replica, "python", IN_REPLICA], timeout=300)
     finally:
-        docker(recorder, ["exec", replica, "rm", "-f", IN_REPLICA], check=False)
+        docker(
+            recorder,
+            ["exec", replica, "rm", "-f", IN_REPLICA, CLEANUP_IN_REPLICA],
+            check=False,
+        )

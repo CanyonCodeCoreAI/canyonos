@@ -722,6 +722,7 @@ class LocalController(object):
                 ):
                     self._failed_leftovers = True
                     self._fail_unfinished()
+                self._release_cleaned_requests()
                 metrics = self._collect_metrics()
                 self.redis.hset_multiple(self._metrics_key, metrics)
                 with self._status_lock:
@@ -749,6 +750,22 @@ class LocalController(object):
                 self.request_queue.put(_DRAINED)
                 return
             self._metrics_stop_event.wait(self._metrics_interval)
+
+    def _release_cleaned_requests(self):
+        """Forget the open requests the Global Controller's cleanup has locked in this
+        machine's Redis: they are done, so a draining stateful replica stops waiting on
+        them."""
+        open_requests = list(self.servicer.open_requests)
+        if not open_requests:
+            return
+        locks = self.redis.client.mget(
+            [f"request:{request_id}:locked" for request_id in open_requests]
+        )
+        self.servicer.open_requests.difference_update(
+            request_id
+            for request_id, lock in zip(open_requests, locks)
+            if lock is not None
+        )
 
     def _is_idle(self):
         """The reconciler's idle check (ReplicaProvisioner._is_idle) on this replica's

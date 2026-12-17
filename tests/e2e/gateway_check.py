@@ -13,7 +13,8 @@ an agent function replace the ones its calls ask for, and that a killed gateway 
 back. The futures it records tokens on are deleted from Redis when it ends, whether it
 passed or not.
 
-Usage (inside the replica): python gateway_check.py
+Usage (inside the replica, beside a copy of the Global Controller's
+controller/utils/request_cleanup.py, which no replica image carries): python gateway_check.py
 """
 
 import json
@@ -29,7 +30,6 @@ import types
 import urllib.error
 import urllib.request
 import uuid
-from unittest.mock import patch
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import redis
@@ -488,22 +488,17 @@ def check_late_writes():
     futures_key = f"request:{request_id}:futures"
     late_future = uuid.uuid4().hex
     late_key = f"future:{late_future}"
-    smembers = servicer.redis.smembers
-
-    def read_futures(key):
-        ids = smembers(key)
-        write_unless_locked(
-            REDIS,
-            request_id,
-            ("HSET", late_key, "request_id", request_id),
-            ("SADD", futures_key, late_future),
-        )
-        return ids
-
-    with patch.object(servicer.redis, "smembers", side_effect=read_futures):
-        servicer._cleanup_request(request_id)
+    # Locking the request and reading its futures are one script, so a future registered
+    # around the cleanup is either deleted with it or refused after it.
+    cleanup_requests(client, [request_id])
+    write_unless_locked(
+        REDIS,
+        request_id,
+        ("HSET", late_key, "request_id", request_id),
+        ("SADD", futures_key, late_future),
+    )
     check(
-        "cleanup deletes the request keys without leaving a concurrent future behind",
+        "cleanup deletes the request keys and refuses a future registered after it",
         not REDIS.exists(
             future_key, cost_key, reserved_key, marker, futures_key, late_key
         ),
@@ -585,6 +580,7 @@ from local_controller_frontend import LocalControllerServicer  # noqa: E402
 from local_controller_pb2 import JsonResponse  # noqa: E402
 from log_handler import LogHandler  # noqa: E402
 from redis_client import RedisClient, connection_options, write_unless_locked  # noqa: E402
+from request_cleanup import cleanup_requests  # noqa: E402
 
 REDIS = redis.Redis(
     host=os.environ["CANYONOS_REDIS_HOST"],

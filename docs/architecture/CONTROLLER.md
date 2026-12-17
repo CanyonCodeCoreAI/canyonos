@@ -396,9 +396,13 @@ the path writes into. Its fields are in `controller/FUTURE_SCHEMA.md`.
   The [LLM Gateway](LLM_GATEWAY.md#telemetry) adds its telemetry.
 - When a request's root call finishes, its ID goes into `request:completed`.
 - The Global Controller's cleanup thread collects those, stores their telemetry in the
-  CanyonOS API's database and hands it to the OTel Collector, then tells every replica to clean up.
-- Each Local Controller locks the request against writes, keeps its root result and replica
-  for a day, and deletes its other keys.
+  CanyonOS API's database and hands it to the OTel Collector, then cleans each one up in
+  every machine's Redis itself (`controller/utils/request_cleanup.py`), in one round trip per
+  machine: a script per request locks it against writes, keeps its root result and replica for
+  a day, and deletes its other keys.
+- A stateful agent's replica holds each request it ran a call of (`open_requests` in its
+  heartbeat), which keeps its drain waiting, until its metrics thread finds the request's
+  `request:<request_id>:locked`.
 
 ### Results and `.value()`
 
@@ -431,7 +435,7 @@ The keys another component or a contributor needs. The Reconciler's are in
 | `request:<request_id>:futures`, `:context`, `:future`, `:waiting` | a request's futures, context, root future and open questions; each `:waiting` entry is `{"future_id", "question", "asked_at", "expires_at", "agent"}`, times in epoch ms ([ENDPOINT](ENDPOINT.md#answering-a-question)) | deleted at cleanup                         |
 | `request:<request_id>:max_cost`, `:cost`, `:reserved`, `:switched_to`, `:spend_approved` | the request's budget, in the main machine's Redis, which other machines reach at `CANYONOS_BUDGET_REDIS`: its max cost, LLM cost, the most each of its calls in flight can cost (a hash by call), the model on_max_cost switched it to, and the answer to going past a pausing spend rule | deleted at cleanup |
 | `request:<request_id>:result`                                     | the root future's outcome and replica, read by the CanyonOS API's `GET /status` | 1 day                                          |
-| `request:<request_id>:locked`                                     | set on every machine by cleanup; while it exists, writes to the request's keys are skipped | 1 day                                   |
+| `request:<request_id>:locked`                                     | set on every machine by cleanup; while it exists, writes to the request's keys are skipped, and a stateful replica stops holding the request | 1 day |
 | `telemetry:delivered:<request_id>` | the Global Controller has delivered the request's telemetry | deleted at cleanup or expires a day after its last write |
 | `request:completed`                                               | requests whose root call finished                               | removed once no machine holds a future of the request |
 | `reconciler:wake`, `:stopping`, `:images_ready`                   | signals from the Global Controller to the Reconciler            | `:stopping` expires after 60 s; the rest cleared at startup |
@@ -456,7 +460,6 @@ It does two things:
 | ------------- | ---------------------------------------------------------- | -------------------------------------------------------- |
 | `Execute`     | the caller's `Future` (local), a Local Controller (remote), the CanyonOS API (a workflow call, to the endpoint) | admits the call and puts it on the request queue |
 | `WriteResult` | a Local Controller (to origin or consumer), the CanyonOS API (an answer, to the endpoint) | `HSET future:<future_id>`, then fans out to its consumers |
-| `Cleanup`     | the Global Controller, to every replica                    | deletes a delivered request's keys and locks them a day  |
 
 Every method takes and returns a `JsonResponse`, a single `string response`. The service is
 defined in `controller/proto/local_controller.proto`.
@@ -477,7 +480,8 @@ All paths are under `packages/core/canyonos_core/`.
 | `controller/canyon_orchestrator.py`       | `CanyonOrchestrator`                                                     |
 | `kubernetes/orchestrator.py`, `run_gc.py` | `KubernetesOrchestrator`, and the Global Controller as a pod             |
 | `controller/local_controller.py`          | `LocalController`: startup, routing, execution, forwarding, drain        |
-| `controller/local_controller_frontend.py` | The gRPC server: admission, deduplication, `Cleanup`                     |
+| `controller/local_controller_frontend.py` | The gRPC server: admission, deduplication                                |
+| `controller/utils/request_cleanup.py`     | Delivered requests' cleanup, run by the Global Controller                |
 | `controller/future.py`                    | `Future` and its results                                                 |
 | `controller/lazy_values.py`               | The rewrite that lets agent code skip `.value()`                         |
 | `controller/proto/`                       | The gRPC definitions                                                     |

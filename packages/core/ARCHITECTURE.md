@@ -78,8 +78,9 @@ CanyonOS API (packages/api), on Docker, through the Docker Engine API:
                                      controller:<ep>:metrics  ──▶ GC poll, reconciler health
 
 
-   GC ──gRPC Cleanup──▶ LC          (the only direct GC → LC call)
    GC ◀──── Redis reads ──── LC     (status, metrics, future:*)
+   GC ───── Redis writes ───▶ LC    (cleanup locks and deletes a request's keys;
+                                     the GC never calls an LC directly)
 ```
 
 ## GC poll tick
@@ -98,13 +99,13 @@ CanyonOS API (packages/api), on Docker, through the Docker Engine API:
   ├─ _poll_machine_metrics
   │     └─ HGETALL machine:<host>:metrics     ─▶ Postgres otel_metrics (kind=machine)
   │
-  └─ _trigger_cleanup
+  └─ _trigger_cleanup                       (its own thread, woken after each tick)
         ├─ SMEMBERS request:completed          (every machine Redis)
-        ├─ gRPC Cleanup(request_ids) ────────▶ every LC, the endpoint's included
-        │                                        ├─ SET request:<id>:locked (1 day)
-        │                                        ├─ Keep the root outcome (1 day)
-        │                                        └─ DEL futures and request bookkeeping
-        └─ SREM request:completed
+        ├─ SREM request:completed              (requests whose futures are gone)
+        └─ cleanup_requests, one round trip per machine Redis: a script per delivered request
+              ├─ SET request:<id>:locked (1 day) ─▶ LC drops it from open_requests
+              ├─ Keep the root outcome (1 day)
+              └─ DEL futures and request bookkeeping
 ```
 
 ## Request lifecycle (endpoint API)

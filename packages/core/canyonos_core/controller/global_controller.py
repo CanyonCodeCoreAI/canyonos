@@ -79,7 +79,7 @@ from canyonos_core.controller.utils.redis_client import (
     password_env_args,
     redis_server_command,
 )
-from canyonos_core.controller.utils.grpc_options import open_channel
+from canyonos_core.controller.utils.request_cleanup import cleanup_requests
 from canyonos_core.schema import (
     SchemaError,
     check_deployment,
@@ -93,14 +93,7 @@ from canyonos_core.schema.otel_destinations import (
 )
 from canyonos_core.schema.yaml_lines import parse_failure
 
-sys.path.insert(0, os.path.abspath("grpc_stubs"))
-import local_controller_pb2
-import local_controller_pb2_grpc
-
 logging.basicConfig(level=logging.INFO)
-# How long before the GC tells every replica again to clean up a request it already
-# told them about, should a Cleanup have been lost.
-CLEANUP_RESEND_SECONDS = 30
 
 logger = logging.getLogger(__name__)
 
@@ -234,7 +227,6 @@ class GlobalController(ControllerContext):
         self._stopping = False
         self._metrics_collectors = {}  # host -> collector container name (one per host)
         self._last_status = {}  # address -> last known status
-        self._lc_stubs = {}  # address -> gRPC stub
         # Clean up anything a previous run left behind
         self.orchestrator.remove_stale_containers()
 
@@ -1473,20 +1465,11 @@ class GlobalController(ControllerContext):
         pass
 
     # ------------------------------------------------------------------ #
-    #  Cleanup trigger                                                     #
+    #  Cleanup                                                            #
     # ------------------------------------------------------------------ #
 
-    def _get_lc_stub(self, address):
-        """Get or create a cached gRPC stub for a local controller address."""
-        if address not in self._lc_stubs:
-            channel = open_channel(address)
-            self._lc_stubs[address] = local_controller_pb2_grpc.LocalControllerStub(
-                channel
-            )
-        return self._lc_stubs[address]
-
     def _cleanup_loop(self):
-        """Background thread: trigger cleanup right after each poll tick, or every cleanup_interval as a fallback."""
+        """Background thread: clean up right after each poll tick, or every cleanup_interval as a fallback."""
         while True:
             self._cleanup_ready.wait(timeout=self.cleanup_interval)
             self._cleanup_ready.clear()
@@ -1496,7 +1479,8 @@ class GlobalController(ControllerContext):
                 logger.warning("Cleanup loop encountered an error: %s", e)
 
     def _trigger_cleanup(self):
-        """Drain completed requests whose futures are gone, and broadcast a batched Cleanup gRPC to all replicas for every delivered one, gathered from every machine's Redis."""
+        """Drain completed requests whose futures are gone, and delete every delivered
+        one's keys from every machine's Redis."""
         # Falls back to self.redis alone if machine_redis is unset/empty.
         machine_redis_map = getattr(self, "machine_redis", None) or {}
         redis_clients = list(machine_redis_map.values()) or [self.redis]
@@ -1519,68 +1503,35 @@ class GlobalController(ControllerContext):
             self._workflow_ids(),
         )
         # A request leaves "request:completed" only once its futures are gone on every
-        # machine. A Cleanup that fails or never arrives leaves them in place, so the
-        # request stays delivered and is sent again next cycle.
+        # machine. A cleanup that fails on one leaves them in place there, so the
+        # request stays delivered and is cleaned up again next cycle.
         for client, completed in completed_by_client.items():
             to_remove = completed & gone
             if to_remove:
                 client.srem("request:completed", *to_remove)
         if gone:
             logger.info("Drained %d cleaned-up request(s)", len(gone))
-
-        # Requests every replica was told about recently stay delivered until their
-        # keys are deleted; telling them again each cycle only repeats the work. They are
-        # sent again after CLEANUP_RESEND_SECONDS, in case a Cleanup was lost.
-        sent_at = self.__dict__.setdefault("_cleanup_sent", {})
-        now = time.monotonic()
-        for request_id in list(sent_at):
-            if request_id not in delivered:
-                del sent_at[request_id]
-        delivered = {
-            request_id
-            for request_id in delivered
-            if now - sent_at.get(request_id, -CLEANUP_RESEND_SECONDS)
-            >= CLEANUP_RESEND_SECONDS
-        }
         if not delivered:
             return
 
-        payload = json.dumps({"request_ids": list(delivered)})
-
-        def _send(replica):
-            # Not replica["published_address"]: the GC container can't reach a host-published port.
-            address = replica["address"]
+        def clean(client):
             try:
-                stub = self._get_lc_stub(address)
-                stub.Cleanup(local_controller_pb2.JsonResponse(response=payload))
-                logger.debug(
-                    "Sent Cleanup batch of %d request(s) to %s",
-                    len(delivered),
-                    address,
-                )
-                return True
+                cleanup_requests(client, delivered)
             except Exception as e:
-                logger.warning("Failed to trigger cleanup on %s: %s", address, e)
-                return False
+                logger.warning(
+                    "Cleanup of %d request(s) failed on a machine's Redis: %s",
+                    len(delivered),
+                    e,
+                )
 
-        replicas = list_replicas(self.redis)
-        if not replicas:
-            logger.warning(
-                "No replicas to broadcast cleanup to; %d delivered request(s) wait "
-                "for the next cycle.",
-                len(delivered),
-            )
-            return
-
-        with ThreadPoolExecutor(max_workers=len(replicas)) as executor:
-            sent = sum(executor.map(_send, replicas))
-        if sent == len(replicas):
-            sent_at.update(dict.fromkeys(delivered, now))
+        # One round trip per machine, each in its own thread, so a slow Redis does not
+        # hold up the others.
+        with ThreadPoolExecutor(max_workers=len(redis_clients)) as executor:
+            list(executor.map(clean, redis_clients))
         logger.info(
-            "Sent cleanup for %d delivered request(s) to %d of %d replica(s)",
+            "Cleaned up %d delivered request(s) on %d machine(s)",
             len(delivered),
-            sent,
-            len(replicas),
+            len(redis_clients),
         )
 
     # ------------------------------------------------------------------ #

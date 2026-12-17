@@ -3,7 +3,8 @@
 
 """A workflow called through the CanyonOS API pauses for a person's answer, holds each
 call to an agent behind a review gate until a reviewer approves or rejects it, and
-recovers a failed result from the dashboard after its Redis result expires. The workflow
+recovers a failed result from the dashboard after its Redis result expires. Its stateful
+agent's replica holds each request it ran a call of until the request is cleaned up. The workflow
 group's internal traffic is mutual TLS, as every local deploy's is: its runtime refuses a
 caller without a certificate its CA signed, so each call and answer the API hands it
 proves the API presents one."""
@@ -18,6 +19,7 @@ import pytest
 import redis
 
 from ..conftest import DEPLOY_TIMEOUT
+from ..fleet import routed_replicas
 from ..harness import (
     answer,
     canyonos,
@@ -30,6 +32,7 @@ from ..harness import (
     grpc_answers,
     http,
     poll,
+    qualified,
     redis_client_files,
     workflow_dir,
     workflow_group_redis,
@@ -100,6 +103,14 @@ def human_input_deploy(recorder, images, tmp_path_factory):
     folder = workflow_dir(directory)
     (folder / "agents" / "workflow.py").write_text(WORKFLOW)
     (folder / "config" / "governance.yaml").write_text(GOVERNANCE)
+    workflow_config = folder / "config" / "workflow_config.yaml"
+    agent_entry = "  - name: HelloAgent\n"
+    assert agent_entry in workflow_config.read_text()
+    workflow_config.write_text(
+        workflow_config.read_text().replace(
+            agent_entry, f"{agent_entry}    stateful: true\n"
+        )
+    )
     try:
         canyonos(
             recorder, ["deploy", str(folder)], cwd=directory, timeout=DEPLOY_TIMEOUT
@@ -276,6 +287,49 @@ def test_a_reviewer_approves_a_gated_call_and_it_runs(recorder, human_input_depl
     assert status["status"] == "done", status
     assert status["result"] == {"greetings": ["Hello, Ada! I'm the HelloAgent!"]}
     assert _listed_questions(recorder, human_input_deploy, request_id) == []
+
+
+def test_a_stateful_replica_holds_a_request_until_it_is_cleaned_up(
+    recorder, human_input_deploy
+):
+    """HelloAgent's replica counts each request it ran a call of in its heartbeat's
+    `open_requests`, which holds its drain, and lets go of it once the Global
+    Controller's cleanup has locked the request."""
+    store = human_input_deploy.store
+    endpoint = human_input_deploy.endpoint
+    agent = qualified(workflow_dir(human_input_deploy.directory), "HelloAgent")
+    [replica] = routed_replicas(store, agent)
+    heartbeat = f"controller:{replica.address}:metrics"
+
+    def open_requests(count):
+        return store.hget(heartbeat, "open_requests") == str(count)
+
+    poll(
+        lambda: open_requests(0),
+        timeout=CLEANUP_TIMEOUT,
+        interval=1,
+        what=f"{agent} to let go of the earlier requests",
+    )
+    request_id = submit(recorder, endpoint, "greet Grace")
+    [question] = _waiting_status(recorder, human_input_deploy, request_id)["questions"]
+    poll(
+        lambda: open_requests(1),
+        timeout=30,
+        interval=1,
+        what=f"{agent} to hold request {request_id}",
+    )
+    approved = answer(
+        recorder, endpoint, request_id, {"approve": True}, question=question["id"]
+    )
+    assert approved.code == 202, approved.output
+    status = finished(recorder, endpoint, request_id, timeout=120)
+    assert status["status"] == "done", status
+    poll(
+        lambda: store.exists(f"request:{request_id}:locked") and open_requests(0),
+        timeout=CLEANUP_TIMEOUT,
+        interval=1,
+        what=f"{agent} to let go of request {request_id} once it is cleaned up",
+    )
 
 
 def test_a_reviewer_rejects_a_gated_call_after_a_malformed_answer(

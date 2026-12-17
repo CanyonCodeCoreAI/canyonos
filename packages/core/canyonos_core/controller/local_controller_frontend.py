@@ -23,8 +23,6 @@ sys.path.insert(0, os.path.abspath("grpc_stubs"))
 import local_controller_pb2
 import local_controller_pb2_grpc
 
-from canyonos_core.llm_gateway.budget import REQUEST_KEYS as BUDGET_KEYS
-
 try:
     from canyonos_core.controller.utils.redis_client import write_unless_locked
 except ImportError:
@@ -35,7 +33,6 @@ logger = logging.getLogger(__name__)
 
 
 EXECUTE_DEDUP_TTL_SECONDS = 3600
-RESULT_TTL_SECONDS = 24 * 3600
 
 
 def _already_holds(redis, future_id, result, failed):
@@ -79,7 +76,8 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
         self.admit = None
         # Set by LocalController while a stateless replica drains: forwarded work is refused.
         self.refusing = False
-        # Requests with calls bound here by affinity, until the GC reports them done.
+        # Requests with calls bound here by affinity, until the Global Controller's
+        # cleanup locks them (LocalController._release_cleaned_requests).
         self.open_requests = set()
 
     def Execute(self, request, context):
@@ -203,94 +201,6 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
         except Exception as e:
             logger.error("WriteResult failed: %s", e)
         return local_controller_pb2.JsonResponse(response="Result written")
-
-    def Cleanup(self, request, context):
-        """Trigger async cleanup for one or more completed requests."""
-        try:
-            data = json.loads(request.response)
-            request_ids = data.get("request_ids")
-
-            if request_ids:
-                # Process the cleanup batch asynchronously so the RPC returns immediately.
-                def _cleanup_batch():
-                    for request_id in request_ids:
-                        self.open_requests.discard(request_id)
-                        try:
-                            self._cleanup_request(request_id)
-                        except Exception as e:
-                            logger.error(
-                                "Cleanup failed for request %s: %s", request_id, e
-                            )
-
-                Thread(target=_cleanup_batch, daemon=True).start()
-            else:
-                logger.warning("Cleanup: missing request_id(s) in payload")
-        except Exception as e:
-            logger.error("Cleanup: failed to parse payload: %s", e)
-        return local_controller_pb2.JsonResponse(response="Cleanup triggered")
-
-    def _cleanup_request(self, request_id):
-        """Lock the request against writes and delete its keys once the GC has marked its
-        telemetry delivered, and keep its outcome a day for /status."""
-        delivered_key = f"telemetry:delivered:{request_id}"
-        if not self.redis.get(delivered_key):
-            logger.info(
-                "Telemetry for request %s is not delivered, or its cleanup is done; skipping.",
-                request_id,
-            )
-            return
-
-        # Atomically claim cleanup — prevents duplicate work when multiple LCs share a Redis
-        lock_key = f"request:{request_id}:cleanup_lock"
-        if not self.redis.setnx(lock_key, self.my_address):
-            logger.info(
-                "Cleanup for request %s already claimed by another LC, skipping.",
-                request_id,
-            )
-            return
-
-        try:
-            # Stop registrations before reading the list of futures to delete.
-            self.redis.set(f"request:{request_id}:locked", 1, ex=RESULT_TTL_SECONDS)
-            futures_key = f"request:{request_id}:futures"
-            future_ids = self.redis.smembers(futures_key)
-
-            # Keep the request's outcome, and the replica that ran it, a day after its futures are deleted.
-            root_id = self.redis.get(f"request:{request_id}:future")
-            if root_id:
-                record = self.redis.hgetall(f"future:{root_id}")
-                outcome = {
-                    key: record[key]
-                    for key in ("result", "failed", "error", "error_message", "agent")
-                    if key in record
-                }
-                self.redis.hset_multiple(f"request:{request_id}:result", outcome)
-                self.redis.expire(f"request:{request_id}:result", RESULT_TTL_SECONDS)
-
-            keys_to_delete = [
-                futures_key,
-                f"request:{request_id}:future",
-                f"request:{request_id}:context",
-                f"request:{request_id}:waiting",
-                f"affinity:{request_id}",
-                delivered_key,
-                *(f"request:{request_id}:{part}" for part in BUDGET_KEYS),
-            ]
-            for fid in future_ids:
-                keys_to_delete.extend(
-                    [
-                        f"future:{fid}",
-                        f"future:{fid}:children",
-                        f"future:{fid}:consumers",
-                    ]
-                )
-            self.redis.delete(*keys_to_delete)
-            logger.info(
-                "Deleted %d future(s) for request %s", len(future_ids), request_id
-            )
-        finally:
-            # Always release the lock, even if cleanup partially failed
-            self.redis.delete(lock_key)
 
 
 def start_server(port=50051, my_address="unknown", started_at=None):
