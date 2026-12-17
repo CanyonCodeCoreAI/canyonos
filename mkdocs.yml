@@ -65,7 +65,6 @@ nav:
       - Configuration: architecture/CONFIG.md
       - CLI: architecture/CLI.md
       - Controller: architecture/CONTROLLER.md
-      - Endpoint: architecture/ENDPOINT.md
       - LLM Gateway: architecture/LLM_GATEWAY.md
       - Machine metrics poller: architecture/MACHINE_METRICS_POLLER.md
       - Operator: architecture/OPERATOR.md

@@ -121,9 +121,9 @@ const docker = {
  * in, anything else on Docker. One per process, never both. */
 export type WorkflowGroupTargetName = 'docker' | 'kubernetes';
 
-/** How the API calls each workflow group's runtime, its agentless Local Controller, over gRPC. */
+/** How the API calls the Local Controllers of a workflow group's agent replicas over gRPC. */
 const runtime = {
-  // `CANYONOS_RUNTIME_CALL_ATTEMPTS`: how many times a call the runtime does not answer is sent
+  // `CANYONOS_RUNTIME_CALL_ATTEMPTS`: how many times a call no replica answers is sent
   // before it fails, the waits between them doubling from half a second up to eight.
   callAttempts: Math.max(1, parseInteger(env.CANYONOS_RUNTIME_CALL_ATTEMPTS, 8)),
 };

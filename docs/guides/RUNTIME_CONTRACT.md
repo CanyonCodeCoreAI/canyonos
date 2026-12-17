@@ -106,7 +106,7 @@ draft = Writer().run(query=query)       # sent, nothing waits
 stats = Counter().count(text=draft)     # passed on: Counter's replica waits for it
 if stats["words"] > 100:                # waits here, and stats is a dict
     draft = Writer().run(query=f"Shorten: {draft}")
-return {"draft": draft, "stats": stats} # passed on: the endpoint waits for it
+return {"draft": draft, "stats": stats} # passed on: CanyonOS waits for it
 ```
 
 The Local Controller rewrites the workflow's modules that call an agent as it loads
@@ -171,7 +171,8 @@ endpoint:
 
 List `main` in `Workflow`'s `functions`, with its arguments. Webhooks and the other
 endpoint settings are in [Workflow config](WORKFLOW_CONFIG.md#endpoint).
-[Endpoint internals](../architecture/ENDPOINT.md) shows how a request travels.
+[Request lifecycle](../architecture/CONTROLLER.md#request-lifecycle) shows how a request
+travels. The API sends each call straight to a replica of the route's agent.
 
 ### Requests
 
@@ -179,13 +180,18 @@ endpoint settings are in [Workflow config](WORKFLOW_CONFIG.md#endpoint).
 | -------------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
 | `POST /<workflow_id>`      | A JSON object with every declared argument | `202` with `{"request_id"}`; `403` if [policy](#policy) refuses it; `400` for a bad body; `503` while the workflow group is down |
 | `GET /status/<request_id>` | None                                       | `200` with the status below; `404` for an unknown request                                                                       |
-| `POST <answers>`           | A JSON object with the answer's keys       | `202` once passed on; `409` when nothing is waiting; `400` for a bad body                                                       |
+| `POST <answers>`           | A JSON object with the answer's keys       | `202` once passed on; `409` `requests.not_waiting` when nothing is waiting; `400` for a bad body; `503` when the replica that asked can't be reached |
+| `GET <questions>`          | None                                       | `200` with `{"questions": [...]}`; see [Asking the person](#asking-the-person) |
+| `POST <webhook>`           | The outside service's webhook              | Queues a call; see [Webhooks](WORKFLOW_CONFIG.md#webhooks) |
 
 `<answers>` is
 `/v1/workflow-groups/<workflow_group_id>/workflows/<workflow_id>/requests/<request_id>/answers`,
-on the same API.
+on the same API. `<questions>` is
+`/v1/workflow-groups/<workflow_group_id>/workflows/<workflow_id>/questions`.
+`<webhook>` is
+`/v1/workflow-groups/<workflow_group_id>/workflows/<workflow_id>/webhooks/<provider>`.
 
-When the workflow group has an API key, every request needs it, sent as
+When the workflow group has an API key, every request but a webhook needs it, sent as
 `Authorization: Bearer <your api key>`. Without it the request is refused before its
 body is read; see [API key](AUTHORIZATION.md#refusals).
 
@@ -262,9 +268,17 @@ parallel. `questions` in the same `/status` lists every one, oldest first, as
 agent that asked, when known), times in epoch
 milliseconds. `POST <answers>?question=<id>` answers that one, and answers `409` when
 it isn't waiting.
-`GET /v1/workflow-groups/<workflow_group_id>/workflows/<workflow_id>/questions` lists
-the waiting questions of every request of the workflow, each with its `request_id`, for
-a tool that answers them.
+`GET <questions>` lists the waiting questions of every request of the workflow, each
+with its `request_id`, for a tool that answers them. It answers `{"questions": [...]}`
+with the oldest 1,000 questions, oldest first.
+
+When a budget question arrives, the API also sends
+`{"request_id", "status": "waiting_for_approval", "question"}` as a Server-Sent Event at
+`GET /v1/workflow-groups/<workflow_group_id>/events`. `question` is shaped like an entry
+of `questions`. Events are not replayed.
+
+How the controllers keep and answer a question is in
+[Answering a question](../architecture/CONTROLLER.md#answering-a-question).
 
 | Rule                | Detail                                                                                                                                                 |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -314,19 +328,31 @@ before the method runs, asks the person who sent the request, like `ask_human`:
   is cut.
 - `reviewers` names the group that should decide. CanyonOS passes it on and does not
   check who answers: anyone with the API key can.
-- Calls to the endpoint and calls made outside a request are never gated.
+- Questions to the person and calls made outside a request are never gated.
 - The calling agent gets the failure at the line that uses the call's result, with the
   text above; `/status` of a request that fails on it reports that text.
-- The review is a call to `endpoint` under the gated call, in traces and on the
+- The review is a call to `person` under the gated call, in traces and on the
   dashboard. While it waits, the gated call keeps its thread slot, and its time counts
   as the call's.
 - The 65-minute wait for a `Future` still applies: a review that takes most of the
   hour leaves the method a few minutes before its caller gives up.
 
+### Where callers find it
+
+`GET /v1/workflow-groups/<workflow_group_id>` reports the workflow group's routes and
+webhooks as `endpoint`, each with its URL, plus `status_url`. Every URL starts with the
+API's own public URL, `API_URL`. On Docker, that is
+`http://<this machine's public IP or 127.0.0.1>:<API port>`. The CLI uses them for
+`canyonos test`, `canyonos status` and the deploy summary. The dashboard reads them at
+`GET /v1/workflow-groups/:workflow_group_id/workflows/:workflow_id/monitoring/endpoint`.
+
+The API reads them from the workflow group's Redis
+(`packages/api/src/modules/runtime/runtime.endpoint.ts`). The keys are in
+[Redis keys](../architecture/CONTROLLER.md#redis-keys).
+
 ## Environment variables
 
-On Docker, each agent replica gets its workflow's `.env` with `--env-file`; the
-endpoint's container does not. An unreadable `.env` fails the deploy.
+On Docker, each agent replica gets its workflow's `.env` with `--env-file`. An unreadable `.env` fails the deploy.
 [What `.env` is for](BUILD_ARTIFACT.md#what-env-is-for) says where the file lives and
 what else reads it. On Kubernetes, the workflow's `.env`, on top of the workflow group's,
 becomes a Secret; see [Kubernetes workflow group](KUBERNETES.md).
@@ -381,7 +407,7 @@ rules:
 | Rule order       | Rules with more `match` keys are tried first; the first rule whose keys all equal the request's `_context` decides               |
 | `access`         | `all` allows every agent; otherwise the agent must be listed                                                                     |
 | No matching rule | The call is denied                                                                                                               |
-| Questions        | Calls to `endpoint`, which asking the person makes, are always allowed                                                           |
+| Questions        | Calls to `person`, which asking the person makes, are always allowed                                                             |
 | Bad file         | An empty file, `rules` that isn't a list of mappings, or a bad [`limits:`](#request-limits) setting fails the deploy with an error naming the file. Nothing else is checked |
 
 ### Request limits

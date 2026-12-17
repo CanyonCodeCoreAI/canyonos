@@ -16,11 +16,11 @@ label falls back to the plain `canyonos-...` form used before workflow groups ex
 
 import os
 
-# The gRPC port a local controller listens on inside every agent and endpoint container.
+# The gRPC port a local controller listens on inside every agent container.
 CONTAINER_PORT = 50051
 
-# Set by the CLI to the image the GC itself runs; the endpoint and the metrics
-# collectors run it too. No default: guessing one means silently running a stale
+# Set by the CLI to the image the GC itself runs; the metrics collectors run it
+# too. No default: guessing one means silently running a stale
 # image that need not hold the code this GC was built from.
 CONTROLLER_IMAGE = os.environ.get("CANYONOS_CONTROLLER_IMAGE")
 # Set by the CLI to the official release image of its version. Machines other than this

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """portfolio deployed with `deploy_mode: toy`: one replica runs every agent of the
-workflow, beside the endpoint's, and the test query still passes, with each call
+workflow, and the test query still passes, with each call
 reaching its agent and each LLM call telling the gateway which agent made it."""
 
 import re
@@ -64,8 +64,8 @@ def toy(recorder, images, tmp_path):
 
 
 def test_one_replica_runs_every_agent(recorder, toy):
-    """Every agent counts as up and the query passes, though only the endpoint and one
-    other replica run; the query's calls reach each agent, and the gateway records the
+    """Every agent counts as up and the query passes, though only one replica runs; the
+    query's calls reach each agent, and the gateway records the
     tokens and the agent's own prompt version on each LLM call."""
     workflow = load_workflow(WORKFLOW)
     folder = workflow_dir(toy)
@@ -93,9 +93,7 @@ def test_one_replica_runs_every_agent(recorder, toy):
         for name in workflow_group_containers(recorder, group)
         if (match := replica.fullmatch(name))
     )
-    assert running == sorted(["endpoint", docker_name(qualified(folder, "toy"))]), (
-        running
-    )
+    assert running == [docker_name(qualified(folder, "toy"))], running
 
     expected = {qualified(folder, name) for name in CALLS}
 

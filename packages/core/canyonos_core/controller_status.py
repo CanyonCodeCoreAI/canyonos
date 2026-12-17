@@ -22,7 +22,6 @@ from canyonos_core.controller.controller_context import (
 from canyonos_core.controller.utils.config_env import expand_env_value, read_dotenv
 from canyonos_core.controller.utils.config_specs import read_config_specs
 from canyonos_core.controller.utils.redis_client import RedisClient
-from canyonos_core.endpoint import ENDPOINT_AGENT_NAME
 from canyonos_core.reconciler import replicas, state
 from canyonos_core.reconciler.parallel import run_in_parallel
 from canyonos_core.schema import DEPLOYMENT_CONFIG, SchemaError, check_deployment
@@ -43,8 +42,8 @@ def check(workspace):
 
 
 def health(workspace):
-    """Check the running deploy's Redis, each agent's replica count and its endpoint,
-    each with how to fix it when it fails. The CanyonOS API adds the Global Controller's
+    """Check the running deploy's Redis and each agent's replica count, each with how
+    to fix it when it fails. The CanyonOS API adds the Global Controller's
     own check from its container."""
     return {
         "checks": [
@@ -58,12 +57,6 @@ def health(workspace):
                 partial(_agents_at_desired, workspace),
                 "run `canyonos logs <agent>` to see why, or `canyonos status` for its "
                 "launch error",
-            ),
-            _check(
-                "Endpoint",
-                partial(_endpoint_status, workspace),
-                "the endpoint isn't healthy -- run `canyonos deploy` again, or check "
-                "`canyonos logs endpoint`",
             ),
         ]
     }
@@ -98,18 +91,6 @@ def _agents_at_desired(workspace):
         if agent["running_replicas"] < agent["desired_replicas"]
     ]
     return not short, "; ".join(short) or f"{len(agents)} agent(s) running"
-
-
-def _endpoint_status(workspace):
-    """Return whether the endpoint replica reports itself `healthy`, the status its
-    Local Controller keeps in Redis once it serves, and that status."""
-    redis_client = _deploy_redis(_deploy_config(workspace))
-    endpoints = list_replicas(redis_client, ENDPOINT_AGENT_NAME)
-    if not endpoints:
-        return False, "No endpoint replica is running."
-    replica = endpoints[0]
-    status = redis_client.get(f"controller:{replica['address']}:status")
-    return status == "healthy", f"{replica['replica_id']} is {status or 'unreported'}"
 
 
 def agent_logs(workspace, name, tail):

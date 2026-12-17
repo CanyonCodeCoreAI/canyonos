@@ -84,7 +84,8 @@ const (
 // it left.
 func EndpointName(p string) string { return ObjectName(p, endpointSuffix) }
 
-// EndpointWorkload is the project's endpoint StatefulSet and its headless Service.
+// EndpointWorkload is the StatefulSet and headless Service project p's endpoint had
+// (builders/endpoint.go).
 func EndpointWorkload(p string) string { return ObjectName(p, workloadSuffix) }
 
 // RedisName is the project's Redis: its StatefulSet, Service, NetworkPolicy and Secret.

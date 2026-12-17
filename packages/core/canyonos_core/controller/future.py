@@ -265,8 +265,10 @@ import local_controller_pb2_grpc
 
 logger = logging.getLogger(__name__)
 
-# Agent images don't ship canyonos_core.endpoint, whose ENDPOINT_AGENT_NAME this matches.
-ENDPOINT_AGENT_NAME = "endpoint"
+# The name a question to the person who made the request is sent to, as if to an agent.
+# Agents are named `<workflow>.<agent>`, so none can take it. The Local Controller of the
+# replica that asks keeps the question itself.
+PERSON_AGENT_NAME = "person"
 
 # Every Future this process holds. While it is empty, rewritten agent code skips
 # looking through call arguments for Futures (see lazy_values).
@@ -356,7 +358,7 @@ class Future(object):
         self.id = secrets.token_hex(8)
         LIVE_FUTURES.add(self)
 
-        # Grab the request_id from the thread-local context (set by the endpoint)
+        # The request_id of the call this code runs in, from the thread-local context
         self.request_id = canyonos_context.get_request_id()
 
         # this provides the funtionality we need to execute

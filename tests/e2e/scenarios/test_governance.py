@@ -415,7 +415,7 @@ def test_a_stopped_requirement_refuses_its_dependent(recorder, governed):
 
 
 def test_a_root_call_whose_requirement_is_down_gets_a_403(recorder, governed):
-    """The endpoint contract (docs/architecture/ENDPOINT.md): a refused root call is
+    """The endpoint contract (docs/guides/RUNTIME_CONTRACT.md#endpoint): a refused root call is
     never queued, POST answers 403 with the request id and the refusal, and GET
     /status for that id reports the same error."""
     agents = _seeded(governed)

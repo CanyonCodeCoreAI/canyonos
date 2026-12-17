@@ -116,7 +116,7 @@
     "routing_up": "routing_table:up"
   },
   "known_differences": [
-    "Docker hands the endpoint container the same CANYONOS_* and LLM gateway variables as an agent's, from the one `docker run` every replica gets. Kubernetes gives the endpoint no LLM gateway variables (it runs no agent).",
+    "An endpoint replica only exists in a workflow group deployed before calls went straight to agents. Docker gave its container the same CANYONOS_* and LLM gateway variables as an agent's. Kubernetes gave it no LLM gateway variables, since it ran no agent.",
     "Internal mutual TLS (CANYONOS_TLS_*) is on wherever CanyonOS runs the workflow group's Redis: on Docker and EC2 always, on Kubernetes unless the project uses an external Redis.",
     "Kubernetes adds CANYONOS_HEALTH_PORT for its probes, POD_NAME for the replica's address and HOME for a writable home on a read-only root.",
     "Docker records carry where the reconciler placed the replica (machine, cpu, memory), the code version it was started from (code_version, empty for the endpoint), the SSH user of a remote machine, and draining_at while it drains; on Kubernetes the scheduler places pods and a draining pod is one that is terminating.",

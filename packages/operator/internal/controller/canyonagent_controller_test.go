@@ -404,7 +404,6 @@ var _ = Describe("CanyonAgent controller", func() {
 		Expect(rdb.HExists(ctx, redisstate.AddressesKey, "HelloAgent").Val()).To(BeFalse())
 		Expect(rdb.Exists(ctx, redisstate.ReplicaKey("HelloAgent", string(pod.UID)), redisstate.ReplicaSetKey("HelloAgent"),
 			redisstate.DesiredReplicasKey("HelloAgent")).Val()).To(BeZero())
-		Expect(rdb.SIsMember(ctx, redisstate.AgentsKey, "endpoint").Val()).To(BeTrue())
 		By("then its StatefulSet deleted, and the agent held while its pod drains")
 		err = k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: testAgentName}, &appsv1.StatefulSet{})
 		Expect(apierrors.IsNotFound(err)).To(BeTrue())

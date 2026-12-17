@@ -121,7 +121,7 @@ export const workflowCallRoutes = new Elysia({ name: 'runtime.call-routes' })
           "request id for an input over the workflow's max input size, 20 MB unless its " +
           'policy.yaml sets `limits.max_input_mb`; 502 ' +
           "`registry.controller_unreachable` when the workflow group's Redis cannot be " +
-          "reached; 503 when the workflow group's runtime is not running or did not take the " +
+          "reached; 503 when no replica of the route's agent is running, or none took the " +
           'call. An error is ' +
           '`{error: <message>, error_name: <code>}`.',
         requestBody: {

@@ -29,8 +29,9 @@ import {
 } from './redis-test.utils';
 import {
   read_future,
+  seed_endpoint_address,
   seed_questions,
-  seed_runtime_address,
+  seed_replica_addresses,
   start_fake_runtime,
   write_future,
 } from './runtime-test.utils';
@@ -50,7 +51,7 @@ afterAll(async () => {
 });
 
 /** A workflow running in its own workflow group, keyed with TEST_API_KEY unless `api_key` says
- * otherwise, serving `Alpha.main(query)` at its root, with the fake runtime as its group's. */
+ * otherwise, serving `Alpha.main(query)` at its root, with the fake runtime as Alpha's replica. */
 async function running_workflow(api_key: string | null = TEST_API_KEY) {
   const { workflow_id, workflow_group_id } = await create_test_workflow({
     name: 'Calls',
@@ -62,7 +63,7 @@ async function running_workflow(api_key: string | null = TEST_API_KEY) {
       { workflow: 'app', workflow_id, agent: 'Alpha', method: 'main', arguments: ['query'] },
     ]),
   });
-  await seed_runtime_address(runtime.address);
+  await seed_replica_addresses([runtime.address]);
   return { workflow_id, workflow_group_id };
 }
 
@@ -119,7 +120,7 @@ describe('POST /<workflow_id>', () => {
     expect(runtime.executed).toEqual([]);
   });
 
-  test("queues the call with the runtime as core's Future does, and its status follows the call", async () => {
+  test("queues the call with a replica of its agent as core's Future does, and its status follows the call", async () => {
     const { workflow_id } = await running_workflow();
 
     const request_id = await submit(
@@ -139,6 +140,7 @@ describe('POST /<workflow_id>', () => {
         future_args: [],
         future_refs: [],
         created_at: expect.stringMatching(/^\d+$/),
+        baggage: { context: { user: 'ada' } },
       },
     ]);
     expect(runtime.execute_texts[0]).toContain(
@@ -218,9 +220,9 @@ describe('POST /<workflow_id>', () => {
     });
   });
 
-  test('a runtime that does not answer is 503; the call is marked unsent and its request complete', async () => {
+  test('a replica that does not answer is 503; the call is marked unsent and its request complete', async () => {
     const { workflow_id } = await running_workflow();
-    await seed_runtime_address('127.0.0.1:1');
+    await seed_replica_addresses(['127.0.0.1:1']);
 
     const response = await post_json(`/${workflow_id}`, { query: 'hi' }, keyed);
 
@@ -270,6 +272,113 @@ describe('POST /<workflow_id>', () => {
     expect(
       await with_test_redis((redis) => redis.sismember(COMPLETED_REQUESTS_KEY, request_id))
     ).toBe(false);
+  });
+
+  test('an agent with no replica running is 503, and no request is recorded', async () => {
+    const { workflow_id } = await running_workflow();
+    await seed_replica_addresses(null);
+
+    const response = await post_json(`/${workflow_id}`, { query: 'hi' }, keyed);
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ error_name: 'runtime.not_running' });
+    expect(runtime.executed).toEqual([]);
+    expect(await with_test_redis((redis) => redis.zcard(OPEN_REQUESTS_KEY))).toBe(0);
+  });
+
+  test('a call a replica turns away unqueued, as while it drains, goes to another replica of its agent', async () => {
+    const { workflow_id } = await running_workflow();
+    const other = await start_fake_runtime();
+    try {
+      runtime.verdict = 'draining';
+      await seed_replica_addresses([runtime.address, other.address]);
+
+      const request_id = await submit(workflow_id);
+
+      expect(other.executed).toEqual([expect.objectContaining({ request_id, parent: '' })]);
+      expect(runtime.executed.length).toBeLessThanOrEqual(1);
+    } finally {
+      await other.stop();
+    }
+  });
+
+  test('a call a replica could not record (ABORTED) goes to the same replica again', async () => {
+    const { workflow_id } = await running_workflow();
+    const other = await start_fake_runtime();
+    try {
+      runtime.verdict = 'aborted_once';
+      other.verdict = 'aborted_once';
+      await seed_replica_addresses([runtime.address, other.address]);
+
+      const request_id = await submit(workflow_id);
+
+      const sends = [runtime, other]
+        .map((replica) => replica.executed.length)
+        .sort((a, b) => a - b);
+      expect(sends).toEqual([0, 2]);
+      const [taker] = [runtime, other].filter((replica) => replica.executed.length === 2);
+      expect(taker!.executed).toEqual([
+        expect.objectContaining({ request_id }),
+        expect.objectContaining({ request_id }),
+      ]);
+    } finally {
+      await other.stop();
+    }
+  });
+
+  test('a question the endpoint listed is answered at its consumers once the endpoint is gone', async () => {
+    const { workflow_id, workflow_group_id } = await running_workflow();
+    const request_id = await submit(workflow_id);
+    const future_id = 'e4e4e4e4e4e4e4e4';
+    await seed_questions(request_id, [
+      { future_id, question: { question: 'Go?', input_schema: {} } },
+    ]);
+    await with_test_redis((redis) =>
+      redis.sadd(`${future_key(future_id)}:consumers`, runtime.address)
+    );
+
+    const answered = await post_json(
+      `/v1/workflow-groups/${workflow_group_id}/workflows/${workflow_id}/requests/${request_id}/answers`,
+      { go: true },
+      keyed
+    );
+
+    expect(answered.status).toBe(202);
+    expect(runtime.written).toEqual([
+      expect.objectContaining({ future_id, result: '{"go":true}' }),
+    ]);
+  });
+
+  test('a workflow group deployed with an endpoint gets its calls and answers through it', async () => {
+    const { workflow_id, workflow_group_id } = await running_workflow();
+    const endpoint = await start_fake_runtime();
+    try {
+      await seed_endpoint_address(endpoint.address);
+
+      const request_id = await submit(workflow_id);
+
+      expect(endpoint.executed).toEqual([expect.objectContaining({ request_id })]);
+      expect(runtime.executed).toEqual([]);
+
+      // The endpoint listed its questions without the address of the replica that asked.
+      await seed_questions(request_id, [
+        { future_id: 'd3d3d3d3d3d3d3d3', question: { question: 'Go?', input_schema: {} } },
+      ]);
+      const answered = await post_json(
+        `/v1/workflow-groups/${workflow_group_id}/workflows/${workflow_id}/requests/${request_id}/answers`,
+        { go: true },
+        keyed
+      );
+
+      expect(answered.status).toBe(202);
+      expect(endpoint.written).toEqual([
+        expect.objectContaining({ future_id: 'd3d3d3d3d3d3d3d3', result: '{"go":true}' }),
+      ]);
+      expect(runtime.written).toEqual([]);
+    } finally {
+      await seed_endpoint_address(null);
+      await endpoint.stop();
+    }
   });
 
   test("a Redis at 85% of its memory limit refuses a new call with 503 and counts it; a stale reading doesn't", async () => {
@@ -396,6 +505,7 @@ describe('POST .../requests/<request_id>/answers', () => {
       const question = {
         future_id: 'b1b1b1b1b1b1b1b1',
         question: { question: 'Approve?', input_schema: { approve: 'bool' } },
+        address: runtime.address,
       };
       await seed_questions(request_id, [question]);
       runtime.before_failure = async (method) => {
@@ -422,7 +532,7 @@ describe('POST .../requests/<request_id>/answers', () => {
     }
   );
 
-  test('answers the oldest live question through the runtime; a question taken or expired is 409', async () => {
+  test('answers the oldest live question at the replica that asked it; a question taken or expired is 409', async () => {
     const { workflow_id, workflow_group_id } = await running_workflow();
     const request_id = await submit(workflow_id);
     const now = Date.now();
@@ -432,6 +542,7 @@ describe('POST .../requests/<request_id>/answers', () => {
       asked_at,
       ...(expires_at === undefined ? {} : { expires_at }),
       agent: 'app.Alpha',
+      address: runtime.address,
     });
     // What a review gate asks (core's human_input.review): an object, not a text.
     const review = {

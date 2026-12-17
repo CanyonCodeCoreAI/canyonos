@@ -94,7 +94,7 @@ def check_pool():
 
 def check_placement():
     """Workflow alone, Small with SlowAgent because Big's machine has more memory in
-    use, the endpoint on this machine, and each replica priced by its CPU share."""
+    use, no endpoint, and each replica priced by its CPU share."""
     on = {
         record["agent_name"].split(".", 1)[1]: record.get("machine")
         for record in replicas().values()
@@ -102,12 +102,9 @@ def check_placement():
     check(list(on.values()).count(on["Workflow"]) == 1, f"Workflow shares: {on}")
     check(on["Small"] == on["SlowAgent"], f"Small is not with SlowAgent: {on}")
     check(on["Big"] not in (on["SlowAgent"], on["Workflow"]), on)
-    (endpoint,) = replicas_of("endpoint").values()
-    check(endpoint["private_host"] == "localhost", "endpoint moved")
+    check(not replicas_of("endpoint"), "an endpoint runs")
     pool = machines()
     for replica_id, record in replicas().items():
-        if record["agent_name"] == "endpoint":
-            continue
         machine = pool[record["machine"]]
         price = redis.Redis(
             host=record["private_host"],

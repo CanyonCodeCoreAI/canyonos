@@ -31,13 +31,15 @@ import (
 
 	canyonosv1alpha1 "github.com/CanyonCodeCoreAI/canyonos-internal/packages/operator/api/v1alpha1"
 	"github.com/CanyonCodeCoreAI/canyonos-internal/packages/operator/internal/builders"
+	"github.com/CanyonCodeCoreAI/canyonos-internal/packages/operator/internal/redisstate"
 )
 
 const (
 	ConditionReady           = "Ready"
 	ConditionRedisReady      = "RedisReady"
 	ConditionControllerReady = "ControllerReady"
-	ConditionEndpointReady   = "EndpointReady"
+	// ConditionEndpointReady was set while a project ran an endpoint; it is removed.
+	ConditionEndpointReady = "EndpointReady"
 	// ConditionScalingConflict on a CanyonAgent: something besides the global
 	// controller scales it.
 	ConditionScalingConflict = "ScalingConflict"
@@ -62,7 +64,7 @@ type CanyonProjectReconciler struct {
 	RedisImage         string
 	// ControllerImage is the canyonos-core image matching this operator's release.
 	ControllerImage string
-	// RedisFor opens a project's Redis, where the endpoint's replica is written.
+	// RedisFor opens a project's Redis, where its agents' replicas and routing are written.
 	RedisFor RedisFor
 	// RedisLogin names the password of an external Redis, so the project's pods
 	// restart when it changes; nil leaves them as they are.
@@ -81,7 +83,8 @@ type CanyonProjectReconciler struct {
 // +kubebuilder:rbac:groups=canyonos.canyoncode.ai,resources=canyonprojects,verbs=get;list;watch;update;patch
 // +kubebuilder:rbac:groups=canyonos.canyoncode.ai,resources=canyonprojects/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=canyonos.canyoncode.ai,resources=canyonprojects/finalizers,verbs=update
-// Delete: a deletion stops the endpoint, an agent's pods and a project's agents first.
+// Delete: a deletion stops an agent's pods and a project's agents first, and an
+// endpoint a project still has is removed.
 // +kubebuilder:rbac:groups=apps,resources=statefulsets,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=canyonos.canyoncode.ai,resources=canyonagents,verbs=delete
 // +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;update;patch
@@ -101,9 +104,9 @@ type CanyonProjectReconciler struct {
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;delete
 // +kubebuilder:rbac:groups=metrics.k8s.io,resources=pods,verbs=get;list
 
-// Reconcile makes the project's Redis, global controller and endpoint match its
-// CanyonProject. It is called with only the project's name and looks at everything
-// afresh each time, so running it again changes nothing that is already right.
+// Reconcile makes the project's Redis and global controller match its CanyonProject.
+// It is called with only the project's name and looks at everything afresh each time,
+// so running it again changes nothing that is already right.
 func (r *CanyonProjectReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
 
@@ -150,8 +153,7 @@ func (r *CanyonProjectReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	if err != nil {
 		return retryOnConflict(err)
 	}
-	endpoint, err := r.reconcileEndpoint(ctx, project, redisReady, login, certificates.endpoint)
-	if err != nil {
+	if err := r.removeEndpoint(ctx, project, redisReady); err != nil {
 		return retryOnConflict(err)
 	}
 
@@ -167,19 +169,14 @@ func (r *CanyonProjectReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	}
 	setCondition(&project.Status.Conditions, project.Generation, ConditionRedisReady, redisReady, redisWait.reason, redisWait.message)
 	setCondition(&project.Status.Conditions, project.Generation, ConditionControllerReady, gc.ready, gc.reason, gc.message)
-	setCondition(&project.Status.Conditions, project.Generation, ConditionEndpointReady,
-		endpoint.ready, endpoint.reason, endpoint.message)
+	meta.RemoveStatusCondition(&project.Status.Conditions, ConditionEndpointReady)
 	setCondition(&project.Status.Conditions, project.Generation, ConditionReady,
-		redisReady && gc.ready && endpoint.ready, "NotReady",
-		"waiting for Redis, the global controller and the endpoint")
+		redisReady && gc.ready, "NotReady", "waiting for Redis and the global controller")
 	if err := r.Status().Update(ctx, project); err != nil {
 		return retryOnConflict(err)
 	}
-	log.V(1).Info("reconciled", "redisReady", redisReady, "controllerReady", gc.ready, "endpointReady", endpoint.ready)
-	next, err := nextCheck(ctx, r.Client, project.Namespace, builders.EndpointSelector(project))
-	if err != nil {
-		return ctrl.Result{}, err
-	}
+	log.V(1).Info("reconciled", "redisReady", redisReady, "controllerReady", gc.ready)
+	next := resyncPeriod
 	if rotationCheck > 0 {
 		next = min(next, rotationCheck)
 	}
@@ -196,8 +193,8 @@ func retryOnConflict(err error) (ctrl.Result, error) {
 	return ctrl.Result{}, err
 }
 
-// partState is whether a part of the project (the global controller, the endpoint)
-// runs, and why not when it doesn't.
+// partState is whether a part of the project (its global controller) runs, and why
+// not when it doesn't.
 type partState struct {
 	ready           bool
 	reason, message string
@@ -296,79 +293,70 @@ func (r *CanyonProjectReconciler) reconcileGC(
 	return partState{ready: true}, nil
 }
 
-// reconcileEndpoint runs the endpoint once Redis is ready, and writes its replica
-// and routing entry there, as for an agent.
-func (r *CanyonProjectReconciler) reconcileEndpoint(
-	ctx context.Context, project *canyonosv1alpha1.CanyonProject, redisReady bool, login, certificate string,
-) (partState, error) {
-	if !redisReady {
-		return partState{reason: "WaitingForRedis", message: "starts once Redis is ready"}, nil
-	}
-
-	wantService := builders.EndpointHeadlessService(project)
-	service := &corev1.Service{ObjectMeta: objectMeta(wantService.ObjectMeta)}
-	if err := r.ensure(ctx, project, service, func() {
-		service.Labels = wantService.Labels
-		service.Spec.PublishNotReadyAddresses = wantService.Spec.PublishNotReadyAddresses
-		service.Spec.Selector = wantService.Spec.Selector
-		service.Spec.Ports = wantService.Spec.Ports
-		if service.CreationTimestamp.IsZero() {
-			service.Spec.ClusterIP = wantService.Spec.ClusterIP // cannot change once created
-		}
-	}); err != nil {
-		return partState{}, err
-	}
-	if err := r.removeEndpointHTTP(ctx, project); err != nil {
-		return partState{}, err
-	}
-
-	target := agentPods{
-		name: builders.EndpointAgentName, workload: builders.EndpointWorkload(project.Name),
-		selector: builders.EndpointSelector(project),
-	}
-	if err := releaseLost(ctx, r.Client, project.Namespace, target.selector); err != nil {
-		return partState{}, err
-	}
-	want := builders.EndpointStatefulSet(project, r.controllerImage(project))
-	builders.StampRedisLogin(&want.Spec.Template, login)
-	builders.StampTLS(&want.Spec.Template, certificate)
-	if r.PlatformUsers {
-		builders.UsePlatformUsers(&want.Spec.Template)
-	}
+// removeEndpoint removes the endpoint a project made before the CanyonOS API sent calls
+// straight to its agents, a step per pass: its replica and routing entry in the project's
+// Redis first, so the API stops sending calls to it; then its StatefulSet scaled to 0, so
+// its pod drains on SIGTERM while its Service still reaches it; once the pod is gone, its
+// StatefulSet, Services, Ingress and certificate. Only objects the project made: someone
+// else's of those names stay.
+func (r *CanyonProjectReconciler) removeEndpoint(
+	ctx context.Context, project *canyonosv1alpha1.CanyonProject, redisReady bool,
+) error {
 	statefulSet := &appsv1.StatefulSet{}
-	err := r.Get(ctx, client.ObjectKeyFromObject(want), statefulSet)
+	err := r.Get(ctx, client.ObjectKey{Namespace: project.Namespace, Name: builders.EndpointWorkload(project.Name)}, statefulSet)
 	if client.IgnoreNotFound(err) != nil {
-		return partState{}, err
+		return err
 	}
-	plan, err := planWorkload(ctx, r.Client, statefulSet, target, *want.Spec.Replicas)
-	if err != nil {
-		return partState{}, err
-	}
-	statefulSet = &appsv1.StatefulSet{ObjectMeta: objectMeta(want.ObjectMeta)}
-	if err := r.ensure(ctx, project, statefulSet, func() {
-		statefulSet.Labels = want.Labels
-		if statefulSet.CreationTimestamp.IsZero() {
-			statefulSet.Spec = want.Spec
-			return
+	if err == nil && metav1.IsControlledBy(statefulSet, project) {
+		if !redisReady {
+			// Its routing entry goes first, which needs Redis.
+			return nil
 		}
-		statefulSet.Spec.Replicas = &plan.replicas
-		statefulSet.Spec.UpdateStrategy = want.Spec.UpdateStrategy
-		statefulSet.Spec.Template = want.Spec.Template
-	}); err != nil {
-		return partState{}, err
+		rdb, err := r.RedisFor(ctx, project)
+		if err != nil {
+			return err
+		}
+		if err := redisstate.RemoveAgent(ctx, rdb, builders.EndpointAgentName, nil); err != nil {
+			return fmt.Errorf("removing the endpoint's replica from the project's Redis: %w", err)
+		}
+		// RemoveAgent leaves routing to the next PublishRouting: publish it now, without
+		// the endpoint, so the API stops sending calls there before its pod goes.
+		agents, err := routedAgents(ctx, r.Client, project)
+		if err != nil {
+			return err
+		}
+		if err := redisstate.PublishRouting(ctx, rdb, agents); err != nil {
+			return fmt.Errorf("removing the endpoint from the project's routing: %w", err)
+		}
+		if statefulSet.Spec.Replicas == nil || *statefulSet.Spec.Replicas != 0 {
+			zero := int32(0)
+			statefulSet.Spec.Replicas = &zero
+			// Its status change starts the next pass.
+			return r.Update(ctx, statefulSet)
+		}
+		if statefulSet.Status.Replicas > 0 {
+			// Its pod still drains the calls it has.
+			return nil
+		}
+		if err := deleteControlled(ctx, r.Client, project, &appsv1.StatefulSet{}, builders.EndpointWorkload(project.Name)); err != nil {
+			return err
+		}
+		// Secrets are not cached, so this one is read only once, with its StatefulSet.
+		secret, err := r.controlledObject(ctx, r.APIReader, project,
+			legacyObject{&corev1.Secret{}, builders.EndpointTLSName(project.Name)})
+		if err != nil {
+			return err
+		}
+		if secret != nil {
+			if err := client.IgnoreNotFound(r.Delete(ctx, secret)); err != nil {
+				return err
+			}
+		}
 	}
-	if err := replaceNext(ctx, r.Client, plan); err != nil {
-		return partState{}, err
+	if err := deleteControlled(ctx, r.Client, project, &corev1.Service{}, builders.EndpointWorkload(project.Name)); err != nil {
+		return err
 	}
-
-	if err := publishReplicas(ctx, r.Client, r.RedisFor, project, target, 1); err != nil {
-		return partState{}, fmt.Errorf("writing the endpoint's replica to the project's Redis: %w", err)
-	}
-
-	if statefulSet.Status.ReadyReplicas < 1 {
-		return r.starting(ctx, project, builders.EndpointSelector(project), "the endpoint is starting")
-	}
-	return partState{ready: true}, nil
+	return r.removeEndpointHTTP(ctx, project)
 }
 
 // starting says why a part of the project is not ready yet: no node for its pod, or
@@ -405,9 +393,8 @@ func (r *CanyonProjectReconciler) removeEndpointHTTP(
 	return deleteControlled(ctx, r.Client, project, &networkingv1.Ingress{}, name)
 }
 
-// endpointOfPod wakes the project whose endpoint or Redis a pod is, so the endpoint
-// turning ready or stopping reaches routing at once, and a Redis of the new name
-// starts as soon as the old one's pod is gone.
+// endpointOfPod wakes the project whose Redis, or old endpoint, a pod is, so a Redis of
+// the new name starts as soon as the old one's pod is gone.
 func (r *CanyonProjectReconciler) endpointOfPod(_ context.Context, obj client.Object) []reconcile.Request {
 	podLabels := obj.GetLabels()
 	component := podLabels[builders.LabelName]

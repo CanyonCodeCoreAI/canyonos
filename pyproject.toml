@@ -98,6 +98,7 @@ allowed-unresolved-imports = [
     "redis_client",
     "canyonos_internal_tls",
     "canyonos_replica_identity",
+    "canyonos_request_end",
     "canyonos_context",
     "canyonos_health",
     "canyonos_lazy",

@@ -40,9 +40,10 @@ import type { RuntimeTarget } from './runtime.grpc';
 import type { Question, RequestStatus, WaitingQuestions } from './runtime.types';
 
 // A workflow call as the API makes it: the request and its root call written to the workflow
-// group's Redis as core's Future does, then handed to the runtime (Execute), which routes it to
-// a replica of its agent; an answer to a question handed back the same way (WriteResult). The
-// runtime and the replicas write the outcome; the status reads it.
+// group's Redis as core's Future does, then handed to a replica of its agent (Execute), which runs
+// it; an answer to a question handed to the replica that asked it (WriteResult). The replicas
+// write the outcome to this Redis; the status reads it. A workflow group deployed before calls
+// went straight to its agents routes both through its endpoint instead.
 
 /** How many waiting questions a workflow's list holds at most, the oldest first. */
 const MAX_LISTED_QUESTIONS = 1000;
@@ -93,19 +94,47 @@ export type Submitted =
       readonly error_name: string;
     };
 
-/** Where the workflow group on `redis` runs its runtime, as the routing table has it; 503 while
- * it has none up. */
-async function runtime_target(redis: RedisClient, workflow_id: string): Promise<RuntimeTarget> {
+/** The routed addresses of `agent` in the routing table on `redis`, or null when it has none. */
+async function routed(redis: RedisClient, agent: string): Promise<string[] | null> {
   const addresses = RuntimeAddressesSchema.safeParse(
-    parse_json(await redis.hget(ROUTING_ADDRESSES_KEY, RUNTIME_AGENT))
+    parse_json(await redis.hget(ROUTING_ADDRESSES_KEY, agent))
   );
-  if (!addresses.success) {
+  return addresses.success ? addresses.data : null;
+}
+
+/** The endpoint of a workflow group deployed before calls went straight to its agents, while
+ * the routing table on `redis` lists one; else null. */
+async function endpoint_target(
+  redis: RedisClient,
+  workflow_id: string
+): Promise<RuntimeTarget | null> {
+  const addresses = await routed(redis, RUNTIME_AGENT);
+  return addresses ? { address: addresses[0]!, tls: await internal_tls(workflow_id) } : null;
+}
+
+/** Where a call to `agent` goes: each of its replicas, in random order, so calls spread across
+ * them, or the workflow group's endpoint while it has one. 503 while neither is up. */
+async function call_targets(
+  redis: RedisClient,
+  workflow_id: string,
+  agent: string
+): Promise<RuntimeTarget[]> {
+  const endpoint = await endpoint_target(redis, workflow_id);
+  if (endpoint) return [endpoint];
+  const addresses = await routed(redis, agent);
+  if (!addresses) {
     throw serviceUnavailable(
       'runtime.not_running',
-      "The workflow group's runtime is not running: it is starting or restarting. Try again shortly."
+      `No replica of ${agent} is running: it is starting or restarting. Try again shortly.`
     );
   }
-  return { address: addresses.data[0]!, tls: await internal_tls(workflow_id) };
+  const tls = await internal_tls(workflow_id);
+  const shuffled = [...addresses];
+  for (let i = shuffled.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j]!, shuffled[i]!];
+  }
+  return shuffled.map((address) => ({ address, tls }));
 }
 
 const hset = (redis: RedisClient, key: string, fields: Record<string, string>) =>
@@ -229,11 +258,11 @@ async function refuse_input(
 }
 
 /** Queues `call` as a new request, with its workflow's default max cost when its `_context`
- * sets none: written to the workflow group's Redis, recorded here, then handed to its runtime,
- * retried while the runtime does not answer. 503, with nothing written, while the group's
- * Redis is nearly full (refuse_when_redis_is_full). */
+ * sets none: written to the workflow group's Redis, recorded here, then handed to a replica of
+ * its agent, retried while none answers. 503, with nothing written, while no replica is up or
+ * the group's Redis is nearly full (refuse_when_redis_is_full). */
 export async function submit_call(redis: RedisClient, call: WorkflowCall): Promise<Submitted> {
-  const target = await runtime_target(redis, call.workflow_id);
+  const targets = await call_targets(redis, call.workflow_id, call.agent);
   await refuse_when_redis_is_full(redis, call);
   const request_id = crypto.randomUUID().replaceAll('-', '');
   // 64 bits: the id doubles as the root span's id.
@@ -280,7 +309,7 @@ export async function submit_call(redis: RedisClient, call: WorkflowCall): Promi
 
   let reply: string;
   try {
-    reply = await execute(target, {
+    reply = await execute(targets, {
       future_id,
       request_id,
       parent: '',
@@ -290,14 +319,16 @@ export async function submit_call(redis: RedisClient, call: WorkflowCall): Promi
       future_args: [],
       future_refs: [],
       created_at,
+      // The replica that takes the call reads the request's `_context` from here.
+      ...(Object.keys(context).length > 0 ? { baggage: { context } } : {}),
     });
   } catch (error) {
     if (!(error instanceof RuntimeCallFailed)) throw error;
-    const reason = error.unanswered ? "the workflow group's runtime did not answer" : error.message;
+    const reason = error.unanswered ? `no replica of ${call.agent} answered` : error.message;
     const message = `Could not send the call to ${call.agent}.${call.method}: ${reason}`;
-    runtime_logger.error('Could not send a call to the runtime', {
+    runtime_logger.error('Could not send a call to a replica', {
       request_id,
-      address: target.address,
+      addresses: targets.map(({ address }) => address),
       error,
     });
     await record_unsent(redis, request_id, future_id, message);
@@ -402,14 +433,22 @@ export async function request_status(
   };
 }
 
+/** One question taken off a request's waiting list: its raw entry, its id, and the address of
+ * the replica that asked it, null for a question an endpoint listed. */
+interface TakenQuestion {
+  readonly raw: string;
+  readonly future_id: string;
+  readonly address: string | null;
+}
+
 /** Takes one of the request's waiting questions off its list: the one `question_id` names, else
- * the oldest still waited for; its raw entry, or null when no such question waits. Of two
- * answers at once, only one takes it. */
+ * the oldest still waited for; null when no such question waits. Of two answers at once, only
+ * one takes it. */
 async function take_question(
   redis: RedisClient,
   request_id: string,
   question_id: string | undefined
-): Promise<{ raw: string; future_id: string } | null> {
+): Promise<TakenQuestion | null> {
   const key = request_waiting_key(request_id);
   const now_ms = Date.now();
   if (question_id === undefined) {
@@ -418,7 +457,7 @@ async function take_question(
       if (raw === null) return null;
       const entry = WaitingQuestionSchema.safeParse(parse_json(raw));
       if (entry.success && is_live(entry.data, now_ms)) {
-        return { raw, future_id: entry.data.future_id };
+        return { raw, future_id: entry.data.future_id, address: entry.data.address ?? null };
       }
     }
   }
@@ -428,15 +467,35 @@ async function take_question(
       continue;
     }
     const removed: number = await redis.send('LREM', [key, '1', raw]);
-    return removed === 1 ? { raw, future_id: question_id } : null;
+    return removed === 1
+      ? { raw, future_id: question_id, address: entry.data.address ?? null }
+      : null;
   }
   return null;
 }
 
+/** Where the answer to `taken` goes: the replica that asked it. A question listed by the
+ * endpoint, before questions named their replica, goes to the endpoint while it runs, else to
+ * the consumers of its future, as the Global Controller sends its failure. Empty when there is
+ * none. */
+async function asker_targets(
+  redis: RedisClient,
+  workflow_id: string,
+  taken: TakenQuestion
+): Promise<RuntimeTarget[]> {
+  if (taken.address) return [{ address: taken.address, tls: await internal_tls(workflow_id) }];
+  const endpoint = await endpoint_target(redis, workflow_id);
+  if (endpoint) return [endpoint];
+  const consumers: string[] = await redis.smembers(`${future_key(taken.future_id)}:consumers`);
+  if (consumers.length === 0) return [];
+  const tls = await internal_tls(workflow_id);
+  return consumers.map((address) => ({ address, tls }));
+}
+
 /** Answers one of the request's questions with `answer`: the one `question_id` names, else the
- * oldest. The runtime hands it to the agent that asked. 409 when no such question waits; a
- * question the runtime could not be handed goes back on the list if cleanup has not locked the
- * request, and the answer is 503. */
+ * oldest. It is handed to the replica that asked. 409 when no such question waits; a question
+ * that could not be handed over goes back on the list if cleanup has not locked the request, and
+ * the answer is 503. */
 export async function answer_question(
   redis: RedisClient,
   workflow_id: string,
@@ -444,7 +503,6 @@ export async function answer_question(
   question_id: string | undefined,
   answer: unknown
 ): Promise<void> {
-  const target = await runtime_target(redis, workflow_id);
   const taken = await take_question(redis, request_id, question_id);
   if (!taken) {
     throw conflict(
@@ -455,13 +513,31 @@ export async function answer_question(
       { retryable: false }
     );
   }
+  const targets = await asker_targets(redis, workflow_id, taken);
+  if (targets.length === 0) {
+    await write_unless_locked(redis, request_id, [
+      'RPUSH',
+      request_waiting_key(request_id),
+      taken.raw,
+    ]);
+    throw serviceUnavailable(
+      'runtime.not_running',
+      'Could not find the replica that asked this question. Try again shortly.'
+    );
+  }
+  const result = {
+    future_id: taken.future_id,
+    request_id,
+    result: JSON.stringify(answer),
+    finished_at: epoch_ns(),
+  };
   try {
-    await write_result(target, {
-      future_id: taken.future_id,
-      request_id,
-      result: JSON.stringify(answer),
-      finished_at: epoch_ns(),
-    });
+    // Each consumer of the question's future gets the answer; one is enough to keep it.
+    const sent = await Promise.allSettled(targets.map((target) => write_result(target, result)));
+    const failure = sent.find((outcome) => outcome.status === 'rejected');
+    if (failure && !sent.some((outcome) => outcome.status === 'fulfilled')) {
+      throw failure.reason;
+    }
   } catch (error) {
     if (!(error instanceof RuntimeCallFailed)) throw error;
     await write_unless_locked(redis, request_id, [
@@ -471,7 +547,7 @@ export async function answer_question(
     ]);
     throw serviceUnavailable(
       'runtime.unreachable',
-      `Could not hand the answer to the workflow group's runtime: ${error.message}`,
+      `Could not hand the answer to the replica that asked: ${error.message}`,
       { cause: error }
     );
   }

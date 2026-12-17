@@ -158,7 +158,7 @@ def _replica_env(recorder, directory, replica):
 def test_new_app_agent_gets_no_database_url(recorder, starter):
     assert not (workflow_dir(starter) / ".env").exists(), "the starter ships a .env"
     _deploy(recorder, starter)
-    for replica in ("myagent", "endpoint"):
+    for replica in ("myagent",):
         env = _replica_env(recorder, starter, replica)
         urls = [line for line in env if line.startswith("DATABASE_URL=")]
         assert urls == [], f"{replica}'s DATABASE_URL: {urls}"

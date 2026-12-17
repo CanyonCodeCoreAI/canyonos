@@ -7,14 +7,14 @@ part works inside, see [Architecture](architecture/README.md).
 
 You run `canyonos deploy <workflow folder>...` from any folder. It starts the CanyonOS
 API, on port `8080`, and the dashboard. The API starts the Global Controller, and the
-Global Controller starts everything else: your agents, the endpoint that hands them
-requests, and Redis to keep track of them. A request comes in through the API, your
-agents call each other to answer it, and the dashboard records every step. On
+Global Controller starts everything else: your agents and Redis to keep track of them.
+A request comes in through the API, which sends it to a replica of the agent that serves
+it. Your agents call each other to answer it, and the dashboard records every step. On
 Kubernetes, the CanyonOS operator in the cluster starts these parts instead; see
 [Where it runs](#where-it-runs).
 
 The CLI and the dashboard call what one `canyonos deploy` starts a *workflow group*: one
-Global Controller, Redis and endpoint for every workflow folder it names. Its ID is the
+Global Controller and Redis for every workflow folder it names. Its ID is the
 `workflow_group_id` the first deploy writes into its `workflow_group.yaml`, which the
 CLI keeps in the workflow group's record, `~/.canyonos/workflows/<workflow group>/`.
 One CanyonOS API serves every workflow group on the machine.
@@ -31,7 +31,7 @@ One CanyonOS API serves every workflow group on the machine.
 | Global Controller   | Builds an image per agent, starts the agents, and replaces any that fail                                          | [Controller](architecture/CONTROLLER.md)       |
 | Agents and replicas | Each agent runs in containers of its own; a replica is one copy, and autoscaling adds or removes copies with load | [Autoscaling](guides/SCALING.md)               |
 | CanyonOS API        | Takes requests on port `8080` that carry the workflow group's API key, and serves the dashboard's data            | [API key](guides/AUTHORIZATION.md)             |
-| Endpoint            | Hands each request from the API to the agent that serves it                                                       | [Endpoint](architecture/ENDPOINT.md)           |
+| Endpoint            | The routes the API serves for each workflow; the API sends each request to the agent that serves it               | [Endpoint](guides/RUNTIME_CONTRACT.md#endpoint) |
 | Local Controller    | Runs in every replica and carries calls between agents                                                            | [Controller](architecture/CONTROLLER.md)       |
 | LLM Gateway         | Runs in every replica, takes every model call, records tokens and cost, and applies your limits                   | [LLM Gateway](guides/LLM_GATEWAY.md)           |
 | Model access        | CanyonOS's model gateway: agents call models with its keys, through the OpenAI SDK                                | [Model access](guides/MODEL_ACCESS.md)         |

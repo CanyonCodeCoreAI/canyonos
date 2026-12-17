@@ -9,8 +9,8 @@ CanyonOS has two controllers, at two scales.
   OTel Collector running.
 - The **Local Controller** runs inside every agent replica and owns that replica. It
   serves the agent over gRPC, routes the calls the agent makes, and reports the replica's
-  health and metrics. The [endpoint](ENDPOINT.md) runs one too, with no agent: the
-  CanyonOS API hands it each workflow call.
+  health and metrics. The CanyonOS API sends each workflow call straight to a replica
+  of the route's agent. See [Request lifecycle](#request-lifecycle).
 
 Neither one starts or removes replicas. That is the orchestrator's job: the
 [Reconciler](RECONCILER.md) on Docker and EC2, the [operator](OPERATOR.md) on Kubernetes.
@@ -38,9 +38,6 @@ CanyonOS API (canyonos-dashboard-api)
 │ Redis, on redis_port (6379 by default)                     │
 │  ├─ agent replica: Local Controller + agent code,          │
 │  │    gRPC :50051, LLM Gateway on 127.0.0.1:8081           │
-│  ├─ endpoint (on the Global Controller's machine only):    │
-│  │    routing-only Local Controller :50051, which the      │
-│  │    CanyonOS API calls over gRPC                         │
 │  └─ metrics poller (host network)                          │
 └────────────────────────────────────────────────────────────┘
 ```
@@ -56,7 +53,6 @@ Controller container drives Docker through the host's Docker socket. A replica's
 | --------------------------------------- | -------------------------------------------------- | ----------------------------- |
 | On the Global Controller's machine      | `<replica id>:50051`, on the workflow group's network  | none                          |
 | On another machine (EC2)                | `<private_host>:<host_port>`                       | `<host_port>`                 |
-| The endpoint, in a deploy with machines | `<CANYONOS_PRIVATE_IP>:<host_port>`                | `<host_port>`, on that IP     |
 
 On Kubernetes, the operator runs the Global Controller as a pod
 (`CANYONOS_TARGET=kubernetes`), and every replica reports to the one workflow Redis. See
@@ -114,9 +110,8 @@ The operator makes and keeps each project's CA, so no CA reaches a pod or your m
    signed again and every pod restarts. Old and new certificates don't trust each
    other, so requests fail until every pod has restarted.
 2. Each part gets its certificate, its key and the CA's certificate in a Secret of its
-   own: `<project>-canyonos-tls-redis`, `<project>-canyonos-tls-gc`,
-   `<project>-canyonos-tls-endpoint`, and `canyonos-tls-agent-<CanyonAgent>` for each
-   agent, which goes with the agent.
+   own: `<project>-canyonos-tls-redis`, `<project>-canyonos-tls-gc`, and
+   `canyonos-tls-agent-<CanyonAgent>` for each agent, which goes with the agent.
 3. A certificate names the Service names its callers dial (an agent's covers
    `*.<agent>.<namespace>.svc`, every pod of it) and `localhost`. It is valid for a year
    and signed again 30 days before it ends, or when its names or the CA change.
@@ -389,7 +384,7 @@ headers. All but `futures` and `questions` also pass the dashboard's web port
 Controller sends the group's telemetry to, `POST
 /v1/workflow-groups/<workflow_group_id>/traces`, `/metrics` and `/logs`, take no key and
 answer on the API's own port only. So does a workflow's webhook route, which checks
-the provider's signature instead; see [Endpoint](ENDPOINT.md).
+the provider's signature instead; see [Webhooks](../guides/WORKFLOW_CONFIG.md#webhooks).
 
 On Kubernetes, the CLI reaches the same routes through a `kubectl port-forward` to the
 same API, which the operator's chart runs as `canyonos-dashboard-api` with
@@ -455,8 +450,7 @@ up to date. The Reconciler writes them on Docker and EC2, the operator on Kubern
 
 ## Local Controller
 
-An agent image runs `python local_controller.py --port 50051`. The endpoint runs the same
-`LocalController` inside `python -m canyonos_core.endpoint`.
+An agent image runs `python local_controller.py --port 50051`.
 
 Startup:
 
@@ -464,7 +458,7 @@ Startup:
    governance rules, admitting every call if they can't be read.
 2. Starts the gRPC server (`start_server`, 8 threads on `[::]:<port>`) and loads the
    routing table.
-3. In an agent replica only, starts the LLM Gateway on `127.0.0.1:8081` and waits up to
+3. Starts the LLM Gateway on `127.0.0.1:8081` and waits up to
    60 seconds for its `/healthz`. A port already taken, or a gateway that exits or never
    answers, sets the status to `failed` and raises.
 4. Builds its replica ID from `CANYONOS_REPLICA_AGENT` and `CANYONOS_REPLICA_UID`, and
@@ -489,8 +483,8 @@ On Kubernetes, `controller/health.py` answers the probes from memory, never from
 
 ## Request lifecycle
 
-Every call between agents, and every workflow call the CanyonOS API hands the endpoint,
-takes this path:
+Every call between agents takes this path. A workflow call from the CanyonOS API starts
+at step 2, on a replica of the route's agent.
 
 ```mermaid
 sequenceDiagram
@@ -518,19 +512,37 @@ sequenceDiagram
    default `localhost:50051`). Each `Future` in the arguments, at any depth, travels
    as its ID, listed in `future_refs` with its path and its function's declared
    `returns` type; `future_args` keeps the top-level names. For a workflow call, the
-   CanyonOS API writes the root future the same way and sends `Execute` to the
-   endpoint's Local Controller (`packages/api/src/modules/runtime/runtime.requests.ts`).
-2. `LocalControllerServicer.Execute` drops a call it already accepted
-   (`execute:<address>:<future_id>:accepted`, `SET NX` with a 1-hour expiry). On the
-   first hop (no `route_to`), it checks governance against its snapshot of the rules:
-   a refused call is marked failed and answered with `{"refused": ...}`; it is never
-   queued. Anything else goes on the request queue.
+   CanyonOS API writes the root future the same way in the main Redis. It sends
+   `Execute` to a replica of the route's agent, picked at random from
+   `routing_table:addresses`, with the request's `_context` as `baggage.context`
+   (`packages/api/src/modules/runtime/runtime.requests.ts`). On `UNAVAILABLE` the API
+   tries another replica. On `DEADLINE_EXCEEDED` or `ABORTED` it sends the call to the
+   same replica again. Any replica drops a call that a replica already took. With no replica up, the API answers
+   `503` `runtime.not_running`. On Docker, the API joins the workflow group's network.
+   It calls the replica with a client certificate the workflow group's CA signed.
+2. `LocalControllerServicer.Execute` takes a root call in one step on the main Redis
+   (`write_unless_locked` with a once key): it writes `taken_by` (its address) and
+   `taken_started_at` (its process start time) on the root future, and sets
+   `execute:<future_id>:taken`, or `execute:<future_id>:<rerun>:taken` for a send
+   with a `rerun` token. A send that finds that key was already taken, by this
+   replica or another, and is answered OK without running again. A new send with a
+   new `rerun` token has its own key, so a replica takes it again. When the main Redis
+   does not answer, Execute returns `ABORTED`. A draining replica refuses a root call
+   no replica took with `UNAVAILABLE` ("Replica is draining"), and answers OK for one
+   already taken. Other calls are dropped when this replica already accepted them
+   (`execute:<address>:<future_id>:accepted`, `SET NX` with a 1-hour expiry), checked
+   before a drain refuses them. On the first hop (no `route_to`), it checks governance
+   against its snapshot of the rules: a refused call is marked failed and answered
+   with `{"refused": ...}`; it is never queued. Anything else goes on the request
+   queue.
 3. `_process_request` takes the request's `_context` from the call's baggage, or from
    `request:<request_id>:context`, and `_resolve_address` picks an address from the
    routing table (`routing_table:addresses` and `routing_table:stateful`), held in
    memory, skipping replicas marked down. A stateful agent's replica is bound to the
    request in `affinity:<request_id>`, so every later call of that request lands on
-   it; a stateless agent's is picked at random each call.
+   it; a stateless agent's is picked at random each call. A root call runs on the
+   replica that received it. A root call another replica passed on writes `taken_by`
+   and `taken_started_at` here, on the replica that runs it.
 4. Its own address queues the call, which runs on the thread pool (`_execute_locally`)
    once fewer than the replica's limit are running. Any other is
    forwarded with `Execute`, carrying `origin`, `route_to` and the baggage (context
@@ -554,8 +566,25 @@ Things the diagram does not show:
   stateless agent gets a random replica per call.
 - If the picked replica is the caller's own, it runs the call locally and nothing is
   forwarded.
-- A call to the agent named `endpoint` is a question for the person who sent the request.
-  See [Answering a question](ENDPOINT.md#answering-a-question).
+- A call to the pseudo-agent named `person` is a question for the person who sent the
+  request. The asking replica's Local Controller keeps it. See
+  [Answering a question](#answering-a-question).
+- The main Redis is the Redis of the Global Controller's machine, which the CanyonOS
+  API reads. On one machine and on Kubernetes, it is the replica's own Redis. On
+  another machine, it is the address in `CANYONOS_BUDGET_REDIS`. When a root call ends
+  on another machine, its replica copies the root future to the main Redis. It skips
+  the copy when the Global Controller already ended the request there
+  (`request_ended`).
+- The CanyonOS API records each request it submits, with its workflow and workflow
+  group, in its Postgres table `workflow_requests`. `GET /status` reads it to find the
+  request's workflow group. When a request's keys are gone from Redis, or the workflow
+  group's Redis can't be read, `GET /status` reads the request's root span from the same
+  Postgres. So it does an hour after cleanup, when the request's outcome expires. It
+  does so at once for a result over 1 MB, which cleanup does not keep in Redis. Those
+  records are pruned with the metrics' rollup retention.
+- A workflow group deployed before calls went straight to agents has a replica named
+  `endpoint` in its routing table. The API keeps sending that group's calls and answers
+  through it until the group is redeployed.
 
 Forwarding failures:
 
@@ -629,6 +658,49 @@ the path writes into. Its fields are in `controller/FUTURE_SCHEMA.md`.
   Redis, and its result and other fields stay until delivery. The orchestrator's
   `telemetry_only_through_collector` says which applies.
 
+### Answering a question
+
+A call to the pseudo-agent named `person` is a question for the person who sent the
+request. `input()`, a LangGraph `interrupt()`, an Agents SDK approval and a
+[review gate](../guides/RUNTIME_CONTRACT.md#review-gates) all become one (`ask_human`,
+or `review` for a gate). The caller's side is in
+[Asking the person](../guides/RUNTIME_CONTRACT.md#asking-the-person).
+
+No agent runs it. The Local Controller of the replica that asked keeps the question. It
+writes the question's record and its consumer in its own Redis. It pushes the question
+on `request:<request_id>:waiting` in the main Redis, as
+`{"future_id", "question", "asked_at", "expires_at", "agent", "address"}`.
+
+| Field        | What it holds                                                |
+| ------------ | ------------------------------------------------------------ |
+| `future_id`  | The asking call's future ID, which is the question's ID      |
+| `question`   | The question and its `input_schema`                          |
+| `asked_at`   | When it was asked, in epoch milliseconds                     |
+| `expires_at` | When the asker stops waiting, in epoch milliseconds          |
+| `agent`      | The agent that asked                                         |
+| `address`    | The address of the replica that asked, where the answer goes |
+
+- `GET /status/<request_id>` reads this list. A budget question is one whose `question`
+  has `reason` `max_cost` or `spend_cap`.
+- When a budget question arrives, the asking replica's Local Controller also publishes
+  `{"request_id", "status": "waiting_for_approval", "question"}` on the Redis channel
+  `request:events` in the main Redis. `question` is shaped like an entry of `/status`'s
+  `questions`.
+- An answer takes the oldest question off the list. With `?question=<id>` it takes that
+  one, removed with `LREM` so two answers at once can't both take it. The API sends the
+  answer with `WriteResult` to the question's `address`. That replica returns it to the
+  asking agent as the call's result. A question whose replica can't be reached goes back
+  on the list, and the API answers `503`.
+- To list a workflow's questions, the API reads every `request:*:waiting` list it finds
+  with `SCAN`.
+- A question past its `expires_at` is no longer waited for. Its entry stays until its
+  request finishes.
+- When a request ends, its waiting questions are taken off the main Redis. Each asking
+  replica gets a failed `WriteResult` with `error_name` `RequestFinished`, as in
+  [Time limits](#time-limits).
+- A question listed by an `endpoint` replica has no `address`. Its answer goes to that
+  replica.
+
 ### Time limits
 
 Each request may run for its workflow's max running time, 1 hour by default. Time while
@@ -643,14 +715,25 @@ both in the `limits:` of its `policy.yaml`
   (`controller/request_deadlines.py`). A question waits while it is in
   `request:<request_id>:waiting` and its `expires_at` has not passed. The clock is kept in
   `request:<request_id>:clock` on every machine's Redis: `waited_ms` and `waiting`.
-- Past a limit, the Global Controller hands the runtime a failure of the root call
-  through `WriteResult`, with `error_name` `RequestTimedOut` and an error such as
-  `Request ran over 1 hour` or `Request waited for an answer for over 7 days`. The
-  runtime closes the request's waiting questions (`_fail_waiting_questions`), so each
-  agent that asked stops waiting. The root call's hash gets `request_ended`, so a result
-  that arrives later does not replace the failure. A replica writes a root call's
-  outcome with the `write_unless_ended` Redis function, which checks `request_ended` and
-  writes in one step.
+- Past a limit, the Global Controller ends the request (`_end_request`). It writes the
+  failure of the root call straight into the main Redis, with `error_name`
+  `RequestTimedOut` and an error such as `Request ran over 1 hour` or
+  `Request waited for an answer for over 7 days`. The root call's hash gets
+  `request_ended`, so a result that arrives later does not replace the failure. A
+  replica writes a root call's outcome with the `write_unless_ended` Redis function,
+  which checks `request_ended` and writes in one step. The request goes into
+  `request:completed`.
+- Then the Global Controller takes the request's waiting questions off the main Redis.
+  It sends each asking replica a failed `WriteResult` (`RequestFinished`, "Request
+  finished before the question was answered"), so each agent that asked stops waiting.
+- At each cleanup pass, the Global Controller also checks the replica that took each
+  open request's root call (`controller/lost_root_calls.py`). It ends the request with
+  `ReplicaRemovedError` when that replica left `routing_table:replicas` for good,
+  restarted, or missed 6 heartbeats while its Redis was reachable. These are the same
+  rules as for a forwarded call (`controller/utils/request_end.py`). The error reads
+  `<agent>.<method> stopped before it finished: <why>.` As for a timeout, the failure
+  goes straight into the main Redis with `request_ended`, and the request's waiting
+  questions fail.
 - A call that waits on another call's result (a Future argument, or a Future a root
   call returns) waits up to its workflow's max running time plus 5 minutes. Time the
   request waits on a person does not count there either: the wait reads the request's
@@ -704,13 +787,13 @@ The keys another component or a contributor needs. The Reconciler's are in
 | `agents:stopped`                                                  | agents stopped in the dashboard, which the Global Controller holds at 0 replicas | no expiry; a reload drops removed agents |
 | `<file>:config`, `policy:rules`, `llm_prices:models`              | config published to every machine's Redis                       | rewritten on each config publish                   |
 | `prompts:config`, `governance:config`, `governance:spend`         | live prompt and governance state, also edited in the dashboard. `governance:spend` is a copy: the CanyonOS API rebuilds it from the span costs in its database every tick ([CONFIG](CONFIG.md)) | no expiry; a config publish keeps dashboard edits to prompts, and only seeds governance for agents it lacks |
-| `endpoint:address`, `endpoint:webhooks`                           | the routes and webhooks the CanyonOS API serves ([ENDPOINT](ENDPOINT.md#where-callers-find-it)) | deleted at teardown |
+| `endpoint:address`, `endpoint:webhooks`                           | the routes and webhooks the CanyonOS API serves, written when the Global Controller applies the config. The hash `endpoint:address` has `routes`: each route's `workflow`, `workflow_id`, `agent`, `method` and its argument names from `functions`. `endpoint:webhooks` is a JSON list of every webhook: its workflow, provider, agent, method, secret, `events` and `url`. The API reads both ([Where callers find it](../guides/RUNTIME_CONTRACT.md#where-callers-find-it)) | deleted once teardown has removed every replica |
 | `router:urls`                                                     | each workflow's `router:`, which its LLM gateways ask before each model call | rewritten on each config publish |
 | `routing_table:addresses`, `:stateful`, `:replicas`, `:up`        | where each agent's replicas are                                 | kept current by the Reconciler or operator         |
 | `controller:<host>:<port>:status`, `:metrics`, `:draining`        | replica status, heartbeat and counters (`canyonos.agent.results.dropped` among them), drain flag | deleted when the replica is removed; heartbeat every `CANYONOS_POLL_INTERVAL` (5 s) |
 | `limits:max_input_bytes`, `limits:max_running_seconds`, `limits:max_waiting_seconds` | each workflow's request limits from the `limits:` of its `policy.yaml`, by workflow name, on every machine's Redis | rewritten on each config publish |
-| `future:<future_id>`, `:children`, `:consumers`, `:logs`          | one call's record, the replicas waiting on it, and its logs      | deleted at cleanup; expires 24 h after its first write |
-| `request:<request_id>:futures`, `:context`, `:future`, `:waiting` | a request's futures, context, root future and open questions; each `:waiting` entry is `{"future_id", "question", "asked_at", "expires_at", "agent"}`, times in epoch ms ([ENDPOINT](ENDPOINT.md#answering-a-question)) | deleted at cleanup; expires 24 h after its first write, renewed while the request is open |
+| `future:<future_id>`, `:children`, `:consumers`, `:logs`          | one call's record, the replicas waiting on it, and its logs. A root future in the main Redis also has `taken_by` and `taken_started_at`: the address of the replica that took it and that replica's process start time | deleted at cleanup; expires 24 h after its first write |
+| `request:<request_id>:futures`, `:context`, `:future`, `:waiting` | a request's futures, context, root future and open questions. `:waiting` is in the main Redis. Each entry is `{"future_id", "question", "asked_at", "expires_at", "agent", "address"}`, times in epoch ms. `address` is the asking replica's address, where the answer goes ([Answering a question](#answering-a-question)) | deleted at cleanup; expires 24 h after its first write, renewed while the request is open |
 | `request:<request_id>:max_cost`, `:cost`, `:reserved`, `:switched_to`, `:spend_approved` | the request's budget, in the main machine's Redis, which other machines reach at `CANYONOS_BUDGET_REDIS`: its max cost, LLM cost, the most each of its calls in flight can cost (a hash by call, each `<usd> <expires at>`), the model on_max_cost switched it to, and the answer to going past a pausing spend rule | deleted at cleanup; expires 24 h after its first write; a reservation expires after 15 minutes, and so does `:reserved` after its newest one |
 | `request:cost_gaps:<workflow>`, `:hosts`                          | in the main machine's Redis, the workflow's model calls whose cost was not fully recorded, by reason, and the hosts the proxy did not check ([LLM Gateway](LLM_GATEWAY.md#missing-cost)) | no expiry |
 | `request:written:<id>`                                            | marks one gateway write as done, so a write sent again is not counted twice | 15 minutes |
@@ -742,8 +825,8 @@ It does two things:
 
 | Method        | Called by                                                  | Does                                                     |
 | ------------- | ---------------------------------------------------------- | -------------------------------------------------------- |
-| `Execute`     | the caller's `Future` (local), a Local Controller (remote), the CanyonOS API (a workflow call, to the endpoint) | admits the call and puts it on the request queue |
-| `WriteResult` | a Local Controller (to origin or consumer), the CanyonOS API (an answer, to the endpoint) | `HSET future:<future_id>`, then fans out to its consumers |
+| `Execute`     | the caller's `Future` (local), a Local Controller (remote), the CanyonOS API (a workflow call, to a replica of the route's agent) | admits the call and puts it on the request queue |
+| `WriteResult` | a Local Controller (to origin or consumer), the CanyonOS API (an answer, to the replica that asked), the Global Controller (a failed question, to the replica that asked) | `HSET future:<future_id>`, then fans out to its consumers |
 
 Every method takes and returns a `JsonResponse`, a single `string response`. The service is
 defined in `controller/proto/local_controller.proto`.
@@ -768,6 +851,10 @@ All paths are under `packages/core/canyonos_core/`.
 | `controller/utils/request_cleanup.py`     | Delivered requests' cleanup, run by the Global Controller                |
 | `controller/future.py`                    | `Future` and its results                                                 |
 | `controller/request_deadlines.py`         | The Global Controller's check of each open request's [time limits](#time-limits) |
+| `controller/lost_root_calls.py`           | The Global Controller's check of the replica that took each open request's root call |
+| `controller/utils/request_end.py`         | The shared rules for a lost call and for closing a request's questions   |
+| `controller/utils/human_input.py`         | `ask_human` and `review`, the agent side of [a question](#answering-a-question) |
+| `endpoint/__init__.py`                    | The `endpoint:` Redis keys and the route record's builder                |
 | `controller/lazy_values.py`               | The rewrite that lets agent code skip `.value()`                         |
 | `controller/proto/`                       | The gRPC definitions                                                     |
 | `controller/utils/redis_memory.py`      | [Redis memory](#redis-memory): watching it, and making room in it        |
@@ -777,11 +864,23 @@ All paths are under `packages/core/canyonos_core/`.
 `controller/gateway_headers.py` belongs to the [LLM Gateway](LLM_GATEWAY.md), and
 `controller/scaling.py` to [Autoscaling](../guides/SCALING.md).
 
+The CanyonOS API's side is in `packages/api/src/modules/runtime/`. It holds the routes,
+a call and its status, answers, questions and webhooks, and the gRPC client.
+
 ## Changing the controllers
 
 - The end-to-end suites cover the controllers: a deploy, calls between agents, errors and
-  questions to a person. [Testing](../contributing/TESTING.md#end-to-end-tests) says how to
-  run them.
+  questions to a person. They send requests through the CanyonOS API.
+  [Testing](../contributing/TESTING.md#end-to-end-tests) says how to run them.
+- The `endpoint:` record's keys and shape are in `packages/core/canyonos_core/endpoint/__init__.py`
+  and `packages/api/src/modules/registry/registry.contract.ts`. Change both together.
+- The API writes a call's records the way core's `Future` does
+  (`packages/api/src/modules/runtime/runtime.requests.ts`). It speaks the Local
+  Controller's gRPC service from `controller/proto/local_controller.proto`. A change to
+  either side touches the other.
+- The fields of a waiting question are in `WaitingQuestionSchema`
+  (`packages/api/src/modules/runtime/runtime.contract.ts`) and in the Local Controller's
+  `_waiting_question`. Change both together.
 - Agent images carry only the files in `_AGENT_FLAT_SOURCES` (`stub_generator.py`) as flat
   modules, plus the `canyonos_core.llm_gateway` package. Those files import from
   `canyonos_core` first and fall back to the flat name; keep both, and give a new import a

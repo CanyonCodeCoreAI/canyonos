@@ -23,6 +23,7 @@ import logging
 import time
 
 from canyonos_core.controller import governance
+from canyonos_core.controller.utils import request_end
 from canyonos_core.controller.utils.redis_client import (
     OPEN_REQUESTS_KEY,
     REQUEST_KEY_TTL_SECONDS,
@@ -153,10 +154,14 @@ def check_open_requests(main, clients, end_request):
     """Check every request in OPEN_REQUESTS_KEY on the `main` Redis, a RedisClient:
     keep its clock on every Redis in `clients`, renew its keys while it waits, and call
     `end_request(request_id, root_id, message)` for one past a limit. Requests that
-    finished, or whose keys are gone, leave the set."""
+    finished, or whose keys are gone, leave the set.
+
+    Returns each request still open whose root call a replica took, as (request_id,
+    root_id, agent, method, taken_by, taken_started_at), for LostRootCalls.check, so
+    the open requests are read once per pass."""
     opened = main.client.zrange(OPEN_REQUESTS_KEY, 0, -1, withscores=True)
     if not opened:
-        return
+        return []
     requests = [(_text(member), int(score)) for member, score in opened]
     pipe = main.client.pipeline(transaction=False)
     for request_id, _ in requests:
@@ -167,15 +172,26 @@ def check_open_requests(main, clients, end_request):
     pipe = main.client.pipeline(transaction=False)
     for index in range(len(requests)):
         root_id = _text(replies[3 * index])
-        pipe.hmget(f"future:{root_id or ''}", "failed", "result", "service")
+        pipe.hmget(
+            f"future:{root_id or ''}",
+            "failed",
+            "result",
+            "service",
+            "method",
+            request_end.TAKEN_BY_FIELD,
+            request_end.TAKEN_STARTED_AT_FIELD,
+        )
     roots = pipe.execute()
     limits = _limits(main)
     now = _now_ms()
     gone = []
+    taken = []
     clocks = _ClockWrites(main)
     for index, (request_id, sent_at) in enumerate(requests):
         root_id = _text(replies[3 * index])
-        failed, result, agent = (_text(value) for value in roots[index])
+        failed, result, agent, method, taken_by, taken_started_at = (
+            _text(value) for value in roots[index]
+        )
         if not root_id or agent is None:
             gone.append(request_id)
             continue
@@ -184,7 +200,7 @@ def check_open_requests(main, clients, end_request):
             continue
         clock = {_text(k): _text(v) for k, v in replies[3 * index + 2].items()}
         try:
-            _check(
+            ended = _check(
                 main,
                 clients,
                 clocks,
@@ -200,9 +216,15 @@ def check_open_requests(main, clients, end_request):
             )
         except Exception as e:
             logger.warning("Could not check request %s: %s", request_id, e)
+            ended = False
+        if taken_by and not ended:
+            taken.append(
+                (request_id, root_id, agent, method, taken_by, taken_started_at)
+            )
     if gone:
         main.client.zrem(OPEN_REQUESTS_KEY, *gone)
     clocks.send()
+    return taken
 
 
 def _check(
@@ -220,7 +242,7 @@ def _check(
     now,
 ):
     """Advance one request's clock to `now`, in `clocks` (_ClockWrites), and end it
-    when it is past a limit."""
+    when it is past a limit. True when it ended it."""
     live = [question for question in questions if _is_live(question, now)]
     checked_at = int(clock.get("checked_at") or sent_at)
     waited = int(clock.get("waited_ms") or 0)
@@ -269,6 +291,7 @@ def _check(
     elif not live and running > max_running * 1000:
         message = f"Request ran over {governance.duration_text(max_running)}"
     else:
-        return
+        return False
     logger.warning("Ending request %s: %s", request_id, message)
     end_request(request_id, root_id, message)
+    return True

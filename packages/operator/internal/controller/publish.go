@@ -27,8 +27,8 @@ import (
 // the project's Redis lost them (a restart that missed an event).
 const resyncPeriod = time.Minute
 
-// agentPods names one agent's replicas (or the endpoint's): its name in records and routing
-// (HelloAgent, endpoint), its StatefulSet (acme-helloagent, acme-endpoint) and the
+// agentPods names one agent's replicas: its name in records and routing (HelloAgent), its
+// StatefulSet (acme-helloagent) and the
 // labels of its pods.
 type agentPods struct {
 	name     string
@@ -100,8 +100,8 @@ func routable(agent *canyonosv1alpha1.CanyonAgent) bool {
 	return agent.DeletionTimestamp == nil && wellNamed(agent)
 }
 
-// routedAgents are the project's agents that run, the agents each of them hosts, and
-// its endpoint, as core's routing lists every replica spec including the endpoint's.
+// routedAgents are the project's agents that run and the agents each of them hosts, as
+// core's routing lists every replica spec.
 func routedAgents(
 	ctx context.Context, c client.Client, project *canyonosv1alpha1.CanyonProject,
 ) ([]redisstate.Agent, error) {
@@ -129,7 +129,7 @@ func routedAgents(
 			agents = append(agents, redisstate.Agent{Name: hosted, Stateful: agent.Spec.Stateful, ServedBy: agent.Spec.AgentName})
 		}
 	}
-	return append(agents, redisstate.Agent{Name: builders.EndpointAgentName}), nil
+	return agents, nil
 }
 
 // podIndex is a replica's ordinal in its StatefulSet (helloagent-1 is 1).

@@ -55,15 +55,15 @@ type RedisSpec struct {
 }
 
 // EndpointSpec is the agent methods the project's workflows are called at, through
-// the CanyonOS API, and its endpoint's pod: the runtime that routes those calls.
+// the CanyonOS API, which sends each call straight to a replica of its agent.
 type EndpointSpec struct {
 	// routes are the agent methods the project's workflows are called at.
 	// +kubebuilder:validation:MinItems=1
 	// +required
 	Routes []EndpointRoute `json:"routes"`
 
-	// resources of the endpoint's pod; by default it requests 250m CPU and 256Mi
-	// and may use up to 1Gi of memory.
+	// resources set those of the endpoint's pod a project ran before calls went
+	// straight to its agents. The project runs no such pod now, so they are ignored.
 	// +optional
 	Resources *corev1.ResourceRequirements `json:"resources,omitempty"`
 }
@@ -100,8 +100,8 @@ type EndpointRoute struct {
 	Arguments []string `json:"arguments,omitempty"`
 }
 
-// Placement says where the project's own pods (Redis, global controller,
-// endpoint) may run. Agents carry their own placement.
+// Placement says where the project's own pods (Redis, global controller) may run.
+// Agents carry their own placement.
 type Placement struct {
 	// +optional
 	NodeSelector map[string]string `json:"nodeSelector,omitempty"`
@@ -157,7 +157,7 @@ type CanyonProjectSpec struct {
 	Redis RedisSpec `json:"redis,omitzero"`
 
 	// controllerImage overrides the canyonos-core image (global controller,
-	// endpoint, builds), for a registry mirror; by default the operator uses the
+	// builds), for a registry mirror; by default the operator uses the
 	// image matching its own version.
 	// +optional
 	ControllerImage string `json:"controllerImage,omitempty"`
@@ -228,8 +228,8 @@ type RedisPasswordRotationStatus struct {
 
 // CanyonProjectStatus is what the operator last observed of the project.
 type CanyonProjectStatus struct {
-	// conditions: Ready, RedisReady, ControllerReady, EndpointReady, and
-	// RedisPasswordRotated once a rotation was asked for.
+	// conditions: Ready, RedisReady, ControllerReady, and RedisPasswordRotated once a
+	// rotation was asked for.
 	// +listType=map
 	// +listMapKey=type
 	// +optional
@@ -257,7 +257,7 @@ type CanyonProjectStatus struct {
 // +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
-// CanyonProject is one CanyonOS project: its Redis, global controller and endpoint.
+// CanyonProject is one CanyonOS project: its Redis and global controller.
 type CanyonProject struct {
 	metav1.TypeMeta `json:",inline"`
 

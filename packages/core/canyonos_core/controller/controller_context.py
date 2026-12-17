@@ -25,7 +25,6 @@ import subprocess
 from canyonos_core.controller.utils.config_env import load_dotenv, resolve_env_file
 from canyonos_core.controller.utils.config_specs import read_config_specs
 from canyonos_core.controller.utils.redis_client import RedisClient, hide_password
-from canyonos_core.endpoint import ENDPOINT_AGENT_NAME, ENDPOINT_CPUS
 from canyonos_core.reconciler import providers
 from canyonos_core.schema import CONFIG_PATH, load_deployment_config
 
@@ -157,11 +156,10 @@ class ControllerContext(object):
 
     @staticmethod
     def _load_config(workspace):
-        """Load the workflow group in `workspace` (see `load_deployment_config`), and add
-        the `endpoint:` block as one more replica spec after the agents. Also gives
+        """Load the workflow group in `workspace` (see `load_deployment_config`), and give
         each agent spec the workflow group's `provider`, in the spelling replica records use
-        (`EC2-Pool` becomes `ec2-pool`); the endpoint stays on this machine. A
-        workflow group without `workflow_group_id` is refused: `canyonos deploy` writes one
+        (`EC2-Pool` becomes `ec2-pool`). A workflow group without `workflow_group_id` is
+        refused: `canyonos deploy` writes one
         before syncing. The `.env` beside `workflow_group.yaml` is imported first, as the
         provider's credentials, such as AWS keys, come from it."""
         load_dotenv(os.path.join(workspace, ".env"))
@@ -176,15 +174,6 @@ class ControllerContext(object):
         provider = providers.canonical_name(config.get("provider", providers.DEFAULT))
         for agent_spec in agent_specs:
             agent_spec["provider"] = provider
-        agent_specs.append(
-            {
-                "name": ENDPOINT_AGENT_NAME,
-                "type": "endpoint",
-                "replicas": 1,
-                "resources": {"cpu": ENDPOINT_CPUS},
-                "provider": providers.DEFAULT,
-            }
-        )
         return config
 
     def _set_agent_specs(self, agent_specs):

@@ -69,11 +69,7 @@ def scale(controller):
     decisions = []
     for agent_name, agent_spec in controller.agent_specs_by_name.items():
         policy = policies.get(agent_spec.get("workflow"))
-        if (
-            agent_spec.get("type") == "endpoint"
-            or policy is None
-            or agent_name in stopped
-        ):
+        if policy is None or agent_name in stopped:
             continue
         samples = contract.read(controller.redis, contract.agent_key(agent_name))
         if not samples:

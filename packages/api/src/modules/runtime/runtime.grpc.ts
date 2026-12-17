@@ -7,9 +7,9 @@ import { loadSync } from '@grpc/proto-loader';
 import { config } from '@core/env';
 import { LOG_DOMAINS, logger } from '@core/logger';
 
-// The one place the API speaks gRPC: a workflow group's runtime is a Local Controller, whose
-// `LocalController` service (core's controller/proto/local_controller.proto, read from its one
-// copy) takes and answers a JSON text. Nothing gRPC leaves this file.
+// The one place the API speaks gRPC: each replica of a workflow group runs a Local Controller,
+// whose `LocalController` service (core's controller/proto/local_controller.proto, read from its
+// one copy) takes and answers a JSON text. Nothing gRPC leaves this file.
 
 export const LOCAL_CONTROLLER_PROTO = new URL(
   '../../../../core/canyonos_core/controller/proto/local_controller.proto',
@@ -20,8 +20,9 @@ export const LOCAL_CONTROLLER_PROTO = new URL(
 const CALL_DEADLINE_MS = 10_000;
 const FIRST_BACKOFF_MS = 500;
 const MAX_BACKOFF_MS = 8_000;
-/** The runtimes the API keeps a connection to; the oldest is closed past this. */
-const MAX_OPEN_CLIENTS = 64;
+/** The replicas the API keeps a connection to; past this, the one used least recently is
+ * closed once its calls finish. */
+const MAX_OPEN_CLIENTS = 1024;
 
 // As core's GRPC_CHANNEL_OPTIONS, so an idle connection that died is noticed, and a call's
 // input up to a workflow's largest `max_input_mb` fits in one message (core's MAX_MESSAGE_BYTES).
@@ -35,23 +36,30 @@ const CHANNEL_OPTIONS: grpc.ChannelOptions = {
   'grpc.max_send_message_length': MAX_MESSAGE_BYTES,
 };
 
-/** The codes a call is sent again on: the runtime did not answer, as while it restarts. Its
- * Execute skips a call it already took, so sending one again is safe. */
+/** The codes a call is sent again on: the replica did not answer, as while it restarts, or
+ * could not record that it took the call (ABORTED). Execute skips a call any replica already
+ * took, so sending one again is safe. */
 const RETRIED: ReadonlySet<grpc.status> = new Set([
   grpc.status.UNAVAILABLE,
   grpc.status.DEADLINE_EXCEEDED,
+  grpc.status.ABORTED,
 ]);
+/** The code of a call that never reached the replica, or that it turned away without taking
+ * it, as while it drains: the call may go to another replica, as core's _on_forwarded does. A
+ * call that timed out or was ABORTED may have been taken, so it goes to the same replica
+ * again. */
+const NEVER_TAKEN = grpc.status.UNAVAILABLE;
 
 const runtime_logger = logger.child({ domain: LOG_DOMAINS.RUNTIME });
 
-/** Where a workflow group's runtime listens, and the client certificate its CA signed, all
- * PEM, when its internal traffic is mutual TLS (Docker). */
+/** Where a replica's Local Controller listens, and the client certificate its workflow group's
+ * CA signed, all PEM, when its internal traffic is mutual TLS. */
 export interface RuntimeTarget {
   readonly address: string;
   readonly tls: { readonly ca: string; readonly cert: string; readonly key: string } | null;
 }
 
-/** A call the runtime did not take: `unanswered` when it never answered, after every attempt. */
+/** A call no replica took: `unanswered` when none answered, after every attempt. */
 export class RuntimeCallFailed extends Error {
   constructor(
     message: string,
@@ -92,74 +100,113 @@ function local_controller_class(): LocalControllerConstructor {
   return local_controller;
 }
 
-const clients = new Map<string, LocalControllerClient>();
+/** A connection to one replica, with the calls it has in flight. One taken out of `clients`
+ * closes once they finish. */
+interface OpenClient {
+  readonly client: LocalControllerClient;
+  in_flight: number;
+  retired: boolean;
+}
+
+/** By client_key, least recently used first: a Map keeps insert order, and each use moves its
+ * entry to the end. */
+const clients = new Map<string, OpenClient>();
 
 const client_key = ({ address, tls }: RuntimeTarget): string => `${address}\n${tls?.cert ?? ''}`;
 
-function client_of(target: RuntimeTarget): LocalControllerClient {
+function retire(open: OpenClient): void {
+  open.retired = true;
+  if (open.in_flight === 0) open.client.close();
+}
+
+function client_of(target: RuntimeTarget): OpenClient {
   const { address, tls } = target;
   const key = client_key(target);
-  const open = clients.get(key);
-  if (open) return open;
+  const found = clients.get(key);
+  if (found) {
+    clients.delete(key);
+    clients.set(key, found);
+    return found;
+  }
   const credentials = tls
     ? grpc.credentials.createSsl(Buffer.from(tls.ca), Buffer.from(tls.key), Buffer.from(tls.cert))
     : grpc.credentials.createInsecure();
   const LocalController = local_controller_class();
-  const client = new LocalController(address, credentials, CHANNEL_OPTIONS);
-  clients.set(key, client);
+  const open: OpenClient = {
+    client: new LocalController(address, credentials, CHANNEL_OPTIONS),
+    in_flight: 0,
+    retired: false,
+  };
+  clients.set(key, open);
   if (clients.size > MAX_OPEN_CLIENTS) {
     const [oldest_key, oldest] = clients.entries().next().value!;
     clients.delete(oldest_key);
-    oldest.close();
+    retire(oldest);
   }
-  return client;
+  return open;
 }
 
-/** Closes the connection to `target`: one that failed waits out a growing backoff before it
- * connects again, which would fail the next calls at once after the runtime is back. */
-function forget_client(target: RuntimeTarget): void {
+/** Closes the connection to `target` once its calls finish: one that failed waits out a
+ * growing backoff before it connects again, which would fail the next calls at once after the
+ * replica is back. */
+function forget_client(target: RuntimeTarget, open: OpenClient): void {
   const key = client_key(target);
-  clients.get(key)?.close();
-  clients.delete(key);
+  if (clients.get(key) === open) clients.delete(key);
+  retire(open);
 }
 
-function call_once(call: JsonCall, client: grpc.Client, text: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    call.call(
-      client,
-      { response: text },
-      { deadline: Date.now() + CALL_DEADLINE_MS },
-      (error, reply) => (error ? reject(error) : resolve(reply?.response ?? ''))
-    );
-  });
+async function call_once(
+  open: OpenClient,
+  method: 'Execute' | 'WriteResult',
+  text: string
+): Promise<string> {
+  open.in_flight += 1;
+  try {
+    return await new Promise((resolve, reject) => {
+      open.client[method].call(
+        open.client,
+        { response: text },
+        { deadline: Date.now() + CALL_DEADLINE_MS },
+        (error, reply) => (error ? reject(error) : resolve(reply?.response ?? ''))
+      );
+    });
+  } finally {
+    open.in_flight -= 1;
+    if (open.retired && open.in_flight === 0) open.client.close();
+  }
 }
 
 const is_service_error = (error: unknown): error is grpc.ServiceError =>
   error instanceof Error && typeof (error as Partial<grpc.ServiceError>).code === 'number';
 
-/** Sends `payload` as JSON with `method` until the runtime answers, as core's call_with_retry
- * does; its answer's text, or RuntimeCallFailed. */
+/** Sends `payload` as JSON with `method` until a replica answers, as core's call_with_retry
+ * does; its answer's text, or RuntimeCallFailed. It goes to the first of `targets`, and to the
+ * next one only when the last did not take it (NEVER_TAKEN). */
 async function send(
-  target: RuntimeTarget,
+  targets: readonly RuntimeTarget[],
   method: 'Execute' | 'WriteResult',
   payload: unknown
 ): Promise<string> {
   const text = JSON.stringify(payload);
   const attempts = config.runtime.callAttempts;
   let backoff_ms = FIRST_BACKOFF_MS;
+  let index = 0;
   for (let attempt = 1; ; attempt += 1) {
-    const client = client_of(target);
+    const target = targets[index % targets.length]!;
+    const open = client_of(target);
     try {
-      return await call_once(client[method], client, text);
+      return await call_once(open, method, text);
     } catch (error) {
-      forget_client(target);
+      forget_client(target, open);
       const retried = is_service_error(error) && RETRIED.has(error.code);
       if (!retried || attempt >= attempts) {
         const reason = is_service_error(error) ? error.details : String(error);
         throw new RuntimeCallFailed(reason, retried, { cause: error });
       }
-      runtime_logger.warn('The runtime did not answer; sending the call again', {
+      if (is_service_error(error) && error.code === NEVER_TAKEN) index += 1;
+      runtime_logger.warn('A replica did not answer; sending the call again', {
         address: target.address,
+        next_address: targets[index % targets.length]!.address,
         method,
         attempt,
         attempts,
@@ -171,11 +218,13 @@ async function send(
   }
 }
 
-/** Hands the runtime a call to queue; its answer's text. */
-export const execute = (target: RuntimeTarget, payload: unknown): Promise<string> =>
-  send(target, 'Execute', payload);
+/** Hands a call to the first of `targets` that takes it, each a replica of its agent, to
+ * queue; its answer's text. */
+export const execute = (targets: readonly RuntimeTarget[], payload: unknown): Promise<string> =>
+  send(targets, 'Execute', payload);
 
-/** Hands the runtime a call's result, which it writes and passes on to whoever waits for it. */
+/** Hands the replica at `target` a call's result, which it writes and passes on to the code
+ * waiting for it. */
 export const write_result = async (target: RuntimeTarget, payload: unknown): Promise<void> => {
-  await send(target, 'WriteResult', payload);
+  await send([target], 'WriteResult', payload);
 };

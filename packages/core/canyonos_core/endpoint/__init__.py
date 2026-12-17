@@ -1,25 +1,17 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""The workflow group's runtime: an agentless Local Controller that the CanyonOS API
-hands each workflow call to over gRPC, and the Redis record that tells the API which
-routes the workflow group serves.
+"""The routes a workflow group serves, and the Redis records that tell the CanyonOS API
+about them.
 
 The CanyonOS API serves every route over HTTP (`POST /<workflow_id>`,
-`GET /status/<request_id>`, answers, questions and webhooks); this container serves
-none of them.
+`GET /status/<request_id>`, answers, questions and webhooks). It sends each call
+straight to a replica of the route's agent.
 """
 
 import json
 
 from canyonos_core.schema import qualified_name
-
-# CPUs the endpoint's container gets.
-ENDPOINT_CPUS = 2
-
-# The name of the endpoint's replica spec; agents are named `<workflow>.<agent>`, so
-# none can take it.
-ENDPOINT_AGENT_NAME = "endpoint"
 
 # The CanyonOS API reads the workflow group's routes here.
 ADDRESS_KEY = "endpoint:address"

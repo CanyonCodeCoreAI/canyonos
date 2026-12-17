@@ -69,9 +69,6 @@ const FATAL_REASONS = ['NameMismatch', 'Unsupported', 'ProjectNotFound', 'Cannot
 const PROJECT_FATAL_REASONS = ['NamespaceInUse'];
 const LABEL_PROJECT = `${k8s.API_GROUP}/project`;
 const LABEL_AGENT = `${k8s.API_GROUP}/agent`;
-const LABEL_NAME = 'app.kubernetes.io/name';
-// The endpoint's name as an agent, in core's records, and its pod's name label.
-const ENDPOINT = 'endpoint';
 // The fingerprints a workflow group runs, kept on its CanyonProject for after a restart.
 const DEPLOYED_ANNOTATION = `${k8s.API_GROUP}/deployed`;
 // A new value on a CanyonProject asks the operator for a new Redis password; its
@@ -1303,7 +1300,6 @@ export const kubernetes_target: WorkflowGroupTarget = {
             ? null
             : 'run `canyonos logs <agent>` to see why, or `canyonos status` for its launch error',
       },
-      condition_check('Endpoint', 'EndpointReady'),
     ];
     return { ok: checks.every(({ ok }) => ok), checks };
   },
@@ -1347,11 +1343,7 @@ export const kubernetes_target: WorkflowGroupTarget = {
         })
       ).flatMap((pod) => {
         const labels = pod.metadata.labels ?? {};
-        // The endpoint has no CanyonAgent: its pod is the project's one named endpoint.
-        const agent_name =
-          labels[LABEL_NAME] === ENDPOINT && labels[LABEL_PROJECT] === project
-            ? ENDPOINT
-            : agent_names.get(labels[LABEL_AGENT] ?? '');
+        const agent_name = agent_names.get(labels[LABEL_AGENT] ?? '');
         if (!agent_name || !pod.metadata.uid) return [];
         const id = replica_id_of(agent_name, pod.metadata.uid);
         return name === agent_name || name === id
@@ -1364,7 +1356,7 @@ export const kubernetes_target: WorkflowGroupTarget = {
         `Could not read the replicas: ${message_of(error)}`
       );
     }
-    const known = [...agents.map((agent) => agent.spec?.agentName), ENDPOINT];
+    const known = agents.map((agent) => agent.spec?.agentName);
     if (replicas.length === 0 && !known.includes(name)) {
       const names = known.join(', ');
       throw notFound(

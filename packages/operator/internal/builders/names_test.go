@@ -91,20 +91,18 @@ func TestTwoProjectsShareNoNameOrPod(t *testing.T) {
 			Spec:       canyonosv1alpha1.CanyonAgentSpec{ProjectRef: p.Name, AgentName: testAgent},
 		}
 		return map[string]string{
-			"Service/endpoint":     EndpointHeadlessService(p).Name,
-			"StatefulSet/endpoint": EndpointStatefulSet(p, "core").Name,
-			"StatefulSet/redis":    RedisStatefulSet(p, RedisImage, "v1").Name,
-			"Service/redis":        RedisService(p).Name,
-			"Secret/redis":         RedisSecret(p, map[string]string{}, "id").Name,
-			"NetworkPolicy/redis":  RedisNetworkPolicy(p, "canyonos-system", "").Name,
-			"NetworkPolicy/pods":   PodsNetworkPolicy(p, "canyonos-system", "").Name,
-			"Deployment/gc":        GCDeployment(p, "core", "").Name,
-			"ServiceAccount/gc":    GCServiceAccount(p).Name,
-			"Role/gc":              GCRole(p).Name,
-			"RoleBinding/gc":       GCRoleBinding(p).Name,
-			"Secret/api-key":       APIKeySecret(p).Name,
-			"StatefulSet/agent":    AgentStatefulSet(p, agent, 0).Name,
-			"Service/agent":        AgentService(p, agent).Name,
+			"StatefulSet/redis":   RedisStatefulSet(p, RedisImage, "v1").Name,
+			"Service/redis":       RedisService(p).Name,
+			"Secret/redis":        RedisSecret(p, map[string]string{}, "id").Name,
+			"NetworkPolicy/redis": RedisNetworkPolicy(p, "canyonos-system", "").Name,
+			"NetworkPolicy/pods":  PodsNetworkPolicy(p, "canyonos-system", "").Name,
+			"Deployment/gc":       GCDeployment(p, "core", "").Name,
+			"ServiceAccount/gc":   GCServiceAccount(p).Name,
+			"Role/gc":             GCRole(p).Name,
+			"RoleBinding/gc":      GCRoleBinding(p).Name,
+			"Secret/api-key":      APIKeySecret(p).Name,
+			"StatefulSet/agent":   AgentStatefulSet(p, agent, 0).Name,
+			"Service/agent":       AgentService(p, agent).Name,
 		}
 	}
 	a, b := testProject("shop"), testProject("shop-stage-alice")
@@ -129,7 +127,6 @@ func TestTwoProjectsShareNoNameOrPod(t *testing.T) {
 		Spec:       canyonosv1alpha1.CanyonAgentSpec{ProjectRef: b.Name, AgentName: testAgent},
 	}
 	podsOfB := []labels.Set{
-		EndpointStatefulSet(b, "core").Spec.Template.Labels,
 		RedisStatefulSet(b, RedisImage, "v1").Spec.Template.Labels,
 		GCDeployment(b, "core", "").Spec.Template.Labels,
 		AgentStatefulSet(b, agentB, 0).Spec.Template.Labels,
@@ -180,8 +177,7 @@ func TestPodsPolicySelectsEveryPodOfTheProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, pod := range map[string]labels.Set{
-		"endpoint": EndpointStatefulSet(p, "core").Spec.Template.Labels,
-		"redis":    RedisStatefulSet(p, RedisImage, "v1").Spec.Template.Labels,
+		"redis": RedisStatefulSet(p, RedisImage, "v1").Spec.Template.Labels,
 	} {
 		if !selector.Matches(pod) {
 			t.Errorf("does not select the %s pod", name)

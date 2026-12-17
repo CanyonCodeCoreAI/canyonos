@@ -26,14 +26,14 @@
 #     leaves the first alone, a CanyonProject applied by hand reports NamespaceInUse,
 #     and the first one's objects stay as they were and it keeps answering;
 #   - the deploy forwards the CanyonOS API to 127.0.0.1:8080, calls reach the workflow
-#     again once the endpoint's pod is replaced, and `canyonos serve` keeps the
+#     again once its agent's pod is replaced, and `canyonos serve` keeps the
 #     dashboard on 8081 and returns, and another project's serve keeps it there;
 #   - `doctor` and `status` fail when the cluster cannot be reached, `status --json`
 #     still prints its report, and `stop` still closes the forwards;
 #   - every agent image is named as any registry takes it, OpenShift's included (one
 #     separator at a time: <group>-<workflow>.<agent>);
 #   - requests through the CanyonOS API complete at /<workflow_id>, the URL
-#     `status --json` gives, as on Docker, with no endpoint Service, Ingress or
+#     `status --json` gives, as on Docker, with no endpoint, Service, Ingress or
 #     port-forward of the workflow group's own; an unknown request 404s at once;
 #   - in a workflow group of two workflows, a code change in one rolls only its agents
 #     out, while the other keeps its pods and answers every request, and the
@@ -54,7 +54,8 @@
 #     restarting Redis, the old password stops working, `status` reports it rotated, and
 #     requests still work;
 #   - a call fails with an error within a minute when the agent replica running it
-#     crashes and restarts in its pod, when its pod is deleted at once and recreated
+#     crashes and restarts in its pod, when the replica running the request's root call
+#     does, when its pod is deleted at once and recreated
 #     under the same name, and, with the operator's maxDrainSeconds, when its pod is
 #     deleted and drains; requests work again once the replica is back;
 #   - when the workflow group's Redis pod is deleted and recreated, a call running
@@ -174,6 +175,26 @@ def _hello_or_stop(self, name: str) -> str:
 
 
 HelloAgent.hello = _hello_or_stop
+PY
+  # For the root call check: "crash-root" ends the process of the Workflow replica the
+  # CanyonOS API sent the call to, before it calls HelloAgent.
+  cat >> /hw/helloworld/agents/workflow.py <<'PY'
+
+
+import os as _os
+import time as _time
+
+_main = Workflow.main
+
+
+def _main_or_stop(self, query: str = "World"):
+    if query == "crash-root":
+        _time.sleep(3)
+        _os._exit(1)
+    return _main(self, query)
+
+
+Workflow.main = _main_or_stop
 PY
   # Development mode (no usage events, no upgrade check) naming the release image,
   # so the build runs the canyonos-core image the operator was installed with.
@@ -300,13 +321,12 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
   said="$(workflow_up http://127.0.0.1:8080 "${workflow_id}" "${api_key}")" \
     || fail "the CanyonOS API on 127.0.0.1:8080 does not take the workflow's calls: ${said}"
 
-  log "The workflow group has no endpoint Service or Ingress of its own: its calls go through the CanyonOS API"
+  log "The workflow group has no endpoint: the CanyonOS API sends its calls straight to its agents"
   project="$(as_deployer kubectl -n "${NS}" get canyonprojects -o jsonpath='{.items[0].metadata.name}')"
   left="$(as_admin kubectl -n "${NS}" get "service/${project}-canyonos-endpoint" \
-    "ingress.networking.k8s.io/${project}-canyonos-endpoint" --ignore-not-found -o name)"
-  [ -z "${left}" ] || fail "the workflow group still has its endpoint's HTTP objects: ${left}"
-  as_deployer kubectl -n "${NS}" get "service/${project}-endpoint" >/dev/null \
-    || fail "the endpoint has no headless Service, which the CanyonOS API calls it at"
+    "ingress.networking.k8s.io/${project}-canyonos-endpoint" "service/${project}-endpoint" \
+    "statefulset/${project}-endpoint" --ignore-not-found -o name)"
+  [ -z "${left}" ] || fail "the workflow group still has endpoint objects: ${left}"
 
   # A port-forward ends with its pod: the forward opens again until it is stopped. As the
   # deployer, who may port-forward to the CanyonOS API.
@@ -358,19 +378,15 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
     || fail "logs ${workflow}.HelloAgent"
   [[ "${replica}" =~ ^${workflow}\.HelloAgent-[0-9a-f]{8}$ ]] || fail "replica ID ${replica} is not <agent>-<8 hex>"
   canyonos logs "${replica}" --no-follow --tail 5 >/dev/null || fail "logs ${replica}"
-  # The endpoint has no CanyonAgent: its logs are found by its name and its replica ID too.
-  replica="$(canyonos logs endpoint --no-follow --tail 1 --json \
-    | python -c 'import sys, json; print(next(iter(json.load(sys.stdin)["logs"])))')" \
-    || fail "logs endpoint"
-  [[ "${replica}" =~ ^endpoint-[0-9a-f]{8}$ ]] || fail "the endpoint's replica ID ${replica} is not endpoint-<8 hex>"
-  canyonos logs "${replica}" --no-follow --tail 5 >/dev/null || fail "logs ${replica}"
 
-  log "The endpoint's pod is replaced: requests below reach the workflow through its new one"
-  selector="app.kubernetes.io/name=endpoint,canyonos.canyoncode.ai/project=${project}"
+  log "The agent's pod is replaced: requests below reach the workflow through its new one"
+  agent="$(as_deployer kubectl -n "${NS}" get canyonagents -l "canyonos.canyoncode.ai/project=${project}" \
+    -o jsonpath='{.items[0].metadata.name}')"
+  selector="canyonos.canyoncode.ai/agent=${agent}"
   as_deployer kubectl -n "${NS}" delete pods -l "${selector}" --wait=true >/dev/null \
-    || fail "could not delete the endpoint's pod"
+    || fail "could not delete the agent's pod"
   as_deployer kubectl -n "${NS}" wait pods -l "${selector}" --for=condition=Ready --timeout=5m >/dev/null \
-    || fail "the endpoint's new pod is not ready"
+    || fail "the agent's new pod is not ready"
 
   requests() {  # with the API key, through the CanyonOS API's forward
     local ok=0 id sent answer
@@ -505,6 +521,16 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
   as_admin kubectl -n "${NS}" wait "pod/${pod}" --for=condition=Ready --timeout=5m >/dev/null \
     || fail "the crashed HelloAgent replica did not come back"
   requests || fail "requests after a HelloAgent replica crashed"
+  # The root call's own replica crashes: no other replica waits on it, so the Global
+  # Controller ends the request.
+  workflow_pod="$(as_admin kubectl -n "${NS}" get pods -l "canyonos.canyoncode.ai/project=${project}" \
+    -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' | grep -- '-workflow-' | head -1)"
+  [ -n "${workflow_pod}" ] || fail "no Workflow pod of ${project}"
+  id="$(call_hello crash-root)" || fail "the crash-root call was not taken"
+  fails_within "${id}" "${crashed_within}" || fail "a root call whose replica crashed did not fail within a minute"
+  as_admin kubectl -n "${NS}" wait "pod/${workflow_pod}" --for=condition=Ready --timeout=5m >/dev/null \
+    || fail "the crashed Workflow replica did not come back"
+  requests || fail "requests after a Workflow replica crashed"
   # Deleted at once: the StatefulSet recreates the pod under the same name and address.
   id="$(call_hello sleep)" || fail "the sleep call was not taken"
   sleep 5
@@ -587,7 +613,7 @@ $(others)"
   second="$(as_deployer kubectl -n "${NS}" get canyonprojects \
     -o jsonpath="{range .items[?(@.metadata.name!='${project}')]}{.metadata.name}{end}")"
   [ -n "${second}" ] || fail "no second CanyonProject in ${NS}"
-  for object in "statefulset/${second}-canyonos-redis" "service/${second}-endpoint" \
+  for object in "statefulset/${second}-canyonos-redis" \
       "deployment/${second}-canyonos-gc" "networkpolicy/${second}-canyonos-pods"; do
     as_deployer kubectl -n "${NS}" get "${object}" >/dev/null 2>&1 || fail "the second workflow group has no ${object}"
   done
@@ -761,7 +787,7 @@ print((status["last_apply"] or {}).get("action"))'
     --cacert /etc/redis-tls/ca.crt --cert /etc/redis-tls/tls.crt --key /etc/redis-tls/tls.key ping 2>&1)"
   echo "${nobody}" | grep -q NOAUTH || fail "Redis answered a client that never signed in: ${nobody}"
   agent_pod="$(as_deployer kubectl -n "${NS}" get pods -l "canyonos.canyoncode.ai/project=${project}" \
-    -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' | grep -v -e canyonos-redis -e canyonos-gc -e endpoint | head -1)"
+    -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' | grep -v -e canyonos-redis -e canyonos-gc | head -1)"
   [ "$(as_admin kubectl -n "${NS}" exec "${agent_pod}" -- printenv CANYONOS_REDIS_USERNAME)" = agent ] \
     || fail "agent pod ${agent_pod} does not sign in to Redis as the agent user"
   agent_password="$(password agent)"
@@ -1054,7 +1080,6 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
   toy="$(as_deployer kubectl -n "${NS}" get canyonprojects -o jsonpath='{.items[0].metadata.name}')"
   [ "$(as_deployer kubectl -n "${NS}" get canyonagents -o name)" = "canyonagent.canyonos.canyoncode.ai/${toy}-${workflow}-toy" ] \
     && [ "$(as_deployer kubectl -n "${NS}" get statefulsets -l canyonos.canyoncode.ai/agent -o name)" = "statefulset.apps/${toy}-${workflow}-toy" ] \
-    && as_deployer kubectl -n "${NS}" get statefulset "${toy}-endpoint" >/dev/null \
     || fail "toy runs: $(as_deployer kubectl -n "${NS}" get canyonagents,statefulsets -o name)"
   [ "$(as_deployer kubectl -n "${NS}" get statefulset "${toy}-${workflow}-toy" \
     -o jsonpath='{.spec.template.spec.imagePullSecrets[0].name}')" = registry-login ] \

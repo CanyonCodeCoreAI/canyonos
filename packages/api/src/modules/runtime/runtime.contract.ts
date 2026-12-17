@@ -10,7 +10,8 @@ import { z } from 'zod';
 
 /** Each agent's routed replica addresses, as a JSON list by agent name. */
 export const ROUTING_ADDRESSES_KEY = 'routing_table:addresses';
-/** The runtime's field in ROUTING_ADDRESSES_KEY: the endpoint agent's (ENDPOINT_AGENT_NAME). */
+/** The endpoint's field in ROUTING_ADDRESSES_KEY. A workflow group deployed before calls went
+ * straight to its agents still has one, and its calls and answers go through it. */
 export const RUNTIME_AGENT = 'endpoint';
 /** The requests whose root call finished, for the Global Controller to clean up. */
 export const COMPLETED_REQUESTS_KEY = 'request:completed';
@@ -66,7 +67,8 @@ export const FutureOutcomeSchema = z.object({
 
 /** A question an agent asked a person, as its Local Controller lists it: the asking call's id,
  * what it asks and the answer it takes, when it was asked and until when it is waited for, in
- * epoch milliseconds, and the agent that asked when known. */
+ * epoch milliseconds, the agent that asked when known, and the address of the replica that
+ * asked, where its answer goes. A question listed by an endpoint names no address. */
 export const WaitingQuestionSchema = z.object({
   future_id: z.string().min(1),
   /** What `ask_human` asks, as its agent put it: `question` is its text, or what a review gate
@@ -75,6 +77,7 @@ export const WaitingQuestionSchema = z.object({
   asked_at: z.number().nullish(),
   expires_at: z.number().nullish(),
   agent: z.string().nullish(),
+  address: z.string().min(1).nullish(),
 });
 
 /** The runtime's answer to Execute when governance refuses the call. */

@@ -31,9 +31,9 @@ from canyonos_core.controller.controller_context import (
 )
 from canyonos_core.auth import API_KEY_HASH_KEY, api_key_hash_from_env
 from canyonos_core.controller import governance, request_deadlines, scaling
+from canyonos_core.controller.lost_root_calls import LostRootCalls
 from canyonos_core.controller.orchestrator import Orchestrator, orchestrator_for
 from canyonos_core.endpoint import (
-    ENDPOINT_AGENT_NAME,
     ADDRESS_KEY,
     IDENTITY_KEY,
     WEBHOOKS_KEY,
@@ -58,7 +58,6 @@ from canyonos_core.llm_gateway import llms, pricing
 from canyonos_core.llm_gateway.budget import MAX_COST_PER_REQUEST_KEY, ON_MAX_COST_KEY
 from canyonos_core.llm_gateway.routing import ROUTER_URLS_KEY
 from canyonos_core.reconciler import state
-from canyonos_core.reconciler.routing import ROUTING_ADDRESSES_KEY
 from canyonos_core.reconciler.replicas import (
     machine_metrics_key,
     private_ip_for_other_machines,
@@ -84,12 +83,14 @@ from canyonos_core.controller.utils.redis_container import (
     redis_server_command,
     remove_redis_volume,
 )
+from canyonos_core.controller.utils import request_end
 from canyonos_core.controller.utils.redis_client import (
     REQUEST_ENDED_FIELD,
     RedisClient,
     connection_options,
     holds_functions,
     load_functions,
+    write_unless_locked,
 )
 from canyonos_core.controller.utils import postgres_writer, redis_upgrade
 from canyonos_core.controller.utils.redis_memory import RedisMemoryGuard
@@ -115,8 +116,13 @@ logging.basicConfig(level=logging.INFO)
 # How long a finished request may wait for its telemetry to be delivered before cleanup
 # goes on without it (see _clean_undelivered).
 TELEMETRY_WAIT_SECONDS = 600
-# How long the Global Controller waits for the runtime to take a request's end.
+# How long the Global Controller waits for a replica to take the failure of a question
+# it asked, when the question's request ended.
 END_REQUEST_TIMEOUT_SECONDS = 10
+# How many of those failures are sent at once, off the cleanup loop.
+QUESTION_NOTE_WORKERS = 8
+# How long a replica judged lost (lost_root_calls) gets no failure of a question.
+LOST_ADDRESS_SECONDS = 600
 
 logger = logging.getLogger(__name__)
 
@@ -251,6 +257,14 @@ class GlobalController(ControllerContext):
         self._metrics_collectors = {}  # host -> collector container name (one per host)
         self._last_status = {}  # address -> last known status
         self._lc_stubs = {}  # address -> gRPC stub
+        self._lc_stubs_lock = threading.Lock()
+        # Sends the failures of questions whose request ended (_fail_question), so a
+        # replica that does not answer never holds up the cleanup loop.
+        self._question_notes = ThreadPoolExecutor(
+            max_workers=QUESTION_NOTE_WORKERS, thread_name_prefix="question-note"
+        )
+        # Replicas judged lost, by address, with when: no note is sent to them.
+        self._lost_addresses = {}
         # Clean up anything a previous run left behind
         self.orchestrator.remove_stale_containers()
 
@@ -1692,12 +1706,13 @@ class GlobalController(ControllerContext):
 
     def _get_lc_stub(self, address):
         """Get or create a cached gRPC stub for a local controller address."""
-        if address not in self._lc_stubs:
-            channel = open_channel(address)
-            self._lc_stubs[address] = local_controller_pb2_grpc.LocalControllerStub(
-                channel
-            )
-        return self._lc_stubs[address]
+        with self._lc_stubs_lock:
+            if address not in self._lc_stubs:
+                channel = open_channel(address)
+                self._lc_stubs[address] = local_controller_pb2_grpc.LocalControllerStub(
+                    channel
+                )
+            return self._lc_stubs[address]
 
     def _memory_loop(self):
         """Background thread: every poll, watch each machine's Redis memory and make room
@@ -1756,57 +1771,112 @@ class GlobalController(ControllerContext):
                 logger.warning("Failed to record Redis memory (non-fatal): %s", e)
 
     def _cleanup_loop(self):
-        """Background thread: check open requests against their time limits, then
-        clean up, right after each poll tick, or every cleanup_interval as a fallback."""
+        """Background thread: check open requests against their time limits and their
+        root calls' replicas, then clean up, right after each poll tick, or every
+        cleanup_interval as a fallback."""
+        lost_root_calls = LostRootCalls()
         while True:
             self._cleanup_ready.wait(timeout=self.cleanup_interval)
             self._cleanup_ready.clear()
+            clients = list(self.machine_redis.values()) or [self.redis]
             try:
-                request_deadlines.check_open_requests(
-                    self.redis,
-                    list(self.machine_redis.values()) or [self.redis],
-                    self._end_request,
+                taken = request_deadlines.check_open_requests(
+                    self.redis, clients, self._end_request
                 )
             except Exception as e:
                 logger.warning("Request time check encountered an error: %s", e)
+                taken = None
+            try:
+                lost_root_calls.check(
+                    self.redis, clients, self.poll_interval, self._end_request, taken
+                )
+            except Exception as e:
+                logger.warning("Root call check encountered an error: %s", e)
             try:
                 self._trigger_cleanup()
             except Exception as e:
                 logger.warning("Cleanup loop encountered an error: %s", e)
 
-    def _end_request(self, request_id, root_id, message):
-        """End a request past one of its time limits: hand the runtime a failure of its
-        root call, as an answer is handed over. The runtime stores it, closes the
-        request's waiting questions and tells their askers. True once it took it."""
-        payload = json.dumps(
+    def _end_request(
+        self,
+        request_id,
+        root_id,
+        message,
+        error_name=governance.REQUEST_TIMED_OUT,
+        lost_address=None,
+    ):
+        """End a request before it finished. Store the failure of its root call in the
+        main Redis, marked so that no later result replaces it, and mark the request
+        completed. Then fail each question it waits on, at the replica that asked it,
+        in the background. `lost_address` is the replica judged lost that had its root
+        call: it gets no note. True once the failure is stored."""
+        now = time.monotonic()
+        if lost_address:
+            self._lost_addresses[lost_address] = now
+        for address, since in list(self._lost_addresses.items()):
+            if now - since > LOST_ADDRESS_SECONDS:
+                self._lost_addresses.pop(address, None)
+        failure = {
+            "failed": 1,
+            "error": message,
+            "error_name": error_name,
+            REQUEST_ENDED_FIELD: 1,
+            "finished_at": time.time_ns(),
+        }
+        try:
+            written = write_unless_locked(
+                self.redis.client, request_id, ("HSET", f"future:{root_id}", failure)
+            )
+        except Exception as e:
+            logger.warning("Could not end request %s: %s", request_id, e)
+            return False
+        if written is None:
+            # Cleanup locked the request: it already finished.
+            return False
+        self.redis.sadd("request:completed", request_id)
+        for future_id, address in request_end.take_waiting_questions(
+            self.redis, request_id
+        ):
+            # A question listed before questions named their replica: its consumers.
+            addresses = (
+                [address]
+                if address
+                else self.redis.smembers(f"future:{future_id}:consumers")
+            )
+            for consumer in addresses:
+                if consumer in self._lost_addresses:
+                    continue
+                self._question_notes.submit(
+                    self._fail_question, consumer, future_id, request_id
+                )
+        return True
+
+    def _fail_question(self, address, future_id, request_id):
+        """Tell the replica at `address` that the question `future_id` it waits on
+        failed, since its request ended."""
+        note = json.dumps(
             {
-                "future_id": root_id,
+                "future_id": future_id,
                 "request_id": request_id,
-                "parent": "",
                 "failed": 1,
-                "error": message,
-                "error_name": governance.REQUEST_TIMED_OUT,
-                REQUEST_ENDED_FIELD: 1,
+                "error": request_end.QUESTION_NOT_ANSWERED,
+                "error_name": request_end.REQUEST_FINISHED,
                 "finished_at": time.time_ns(),
             }
         )
-        addresses = json.loads(
-            self.redis.hget(ROUTING_ADDRESSES_KEY, ENDPOINT_AGENT_NAME) or "[]"
-        )
-        for address in addresses:
-            try:
-                self._get_lc_stub(address).WriteResult(
-                    local_controller_pb2.JsonResponse(response=payload),
-                    timeout=END_REQUEST_TIMEOUT_SECONDS,
-                )
-            except Exception as e:
-                logger.warning(
-                    "Could not end request %s through %s: %s", request_id, address, e
-                )
-                continue
-            self.redis.sadd("request:completed", request_id)
-            return True
-        return False
+        try:
+            self._get_lc_stub(address).WriteResult(
+                local_controller_pb2.JsonResponse(response=note),
+                timeout=END_REQUEST_TIMEOUT_SECONDS,
+            )
+        except Exception as e:
+            logger.warning(
+                "Could not tell %s that question %s of request %s failed: %s",
+                address,
+                future_id,
+                request_id,
+                e,
+            )
 
     def _clean_undelivered(self, redis_clients, undelivered, stored):
         """Requests whose telemetry has not been delivered for TELEMETRY_WAIT_SECONDS,

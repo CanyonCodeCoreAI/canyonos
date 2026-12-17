@@ -479,12 +479,6 @@ describe('the Kubernetes target', () => {
           detail: 'HelloAgent: 1 of 2 replicas ready',
           fix: 'run `canyonos logs <agent>` to see why, or `canyonos status` for its launch error',
         },
-        {
-          name: 'Endpoint',
-          ok: false,
-          detail: 'waiting for its pod',
-          fix: `see \`kubectl -n ${NAMESPACE} describe canyonproject ${PROJECT}\``,
-        },
       ],
     });
 

@@ -20,8 +20,8 @@ SPEND_KEY = "governance:spend"
 # Duplicated from canyonos_core.reconciler.routing, which replica images do not carry:
 # the agents with a replica up, as the reconciler (or, on Kubernetes, the operator) judges.
 ROUTING_UP_KEY = "routing_table:up"
-# Duplicated from canyonos_core.endpoint, which replica images do not carry.
-ENDPOINT_AGENT_NAME = "endpoint"
+# Duplicated from future.PERSON_AGENT_NAME: a question to the person, which no rule governs.
+PERSON_AGENT_NAME = "person"
 ACTION_KINDS = ("switch_model", "deny", "pause")
 # The codes of a refused call. The dashboard API's FAILURE_CODES lists them too.
 POLICY_DENIED = "PolicyDenied"
@@ -364,7 +364,7 @@ def _policy_allows(policy, agent, context):
     the first, most specific first, whose `match` the request context meets decides; no
     rules allow everything, no matching rule denies."""
     rules = policy.get(agent.split(".", 1)[0]) if isinstance(policy, dict) else None
-    if agent == ENDPOINT_AGENT_NAME or not rules:
+    if agent == PERSON_AGENT_NAME or not rules:
         return True
     for rule in rules:
         if all(
@@ -440,7 +440,7 @@ def refuse_call(rules, agent, function, context, redis=None):
 def review_for(rules, agent):
     """The review gate in front of every call to `agent` during a request, as
     `{"reviewers", "timeout_seconds"}`, or None when its calls run unreviewed."""
-    if agent == ENDPOINT_AGENT_NAME:
+    if agent == PERSON_AGENT_NAME:
         return None
     return rules.agents.get(agent, {}).get("review")
 

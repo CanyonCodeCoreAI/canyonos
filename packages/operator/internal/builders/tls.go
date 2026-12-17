@@ -84,12 +84,12 @@ func RedisTLSName(p string) string { return ObjectName(p, redisTLSSuffix) }
 // GCTLSName is the certificate Secret of project p's global controller.
 func GCTLSName(p string) string { return ObjectName(p, gcTLSSuffix) }
 
-// EndpointTLSName is the certificate Secret of project p's endpoint.
+// EndpointTLSName is the certificate Secret project p's endpoint had (builders/endpoint.go).
 func EndpointTLSName(p string) string { return ObjectName(p, endpointTLSSuffix) }
 
 // ClientTLSName is the certificate of project p's clients from outside it: the
 // operator, which writes replicas and routing to its Redis, and the cluster dashboard's
-// API, which reads it and calls its endpoint (the operator lists it for the dashboard).
+// API, which reads it and calls its agents (the operator lists it for the dashboard).
 func ClientTLSName(p string) string { return ObjectName(p, clientTLSSuffix) }
 
 // ClientTLSNames name the outside clients' certificate; no one dials them.
@@ -123,11 +123,6 @@ func RedisTLSNames(p *canyonosv1alpha1.CanyonProject) []string {
 // GCTLSNames are the global controller's names.
 func GCTLSNames(p *canyonosv1alpha1.CanyonProject) []string {
 	return []string{GCName(p.Name), GCName(p.Name) + "." + p.Namespace + ".svc"}
-}
-
-// EndpointTLSNames cover every endpoint pod, by its stable name on its headless Service.
-func EndpointTLSNames(p *canyonosv1alpha1.CanyonProject) []string {
-	return []string{"*." + EndpointWorkload(p.Name) + "." + p.Namespace + ".svc"}
 }
 
 // AgentTLSNames cover every pod of the agent, by its stable name on its headless

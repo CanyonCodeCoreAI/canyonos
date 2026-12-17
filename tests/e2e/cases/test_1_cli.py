@@ -128,7 +128,6 @@ def test_containers_up(recorder, deployed):
         f"{group}-global-controller": 1,
         f"{group}-redis-localhost": 1,
         f"{group}-metrics-localhost": 1,
-        f"{group}-endpoint{REPLICA_SUFFIX}": 1,
         **{
             f"{group}-{docker_name(name)}{REPLICA_SUFFIX}": 1
             for name in deployed.agents
@@ -243,5 +242,5 @@ def test_doctor_checks_the_live_deploy(recorder, deployed):
     assert report["ok"] and report["code"] is None, as_json.output
     assert report["errors"] == [], as_json.output
     checks = {check["name"]: check["ok"] for check in report["checks"]}
-    expected = {"Global Controller", "Redis", "Workflow agents", "Endpoint"}
+    expected = {"Global Controller", "Redis", "Workflow agents"}
     assert expected <= set(checks) and all(checks.values()), report

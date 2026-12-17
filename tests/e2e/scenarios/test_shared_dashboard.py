@@ -496,15 +496,10 @@ def _published(recorder, fleet: Fleet, name: str, suffix: str) -> list[str]:
     return docker(recorder, ["port", named[0]]).output.splitlines()
 
 
-def test_the_pinned_redis_port_is_published_and_no_runtime_publishes_http(
-    recorder, fleet
-):
+def test_the_pinned_redis_port_is_published(recorder, fleet):
     published = _published(recorder, fleet, "helloworld", "-redis-localhost")
     ports = {int(line.rsplit(":", 1)[1]) for line in published}
     assert ports == {HELLOWORLD_REDIS_PORT}, published
-    for name in WORKFLOWS:
-        runtime = _published(recorder, fleet, name, r"-endpoint-[0-9a-f]{8}")
-        assert not [line for line in runtime if line.startswith("8080/")], runtime
 
 
 def test_dashboard_reads_each_workflow_groups_own_redis(recorder, fleet):

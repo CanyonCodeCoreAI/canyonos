@@ -30,6 +30,7 @@ import {
 } from '@api/modules/registry/registry.contract';
 import { assert_workflow_running } from '@api/modules/registry/registry.redis';
 import { with_redis } from '@api/modules/registry/registry.source';
+import { ROUTING_ADDRESSES_KEY } from '@api/modules/runtime/runtime.contract';
 import { config } from '@core/env';
 
 /** The workflow group, and the name of the workflow, a seeded workflow runs as. */
@@ -154,6 +155,9 @@ export async function reset_controller(): Promise<void> {
     }
     await redis.del(ENDPOINT_KEY);
     await redis.del(ENDPOINT_WEBHOOKS_KEY);
+    // Calls go where the routing table sends them: a replica a test seeded must not
+    // outlive it.
+    await redis.del(ROUTING_ADDRESSES_KEY);
     await redis.del(LAUNCH_ERRORS_KEY);
     await redis.del(MACHINE_ERRORS_KEY);
     await redis.del(ACTIVE_AGENTS_KEY);
@@ -205,12 +209,14 @@ export async function seed_webhooks(webhooks: readonly Record<string, unknown>[]
   await with_test_redis((redis) => redis.set(ENDPOINT_WEBHOOKS_KEY, JSON.stringify(webhooks)));
 }
 
-/** A request's keys as the endpoint, its Local Controllers and the LLM gateway write them. */
+/** A request's keys as the API, its Local Controllers and the LLM gateway write them. */
 export interface SeededRequest {
   readonly max_cost?: number;
   readonly cost?: number;
   /** The questions it asked, oldest first; the nth one's id is `<request_id>-<n>`. */
   readonly waiting?: readonly unknown[];
+  /** The address of the replica that asked them, where their answers go. */
+  readonly asked_by?: string;
   /** Its root future's fields, while it has one. */
   readonly future?: Record<string, string>;
   /** The outcome kept once its futures expire. */
@@ -223,7 +229,11 @@ export async function seed_request(request_id: string, request: SeededRequest): 
     if (request.max_cost !== undefined) await redis.set(key('max_cost'), String(request.max_cost));
     if (request.cost !== undefined) await redis.set(key('cost'), String(request.cost));
     for (const [n, question] of (request.waiting ?? []).entries()) {
-      const entry = { future_id: `${request_id}-${n}`, question: { question, input_schema: {} } };
+      const entry = {
+        future_id: `${request_id}-${n}`,
+        question: { question, input_schema: {} },
+        ...(request.asked_by ? { address: request.asked_by } : {}),
+      };
       await redis.send('LPUSH', [key('waiting'), JSON.stringify(entry)]);
     }
     if (request.future) await redis.set(key('future'), request_id);

@@ -187,10 +187,9 @@ func (r *CanyonAgentReconciler) siblings(ctx context.Context, agent *canyonosv1a
 	return false, nil
 }
 
-// finalizeProject takes a deleted project down in order: the endpoint first, so no
-// new request comes in; then its CanyonAgents, each unrouted and drained; and only
-// once their pods are gone its Redis and global controller, which the draining
-// calls still use.
+// finalizeProject takes a deleted project down in order: its CanyonAgents first, each
+// unrouted and drained, and an endpoint it still has; and only once their pods are
+// gone its Redis and global controller, which the draining calls still use.
 func (r *CanyonProjectReconciler) finalizeProject(
 	ctx context.Context, project *canyonosv1alpha1.CanyonProject,
 ) (ctrl.Result, error) {
@@ -222,7 +221,7 @@ func (r *CanyonProjectReconciler) finalizeProject(
 	}
 	if draining > 0 || remaining > 0 {
 		setCondition(&project.Status.Conditions, project.Generation, ConditionReady, false, "Deleting",
-			"waiting for the endpoint and agents to drain before removing Redis")
+			"waiting for the agents to drain before removing Redis")
 		if err := r.Status().Update(ctx, project); client.IgnoreNotFound(err) != nil {
 			return ctrl.Result{}, err
 		}
@@ -232,14 +231,14 @@ func (r *CanyonProjectReconciler) finalizeProject(
 	// An external Redis outlives the project: leave none of the operator's keys in it.
 	if !projectRedisGoes(ctx, r.Client, project) {
 		if err := r.cleanProjectRedis(ctx, project); err != nil &&
-			!gaveUp(ctx, project, err, "the endpoint's Redis keys") {
+			!gaveUp(ctx, project, err, "the project's Redis keys") {
 			return ctrl.Result{}, err
 		}
 	}
 	return ctrl.Result{}, releaseFinalizer(ctx, r.Client, project)
 }
 
-// podsStillDraining counts the project's endpoint and agent pods that still exist.
+// podsStillDraining counts the project's agent pods, and endpoint pods, that still exist.
 func (r *CanyonProjectReconciler) podsStillDraining(
 	ctx context.Context, project *canyonosv1alpha1.CanyonProject,
 ) (int, error) {
@@ -261,7 +260,8 @@ func (r *CanyonProjectReconciler) podsStillDraining(
 	return draining, nil
 }
 
-// cleanProjectRedis removes the endpoint's replica and keys, and the routing table.
+// cleanProjectRedis removes the routing table, and the replica and keys of an endpoint
+// the project still had.
 func (r *CanyonProjectReconciler) cleanProjectRedis(ctx context.Context, project *canyonosv1alpha1.CanyonProject) error {
 	if !meta.IsStatusConditionTrue(project.Status.Conditions, ConditionRedisReady) {
 		return nil

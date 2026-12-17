@@ -24,11 +24,11 @@ import (
 // projectTLS is the SecretVersion of each project part's certificate, for
 // builders.StampTLS; all empty for a project whose traffic is not TLS.
 type projectTLS struct {
-	redis, gc, endpoint string
+	redis, gc string
 }
 
 // reconcileTLS keeps the project's CA and the certificates of its Redis, global
-// controller, endpoint and outside clients (the operator and the dashboard), each in a
+// controller and outside clients (the operator and the dashboard), each in a
 // Secret of its own (builders/tls.go). Nothing for a project on an external Redis.
 func (r *CanyonProjectReconciler) reconcileTLS(
 	ctx context.Context, project *canyonosv1alpha1.CanyonProject,
@@ -48,7 +48,6 @@ func (r *CanyonProjectReconciler) reconcileTLS(
 	}{
 		{builders.RedisTLSName(project.Name), builders.RedisTLSNames(project), &versions.redis},
 		{builders.GCTLSName(project.Name), builders.GCTLSNames(project), &versions.gc},
-		{builders.EndpointTLSName(project.Name), builders.EndpointTLSNames(project), &versions.endpoint},
 		{builders.ClientTLSName(project.Name), builders.ClientTLSNames(project), nil},
 	} {
 		secret, err := ensureLeaf(ctx, r.Client, r.APIReader, r.Scheme, project, project, ca, part.name, part.names)

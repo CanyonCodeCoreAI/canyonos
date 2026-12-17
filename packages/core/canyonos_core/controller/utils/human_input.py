@@ -20,13 +20,13 @@ import time
 try:
     import canyonos_core.controller.canyonos_context as canyonos_context
     from canyonos_core.controller.future import (
-        ENDPOINT_AGENT_NAME,
+        PERSON_AGENT_NAME,
         AgentCallError,
         Future,
     )
 except ImportError:
     import canyonos_context
-    from future import ENDPOINT_AGENT_NAME, AgentCallError, Future
+    from future import PERSON_AGENT_NAME, AgentCallError, Future
 
 logger = logging.getLogger(__name__)
 
@@ -45,11 +45,11 @@ def _question(question, input_schema, timeout):
     to answer, and return the call that waits for their reply."""
     return Future(
         None,
-        ENDPOINT_AGENT_NAME,
+        PERSON_AGENT_NAME,
         "ask_human",
         {
             "question": {"question": question, "input_schema": input_schema},
-            # The endpoint stops listing the question once nobody waits for it.
+            # The CanyonOS API stops listing the question once nobody waits for it.
             "timeout_seconds": math.ceil(timeout),
         },
     )

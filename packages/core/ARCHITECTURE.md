@@ -144,7 +144,8 @@ CanyonOS API (packages/api), on Docker, through the Docker Engine API:
    ├─ SADD request:<rid>:futures
    └─ gRPC Execute ──▶ own LC (localhost:50051)
                          │
-                         ├─ SET NX execute:<addr>:<id>:accepted   (dedup)
+                         ├─ SET NX execute:<addr>:<id>:accepted   (dedup; a root call:
+                         │    execute:<id>:taken + taken_by in the main Redis)
                          ├─ policy:rules check
                          ├─ pick address
                          │    route_to ▸ affinity:<rid> (stateful) ▸ random(routing_table:addresses)

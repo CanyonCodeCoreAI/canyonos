@@ -228,7 +228,7 @@ class ReplicaProvisioner(object):
         agent_name = new_replica["agent_spec"]["name"]
         replica_id = new_replica["replica_id"]
         key = f"agent_instance:{replica_id}"
-        if replicas.publishes_port(self.controller, machine, new_replica["agent_spec"]):
+        if replicas.publishes_port(machine):
             host_port = self._claim_host_port(machine["private_host"], key)
         else:
             host_port = CONTAINER_PORT

@@ -45,7 +45,8 @@ export const ON_MAX_COST_KEY = 'budget:on_max_cost';
 /** Each workflow's largest input of a call, in bytes, by workflow name, from its policy.yaml
  * `limits:` (controller/governance.py MAX_INPUT_BYTES_KEY). */
 export const MAX_INPUT_BYTES_KEY = 'limits:max_input_bytes';
-/** The channel the endpoint's controller publishes each request waiting for approval on. */
+/** The channel each request waiting for approval is published on, by the Local Controller of
+ * the replica that asked. */
 export const REQUEST_EVENTS_CHANNEL = 'request:events';
 
 export const agent_spec_key = (name: string): string => `agent:${name}:spec`;

@@ -13,6 +13,8 @@ from threading import Thread
 import json
 import queue
 import logging
+import threading
+import time
 
 import local_controller_pb2
 import local_controller_pb2_grpc
@@ -21,16 +23,25 @@ try:
     from canyonos_core.controller.utils.redis_client import (
         REQUEST_ENDED_REPLY,
         RESULT_DROPPED_MESSAGE,
+        WRITE_ONCE_SECONDS,
         count_dropped,
+        impatient,
         write_unless_locked,
+    )
+    from canyonos_core.controller.utils.request_end import (
+        TAKEN_BY_FIELD,
+        TAKEN_STARTED_AT_FIELD,
     )
 except ImportError:
     from redis_client import (
         REQUEST_ENDED_REPLY,
         RESULT_DROPPED_MESSAGE,
+        WRITE_ONCE_SECONDS,
         count_dropped,
+        impatient,
         write_unless_locked,
     )
+    from canyonos_request_end import TAKEN_BY_FIELD, TAKEN_STARTED_AT_FIELD
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -47,6 +58,26 @@ def _already_holds(redis, future_id, result, failed):
     if failed:
         return str(record.get("failed")) == "1"
     return result is not None and record.get("result") == result
+
+
+# How long Execute waits on the main Redis to record that this replica took a root call.
+TAKE_TIMEOUT_SECONDS = 3
+QUEUED = "Request queued successfully"
+# What Execute decides for a root call (_take_root_call).
+RUN, TAKEN, REFUSED = "run", "taken", "refused"
+
+
+def _text(value):
+    return value.decode("utf-8") if isinstance(value, bytes) else value
+
+
+def root_taken_key(future_id, rerun=None):
+    """The key in the main Redis that says a replica took a root call. A send retried
+    after a lost reply finds it and runs nowhere else. A deliberate new send of the
+    call, with a new `rerun` token, has its own key, so a replica takes it again."""
+    if rerun:
+        return f"execute:{future_id}:{rerun}:taken"
+    return f"execute:{future_id}:taken"
 
 
 # Every Execute answer carries the replica's process start time in this trailing
@@ -76,16 +107,36 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
         self._dedup_redis = RedisClient(
             host=redis_host, port=redis_port, timeout=DEDUP_TIMEOUT_SECONDS
         )
+        # The main machine's Redis, where a root call's record is: one replica in the
+        # workflow group takes each root call (_take_root_call). As LocalController.main_redis.
+        main_address = os.environ.get("CANYONOS_BUDGET_REDIS")
+        if main_address:
+            main_host, _, main_port = main_address.rpartition(":")
+            main_host, main_port = main_host, int(main_port)
+        else:
+            main_host, main_port = redis_host, redis_port
+        self._take_redis = RedisClient(
+            host=main_host, port=main_port, timeout=TAKE_TIMEOUT_SECONDS
+        )
+        # The root calls this process took and queued, by root_taken_key, with when.
+        # Tells a retry of a send whose record went through but whose queueing did not
+        # from a retry of one already queued.
+        self._taken_here = {}
+        self._taken_here_lock = threading.Lock()
         # Set by LocalController: fans a just-arrived result out to this machine's
         # consumers. Signature: on_result(future_id, request_id, result, failed, error_message).
         self.on_result = None
-        # Set by LocalController: called with the request id when a root call's result arrives.
+        # Set by LocalController: called with the future id and request id when a root
+        # call's result arrives.
         self.on_request_done = None
         # Set by LocalController: governance's verdict on a call's first hop, a
         # Refusal that fails its future or None. Signature: admit(payload_dict).
         self.admit = None
         # Set by LocalController while a stateless replica drains: forwarded work is refused.
         self.refusing = False
+        # Set by LocalController while this replica drains, stateful or not: a new
+        # request's root call is refused.
+        self.draining = False
         # Requests with calls bound here by affinity, until the Global Controller's
         # cleanup locks them (LocalController._release_cleaned_requests).
         self.open_requests = set()
@@ -110,15 +161,39 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
                 grpc.StatusCode.UNAVAILABLE,
                 f"This is {self.my_address}, not {payload['route_to']}",
             )
-        # Only forwarded work is turned away; this replica's own calls still run.
-        if self.refusing and forwarded:
-            # Never queued, so the sender's retry picks another replica.
-            context.abort(grpc.StatusCode.UNAVAILABLE, "Replica is draining")
-        if self._already_accepted(request.response):
-            logger.info("Execute: duplicate delivery of a queued request, skipping.")
-            return local_controller_pb2.JsonResponse(
-                response="Request queued successfully"
-            )
+        # A root call, one with no parent, starts a new request, which the CanyonOS API sends.
+        root = isinstance(payload, dict) and not payload.get("parent")
+        if root and not forwarded:
+            try:
+                decision = self._take_root_call(payload)
+            except Exception as e:
+                logger.warning(
+                    "Execute: could not record that this replica took root call %s: %s",
+                    payload.get("future_id"),
+                    e,
+                )
+                # Maybe recorded: the sender sends it here again (ABORTED), not elsewhere.
+                context.abort(
+                    grpc.StatusCode.ABORTED, "Could not record the call. Send it again."
+                )
+            if decision == REFUSED:
+                # Never taken, so the sender's retry picks another replica.
+                context.abort(grpc.StatusCode.UNAVAILABLE, "Replica is draining")
+            if decision == TAKEN:
+                logger.info("Execute: root call already taken, skipping.")
+                return local_controller_pb2.JsonResponse(response=QUEUED)
+        else:
+            # Only forwarded work and new requests are turned away; this replica's own
+            # calls still run. A call it already accepted is not turned away.
+            refused = (self.refusing and forwarded) or (self.draining and root)
+            if self._already_accepted(request.response, take=not refused):
+                logger.info(
+                    "Execute: duplicate delivery of a queued request, skipping."
+                )
+                return local_controller_pb2.JsonResponse(response=QUEUED)
+            if refused:
+                # Never queued, so the sender's retry picks another replica.
+                context.abort(grpc.StatusCode.UNAVAILABLE, "Replica is draining")
         # Later hops trust the first, which already admitted the call.
         if isinstance(payload, dict) and not forwarded and self.admit:
             refusal = self.admit(payload)
@@ -134,10 +209,90 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
                     )
                 )
         self.request_queue.put(request.response)
-        return local_controller_pb2.JsonResponse(response="Request queued successfully")
+        return local_controller_pb2.JsonResponse(response=QUEUED)
 
-    def _already_accepted(self, payload):
-        """Tells Execute whether this replica has already accepted a given request, so a request delivered twice isn't run twice."""
+    def _take_root_call(self, payload):
+        """Record, in the main Redis, that this replica takes a root call, unless a
+        replica already took this send of it. RUN when this replica queues it now,
+        TAKEN when a replica already did, REFUSED when this replica drains and nothing
+        took it. Raises when the main Redis does not answer.
+
+        The record is one step (write_unless_locked with root_taken_key as its once
+        key): it sets the root call's taken_by and taken_started_at, which the Global
+        Controller checks (lost_root_calls), and marks the send taken for every replica.
+        So a send retried after a lost reply, to this replica or another, runs once."""
+        future_id = payload.get("future_id")
+        request_id = payload.get("request_id")
+        if not future_id:
+            # Left to _process_request, which reports it as MalformedRequest.
+            return REFUSED if self.draining else RUN
+        key = root_taken_key(future_id, payload.get("rerun"))
+        client = self._take_redis.client
+        with impatient():
+            self._forget_taken(None)
+            with self._taken_here_lock:
+                if key in self._taken_here:
+                    return TAKEN
+                # Listed before the write, so a copy of this send arriving meanwhile
+                # does not queue it too.
+                self._taken_here[key] = time.monotonic()
+            try:
+                if self.draining:
+                    if not client.exists(key):
+                        self._forget_taken(key)
+                        return REFUSED
+                    reply = "already written"
+                else:
+                    reply = write_unless_locked(
+                        client,
+                        request_id,
+                        (
+                            "HSET",
+                            f"future:{future_id}",
+                            {
+                                TAKEN_BY_FIELD: self.my_address,
+                                TAKEN_STARTED_AT_FIELD: self.started_at or "",
+                            },
+                        ),
+                        once_key=key,
+                    )
+                if reply is None:
+                    # Its request already finished: nothing to run.
+                    self._forget_taken(key)
+                    return TAKEN
+                if _text(reply) != "already written":
+                    return RUN
+                # A send already took it. This process may be the one, from a try whose
+                # record went through but whose answer was lost: then it runs here now.
+                taken_by, taken_started_at = (
+                    _text(value)
+                    for value in client.hmget(
+                        f"future:{future_id}", TAKEN_BY_FIELD, TAKEN_STARTED_AT_FIELD
+                    )
+                )
+                if taken_by == self.my_address and taken_started_at == (
+                    self.started_at or ""
+                ):
+                    return RUN
+                self._forget_taken(key)
+                return TAKEN
+            except Exception:
+                self._forget_taken(key)
+                raise
+
+    def _forget_taken(self, key):
+        """Drop `key`, when given, from the root calls this process took, and any entry
+        older than the main Redis keeps root_taken_key."""
+        oldest = time.monotonic() - WRITE_ONCE_SECONDS
+        with self._taken_here_lock:
+            self._taken_here.pop(key, None)
+            for stale in [k for k, at in self._taken_here.items() if at < oldest]:
+                del self._taken_here[stale]
+
+    def _already_accepted(self, payload, take=True):
+        """Tells Execute whether this replica has already accepted a given call, so a
+        call delivered twice isn't run twice. With `take`, a call not accepted yet is
+        marked accepted now."""
         # The sender retries on UNAVAILABLE, which can follow a delivery whose reply was lost.
         try:
             future_id = json.loads(payload).get("future_id")
@@ -147,6 +302,8 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
             return False
         key = f"execute:{self.my_address}:{future_id}:accepted"
         try:
+            if not take:
+                return bool(self._dedup_redis.client.exists(key))
             if not self._dedup_redis.set(
                 key, "1", nx=True, ex=EXECUTE_DEDUP_TTL_SECONDS
             ):
@@ -249,7 +406,7 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
                     # On its own thread, so the sender never waits on the request's end.
                     Thread(
                         target=self.on_request_done,
-                        args=(data["request_id"],),
+                        args=(future_id, data["request_id"]),
                         daemon=True,
                     ).start()
             else:

@@ -92,15 +92,15 @@ def test_a_grpc_call_without_a_client_certificate_is_refused(recorder, deployed)
     agent = deployed.agents[0]
     routed = routed_replicas(store(recorder, deployed), agent)
     assert routed, f"{agent} has no routed replica"
-    endpoint = next(
-        name
-        for name in workflow_group_containers(recorder, deployed.group)
-        if name.startswith(f"{deployed.group}-endpoint-")
-    )
+    # From the replica's own container, with its certificate, as the CanyonOS API and
+    # other replicas call it.
+    replica = routed[0]
     signed, plaintext, without_certificate = grpc_answers(
-        recorder, endpoint, routed[0].address
+        recorder, replica.container, replica.address
     )
-    assert signed == "UNIMPLEMENTED", f"{endpoint} with its certificate: {signed}"
+    assert signed == "UNIMPLEMENTED", (
+        f"{replica.container} with its certificate: {signed}"
+    )
     assert plaintext == "UNAVAILABLE", f"plaintext: {plaintext}"
     assert without_certificate == "UNAVAILABLE", (
         f"TLS without a client certificate: {without_certificate}"

@@ -3,10 +3,10 @@
 An EC2 deploy runs your agents on EC2 machines that CanyonOS launches, while the rest of
 the workflow stays on the machine that runs `canyonos deploy`. You need an AWS account.
 
-| Machine               | What runs on it                                                                            | Lifetime                                                                     |
-| --------------------- | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
-| The deploying machine | `canyonos deploy`, the CanyonOS API, the Global Controller, the endpoint and the dashboard | Keep it running while the workflow is live. `canyonos provision` creates one |
-| Agent machines        | Your agents' replicas, and a Redis of their own with the workflow group's Redis users      | Launched by `canyonos deploy`, terminated by `canyonos stop`                 |
+| Machine               | What runs on it                                                                       | Lifetime                                                                     |
+| --------------------- | ------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| The deploying machine | `canyonos deploy`, the CanyonOS API, the Global Controller and the dashboard          | Keep it running while the workflow is live. `canyonos provision` creates one |
+| Agent machines        | Your agents' replicas, and a Redis of their own with the workflow group's Redis users | Launched by `canyonos deploy`, terminated by `canyonos stop`                 |
 
 The top-level `provider` in `workflow_group.yaml` decides how agents get machines:
 
@@ -424,25 +424,20 @@ ACLs must allow the same traffic and its responses.
 | ----------------- | ------------------------------------------------- | ------------------------------------ |
 | Agent machines    | `22` (SSH)                                        | Deploying machine                    |
 | Agent machines    | `50051`-`50150` (gRPC), `6379` (Redis)            | Deploying machine and agent machines |
-| Deploying machine | The endpoint's gRPC port (see below)              | Agent machines                       |
+| Deploying machine | Redis: `6379` by default (see below)              | Agent machines                       |
 | Deploying machine | CanyonOS API port: `8080`, else the next free one | Whoever sends requests without HTTPS |
 | Deploying machine | `443` (HTTPS)                                     | Anyone                               |
 | Deploying machine | Dashboard port: `8081` by default                 | Whoever opens the dashboard          |
 
 If every machine shares one security group, the internal rules can name that group as
 their source. Replicas sharing a machine publish gRPC on `50051`, `50052` and up, on the
-machine's private IP only; the endpoint publishes its gRPC port on the deploying
-machine's private IP.
+machine's private IP only.
 
-Agents send results back over the endpoint's gRPC port, so if it's blocked, every
-request stays pending. After deploying, find it with:
-
-```bash
-docker ps --format 'table {{.Names}}\t{{.Ports}}'
-```
-
-and allow the host port mapped to the endpoint container's `50051`: for
-`0.0.0.0:50052->50051/tcp`, allow `50052`.
+The CanyonOS API sends each request to an agent replica on an agent machine. When the
+request's root call ends, the replica copies its result to the deploying machine's
+Redis, where the API reads it. Questions to a person are listed there too. If agent
+machines can't reach that Redis, every request stays pending. The port is the Redis port
+of the workflow group, `6379` unless the deploy picked another one.
 
 ## How agents behave on EC2
 

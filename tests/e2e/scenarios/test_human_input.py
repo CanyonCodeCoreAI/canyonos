@@ -14,6 +14,7 @@ from pathlib import Path
 import json
 import re
 import shlex
+import time
 
 import pytest
 import redis
@@ -26,7 +27,7 @@ from ..harness import (
     canyonos_in_terminal,
     deployed_endpoint,
     deployment_group,
-    workflow_group_containers,
+    docker,
     Endpoint,
     finished,
     grpc_answers,
@@ -200,24 +201,60 @@ def _dashboard_failure(recorder, request_id):
     return None
 
 
-def _runtime_answers(recorder, deployment):
-    """What the workflow group's runtime, its endpoint container's gRPC server at the
-    address the API calls, answers a caller with a certificate its CA signed, one in
-    plaintext and one over TLS without a certificate."""
-    [address] = json.loads(deployment.store.hget("routing_table:addresses", "endpoint"))
+def _replica_container(deployment, address):
+    """The container of the replica at `address`."""
     [container] = [
-        name
-        for name in workflow_group_containers(recorder, deployment.group)
-        if name.startswith(f"{deployment.group}-endpoint-")
+        record["container_name"]
+        for key in deployment.store.scan_iter("agent_instance:*")
+        if (record := deployment.store.hgetall(key)).get("address") == address
     ]
-    return grpc_answers(recorder, container, address)
+    return container
+
+
+def _replica_answers(recorder, deployment):
+    """What a replica's gRPC server, at the address the API sends it calls, answers a
+    caller with a certificate its CA signed, one in plaintext and one over TLS without a
+    certificate."""
+    routed = deployment.store.hgetall("routing_table:addresses")
+    assert "endpoint" not in routed, routed
+    address = json.loads(next(iter(routed.values())))[0]
+    return grpc_answers(recorder, _replica_container(deployment, address), address)
+
+
+# Sends Execute to a replica, from inside a container with that container's own
+# certificate, and prints its answer.
+GRPC_EXECUTE = """
+import sys
+sys.path.insert(0, "/app")
+sys.path.insert(0, "grpc_stubs")
+import local_controller_pb2, local_controller_pb2_grpc
+try:
+    from canyonos_core.controller.utils.grpc_options import open_channel
+except ImportError:
+    # An agent's replica has the runtime's modules flat in /app.
+    from grpc_options import open_channel
+stub = local_controller_pb2_grpc.LocalControllerStub(open_channel(sys.argv[1]))
+request = local_controller_pb2.JsonResponse(response=sys.argv[2])
+print(stub.Execute(request, timeout=30).response)
+"""
+
+
+def _execute(recorder, container, address, payload):
+    """What the replica at `address` answers an Execute of `payload`, sent from inside
+    `container`."""
+    call = docker(
+        recorder,
+        ["exec", container, "python", "-c", GRPC_EXECUTE, address, json.dumps(payload)],
+        timeout=120,
+    )
+    return call.stdout.strip().splitlines()[-1]
 
 
 def test_workflow_pauses_for_an_answer_and_resumes(recorder, human_input_deploy):
     assert redis_client_files(recorder, human_input_deploy.directory), (
         "the workflow group has no internal CA"
     )
-    assert _runtime_answers(recorder, human_input_deploy) == [
+    assert _replica_answers(recorder, human_input_deploy) == [
         "UNIMPLEMENTED",
         "UNAVAILABLE",
         "UNAVAILABLE",
@@ -581,3 +618,53 @@ def test_failed_status_recovers_from_its_dashboard_span(recorder, human_input_de
         "status": "error",
         "error": status_message,
     }, recovered
+
+
+def test_a_root_call_sent_again_runs_once_unless_it_is_a_rerun(
+    recorder, human_input_deploy
+):
+    """A root call sent again, as after a lost reply, runs on no replica a second time.
+    A new send with a `rerun` token runs again. The replica records that it took the
+    call before Execute answers, so a call lost while queued is noticed."""
+    store = human_input_deploy.store
+    request_id = submit(recorder, human_input_deploy.endpoint, "pause")
+    _waiting_status(recorder, human_input_deploy, request_id)
+    root_id = store.get(f"request:{request_id}:future")
+    root = store.hgetall(f"future:{root_id}")
+    taken_by = root["taken_by"]
+    assert root["taken_started_at"], root
+    payload = {
+        "future_id": root_id,
+        "request_id": request_id,
+        "parent": "",
+        "service": root["service"],
+        "function": root["method"],
+        "args": json.loads(root["args"]),
+        "future_args": [],
+        "future_refs": [],
+        "created_at": root["created_at"],
+    }
+    queued = "Request queued successfully"
+
+    # The same send again, to the replica that took it and to a replica of another agent.
+    workflow_container = _replica_container(human_input_deploy, taken_by)
+    assert _execute(recorder, workflow_container, taken_by, payload) == queued
+    routed = store.hgetall("routing_table:addresses")
+    other = next(
+        json.loads(addresses)[0]
+        for agent, addresses in routed.items()
+        if agent != root["service"] and json.loads(addresses)
+    )
+    other_container = _replica_container(human_input_deploy, other)
+    assert _execute(recorder, other_container, other, payload) == queued
+    assert store.hget(f"future:{root_id}", "taken_by") == taken_by
+    # Time for a second run to ask its question, had one started.
+    time.sleep(10)
+    _waiting_status(recorder, human_input_deploy, request_id)
+
+    # A rerun, as the Global Controller sends one: taken again, and recorded at once.
+    store.hdel(f"future:{root_id}", "taken_by", "taken_started_at")
+    rerun = {**payload, "rerun": "e2e-rerun"}
+    assert _execute(recorder, workflow_container, taken_by, rerun) == queued
+    assert store.hget(f"future:{root_id}", "taken_by") == taken_by
+    _waiting_status(recorder, human_input_deploy, request_id, count=2)

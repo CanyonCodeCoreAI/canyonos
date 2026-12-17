@@ -978,8 +978,14 @@ def workflow_group_redis(
 # UNIMPLEMENTED, so nothing runs whatever the answer.
 GRPC_TLS_CHECK = """
 import sys, grpc
-from canyonos_core.controller.utils import internal_tls
-from canyonos_core.controller.utils.grpc_options import open_channel
+sys.path.insert(0, "/app")
+try:
+    from canyonos_core.controller.utils import internal_tls
+    from canyonos_core.controller.utils.grpc_options import open_channel
+except ImportError:
+    # An agent's replica has the runtime's modules flat in /app.
+    import canyonos_internal_tls as internal_tls
+    from grpc_options import open_channel
 address = sys.argv[1]
 def code(channel):
     try:

@@ -83,7 +83,7 @@ var _ = Describe("CanyonProject controller: internal TLS", func() {
 		})
 		Expect(err).NotTo(HaveOccurred())
 	}
-	// running reconciles a new project until its global controller and endpoint exist.
+	// running reconciles a new project until its global controller exists.
 	running := func(mutate func(*canyonosv1alpha1.CanyonProject)) *canyonosv1alpha1.CanyonProject {
 		project := validProject(testProjectName)
 		project.Namespace = namespace
@@ -157,10 +157,9 @@ var _ = Describe("CanyonProject controller: internal TLS", func() {
 
 		Expect(certificate(builders.RedisTLSName(testProjectName)).DNSNames).To(ContainElements(
 			"acme-canyonos-redis."+namespace+".svc", "acme-canyonos-redis-0.acme-canyonos-redis."+namespace+".svc", "localhost"))
-		Expect(certificate(builders.GCTLSName(testProjectName)).DNSNames).To(ContainElement("acme-canyonos-gc." + namespace + ".svc"))
-		endpoint := certificate(builders.EndpointTLSName(testProjectName))
-		Expect(endpoint.VerifyHostname("acme-endpoint-0.acme-endpoint." + namespace + ".svc")).To(Succeed())
-		Expect(endpoint.VerifyHostname("127.0.0.1")).To(Succeed(), "a pod's own processes dial its loopback")
+		gcCert := certificate(builders.GCTLSName(testProjectName))
+		Expect(gcCert.DNSNames).To(ContainElement("acme-canyonos-gc." + namespace + ".svc"))
+		Expect(gcCert.VerifyHostname("127.0.0.1")).To(Succeed(), "a pod's own processes dial its loopback")
 		certificate(builders.ClientTLSName(testProjectName))
 
 		config := &corev1.Secret{}
@@ -181,10 +180,9 @@ var _ = Describe("CanyonProject controller: internal TLS", func() {
 		Expect(secretEnvOf(gc.Spec.Template.Spec.Containers[0])).To(haveEntries(tlsEnv(builders.GCTLSName(testProjectName))))
 		Expect(gc.Spec.Template.Annotations).To(HaveKeyWithValue(builders.TLSAnnotation, version(builders.GCTLSName(testProjectName))))
 
-		endpointSet := &appsv1.StatefulSet{}
-		get(endpointSet, builders.EndpointWorkload(testProjectName))
-		Expect(secretEnvOf(endpointSet.Spec.Template.Spec.Containers[0])).
-			To(haveEntries(tlsEnv(builders.EndpointTLSName(testProjectName))))
+		By("no certificate for an endpoint: the project runs none")
+		err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: builders.EndpointTLSName(testProjectName)}, &corev1.Secret{})
+		Expect(apierrors.IsNotFound(err)).To(BeTrue())
 	})
 
 	It("keeps each certificate, signs one again for other names, and every one for a new CA", func() {
@@ -195,7 +193,7 @@ var _ = Describe("CanyonProject controller: internal TLS", func() {
 
 		By("a certificate for other names is signed again")
 		stale := &corev1.Secret{}
-		get(stale, builders.EndpointTLSName(testProjectName))
+		get(stale, builders.GCTLSName(testProjectName))
 		ca := &corev1.Secret{}
 		get(ca, builders.TLSCAName(testProjectName))
 		cert, key, err := builders.SignLeaf(ca.Data[builders.TLSCAKey], ca.Data[builders.CAKeyKey],
@@ -204,7 +202,7 @@ var _ = Describe("CanyonProject controller: internal TLS", func() {
 		stale.Data[builders.TLSCertKey], stale.Data[builders.TLSKeyKey] = cert, key
 		Expect(k8sClient.Update(ctx, stale)).To(Succeed())
 		reconcileProject()
-		Expect(certificate(builders.EndpointTLSName(testProjectName)).DNSNames).To(ContainElement("*.acme-endpoint." + namespace + ".svc"))
+		Expect(certificate(builders.GCTLSName(testProjectName)).DNSNames).To(ContainElement("acme-canyonos-gc." + namespace + ".svc"))
 
 		By("deleting the CA rotates it: every part is signed again, and its pods restart")
 		Expect(k8sClient.Delete(ctx, ca)).To(Succeed())
@@ -213,7 +211,7 @@ var _ = Describe("CanyonProject controller: internal TLS", func() {
 		get(renewed, builders.TLSCAName(testProjectName))
 		Expect(renewed.UID).NotTo(Equal(ca.UID))
 		for _, name := range []string{
-			builders.RedisTLSName(testProjectName), builders.GCTLSName(testProjectName), builders.EndpointTLSName(testProjectName), builders.ClientTLSName(testProjectName),
+			builders.RedisTLSName(testProjectName), builders.GCTLSName(testProjectName), builders.ClientTLSName(testProjectName),
 		} {
 			certificate(name) // verifies against the new CA
 		}
@@ -275,14 +273,14 @@ var _ = Describe("CanyonProject controller: internal TLS", func() {
 		gc := &appsv1.Deployment{}
 		get(gc, builders.GCName(other))
 		Expect(secretEnvOf(gc.Spec.Template.Spec.Containers[0])).To(haveEntries(tlsEnv(builders.GCTLSName(other))))
-		endpoint := &corev1.Secret{}
-		get(endpoint, builders.EndpointTLSName(other))
-		block, _ := pem.Decode(endpoint.Data[builders.TLSCertKey])
+		gcSecret := &corev1.Secret{}
+		get(gcSecret, builders.GCTLSName(other))
+		block, _ := pem.Decode(gcSecret.Data[builders.TLSCertKey])
 		cert, err := x509.ParseCertificate(block.Bytes)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(cert.VerifyHostname("beta-endpoint-0.beta-endpoint." + namespace + ".svc")).To(Succeed())
-		Expect(cert.VerifyHostname("acme-endpoint-0.acme-endpoint."+namespace+".svc")).NotTo(Succeed(),
-			"never the other project's endpoint")
+		Expect(cert.VerifyHostname("beta-canyonos-gc." + namespace + ".svc")).To(Succeed())
+		Expect(cert.VerifyHostname("acme-canyonos-gc."+namespace+".svc")).NotTo(Succeed(),
+			"never the other project's global controller")
 
 		By("each project's agent gets a certificate for its own pods")
 		for _, project := range []string{testProjectName, other} {

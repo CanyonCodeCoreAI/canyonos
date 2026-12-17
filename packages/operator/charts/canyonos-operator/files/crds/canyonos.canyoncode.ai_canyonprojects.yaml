@@ -29,8 +29,8 @@ spec:
     name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: 'CanyonProject is one CanyonOS project: its Redis, global controller
-          and endpoint.'
+        description: 'CanyonProject is one CanyonOS project: its Redis and global
+          controller.'
         properties:
           apiVersion:
             description: |-
@@ -78,7 +78,7 @@ spec:
               controllerImage:
                 description: |-
                   controllerImage overrides the canyonos-core image (global controller,
-                  endpoint, builds), for a registry mirror; by default the operator uses the
+                  builds), for a registry mirror; by default the operator uses the
                   image matching its own version.
                 type: string
               displayName:
@@ -90,8 +90,8 @@ spec:
                 properties:
                   resources:
                     description: |-
-                      resources of the endpoint's pod; by default it requests 250m CPU and 256Mi
-                      and may use up to 1Gi of memory.
+                      resources set those of the endpoint's pod a project ran before calls went
+                      straight to its agents. The project runs no such pod now, so they are ignored.
                     properties:
                       claims:
                         description: |-
@@ -1271,8 +1271,8 @@ spec:
             properties:
               conditions:
                 description: |-
-                  conditions: Ready, RedisReady, ControllerReady, EndpointReady, and
-                  RedisPasswordRotated once a rotation was asked for.
+                  conditions: Ready, RedisReady, ControllerReady, and RedisPasswordRotated once a
+                  rotation was asked for.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.

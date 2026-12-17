@@ -98,15 +98,11 @@ def _refuse_other_workflow_groups_container(controller, container, host, user):
         )
 
 
-def publishes_port(controller, machine, agent_spec):
+def publishes_port(machine):
     """Whether a replica's container port is published on its machine. Only callers on
-    other machines need it: a replica on another machine, and the endpoint its agents
-    there call back. Any other replica on this machine is reached by name on the
-    workflow group's network, so it publishes nothing."""
-    return (
-        not _is_local_host(machine["private_host"])
-        or _callback_host(controller, agent_spec) is not None
-    )
+    other machines need it, so only a replica on another machine publishes it. A replica
+    on this machine is reached by name on the workflow group's network."""
+    return not _is_local_host(machine["private_host"])
 
 
 def launch(controller, machine, agent_spec, host_port, replica_id, replica_uid):
@@ -148,17 +144,16 @@ def launch(controller, machine, agent_spec, host_port, replica_id, replica_uid):
     # The functions the replica calls, which a new or emptied Redis lacks.
     load_functions(machine_redis.client)
 
-    callback_host = _callback_host(controller, agent_spec)
-    publish = publishes_port(controller, machine, agent_spec)
+    publish = publishes_port(machine)
     # Bound to the private IP other machines call, not to every interface it has.
-    bind_ip = callback_host or (None if is_local else host)
+    bind_ip = None if is_local else host
     for attempt in range(MAX_PORT_ATTEMPTS):
-        # Other machines can't resolve container names, so they reach a replica on its
-        # published port: a remote one at its host, the endpoint at the private IP.
-        if is_local and not callback_host:
+        # Other machines can't resolve container names, so they reach a replica on
+        # another machine at its host, on its published port.
+        if is_local:
             agent_host, agent_port = network_name, CONTAINER_PORT
         else:
-            agent_host, agent_port = callback_host or host, host_port
+            agent_host, agent_port = host, host_port
         address = f"{agent_host}:{agent_port}"
         # Last thing before `docker run`, after any orphan under this name is gone.
         _clear_stale_status(machine_redis, host, address, container)
@@ -496,17 +491,6 @@ def _publish_args(bind_ip, host_port, container_port):
     return ["-p", f"{bind_ip}:{published}" if bind_ip else published]
 
 
-def _callback_host(controller, agent_spec):
-    """Return the address agents on other machines call the endpoint's controller
-    back on, this machine's private IP, or None for any other agent, when the
-    workflow group's provider runs every agent on this machine, or when the CLI found no
-    private IP. The endpoint's own spec always names the local provider, so the
-    workflow group's is read from the config."""
-    if agent_spec.get("type") != "endpoint":
-        return None
-    return private_ip_for_other_machines(controller)
-
-
 def private_ip_for_other_machines(controller):
     """This machine's private IP, where the workflow group's other machines reach it, or
     None when its provider runs every agent on this machine, or when the CLI found no
@@ -522,27 +506,10 @@ def private_ip_for_other_machines(controller):
 
 @contextmanager
 def _image_args(controller, agent_spec, image, host, user):
-    """Yield the `docker run` args that end the command and pick what runs.
-
-    The endpoint runs the controller image as `python -m canyonos_core.endpoint`, its
-    agentless Local Controller. Any other agent runs its own image with its workflow's
-    `.env`; explicit -e flags before it still win, so a stray CANYONOS_* line in
-    someone's .env cannot break agent wiring.
+    """Yield the `docker run` args that end the command and pick what runs: the agent's
+    own image with its workflow's `.env`. Explicit -e flags before it still win, so a
+    stray CANYONOS_* line in someone's .env cannot break agent wiring.
     """
-    if agent_spec.get("type") == "endpoint":
-        if not CONTROLLER_IMAGE:
-            raise RuntimeError(
-                "CANYONOS_CONTROLLER_IMAGE is unset, so the endpoint has no image to "
-                "run. Redeploy with `canyonos deploy`."
-            )
-        yield [
-            "--entrypoint",
-            "python",
-            CONTROLLER_IMAGE,
-            "-m",
-            "canyonos_core.endpoint",
-        ]
-        return
     with env_file_args(
         controller,
         controller.env_file_of(agent_spec),

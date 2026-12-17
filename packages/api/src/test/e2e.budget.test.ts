@@ -22,7 +22,7 @@ import {
   TEST_WORKFLOW,
   with_test_redis,
 } from './redis-test.utils';
-import { seed_runtime_address, start_fake_runtime } from './runtime-test.utils';
+import { seed_replica_addresses, start_fake_runtime } from './runtime-test.utils';
 import { bearer, create_test_workflow, TEST_API_KEY } from './workflow-test.utils';
 import type { BudgetQuestion } from '../modules/budget/budget.types';
 import type { FakeRuntime } from './runtime-test.utils';
@@ -68,8 +68,8 @@ async function submit(workflow_id: string, body: unknown): Promise<string> {
   return ((await response.json()) as { request_id: string }).request_id;
 }
 
-/** A running workflow serving `Workflow.main()` at its root, with the fake runtime as its
- * group's. */
+/** A running workflow serving `Workflow.main()` at its root, with the fake runtime as the
+ * agent's replica. */
 async function budget_workflow(): Promise<string> {
   const { workflow_id } = await create_test_workflow({ name: 'Budget Workflow' });
   await seed_running_workflow(workflow_id, { prompts: {} });
@@ -78,7 +78,7 @@ async function budget_workflow(): Promise<string> {
       { workflow: TEST_WORKFLOW, workflow_id, agent: 'Workflow', method: 'main', arguments: [] },
     ]),
   });
-  await seed_runtime_address(runtime.address);
+  await seed_replica_addresses([runtime.address], `${TEST_WORKFLOW}.Workflow`);
   return workflow_id;
 }
 
@@ -314,12 +314,13 @@ describe('workflow budget', () => {
     expect(await status_with([{ input: 'Which repo?' }, OVER_MAX_COST])).toBe('input_required');
   });
 
-  test("an answer goes to the runtime for the request's budget question", async () => {
+  test("an answer goes to the replica that asked the request's budget question", async () => {
     const workflow_id = await budget_workflow();
     await seed_request('paused', {
       max_cost: 0.05,
       cost: 0.06,
       waiting: [{ input: 'Which repo?' }, OVER_MAX_COST],
+      asked_by: runtime.address,
       future: ROOT,
     });
     runtime.written.length = 0;

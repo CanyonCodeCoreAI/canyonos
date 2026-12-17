@@ -70,7 +70,7 @@ const NEW_POLICY: ScalingPolicy = {
 
 /** What one policy means for the workflow, said wherever the policy is edited. */
 export const SCALING_SCOPE =
-  "One policy for each workflow, from its config/scaling.yaml. Each of the workflow's agents is measured on its own load and adds or removes its own replicas. The endpoint container is never scaled.";
+  "One policy for each workflow, from its config/scaling.yaml. Each of the workflow's agents is measured on its own load and adds or removes its own replicas.";
 
 /** The stored policy in one line for a toolbar: "throughput · up > 10 · down < 1 · 1–5 replicas". */
 export function policySummary(policy: ScalingStatus): string {

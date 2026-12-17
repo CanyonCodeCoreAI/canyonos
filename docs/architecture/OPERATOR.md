@@ -5,7 +5,7 @@ The operator runs CanyonOS workflow groups on Kubernetes. It is a Go controller 
 does on Docker and EC2.
 
 A deploy renders a CanyonProject and one CanyonAgent per agent. The operator turns them
-into the workflow group's Redis, Global Controller and endpoint, and each agent's pods, and keeps
+into the workflow group's Redis and Global Controller, and each agent's pods, and keeps
 every agent at its replica count with rolling updates and an ordered teardown. It also
 writes the replica records and the routing table to the workflow group's Redis, so the
 controllers read the same keys they read on Docker.
@@ -22,7 +22,7 @@ flowchart TB
     B -->|"build Job: apply-project"| A["CanyonAgent"]
     P --> O["Operator"]
     A --> O
-    O --> W["Redis, Global Controller,<br/>endpoint, agent StatefulSets"]
+    O --> W["Redis, Global Controller,<br/>agent StatefulSets"]
     O -->|"replica records, routing"| R["Workflow group Redis"]
     G["Global Controller"] -->|"patches /scale"| A
 ```
@@ -33,9 +33,13 @@ All three are in `canyonos.canyoncode.ai/v1alpha1`.
 
 | Resource      | Short name | One per                               | Becomes                                                                   |
 | ------------- | ---------- | ------------------------------------- | ------------------------------------------------------------------------- |
-| CanyonProject | `cproj`    | workflow group; several per namespace | Redis, Global Controller and endpoint                                     |
+| CanyonProject | `cproj`    | workflow group; several per namespace | Redis and Global Controller                                               |
 | CanyonAgent   | `cagent`   | agent of a workflow group             | a StatefulSet and headless Service                                        |
 | CanyonBuild   | `cbuild`   | in-cluster build of a workflow group  | a Job that receives the upload, builds images, applies the workflow group |
+
+A CanyonProject reports the conditions `Ready`, `RedisReady` and `ControllerReady`. Its
+`spec.endpoint.routes` lists the agent methods its workflows are called at. The operator
+ignores `spec.endpoint.resources`.
 
 A CanyonAgent's `metadata.name` must be its project's name, a hyphen, and the agent's
 name lowercased with anything but letters, digits and hyphens turned into hyphens
@@ -57,7 +61,6 @@ Go tests and, for both Python copies, by `bun run kubernetes-names:check`.
 
 | Object                                                           | Name                         | `app.kubernetes.io/name` |
 | ---------------------------------------------------------------- | ---------------------------- | ------------------------ |
-| The endpoint's StatefulSet and headless Service                  | `<project>-endpoint`         | `endpoint`               |
 | Redis: StatefulSet, Service, NetworkPolicy, password Secret      | `<project>-canyonos-redis`   | `canyonos-redis`         |
 | The Global Controller: Deployment, ServiceAccount, Role, binding | `<project>-canyonos-gc`      | `canyonos-gc`            |
 | The API key hash's Secret                                        | `<project>-canyonos-api-key` | `canyonos-api-key`       |
@@ -74,11 +77,9 @@ keep is shortened with the rest, `<project>-<suffix>` cut, then `-<hash>`. Examp
 `acme-canyonos-endpoint`; `checkout-workflows-for-th-4860afd5-canyonos-endpoint` for
 `checkout-workflows-for-the-production-org`; `x1st-b107436b-endpoint` for `1st`.
 
-Callers never reach the endpoint: they call each workflow through the CanyonOS API, at
-`/<workflow_id>`, and the API hands the call to the endpoint's pod over gRPC, at
-`<project>-endpoint-0.<project>-endpoint.<namespace>.svc`. The operator deletes the
-endpoint's HTTP Service and Ingress, `<project>-canyonos-endpoint`, that an earlier
-release made.
+Callers call each workflow through the CanyonOS API, at `/<workflow_id>`. The API sends
+the call over gRPC to a pod of the route's agent. The operator deletes the endpoint's
+HTTP Service and Ingress, `<project>-canyonos-endpoint`, that an earlier release made.
 
 Every object carries `canyonos.canyoncode.ai/project: <project>`, and every selector
 (Services, StatefulSets, the Deployment, NetworkPolicies) includes it, so no selector
@@ -100,8 +101,16 @@ Each project gets two NetworkPolicies, for ingress only:
 - `<project>-canyonos-pods` admits, on any port, the same three to every pod of the
   project: `podSelector` `canyonos.canyoncode.ai/project: <project>`.
 
-The endpoint's pod is selected like every other: it takes calls from the CanyonOS API
-and each call's result from its own project's replicas, both on its gRPC port, 50051.
+An agent's pod takes calls from the CanyonOS API on its gRPC port, 50051. The API sends
+each workflow call straight to a replica of the route's agent, and each answer to the
+replica that asked the question. See [Request lifecycle](CONTROLLER.md#request-lifecycle)
+and [Answering a question](CONTROLLER.md#answering-a-question).
+
+A project made before calls went straight to agents ran an endpoint: a StatefulSet and
+headless Service `<project>-endpoint` and a certificate Secret
+`<project>-canyonos-tls-endpoint`. The operator removes it. It deletes the endpoint's
+replica and routing entry in Redis first, so the API stops sending calls to it. Then it
+deletes the objects. It removes only objects the project made.
 
 NetworkPolicies add up: a pod any of them selects takes what any of them admits. The
 contract for a namespace several projects share: whoever owns the namespace (the
@@ -131,8 +140,8 @@ operator of this release; its pods restart once.
 
 ## How it works
 
-1. A CanyonProject creates Redis first. The Global Controller and the endpoint start
-   once Redis is ready.
+1. A CanyonProject creates Redis first. The Global Controller starts once Redis is
+   ready.
 2. A CanyonAgent starts once the CanyonProject's `RedisReady` condition is true.
 3. Each pod's readiness probe is the Local Controller's `/readyz`. Pod changes requeue
    the agent, and the operator writes what is ready to Redis.
@@ -179,7 +188,7 @@ Redis gets none. See [Internal TLS](CONTROLLER.md#on-kubernetes).
 
 On Kubernetes there is no Reconciler, so the operator writes the keys the Reconciler
 writes on Docker, from what Kubernetes reports. The operator and the Reconciler must
-write the same formats, since the Global Controller and the endpoint read them without
+write the same formats, since the Global Controller and the Local Controllers read them without
 knowing which one wrote them.
 
 | Key                              | Holds                                                             |
@@ -224,8 +233,8 @@ Redis lost it. For the full schema, see
   sets no key.
 - **Deletion:** the finalizer `canyonos.canyoncode.ai/teardown` holds a CanyonAgent or
   CanyonProject until it is taken down in order. An agent is unrouted, then its
-  StatefulSet is deleted and its pods drain. A CanyonProject deletes its endpoint and agents,
-  waits for their pods, then cleans its keys from Redis. An unreachable Redis is
+  StatefulSet is deleted and its pods drain. A CanyonProject deletes its agents, and an
+  endpoint it still has, waits for their pods, then cleans its keys from Redis. An unreachable Redis is
   skipped after five minutes.
 - **Install:** the Helm chart installs the operator as a Deployment, with leader
   election. Its flags and options are in `charts/canyonos-operator/values.yaml`.
