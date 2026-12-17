@@ -1,0 +1,219 @@
+# SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""The users of a workflow group's Redis on Docker and EC2: one per kind of client, each
+with its own password and only the access it needs, as the operator gives them on
+Kubernetes (packages/operator/internal/builders/redis_acl.go): keep them in step.
+
+Every machine's Redis has the same users and passwords. The passwords are files in the
+workflow group's Redis login volume, which the CLI makes on the first deploy and the
+Global Controller mounts at LOGIN_DIR: `<user>` holds the current password. While a
+rotation runs (reconciler/redis_rotation.py), `<user>.next` holds the one that replaces
+it until it becomes current, then `<user>.previous` the one it replaced.
+
+The Global Controller reads its own password for each new connection; every other
+container gets only its own user's, in a private env file (login_env_file_args), never
+on a command line. Redis keeps the users in an ACL file on its data volume, written from
+their SHA-256 hashes when it first starts (acl_env_file_args,
+redis_container.redis_server_command).
+"""
+
+import base64
+import hashlib
+import os
+import secrets
+from contextlib import contextmanager
+
+from canyonos_core.controller.utils.env_file import values_env_file_args
+from canyonos_core.controller.utils.redis_client import PASSWORD_ENV, USERNAME_ENV
+
+# Where the Global Controller mounts the login volume.
+LOGIN_DIR = "/run/canyonos/redis"
+# The variable a new Redis container writes its ACL file from (redis_container.py).
+ACL_ENV = "CANYONOS_REDIS_ACL"
+
+# The Global Controller and its reconciler: every key, and the passwords themselves, for a
+# rotation (ACL SAVE keeps them in the ACL file).
+CONTROLLER = "controller"
+# Agents and the endpoint, where the customer's code runs: they read every key but write
+# only requests' keys and replicas' status and metrics, and publish only request events.
+# A request's own budget (`request:<id>:max_cost`, `:cost`, ...) is among those keys: the
+# LLM gateway and the Local Controller in the agent's container keep it with this user.
+# So the customer's code can change it, and any replica's status: Redis has no rule for
+# "only its own". No ACL can stop that while the budget checks run in the agent's own
+# process and container, which its code can also get around without Redis
+# (docs/guides/RUNTIME_CONTRACT.md: a safety net, not a hard limit). Closing it means
+# moving those checks and the gateway out of the agent's container, and a user per
+# replica.
+AGENT = "agent"
+# The CanyonOS API: workflow calls, budgets, governance, prompts and scaling: every key.
+DASHBOARD = "dashboard"
+# Each machine's metrics collector: machines' metrics hashes (HSET alone), nothing else.
+METRICS = "metrics"
+USERS = (CONTROLLER, AGENT, DASHBOARD, METRICS)
+
+# Every command but admin and dangerous ones (FLUSHALL, CONFIG, KEYS, INFO, ...), which
+# no CanyonOS process runs.
+_COMMANDS = ("+@all", "-@admin", "-@dangerous")
+PERMISSIONS = {
+    CONTROLLER: (
+        "~*",
+        "&*",
+        *_COMMANDS,
+        "+acl|setuser",
+        "+acl|save",
+        "+client|kill",
+    ),
+    AGENT: (
+        "%R~*",
+        "~future:*",
+        "~request:*",
+        "~affinity:*",
+        "~execute:*",
+        "~telemetry:delivered:*",
+        "~controller:*:status",
+        "~controller:*:metrics",
+        "resetchannels",
+        "&request:events",
+        *_COMMANDS,
+    ),
+    DASHBOARD: ("~*", "&*", *_COMMANDS),
+    METRICS: (
+        "~machine:*:metrics",
+        "resetchannels",
+        "-@all",
+        "+hset",
+        "+ping",
+        "+hello",
+        "+client|setinfo",
+    ),
+}
+
+
+def user_rule(user, *passwords):
+    """`user` with exactly these passwords and its permissions, as ACL SETUSER's
+    arguments (reset first, so it says everything the user may do); after "user", a line
+    of the ACL file. Redis keeps only each password's SHA-256; a user with no password
+    cannot sign in."""
+    hashes = ["#" + hashlib.sha256(p.encode()).hexdigest() for p in passwords if p]
+    return [user, "reset", "on", *hashes, *PERMISSIONS[user]]
+
+
+def acl_file_text(accepted):
+    """The ACL file's text for `accepted`, {user: [password, ...]}: the default user off,
+    so every client signs in as its own."""
+    lines = ["user default reset off"]
+    lines += [
+        "user " + " ".join(user_rule(user, *accepted.get(user, ()))) for user in USERS
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def _read(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read().strip()
+    except FileNotFoundError:
+        return ""
+
+
+def current_password(user, login_dir=LOGIN_DIR):
+    """`user`'s current password, from the login volume. Raises RuntimeError when it has
+    none: a Global Controller without its login volume starts nothing that signs in to
+    Redis."""
+    password = _read(os.path.join(login_dir, user))
+    if not password:
+        raise RuntimeError(
+            f"No Redis password for the {user} user in {login_dir}: the Global "
+            "Controller runs without its workflow group's login volume. Deploy the "
+            "workflow group with `canyonos deploy`."
+        )
+    return password
+
+
+def previous_password(user, login_dir=LOGIN_DIR):
+    """The password of `user` a running rotation replaces; "" when none runs."""
+    return _read(_previous_path(user, login_dir))
+
+
+def _next_path(user, login_dir):
+    return os.path.join(login_dir, f"{user}.next")
+
+
+def _previous_path(user, login_dir):
+    return os.path.join(login_dir, f"{user}.previous")
+
+
+def accepted_passwords(login_dir=LOGIN_DIR):
+    """What every Redis accepts now, {user: [password, ...]}: each user's current
+    password, with, while a rotation runs, the one it replaces and the one replacing it
+    before it becomes current."""
+    accepted = {}
+    for user in USERS:
+        passwords = (
+            previous_password(user, login_dir),
+            current_password(user, login_dir),
+            _read(_next_path(user, login_dir)),
+        )
+        accepted[user] = [p for p in dict.fromkeys(passwords) if p]
+    return accepted
+
+
+def _write(path, value):
+    """Write `value` to `path`, owner-only, beside it first: no reader sees half."""
+    partial = f"{path}.partial"
+    descriptor = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as output:
+        output.write(value + "\n")
+    os.replace(partial, path)
+
+
+def make_next_password(user, login_dir=LOGIN_DIR):
+    """A rotation's first step: a new random password for `user`, `<user>.next`, unless
+    it has one or already took it."""
+    if os.path.exists(_next_path(user, login_dir)) or previous_password(
+        user, login_dir
+    ):
+        return
+    _write(_next_path(user, login_dir), secrets.token_hex(32))
+
+
+def promote_next_password(user, login_dir=LOGIN_DIR):
+    """Make `user`'s new password current, keeping the one it replaces as
+    `<user>.previous`; nothing once done."""
+    next_path = _next_path(user, login_dir)
+    if not os.path.exists(next_path):
+        return
+    if not previous_password(user, login_dir):
+        _write(_previous_path(user, login_dir), current_password(user, login_dir))
+    os.replace(next_path, os.path.join(login_dir, user))
+
+
+def forget_previous_password(user, login_dir=LOGIN_DIR):
+    """A rotation's last step: `user`'s old password is gone."""
+    try:
+        os.remove(_previous_path(user, login_dir))
+    except FileNotFoundError:
+        pass
+
+
+@contextmanager
+def login_env_file_args(user, remote=None):
+    """Yield the `docker run` flags that let a container sign in to Redis as `user`, in a
+    private env file (values_env_file_args; `remote` as its). Keep the body tight around
+    `docker run`."""
+    values = {USERNAME_ENV: user, PASSWORD_ENV: current_password(user)}
+    with values_env_file_args(values, remote, prefix="canyonos-redis-") as args:
+        yield args
+
+
+@contextmanager
+def acl_env_file_args(remote=None):
+    """Yield the `docker run` flags that give a new Redis container its users
+    (redis_container.redis_server_command writes them to its ACL file on its first
+    start), in a private env file as login_env_file_args's."""
+    text = base64.b64encode(acl_file_text(accepted_passwords()).encode()).decode()
+    with values_env_file_args(
+        {ACL_ENV: text}, remote, prefix="canyonos-redis-"
+    ) as args:
+        yield args

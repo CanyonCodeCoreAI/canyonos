@@ -8,10 +8,12 @@ import { config } from '@core/env';
 import { AppError, notFound, unprocessable } from '@core/errors';
 import { LOG_DOMAINS, logger } from '@core/logger';
 import { with_redis_target } from '@core/redis';
+import type { RedisTarget } from '@core/redis';
 
 import { workflow_groups_repo } from '../workflow-groups/workflow-groups.repo';
 import { API_KEY_HASH_KEY, CONTROLLER_IDENTITY_KEY } from './registry.contract';
 import { listed_workflow_groups } from './registry.listed';
+import { controller_redis_password } from './registry.network';
 import {
   listed_workflow_group,
   registered_target,
@@ -107,12 +109,13 @@ async function bootstrap_registry(): Promise<void> {
   const redis: RegisteredRedis = {
     redis_host: config.canyonos.redisHost,
     redis_port: config.canyonos.redisPort,
+    redis_username: '',
     redis_password: '',
     redis_tls: null,
   };
   try {
     const identity = await with_redis_target(
-      registered_target(redis.redis_host, redis.redis_port, ''),
+      registered_target(redis.redis_host, redis.redis_port, '', ''),
       read_identity
     );
     if (identity.workflow_group_id === null) {
@@ -219,6 +222,27 @@ export interface RegistrySource {
   internal_tls(workflow_id: string): Promise<RedisClientTls | null>;
 }
 
+/** Runs operation against the Redis a Docker workflow group registered at target. When that
+ * Redis refuses the password stored here, as once its passwords were rotated, takes the current
+ * one from the group's Global Controller, stores it, and runs operation once more. */
+async function with_current_login<T>(
+  workflow_group_id: string | null,
+  target: RedisTarget,
+  operation: (redis: RedisClient) => Promise<T>
+): Promise<T> {
+  try {
+    return await with_registered_target(workflow_group_id, target, operation);
+  } catch (error) {
+    const refused = error instanceof AppError && error.code === 'registry.redis_auth_failed';
+    if (!refused || workflow_group_id === null || !target.username) throw error;
+    const password = await controller_redis_password(workflow_group_id, target.username);
+    if (!password || password === target.password) throw error;
+    await registry_repo.save_group_password(workflow_group_id, password);
+    registry_logger.info("Took the workflow group's new Redis password", { workflow_group_id });
+    return with_registered_target(workflow_group_id, { ...target, password }, operation);
+  }
+}
+
 /** Docker: the workflow groups `canyonos deploy` registered with their Redis, stored here, and
  * the workflows of a controller on the configured Redis (bootstrap_registry). A workflow that
  * never registered is read from the configured Redis. */
@@ -229,11 +253,12 @@ const registered_source: RegistrySource = {
   },
   async with_redis<T>(workflow_id: string, operation: (redis: RedisClient) => Promise<T>) {
     const workflow = await registry_repo.find_redis(workflow_id);
-    return with_registered_target(
+    return with_current_login(
       workflow?.workflow_group_id ?? null,
       registered_target(
         workflow?.redis_host ?? null,
         workflow?.redis_port ?? config.canyonos.redisPort,
+        workflow?.redis_username ?? '',
         workflow?.redis_password ?? '',
         workflow?.redis_tls
       ),
@@ -246,10 +271,11 @@ const registered_source: RegistrySource = {
   ) {
     const group = await registry_repo.find_group_redis(workflow_group_id);
     if (!group?.redis_port) return null;
-    const { redis_host, redis_port, redis_password, redis_tls, workflow_ids } = group;
-    return with_registered_target(
+    const { redis_host, redis_port, redis_username, redis_password, redis_tls, workflow_ids } =
+      group;
+    return with_current_login(
       workflow_group_id,
-      registered_target(redis_host, redis_port, redis_password, redis_tls),
+      registered_target(redis_host, redis_port, redis_username, redis_password, redis_tls),
       (redis) => operation(redis, workflow_ids)
     );
   },

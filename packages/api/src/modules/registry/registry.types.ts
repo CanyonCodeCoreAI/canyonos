@@ -24,6 +24,8 @@ export const WorkflowGroupRegistrationSchema = z.object({
   workflows: z.record(z.string().uuid(), z.string().min(1)),
   redis_host: RedisContainerHostSchema,
   redis_port: RedisPortSchema,
+  // The Redis user the api signs in as; '' for Redis's default user.
+  redis_username: z.string().default(''),
   redis_password: z.string(),
   redis_tls: RedisClientTlsSchema.nullable(),
 });

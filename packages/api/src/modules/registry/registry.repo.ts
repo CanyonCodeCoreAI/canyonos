@@ -19,14 +19,17 @@ export interface WorkflowGroupRegistration {
   readonly workflows: Readonly<Record<string, string>>;
   readonly redis_host: string;
   readonly redis_port: number;
+  readonly redis_username: string;
   readonly redis_password: string;
   readonly redis_tls: RedisClientTls | null;
 }
 
-/** Where a workflow's Redis is, its password and its client certificate, decrypted. */
+/** Where a workflow's Redis is, the login and the client certificate the api takes to it,
+ * decrypted. */
 export interface StoredRedis {
   readonly redis_host: string | null;
   readonly redis_port: number | null;
+  readonly redis_username: string;
   readonly redis_password: string;
   readonly redis_tls: RedisClientTls | null;
 }
@@ -34,13 +37,14 @@ export interface StoredRedis {
 const redis_columns = {
   redis_host: workflows.redis_host,
   redis_port: workflows.redis_port,
+  redis_username: workflows.redis_username,
   redis_password: workflows.redis_password,
   redis_tls: workflows.redis_tls,
 };
 
 type SealedRedis = Pick<
   typeof workflows.$inferSelect,
-  'redis_host' | 'redis_port' | 'redis_password' | 'redis_tls'
+  'redis_host' | 'redis_port' | 'redis_username' | 'redis_password' | 'redis_tls'
 >;
 
 /** Whether a workflow may move out of the workflow group `workflow_group_id`, which holds it:
@@ -69,10 +73,16 @@ async function held_back(
   return null;
 }
 
-/** No stored password reads as none, and no certificate as a plain connection. */
-function open_redis({ redis_password, redis_tls, ...redis }: SealedRedis): StoredRedis {
+/** No stored user or password reads as none, and no certificate as a plain connection. */
+function open_redis({
+  redis_username,
+  redis_password,
+  redis_tls,
+  ...redis
+}: SealedRedis): StoredRedis {
   return {
     ...redis,
+    redis_username: redis_username ?? '',
     redis_password: redis_password ? open_redis_password(redis_password) : '',
     redis_tls: redis_tls
       ? RedisClientTlsSchema.parse(parse_json(open_redis_password(redis_tls)))
@@ -165,6 +175,7 @@ export const registry_repo = {
       workflows: names,
       redis_host,
       redis_port,
+      redis_username,
       redis_password,
       redis_tls,
     }: WorkflowGroupRegistration,
@@ -191,6 +202,7 @@ export const registry_repo = {
             workflow_group_id,
             redis_host,
             redis_port,
+            redis_username: redis_username || null,
             redis_password: sealed_password,
             redis_tls: sealed_tls,
           }))
@@ -201,6 +213,7 @@ export const registry_repo = {
             workflow_group_id,
             redis_host,
             redis_port,
+            redis_username: redis_username || null,
             redis_password: sealed_password,
             redis_tls: sealed_tls,
             updated_at: sql`now()`,
@@ -214,6 +227,17 @@ export const registry_repo = {
     return rows.sort(
       (a, b) => a.name.localeCompare(b.name) || a.workflow_id.localeCompare(b.workflow_id)
     );
+  },
+
+  /** Stores `redis_password`, encrypted, as the password of each workflow of the Docker
+   * workflow group `workflow_group_id`, as after a rotation of its Redis passwords. */
+  async save_group_password(workflow_group_id: string, redis_password: string): Promise<void> {
+    await db
+      .update(workflows)
+      .set({ redis_password: seal_redis_password(redis_password) })
+      .where(
+        and(eq(workflows.workflow_group_id, workflow_group_id), isNotNull(workflows.redis_port))
+      );
   },
 
   /** A workflow of a workflow group the operator lists (Kubernetes), as its Redis names it.

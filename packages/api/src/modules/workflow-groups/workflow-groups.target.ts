@@ -116,9 +116,9 @@ export interface WorkflowGroupTarget {
     signal: AbortSignal
   ): Promise<Response>;
   health(workflow_group_id: string, row: WorkflowGroupRow | null): Promise<Health>;
-  /** Asks for a new Redis password for the running deploy, which it moves to with no downtime;
-   * the status reports how far it got. 409 `rotation_running` while one runs, and
-   * `rotation_unsupported` where the target cannot rotate it while the deploy runs. */
+  /** Asks for a new password for each user of the running deploy's Redis, which it moves to
+   * without restarting Redis; the status reports how far it got. 409 `rotation_running` while
+   * one runs, and `rotation_unsupported` where the target cannot rotate them. */
   rotate_redis_password(
     workflow_group_id: string,
     row: WorkflowGroupRow | null

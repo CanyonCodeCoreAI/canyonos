@@ -4,12 +4,12 @@
 """Redis client used across the runtime: wraps redis-py and returns decoded strings."""
 
 import os
-import shlex
 import socket
 from itertools import chain
 
 import redis
 from redis.backoff import NoBackoff
+from redis.credentials import CredentialProvider
 from redis.retry import Retry
 
 try:
@@ -17,15 +17,12 @@ try:
 except ImportError:
     import canyonos_internal_tls as internal_tls
 
+USERNAME_ENV = "CANYONOS_REDIS_USERNAME"
 PASSWORD_ENV = "CANYONOS_REDIS_PASSWORD"
+# The Global Controller's password is a file instead (redis_users.py), read for each new
+# connection, so a rotated password reaches it without a restart.
+PASSWORD_FILE_ENV = "CANYONOS_REDIS_PASSWORD_FILE"
 _ENABLED = {"1", "true", "yes", "on"}
-# Where a Redis container on Docker keeps the certificate it was given.
-SERVER_TLS_DIR = "/tmp/canyonos-tls"
-_SERVER_TLS_FILES = (
-    (internal_tls.CA_CERT_ENV, "ca.crt"),
-    (internal_tls.CERT_ENV, "tls.crt"),
-    (internal_tls.KEY_ENV, "tls.key"),
-)
 # Runs the commands in ARGV, each after its argument count, unless the request lock KEYS[1] exists; the last one's reply.
 _WRITE_UNLESS_LOCKED_SCRIPT = """
 if redis.call('EXISTS', KEYS[1]) == 1 then
@@ -43,6 +40,23 @@ return reply
 _write_unless_locked = redis.Redis().register_script(_WRITE_UNLESS_LOCKED_SCRIPT)
 
 
+def _read_password(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read().strip()
+
+
+class _PasswordFile(CredentialProvider):
+    """A login whose password is the file at `path`, read for each new connection."""
+
+    def __init__(self, path, username=None):
+        self.path = path
+        self.username = username
+
+    def get_credentials(self):
+        password = _read_password(self.path)
+        return (self.username, password) if self.username else (password,)
+
+
 def connection_options(environ=None):
     """Password, username and TLS for a Redis that requires them, from the
     CANYONOS_REDIS_* variables. On Docker, EC2 included, and on Kubernetes the container's
@@ -56,10 +70,14 @@ def connection_options(environ=None):
         internal_tls.export_files()
     env = os.environ if environ is None else environ
     options = {}
-    if env.get(PASSWORD_ENV):
-        options["password"] = env[PASSWORD_ENV]
-    if env.get("CANYONOS_REDIS_USERNAME"):
-        options["username"] = env["CANYONOS_REDIS_USERNAME"]
+    username = env.get(USERNAME_ENV) or None
+    if env.get(PASSWORD_FILE_ENV):
+        options["credential_provider"] = _PasswordFile(env[PASSWORD_FILE_ENV], username)
+    else:
+        if env.get(PASSWORD_ENV):
+            options["password"] = env[PASSWORD_ENV]
+        if username:
+            options["username"] = username
     if env.get(internal_tls.REDIS_TLS_ENV, "").strip().lower() in _ENABLED:
         options["ssl"] = True
         for option, file_env in (
@@ -70,71 +88,6 @@ def connection_options(environ=None):
             if env.get(file_env):
                 options[option] = env[file_env]
     return options
-
-
-def password_env_args(local=True):
-    """The `docker run` args that give a container the workflow group's Redis password. A local
-    `docker` copies it from this process's environment, which keeps it off the command
-    line; one run over SSH needs the value."""
-    password = os.environ.get(PASSWORD_ENV)
-    if not password:
-        return []
-    return ["-e", PASSWORD_ENV if local else f"{PASSWORD_ENV}={password}"]
-
-
-def redis_server_command(port, local=True, tls=False):
-    """The command a Redis container runs on `port`, requiring the workflow group's password. A
-    local one reads it from the environment `password_env_args` gives the container, and
-    goes through the image's entrypoint, which starts Redis as its own user, not root.
-
-    With `tls`, Redis serves `port` over TLS alone and takes only clients with a
-    certificate the workflow group's CA signed. The container first writes the
-    certificate it was given (`internal_ca.certificate_env_file_args`) to files Redis's
-    user reads."""
-    password = os.environ.get(PASSWORD_ENV)
-    if tls:
-        command = [
-            "redis-server",
-            "--port",
-            "0",
-            "--tls-port",
-            str(port),
-            "--tls-ca-cert-file",
-            f"{SERVER_TLS_DIR}/ca.crt",
-            "--tls-cert-file",
-            f"{SERVER_TLS_DIR}/tls.crt",
-            "--tls-key-file",
-            f"{SERVER_TLS_DIR}/tls.key",
-            "--tls-auth-clients",
-            "yes",
-        ]
-    else:
-        command = ["redis-server", "--port", str(port)]
-    if not password and not tls:
-        return command
-    if not local and not tls:
-        return [*command, "--requirepass", password]
-    setup = ""
-    if tls:
-        writes = " && ".join(
-            f'printf %s "${env_name}" | base64 -d > {SERVER_TLS_DIR}/{file_name}'
-            for env_name, file_name in _SERVER_TLS_FILES
-        )
-        setup = (
-            f"umask 077 && mkdir -p {SERVER_TLS_DIR} && {writes} "
-            f"&& chown -R redis {SERVER_TLS_DIR} && "
-        )
-    if not password:
-        requirepass = ""
-    elif local:
-        requirepass = f' --requirepass "${PASSWORD_ENV}"'
-    else:
-        requirepass = f" --requirepass {shlex.quote(password)}"
-    return [
-        "sh",
-        "-c",
-        f"{setup}exec docker-entrypoint.sh {' '.join(command)}{requirepass}",
-    ]
 
 
 def hide_password(text):

@@ -102,6 +102,18 @@ The deploy runs from a copy of the workflow, so an edit changes nothing until yo
 it: `canyonos sync .` from the workflow folder for files in the record's `config/`
 (the folder's is no longer read), `canyonos deploy` for code and `.env`. See [Apply a change](CONFIGURE.md#apply-a-change).
 
+## Rotate the Redis passwords
+
+To give each of the workflow group's Redis users a new password, without restarting
+Redis:
+
+```bash
+canyonos rotate-redis-password
+```
+
+It waits until the old passwords stop working. See
+[Redis users and passwords](../architecture/CONTROLLER.md#redis-users-and-passwords).
+
 ## Stop
 
 ```bash

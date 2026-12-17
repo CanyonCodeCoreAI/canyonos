@@ -187,6 +187,10 @@ class MachineProvisioner(object):
         finally:
             self._starting.discard(launch_id)
 
+    def any_starting(self):
+        """True while a machine this process started has yet to come up or fail."""
+        return bool(self._starting)
+
     def machines_for_replicas(self):
         """The machines replicas can be placed on: those up, and those started less than
         START_WAIT_SECONDS ago, whose replicas wait for them. Each has its launch id,

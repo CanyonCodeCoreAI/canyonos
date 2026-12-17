@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""`canyonos stop` removes the workflow group's containers, its workspace volume and the
-state of its deploy in its record under `~/.canyonos/workflows/`, keeping the
-record's `workflow_group.yaml`; a second stop is a no-op, and `canyonos status` and
-`canyonos logs` then exit 3 for nothing running. `canyonos clean` removes the agents'
+"""`canyonos stop` removes the workflow group's containers, its workspace volume, its
+Redis's data volume and the state of its deploy in its record under
+`~/.canyonos/workflows/`, keeping the record's `workflow_group.yaml`; a second stop is a
+no-op, and `canyonos status` and `canyonos logs` then exit 3 for nothing running. `canyonos clean` removes the agents'
 images and the whole record and keeps a port, the workflow's `.canyon`: it cleans the
 workflow group, not its workflows. This runs last; the container logs are collected first, because
 stop removes them. What stop does to the shared dashboard is
@@ -51,6 +51,8 @@ def test_stop_removes_the_workflow_group_and_its_records(
     records = [Path(state)]
     assert all(path.is_file() for path in records), records
     assert _volume_exists(recorder, volume), f"no workspace volume {volume}"
+    redis_data = f"{deployed.group}-redis-localhost-data"
+    assert _volume_exists(recorder, redis_data), f"no Redis data volume {redis_data}"
 
     stop = stop_workflow_group(recorder, deployed.dir)
     assert stop is not None and stop.code == 0, stop and stop.output
@@ -58,6 +60,7 @@ def test_stop_removes_the_workflow_group_and_its_records(
     leftovers = workflow_group_containers(recorder, deployed.group, every=True)
     assert not leftovers, leftovers
     assert not _volume_exists(recorder, volume), f"{volume} is still there"
+    assert not _volume_exists(recorder, redis_data), f"{redis_data} is still there"
     kept = [path for path in records if path.exists()]
     assert not kept, kept
     assert (deployed.record / "workflow_group.yaml").is_file(), deployed.record

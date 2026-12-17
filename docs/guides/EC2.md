@@ -3,10 +3,10 @@
 An EC2 deploy runs your agents on EC2 machines that CanyonOS launches, while the rest of
 the workflow stays on the machine that runs `canyonos deploy`. You need an AWS account.
 
-| Machine               | What runs on it                                                                             | Lifetime                                                                     |
-| --------------------- | ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| The deploying machine | `canyonos deploy`, the CanyonOS API, the Global Controller, the endpoint and the dashboard  | Keep it running while the workflow is live. `canyonos provision` creates one |
-| Agent machines        | Your agents' replicas, and a Redis of their own that requires the workflow group's password | Launched by `canyonos deploy`, terminated by `canyonos stop`                 |
+| Machine               | What runs on it                                                                            | Lifetime                                                                     |
+| --------------------- | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| The deploying machine | `canyonos deploy`, the CanyonOS API, the Global Controller, the endpoint and the dashboard | Keep it running while the workflow is live. `canyonos provision` creates one |
+| Agent machines        | Your agents' replicas, and a Redis of their own with the workflow group's Redis users      | Launched by `canyonos deploy`, terminated by `canyonos stop`                 |
 
 The top-level `provider` in `workflow_group.yaml` decides how agents get machines:
 

@@ -22,6 +22,7 @@ from canyonos_core.controller.utils.container_log import dump_container_log
 from canyonos_core.reconciler import state
 from canyonos_core.reconciler.machine_provisioner import MachineProvisioner
 from canyonos_core.reconciler.parallel import run_in_parallel
+from canyonos_core.reconciler.redis_rotation import RedisPasswordRotation
 from canyonos_core.reconciler.replica_provisioner import ReplicaProvisioner
 from canyonos_core.reconciler.replicas import log_tail
 from canyonos_core.reconciler.routing import publish_up_agents
@@ -50,6 +51,9 @@ class Reconciler(object):
         self.context.attach_local_machine_redis()
         self.machine_provisioner = MachineProvisioner(self.context)
         self.replica_provisioner = ReplicaProvisioner(self.context)
+        self.redis_password_rotation = RedisPasswordRotation(
+            self.context, self.machine_provisioner
+        )
         self.sweep_interval = sweep_interval or self.context.poll_interval
 
         # A replica reports on GlobalController's poll cadence; allow a couple of misses.
@@ -97,6 +101,11 @@ class Reconciler(object):
                 self.machine_provisioner.restart_dead_collectors()
             except Exception as e:
                 logger.warning("Could not restart dead Redis or collectors: %s", e)
+            # Before the removals: a replacement it asks for is drained in this pass.
+            try:
+                self.redis_password_rotation.advance()
+            except Exception as e:
+                logger.warning("Could not advance the Redis password rotation: %s", e)
 
         names = (
             agent_names
@@ -190,7 +199,18 @@ class Reconciler(object):
             (replica for replica in replicas if "draining_at" not in replica),
             key=lambda replica: float(replica["created_at"]),
         )
-        old = [r for r in live if r.get("code_version", "") != code_version]
+        # Old: started from other code than the last build's, or, while a Redis password
+        # rotation replaces containers, with an old password (redis_rotation). Both roll
+        # onto new replicas the same way.
+        passwords_before = state.old_redis_passwords_before(redis_client)
+
+        def is_old(replica):
+            return replica.get("code_version", "") != code_version or (
+                passwords_before is not None
+                and float(replica.get("created_at") or 0) < passwords_before
+            )
+
+        old = [r for r in live if is_old(r)]
         wanted = desired + 1 if old and desired else desired
         kept_old = old[:desired]
         new = [r for r in live if r not in old][: wanted - len(kept_old)]
@@ -205,9 +225,7 @@ class Reconciler(object):
             replace = pick["replica_id"]
         else:
             replace = None
-        if desired and any(
-            replica.get("code_version", "") != code_version for replica in replicas
-        ):
+        if desired and any(map(is_old, replicas)):
             # One extra while an old one stays live; no machine with a replica on it is trimmed.
             target = desired + (len(kept_old) > (replace is not None))
             kept = len(kept_old) + len(new) - (replace is not None)
@@ -233,7 +251,7 @@ class Reconciler(object):
         if "draining_at" in replica:
             return "drain in progress"
         if replica_id == replace:
-            return "code changed"
+            return "replaced by a new replica"
         if replica_id in surplus:
             return f"surplus to desired count {desired}"
         if not self._is_healthy(replica, replica_id):

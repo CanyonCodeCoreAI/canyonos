@@ -10,6 +10,7 @@ copy, and either way it reaches Docker as `--env-file`.
 
 import logging
 import os
+import tempfile
 from contextlib import contextmanager
 
 logger = logging.getLogger(__name__)
@@ -41,6 +42,27 @@ def env_file_args(controller, env_file_path, host, user, is_local):
         yield ["--env-file", remote_path]
     finally:
         _remove_remote_copy(controller, remote_path, host, user)
+
+
+@contextmanager
+def values_env_file_args(values, remote=None, prefix="canyonos-"):
+    """
+    Yield the `docker run` flags that hand a container `values`, {name: value}, in a
+    private env file, deleted once the `with` body ends, by when `docker run` has read
+    it. A container on another machine, `remote` as `(controller, host, ssh user)`,
+    gets a copy there (env_file_args). Keep the body tight around `docker run`. The
+    values stay off the command line.
+    """
+    descriptor, path = tempfile.mkstemp(prefix=prefix, suffix=".env")
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
+            for name, value in values.items():
+                output.write(f"{name}={value}\n")
+        controller, host, user = remote or (None, None, None)
+        with env_file_args(controller, path, host, user, remote is None) as args:
+            yield args
+    finally:
+        os.remove(path)
 
 
 def _remove_remote_copy(controller, remote_path, host, user):

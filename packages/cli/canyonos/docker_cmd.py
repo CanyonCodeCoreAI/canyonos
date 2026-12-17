@@ -19,19 +19,34 @@ DOCKER_CLEANUP_RETRIES = 1
 DOCKER_RETRY_DELAY = 0.5
 
 
-def run_docker(argv, *, timeout, action, check=False, env=None):
+def run_docker(argv, *, timeout, action, check=False, env=None, input=None):
     """Run Docker with a bounded wait and a user-facing failure message. Docker writes
-    UTF-8 whatever the console's code page is, so its output is read as that."""
+    UTF-8 whatever the console's code page is, so its output is read as that. `input`
+    goes to its standard input: the way to hand a container a secret, which `ps` never
+    shows, unlike an argument. It is sent as UTF-8 bytes, as written: a text-mode pipe
+    on Windows would turn each newline into CRLF, which a shell script fails on."""
     try:
-        result = subprocess.run(
-            argv,
-            capture_output=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-            check=False,
-            env=env,
-        )
+        if input is None:
+            result = subprocess.run(
+                argv,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout,
+                check=False,
+                env=env,
+            )
+        else:
+            result = subprocess.run(
+                argv,
+                input=input.encode("utf-8"),
+                capture_output=True,
+                timeout=timeout,
+                check=False,
+                env=env,
+            )
+            result.stdout = result.stdout.decode("utf-8", "replace")
+            result.stderr = result.stderr.decode("utf-8", "replace")
     except FileNotFoundError:
         raise RuntimeError(
             "Docker is not installed or is not available on PATH."

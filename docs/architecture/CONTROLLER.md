@@ -134,6 +134,82 @@ and every pod restart with their certificates. Requests fail for about a minute,
 the CanyonOS API has the client certificate; see
 [Upgrading the operator](../guides/KUBERNETES.md#upgrading-the-operator).
 
+## Redis users and passwords
+
+A workflow group's Redis has one user for each kind of client, each with its own
+password and only the access it needs. The `agent` user, which the agents run your code
+as, reads every key but writes only requests' keys and replicas' status and metrics, so
+it can't change routing, budget settings, governance or scaling. It can change a
+request's own budget, such as its max cost, because the LLM gateway in the agent's
+container keeps it with that user, and any replica's status, because Redis can't limit
+a user to its own replica's keys. So your code can get around a request's max cost and
+a pausing spend rule, as it can without Redis: they are a
+[safety net, not a hard limit](../guides/RUNTIME_CONTRACT.md). No user can run admin or dangerous commands such as
+`CONFIG`, `KEYS` or `FLUSHALL`, except the few a rotation needs, and the `default` user
+is off. An agent's code gets its user and
+password in `CANYONOS_REDIS_USERNAME` and `CANYONOS_REDIS_PASSWORD`.
+
+`canyonos rotate-redis-password` gives every user a new password. Redis doesn't
+restart: it accepts the new passwords beside the old ones, the containers move to the
+new ones, then Redis stops accepting the old ones and closes the connections opened
+before. `canyonos status` reports the rotation as `rotating`, `stalled`, `failed` or
+`rotated`, and a new one can't start until the running one ends. A workflow group on an
+external Redis can't be rotated this way.
+
+### On Docker
+
+| User         | Used by                                                               |
+| ------------ | --------------------------------------------------------------------- |
+| `controller` | The Global Controller and its Reconciler                              |
+| `agent`      | The agents' replicas                                                  |
+| `dashboard`  | The CanyonOS API                                                      |
+| `metrics`    | Each machine's metrics collector, which writes only machines' metrics |
+
+1. The first `canyonos deploy` makes the passwords, a file per user in the volume
+   `canyonos-<workflow group>-redis-login`. Later deploys keep them, and `canyonos stop`
+   removes the volume.
+2. The Global Controller mounts the volume at `/run/canyonos/redis` and reads its
+   password for each new connection. Every other container gets only its own user's
+   password, in an env file deleted right after `docker run`.
+3. Redis gets the users as SHA-256 hashes when it first starts, and keeps them in an ACL
+   file on its data volume. On EC2 every machine's Redis has the same users and
+   passwords. A container whose password the volume doesn't hold isn't started.
+4. The CanyonOS API stores the `dashboard` password when the workflow group registers.
+   When Redis refuses it after a rotation, the API reads the new one from the Global
+   Controller's container and stores that.
+
+The Reconciler moves a rotation on at each pass, through three steps, and keeps its
+progress in the Redis hash `reconciler:redis_password_rotation`:
+
+1. Each user gets a new password, which every machine's Redis accepts beside the old
+   one. Then the new password becomes current in the volume, so the Global Controller
+   and every new container use it.
+2. The containers started with the old password are replaced: every metrics collector
+   at once, and each agent's replicas one at a time, each drained first. The rotation
+   is `stalled` while an agent can't get its replicas back.
+3. Every Redis stops accepting the old passwords and closes the connections opened
+   before the new ones became current, and every dashboard connection.
+
+A step that fails is reported as `failed` and tried again on the next pass; the
+workflow group keeps running on the passwords Redis accepts.
+
+A workflow group an older CanyonOS deployed runs a Redis with one password and no users.
+A redeploy usually removes it with the rest of the workflow group. When it still runs,
+such as after its Global Controller was removed, the next `canyonos deploy` replaces
+this machine's Redis with one that has users and copies its keys over, each with its
+time to live. The Global Controller's log says so (`canyonos deploy -v` or
+`canyonos logs`). Writes
+that reach the old Redis while it is copied are lost. Should the copy fail, the old
+Redis runs again as before and the deploy stops. Another EC2 machine's old Redis stops
+the deploy with a message: run `canyonos stop`, which loses that Redis's data, then
+deploy again.
+
+### On Kubernetes
+
+The operator gives the Redis an `operator` user instead of `metrics`, and runs the
+rotation itself; see
+[Redis users and passwords](../guides/KUBERNETES.md#redis-users-and-passwords).
+
 ## Global Controller
 
 On Docker, the CLI never talks to the Global Controller's container. It creates the
@@ -244,7 +320,7 @@ replicas. `CANYONOS_TARGET` picks it once:
 
 | Job                                                                | `CanyonOrchestrator`                                                                  | `KubernetesOrchestrator`                                                         |
 | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| Support services (`start_`, `undo_`, `stop_support_services`, `remove_stale_containers`) | one Redis and one metrics collector per machine. Removes stopped leftovers first, and undoes it on a failed startup. At stop, removes the collectors, and Redis when everything went away cleanly | connects to the workflow group's Redis (`CANYONOS_REDIS_HOST`, `_PORT`); starts and removes nothing |
+| Support services (`start_`, `undo_`, `stop_support_services`, `remove_stale_containers`) | one Redis and one metrics collector per machine. Removes stopped leftovers first, and undoes it on a failed startup, keeping a Redis it reused and Redis's data. At stop, removes the collectors, and Redis when everything went away cleanly | connects to the workflow group's Redis (`CANYONOS_REDIS_HOST`, `_PORT`); starts and removes nothing |
 | Background processes (`register_background_processes`) | the Reconciler under the process supervisor; `reconciler:images_ready`, set by `canyonos_core.cli deploy` once the images are built, lets it launch | none: there is no Reconciler and no build                                       |
 | Replica counts (`set_replicas`, `apply_configured_replicas`, `forget_removed_agents`) | writes the desired count to Redis and wakes the Reconciler; a reload resets every agent to its configured count, except stopped and autoscaled ones | patches the CanyonAgent's `/scale`; the operator mirrors it into Redis. A restart keeps live scaling; the CLI removes unconfigured agents |
 | `poll_machine_metrics`, `machine_redis_for_replica`                | each machine's collector sample; the replica's machine's Redis                        | pod usage from the metrics API; the workflow group's Redis                    |

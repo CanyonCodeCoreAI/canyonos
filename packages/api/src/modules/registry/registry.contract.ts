@@ -29,6 +29,9 @@ export const ACTIVE_AGENTS_KEY = 'agents:active';
 export const STOPPED_AGENTS_KEY = 'agents:stopped';
 export const LAUNCH_ERRORS_KEY = 'reconciler:launch_errors';
 export const MACHINE_ERRORS_KEY = 'reconciler:machine_errors';
+/** A Redis password rotation on Docker (core's reconciler/state.py): `requested` the API's,
+ * the rest the reconciler's (reconciler/redis_rotation.py). */
+export const REDIS_PASSWORD_ROTATION_KEY = 'reconciler:redis_password_rotation';
 export const SCALING_CONFIG_KEY = 'scaling:config';
 export const GOVERNANCE_CONFIG_KEY = 'governance:config';
 export const GOVERNANCE_SPEND_KEY = 'governance:spend';

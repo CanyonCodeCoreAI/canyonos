@@ -26,17 +26,20 @@ export function reachable_redis_host(stored_host: string | null): string {
   return stored_host === null || LOOPBACK_HOSTS.has(configured) ? configured : stored_host;
 }
 
-/** Where the api reaches a Redis registered on Docker, signing in with redis_password when
- * there is one, over TLS with redis_tls when given. */
+/** Where the api reaches a Redis registered on Docker, signing in as redis_username (Redis's
+ * default user when '') with redis_password when there is one, over TLS with redis_tls when
+ * given. */
 export function registered_target(
   redis_host: string | null,
   redis_port: number,
+  redis_username: string,
   redis_password: string,
   redis_tls: RedisClientTls | null = null
 ): RedisTarget {
   return {
     host: reachable_redis_host(redis_host),
     port: redis_port,
+    username: redis_username,
     password: redis_password,
     tls: redis_tls ?? false,
   };

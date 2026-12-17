@@ -101,7 +101,7 @@ SYNC_TIMEOUT = 300
 # How long the API may take to answer again once its database runs again.
 DATABASE_BACK_TIMEOUT = 60
 TRACE_TIMEOUT = 60
-# Where a Redis container keeps the certificate it was given (redis_client.SERVER_TLS_DIR).
+# Where a Redis container keeps the certificate it was given (redis_container.SERVER_TLS_DIR).
 REDIS_CLI_TLS = [
     "--tls",
     "--cacert",
@@ -525,19 +525,24 @@ def test_dashboard_reads_each_workflow_groups_own_redis(recorder, fleet):
 
 def test_each_workflow_groups_redis_takes_only_its_own_password(recorder, fleet):
     passwords = {}
+    every = []
     for name in WORKFLOWS:
-        password = redis_password(recorder, fleet.dirs[name])
-        assert re.fullmatch(r"[0-9a-f]{64}", password), f"{name}'s Redis password"
-        passwords[name] = password
+        for user in ("controller", "agent", "dashboard", "metrics"):
+            password = redis_password(recorder, fleet.dirs[name], user)
+            assert re.fullmatch(r"[0-9a-f]{64}", password), f"{name}'s {user} password"
+            every.append(password)
+        passwords[name] = redis_password(recorder, fleet.dirs[name])
+    assert len(set(every)) == len(every), "a Redis password is used twice"
     assert passwords["helloworld"] != passwords["portfolio"]
     for name, other in zip(WORKFLOWS, reversed(WORKFLOWS)):
         port = redis_port(recorder, fleet.dirs[name])
         tls = redis_tls_context(recorder, fleet.dirs[name])
         unsigned = redis_reply(port, "PING", tls=tls)
         assert unsigned.startswith("-NOAUTH "), (name, unsigned)
-        crossed = redis_reply(port, "AUTH", passwords[other], tls=tls)
+        crossed = redis_reply(port, "AUTH", "controller", passwords[other], tls=tls)
         assert crossed.startswith("-WRONGPASS "), (name, other, crossed)
-        assert redis_reply(port, "AUTH", passwords[name], tls=tls) == "+OK", name
+        own = redis_reply(port, "AUTH", "controller", passwords[name], tls=tls)
+        assert own == "+OK", name
     containers = [
         container
         for name in WORKFLOWS
@@ -552,7 +557,7 @@ def test_each_workflow_groups_redis_takes_only_its_own_password(recorder, fleet)
     leaked = [
         command.split()[0]
         for command in commands
-        if any(password in command for password in passwords.values())
+        if any(password in command for password in every)
     ]
     assert not leaked, f"a Redis password is in the command of {leaked}"
 
@@ -786,17 +791,19 @@ def test_redeploy_without_fixed_ports_moves_past_the_other_workflow_group(
         _reads_own_redis(recorder, fleet, "helloworld")
         greets(recorder, directory, "moved")
         container = f"{fleet.groups['helloworld']}-redis-localhost"
+        password = redis_password(recorder, directory)
 
         def metrics_stored():
             call = docker(
                 recorder,
                 [
                     "exec",
+                    "-e",
+                    f"REDISCLI_AUTH={password}",
                     container,
-                    "sh",
-                    "-c",
-                    'REDISCLI_AUTH="$CANYONOS_REDIS_PASSWORD" exec redis-cli "$@"',
                     "redis-cli",
+                    "--user",
+                    "controller",
                     # Redis's own certificate is signed by the workflow group's CA too.
                     *REDIS_CLI_TLS,
                     "-p",

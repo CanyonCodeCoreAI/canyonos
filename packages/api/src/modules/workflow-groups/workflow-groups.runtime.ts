@@ -14,20 +14,27 @@ import {
   desired_replicas_key,
   LAUNCH_ERRORS_KEY,
   MACHINE_ERRORS_KEY,
+  REDIS_PASSWORD_ROTATION_KEY,
   replica_key,
   REQUEST_EVENTS_CHANNEL,
 } from '../registry/registry.contract';
 import { running_workflows } from '../registry/registry.redis';
 import { with_group_redis } from '../registry/registry.source';
 import { read_endpoint, reported_endpoint } from '../runtime/runtime.endpoint';
+import { refuse_while_rotating } from './workflow-groups.errors';
+import { ROTATION_STATES } from './workflow-groups.types';
 import type { DeployReport } from './workflow-groups.target';
-import type { AgentStatus, Endpoint } from './workflow-groups.types';
+import type { AgentStatus, Endpoint, RedisPasswordRotation } from './workflow-groups.types';
 
-// The running deploy's endpoint, agents and machine errors, read from the workflow group's
-// Redis as the Global Controller and the reconciler keep them there, through the Redis
-// `canyonos deploy` registered with this dashboard (PUT /v1/workflow-groups/:id/dashboard).
+// The running deploy's endpoint, agents, machine errors and Redis password rotation, read from
+// the workflow group's Redis as the Global Controller and the reconciler keep them there,
+// through the Redis `canyonos deploy` registered with this dashboard
+// (PUT /v1/workflow-groups/:id/dashboard); and a rotation asked for there.
 
-export type RuntimeStatus = Pick<DeployReport, 'endpoint' | 'agents' | 'machine_errors' | 'errors'>;
+export type RuntimeStatus = Pick<
+  DeployReport,
+  'endpoint' | 'agents' | 'machine_errors' | 'redis_password_rotation' | 'errors'
+>;
 
 const NOT_REGISTERED = 'Not registered with the dashboard; run canyonos deploy again';
 const NOT_PUBLISHED = 'The Global Controller has not published to its Redis yet';
@@ -40,6 +47,7 @@ const unread = (errors: string[]): RuntimeStatus => ({
   endpoint: null,
   agents: null,
   machine_errors: null,
+  redis_password_rotation: null,
   errors,
 });
 
@@ -96,6 +104,34 @@ async function read_agents(
   return agents.filter((agent) => agent !== null);
 }
 
+/** The Redis password rotation asked for last, as far as the reconciler got; null when none
+ * was. */
+function rotation_of(record: Record<string, string>): RedisPasswordRotation | null {
+  const { requested } = record;
+  if (!requested) return null;
+  // The reconciler has yet to take it: what the record says is of an earlier request.
+  if (record.answering !== requested) return { requested, state: 'rotating', message: null };
+  const state = ROTATION_STATES.find((known) => known === record.state) ?? 'rotating';
+  return { requested, state, message: record.message || null };
+}
+
+/** Asks the deploy's reconciler for a new password for each user of the workflow group's Redis
+ * (core's reconciler/redis_rotation.py): 409 while a rotation runs, or while the dashboard
+ * knows no Redis of the group. Two requests at once, or one the reconciler takes as it is
+ * written, ask for no more than a rotation after the one running. */
+export async function request_redis_password_rotation(
+  workflow_group_id: string
+): Promise<RedisPasswordRotation> {
+  const requested = new Date().toISOString();
+  const asked = await with_group_redis(workflow_group_id, async (redis) => {
+    refuse_while_rotating(rotation_of(await redis.hgetall(REDIS_PASSWORD_ROTATION_KEY)));
+    await redis.hset(REDIS_PASSWORD_ROTATION_KEY, 'requested', requested);
+    return true;
+  });
+  if (asked === null) throw conflict('workflow_groups.not_registered', NOT_REGISTERED);
+  return { requested, state: 'rotating', message: null };
+}
+
 /** What the controller on redis keeps of the deploy, unless it runs none of `workflow_ids`:
  * then its Redis still holds an earlier deploy's state, or nothing yet. */
 async function read_runtime(
@@ -110,6 +146,7 @@ async function read_runtime(
     endpoint,
     agents: await read_agents(redis, running),
     machine_errors: await redis.hgetall(MACHINE_ERRORS_KEY),
+    redis_password_rotation: rotation_of(await redis.hgetall(REDIS_PASSWORD_ROTATION_KEY)),
     errors: error ? [error] : [],
   };
 }

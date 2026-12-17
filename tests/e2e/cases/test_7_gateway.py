@@ -10,12 +10,14 @@ queries.
 
 The check runs as its own process in the replica, outside the agent's, so it sets
 the future-id header itself; that the agent's own calls carry it is shown by the
-tokens the query's model calls record (test_3, `llm` trait)."""
+tokens the query's model calls record (test_3, `llm` trait). It changes the LLM config
+and routing, then puts them back, as the Global Controller's Redis user: the replica's own
+may write only a request's keys."""
 
 from pathlib import Path
 
 from ..fleet import routed_replicas, store
-from ..harness import REPO_ROOT, docker, manifest, qualified
+from ..harness import REPO_ROOT, docker, manifest, qualified, redis_password
 
 GATEWAY_CHECK = Path(__file__).parent.parent / "gateway_check.py"
 IN_REPLICA = "/tmp/gateway_check.py"
@@ -40,7 +42,21 @@ def test_gateway_inside_a_replica(recorder, deployed):
     docker(recorder, ["cp", str(GATEWAY_CHECK), f"{replica}:{IN_REPLICA}"])
     docker(recorder, ["cp", str(REQUEST_CLEANUP), f"{replica}:{CLEANUP_IN_REPLICA}"])
     try:
-        docker(recorder, ["exec", replica, "python", IN_REPLICA], timeout=300)
+        docker(
+            recorder,
+            [
+                "exec",
+                "-e",
+                "CANYONOS_REDIS_USERNAME=controller",
+                "-e",
+                "CANYONOS_REDIS_PASSWORD",
+                replica,
+                "python",
+                IN_REPLICA,
+            ],
+            timeout=300,
+            env={"CANYONOS_REDIS_PASSWORD": redis_password(recorder, deployed.dir)},
+        )
     finally:
         docker(
             recorder,

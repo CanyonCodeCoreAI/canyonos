@@ -11,7 +11,6 @@ Logic for `canyonos init`, does the following:
 
 import json
 import os
-import secrets
 import shutil
 import subprocess
 import sys
@@ -21,7 +20,15 @@ import time
 # Formatting
 from pyfiglet import figlet_format
 
-from canyonos import dashboard_stack, deployment, env, internal_ca, ports, ui
+from canyonos import (
+    dashboard_stack,
+    deployment,
+    env,
+    internal_ca,
+    ports,
+    redis_login,
+    ui,
+)
 from canyonos.constants import (
     DEFAULT_REDIS_PORT,
     dashboard_port,
@@ -47,10 +54,11 @@ from canyonos.docker_cmd import (
 # Production is `env.PROD_CORE_IMAGE`; a developer can point this at the image
 # built from their checkout instead.
 GC_IMAGE = env.core_image
-# Handed to the container in its environment, never on the command line, so a later
-# Global Controller of the workflow group still opens a Redis that outlived the last.
-REDIS_PASSWORD_ENV = "CANYONOS_REDIS_PASSWORD"
 REDIS_HOST_ENV = "CANYONOS_REDIS_HOST"
+REDIS_USERNAME_ENV = "CANYONOS_REDIS_USERNAME"
+# Its Redis password is a file in the login volume, read for each new connection, so a
+# rotated one reaches it with no restart.
+REDIS_PASSWORD_FILE_ENV = "CANYONOS_REDIS_PASSWORD_FILE"
 REDIS_PORT_ENV = "CANYONOS_REDIS_PORT"
 # The CanyonOS API's database, where the Global Controller writes metrics, spans and
 # logs. Always set, empty for none, so the workflow group's `.env`, which it loads
@@ -281,33 +289,6 @@ def _create_workspace_volume():
     )
 
 
-def _redis_password():
-    """The password this workflow group's Redis container was started with, so a new
-    Global Controller still opens a Redis that outlived the last one, else a new random
-    one when there is no such container."""
-    name = deployment.redis_container_name()
-    try:
-        inspect = run_docker(
-            [
-                "docker",
-                "inspect",
-                "-f",
-                "{{range .Config.Env}}{{println .}}{{end}}",
-                name,
-            ],
-            timeout=DOCKER_QUICK_TIMEOUT,
-            action=f"Inspecting Docker container {name}",
-        )
-    except RuntimeError:
-        inspect = None
-    if inspect is not None and inspect.returncode == 0:
-        for line in inspect.stdout.splitlines():
-            key, _, value = line.partition("=")
-            if key == REDIS_PASSWORD_ENV and value:
-                return value
-    return secrets.token_hex(32)
-
-
 def _api_database_env():
     """The Global Controller's DATABASE_URL: the CanyonOS API's database, or empty when
     no API runs."""
@@ -343,14 +324,11 @@ def _create_container(image=GC_IMAGE, redis_port=DEFAULT_REDIS_PORT, auth_env=()
     database_env = _api_database_env()
     # Secrets travel in the environment of `docker create`, named bare below, so they
     # never show on its command line.
-    gc_env = {
-        **os.environ,
-        **ca_env,
-        **database_env,
-        REDIS_PASSWORD_ENV: _redis_password(),
-    }
+    gc_env = {**os.environ, **ca_env, **database_env}
     workflow_group_id = read_config(deployment_config_path())["workflow_group_id"]
     _create_workspace_volume()
+    # Its Redis users' passwords, which it reads there: its own for each connection.
+    redis_login.ensure_passwords(image)
     _free_container_name()
     cmd = [
         "docker",
@@ -373,6 +351,8 @@ def _create_container(image=GC_IMAGE, redis_port=DEFAULT_REDIS_PORT, auth_env=()
         f"{mounted_docker_socket()}:{DOCKER_SOCKET}",
         "-v",
         f"{deployment.workspace_volume()}:{GC_WORKSPACE_PATH}",
+        "-v",
+        f"{deployment.redis_login_volume()}:{redis_login.MOUNT}",
         "--add-host=host.docker.internal:host-gateway",
         "-e",
         f"{REDIS_HOST_ENV}={deployment.redis_container_name()}",
@@ -401,7 +381,9 @@ def _create_container(image=GC_IMAGE, redis_port=DEFAULT_REDIS_PORT, auth_env=()
         f"CANYONOS_WORKFLOW_GROUP_ID={workflow_group_id}",
         *auth_env,
         "-e",
-        REDIS_PASSWORD_ENV,
+        f"{REDIS_USERNAME_ENV}={redis_login.CONTROLLER}",
+        "-e",
+        f"{REDIS_PASSWORD_FILE_ENV}={redis_login.MOUNT}/{redis_login.CONTROLLER}",
         *(arg for name in (*ca_env, *database_env) for arg in ("-e", name)),
     ]
     if host_private_ip:
@@ -550,25 +532,36 @@ def _inspect_container(state):
 
 def controller_redis(state):
     """The Redis the Global Controller container `state` records was created for: the
-    workflow group's Redis container, its port and its password, as `docker create`
-    handed them to it, which the dashboard registers. Raises RuntimeError when Docker
-    can't say."""
+    workflow group's Redis container and its port, as `docker create` handed them to
+    it, and the dashboard's login to it, which the dashboard registers. Raises
+    RuntimeError when Docker can't say."""
     container = _inspect_container(state) or {}
     variables = dict(
         line.partition("=")[::2]
         for line in (container.get("Config") or {}).get("Env") or []
     )
     try:
-        return {
+        redis = {
             "redis_host": variables[REDIS_HOST_ENV],
             "redis_port": int(variables[REDIS_PORT_ENV]),
-            "redis_password": variables[REDIS_PASSWORD_ENV],
         }
     except (KeyError, ValueError):
         raise RuntimeError(
             "Could not read the Redis settings of the Global Controller container "
             f"{state['container_id'][:12]}."
         ) from None
+    image = (container.get("Config") or {}).get("Image") or GC_IMAGE
+    password = redis_login.read_passwords(image).get(redis_login.DASHBOARD)
+    if not password:
+        raise RuntimeError(
+            f"The Redis login volume {deployment.redis_login_volume()} holds no password "
+            "for the dashboard. Run `canyonos stop`, then deploy again."
+        )
+    return {
+        **redis,
+        "redis_username": redis_login.DASHBOARD,
+        "redis_password": password,
+    }
 
 
 def _can_reuse_container(state, image, auth_env):

@@ -6,7 +6,7 @@ import { z } from 'zod';
 import type { DeployedFingerprints, StoredWorkflow } from '@api/db/schema';
 import * as docker from '@core/docker';
 import { config } from '@core/env';
-import { conflict, notFound, serviceUnavailable, unprocessable } from '@core/errors';
+import { notFound, serviceUnavailable, unprocessable } from '@core/errors';
 import { LOG_DOMAINS, logger } from '@core/logger';
 import type { Container } from '@core/docker';
 
@@ -25,7 +25,7 @@ import {
 import { core_answer, core_error } from './workflow-groups.core';
 import { unknown_workflow_group } from './workflow-groups.errors';
 import { workflow_groups_repo } from './workflow-groups.repo';
-import { read_runtime_status } from './workflow-groups.runtime';
+import { read_runtime_status, request_redis_password_rotation } from './workflow-groups.runtime';
 import { DEPLOY_PHASES, HealthCheckSchema, ReplicaLogsSchema } from './workflow-groups.types';
 import type { WorkflowGroupRow } from './workflow-groups.repo';
 import type { RuntimeStatus } from './workflow-groups.runtime';
@@ -342,7 +342,7 @@ export const docker_target: WorkflowGroupTarget = {
       endpoint: runtime?.endpoint ?? null,
       agents: runtime?.agents ?? null,
       machine_errors: runtime?.machine_errors ?? null,
-      redis_password_rotation: null,
+      redis_password_rotation: runtime?.redis_password_rotation ?? null,
       errors: [
         ...(progress?.problem ? [`Could not read the deploy's progress: ${progress.problem}`] : []),
         ...(runtime?.errors ?? []),
@@ -384,12 +384,7 @@ export const docker_target: WorkflowGroupTarget = {
 
   async rotate_redis_password(workflow_group_id, row) {
     await running_controller(workflow_group_id, row);
-    throw conflict(
-      'workflow_groups.rotation_unsupported',
-      'A Redis password is rotated while the workflow group runs on Kubernetes only, for now. On ' +
-        'Docker, `canyonos stop` the workflow group and deploy it again: its new Redis gets a new ' +
-        'password'
-    );
+    return request_redis_password_rotation(workflow_group_id);
   },
 
   async agent_logs(workflow_group_id, row, name, tail) {

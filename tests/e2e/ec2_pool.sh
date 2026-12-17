@@ -165,8 +165,11 @@ cd "$WORKFLOW_DIR"
 step "canyonos deploy starts every machine of the pool"
 canyonos deploy --workflow-group "$WORKFLOW_GROUP_ID" . --serve false </dev/null
 redis="$(cd "$RECORD_DIR" && uv run --project "$REPO_ROOT" python -c 'from canyonos import deployment; print(deployment.redis_container_name())')"
-CANYONOS_REDIS_PASSWORD="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$redis" | sed -n 's/^CANYONOS_REDIS_PASSWORD=//p')"
-export CANYONOS_REDIS_PASSWORD
+# The Global Controller's Redis login, from the workflow group's login volume.
+login="$(cd "$RECORD_DIR" && uv run --project "$REPO_ROOT" python -c 'from canyonos import deployment; print(deployment.redis_login_volume())')"
+CANYONOS_REDIS_USERNAME=controller
+CANYONOS_REDIS_PASSWORD="$(docker run --rm -v "$login:/s:ro" --entrypoint cat "$(docker inspect -f '{{.Config.Image}}' "$redis")" /s/controller)"
+export CANYONOS_REDIS_USERNAME CANYONOS_REDIS_PASSWORD
 pool check-pool
 pool instances "$START" 3 running
 

@@ -340,7 +340,7 @@ canyonos stop --all                 # every workflow group on this machine
   ones.
 - `stop` also stops the dashboard, keeping its history, when no other workflow group runs.
 - `clean` removes the workflow group's record, `~/.canyonos/workflows/<workflow
-group>/`, its `workflow_group.yaml`, each workflow's `config/` and Redis password
+group>/`, its `workflow_group.yaml` and each workflow's `config/`
   among them, and the skills `convert` installed in its workflow folders, keeping their
   `.canyon`. Run from a folder
   that is not deployed, it also offers to remove that folder's `.canyon` and the skills
@@ -396,9 +396,8 @@ group>/`, its `workflow_group.yaml`, each workflow's `config/` and Redis passwor
 
 - `upgrade` on a CLI not installed with `uv tool` changes nothing and prints the
   command that reinstalls it.
-- `rotate-redis-password` works on Kubernetes only, and waits until the old passwords
-  stop working; see
-  [Redis users and passwords](KUBERNETES.md#redis-users-and-passwords).
+- `rotate-redis-password` waits until the old passwords stop working; see
+  [Redis users and passwords](../architecture/CONTROLLER.md#redis-users-and-passwords).
 - `contact --usage on|off` changes usage reporting without asking; see
   [Usage reporting](#usage-reporting).
 - `feedback "message" -y` sends without asking; see [Feedback](#feedback).

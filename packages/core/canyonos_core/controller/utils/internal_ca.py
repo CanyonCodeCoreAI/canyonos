@@ -17,7 +17,6 @@ import base64
 import datetime
 import ipaddress
 import os
-import tempfile
 from contextlib import contextmanager
 
 from cryptography import x509
@@ -26,7 +25,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from canyonos_core.controller.utils import internal_tls
-from canyonos_core.controller.utils.env_file import env_file_args
+from canyonos_core.controller.utils.env_file import values_env_file_args
 
 CA_KEY_ENV = "CANYONOS_TLS_CA_KEY"
 # Every certificate also names this container's loopback, which a container's own
@@ -154,13 +153,7 @@ def certificate_env_file_args(names, remote=None):
     if not available():
         yield []
         return
-    descriptor, path = tempfile.mkstemp(prefix="canyonos-tls-", suffix=".env")
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
-            for name, value in certificate_env(names).items():
-                output.write(f"{name}={value}\n")
-        controller, host, user = remote or (None, None, None)
-        with env_file_args(controller, path, host, user, remote is None) as args:
-            yield args
-    finally:
-        os.remove(path)
+    with values_env_file_args(
+        certificate_env(names), remote, prefix="canyonos-tls-"
+    ) as args:
+        yield args

@@ -31,6 +31,11 @@ IMAGES_READY_KEY = "reconciler:images_ready"
 
 # Agents stopped from the dashboard, written by the CanyonOS API; the Global Controller holds them at 0.
 STOPPED_AGENTS_KEY = "agents:stopped"
+# A Redis password rotation: `requested` by the API, the rest the reconciler's
+# (redis_rotation.py).
+REDIS_PASSWORD_ROTATION_KEY = "reconciler:redis_password_rotation"
+# The rotation's phase while it replaces the containers that hold an old password.
+ROTATION_REPLACING = "replacing"
 
 
 # ------------------------------------------------------------------ #
@@ -80,6 +85,15 @@ def desired_agent_specs(redis_client, agent_specs):
 # ------------------------------------------------------------------ #
 #  Wake queue                                                        #
 # ------------------------------------------------------------------ #
+
+
+def old_redis_passwords_before(redis_client):
+    """While a Redis password rotation replaces containers, when the new passwords
+    became current: a replica started before then holds an old one. None otherwise."""
+    record = redis_client.hgetall(REDIS_PASSWORD_ROTATION_KEY) or {}
+    if record.get("phase") != ROTATION_REPLACING or not record.get("promoted_at"):
+        return None
+    return float(record["promoted_at"])
 
 
 def request_reconcile(redis_client, agent_name=WAKE_ALL):

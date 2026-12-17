@@ -128,15 +128,17 @@ def test_after_docker_stops_everything_serve_lists_both_with_their_history(
     ).output
     policies = dict(line.lstrip("/").split(" ") for line in inspected.splitlines())
     collectors = {f"{group}-metrics-localhost" for group in fleet.groups.values()}
+    redis = {f"{group}-redis-localhost" for group in fleet.groups.values()}
     controllers = {f"{group}-global-controller" for group in fleet.groups.values()}
     dashboard = set(dashboard_containers(recorder))
     restarted = {name: policy for name, policy in policies.items() if policy != "no"}
     expected = {
-        **dict.fromkeys(collectors | dashboard, "unless-stopped"),
+        **dict.fromkeys(collectors | redis | dashboard, "unless-stopped"),
         **dict.fromkeys(controllers, "on-failure"),
     }
     assert restarted == expected, policies
-    docker(recorder, ["stop", *(set(containers) - collectors - dashboard)])
+    # What Docker would not start again; Redis, with its data volume, comes back.
+    docker(recorder, ["stop", *(set(containers) - collectors - redis - dashboard)])
     docker(recorder, ["restart", *dashboard])
 
     canyonos(recorder, ["serve"], cwd=fleet.dirs["kept"])

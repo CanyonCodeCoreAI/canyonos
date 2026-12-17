@@ -783,6 +783,10 @@
             "minimum": 1,
             "maximum": 65535
           },
+          "redis_username": {
+            "type": "string",
+            "default": ""
+          },
           "redis_password": {
             "type": "string"
           },
@@ -4221,7 +4225,7 @@
         ],
         "operationId": "rotateRedisPassword",
         "summary": "Rotate the Redis password",
-        "description": "Asks for a new password for the Redis of the running deploy, and returns at once. Redis takes the new password beside the old one, the pods move to the new one a few at a time, then the old one stops working. Nothing restarts Redis and no call fails. The `redis_password_rotation` of the status reports how far it got.\n\nKubernetes only, for now. On Docker, returns 409 `rotation_unsupported`; stop the workflow group and deploy it again for a new password. Also returns 409 `rotation_unsupported` for a workflow group on an external Redis, 409 `rotation_running` while a rotation runs, and 409 `not_running` when the deploy is not running.",
+        "description": "Asks for a new password for each user of the Redis of the running deploy, and returns at once. Redis takes each new password beside the old one, the pods (on Docker, the agent replicas, each drained first, and the metrics collectors) move to the new ones a few at a time, then the old ones stop working. Nothing restarts Redis. The `redis_password_rotation` of the status reports how far it got.\n\nReturns 409 `rotation_unsupported` for a workflow group on an external Redis, 409 `rotation_running` while a rotation runs, and 409 `not_running` when the deploy is not running.",
         "parameters": [
           {
             "name": "workflow_group_id",

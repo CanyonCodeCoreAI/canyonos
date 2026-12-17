@@ -268,6 +268,12 @@ def workspace_volume(name=None):
     return f"canyonos-{name or deployment_name()}-workspace"
 
 
+def redis_login_volume(name=None):
+    """Return the Docker volume that holds the Redis passwords of workflow group `name`,
+    by default this folder's (canyonos/redis_login.py)."""
+    return f"canyonos-{name or deployment_name()}-redis-login"
+
+
 def docker_name(agent):
     """Return an agent name as Docker names it: lowercase, and the `.` of
     `<workflow>.<agent>` written `--`."""

@@ -67,7 +67,7 @@ UTIL_COMMANDS = (
     ),
     (
         "rotate-redis-password",
-        "Give the workflow group's Redis a new password, with no downtime (Kubernetes)",
+        "Give each user of the workflow group's Redis a new password, without restarting it",
     ),
     ("serve", "Start local CanyonOS dashboard"),
     ("status", "Check whether a workflow group is running and where it answers"),

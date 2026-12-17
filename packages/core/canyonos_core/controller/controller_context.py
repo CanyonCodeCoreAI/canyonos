@@ -111,17 +111,20 @@ def _redis_connect_host(host):
     return host
 
 
-def list_replicas(redis_client, agent_name=None):
-    """Replica records straight from Redis."""
+def list_replicas(redis_client, agent_name=None, include_launching=False):
+    """Replica records straight from Redis; with `include_launching`, a launch that has
+    not finished too."""
     if agent_name:
         replica_ids = sorted(redis_client.smembers(f"agent:{agent_name}:instances"))
         keys = [f"agent_instance:{replica_id}" for replica_id in replica_ids]
     else:
         keys = sorted(redis_client.scan_keys("agent_instance:*"))
 
-    # Skips launches that haven't finished: only the final write adds address.
+    # A launch that hasn't finished has a record with no address: only the final write
+    # adds it.
+    field = "replica_id" if include_launching else "address"
     return [
-        replica for key in keys if (replica := redis_client.hgetall(key)).get("address")
+        replica for key in keys if (replica := redis_client.hgetall(key)).get(field)
     ]
 
 
@@ -142,6 +145,9 @@ class ControllerContext(object):
         self.poll_interval = self.config.get("poll_interval", 5)
         self._set_agent_specs(self.config.get("agents", []))
         self.redis_containers = {}  # host -> container_name
+        # The hosts whose Redis this process started, not one it reused: a failed
+        # startup removes only those.
+        self.launched_redis = set()
         self.redis_ports = {}  # host -> published redis port
         self.machine_redis = {}  # host -> RedisClient
         providers.bind(self)
@@ -243,6 +249,15 @@ class ControllerContext(object):
         client = RedisClient(host=_redis_connect_host(host), port=port)
         self.machine_redis[host] = client
         return client
+
+    def machine_redis_at(self, host):
+        """Redis client for the Redis of machine `host` (this one's: self.redis),
+        connecting on demand."""
+        if _is_local_host(host):
+            return self.redis
+        return self.machine_redis_for_replica(
+            {"private_host": host, "redis_port": self.redis_ports.get(host)}
+        )
 
     def remove_unused_redis_clients(self, replicas):
         """Drop the Redis clients of machines other than this one that no given replica runs on."""

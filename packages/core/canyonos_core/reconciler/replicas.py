@@ -31,8 +31,10 @@ from canyonos_core.controller.utils.container_names import (
 from canyonos_core.controller.utils import internal_ca, replica_identity
 from canyonos_core.controller.utils.env_file import env_file_args
 from canyonos_core.controller.utils.port_utils import is_port_conflict
-from canyonos_core.controller.utils.redis_client import (
-    password_env_args,
+from canyonos_core.controller.utils import redis_upgrade, redis_users
+from canyonos_core.controller.utils.redis_container import (
+    REDIS_IMAGE,
+    redis_run_args,
     redis_server_command,
 )
 from canyonos_core.controller.utils.redis_utils import _wait_for_redis
@@ -201,7 +203,6 @@ def launch(controller, machine, agent_spec, host_port, replica_id, replica_uid):
                 if not is_local
                 else []
             ),
-            *password_env_args(is_local),
             "-e",
             f"CANYONOS_POLL_INTERVAL={controller.config.get('poll_interval', 5)}",
             # Route the agent's LLM SDK calls through the in-container gateway for telemetry.
@@ -212,14 +213,16 @@ def launch(controller, machine, agent_spec, host_port, replica_id, replica_uid):
 
         cmd.extend(resource_limit_args(agent_spec.get("resources")))
 
+        remote = _remote(controller, host, user)
         with (
             # Named for the address its callers dial too: another machine's private IP.
             internal_ca.certificate_env_file_args(
-                [network_name, container, agent_host], _remote(controller, host, user)
+                [network_name, container, agent_host], remote
             ) as certificate_args,
+            redis_users.login_env_file_args(redis_users.AGENT, remote) as login_args,
             _image_args(controller, agent_spec, image, host, user) as image_args,
         ):
-            cmd.extend([*certificate_args, *image_args])
+            cmd.extend([*certificate_args, *login_args, *image_args])
             result = controller._run_cmd(cmd, host, user)
 
         if result.returncode == 0:
@@ -304,6 +307,15 @@ def start_redis(controller, host, user):
         try:
             _wait_for_redis(machine_redis, host, redis_port)
         except TimeoutError as error:
+            if redis_upgrade.old_redis(
+                name, lambda cmd: controller._run_cmd(cmd, host, user)
+            ):
+                raise RuntimeError(
+                    f"Redis container {name} on {host} was started by an older "
+                    "CanyonOS, with no Redis users. Run `canyonos stop` for this "
+                    "workflow group, then deploy again. The stop loses the data of "
+                    f"the Redis on {host}."
+                ) from error
             if not _refused_tls(error):
                 raise
             # Started before its workflow group's traffic was TLS, or by another CA.
@@ -313,11 +325,17 @@ def start_redis(controller, host, user):
                 f"workflow group (or `docker rm -f -v {name}` on {host}), then deploy again."
             ) from error
         return
-    # No -f: a Redis the inspect only failed to see running is never removed.
+    # No -f: a Redis the inspect only failed to see running is never removed. Its data
+    # volume stays, for the new one.
     controller._run_cmd(["docker", "rm", "-v", name], host, user)
-    with internal_ca.certificate_env_file_args(
-        [name, HOST_GATEWAY, host], _remote(controller, host, user)
-    ) as certificate_args:
+    run_args = redis_run_args(host, lambda cmd: controller._run_cmd(cmd, host, user))
+    remote = _remote(controller, host, user)
+    with (
+        internal_ca.certificate_env_file_args(
+            [name, HOST_GATEWAY, host], remote
+        ) as certificate_args,
+        redis_users.acl_env_file_args(remote) as user_args,
+    ):
         result = controller._run_cmd(
             [
                 "docker",
@@ -329,11 +347,11 @@ def start_redis(controller, host, user):
                 *resource_limit_args(),
                 "-p",
                 f"{redis_port}:{redis_port}",
+                *run_args,
                 *certificate_args,
-                "redis:alpine",
-                *redis_server_command(
-                    redis_port, local=False, tls=internal_ca.available()
-                ),
+                *user_args,
+                REDIS_IMAGE,
+                *redis_server_command(redis_port, tls=internal_ca.available()),
             ],
             host,
             user,
@@ -408,17 +426,19 @@ def start_metrics_collector(controller, host, user, image, redis_port, wants_gpu
             "CANYONOS_REDIS_HOST=localhost",
             "-e",
             f"CANYONOS_REDIS_PORT={redis_port}",
-            *password_env_args(_is_local_host(host)),
             "-e",
             f"CANYONOS_METRICS_KEY={machine_metrics_key(host)}",
             "-e",
             f"CANYONOS_POLL_INTERVAL={controller.config.get('poll_interval', 5)}",
         ]
-        with internal_ca.certificate_env_file_args(
-            [name], _remote(controller, host, user)
-        ) as certificate_args:
+        remote = _remote(controller, host, user)
+        with (
+            internal_ca.certificate_env_file_args([name], remote) as certificate_args,
+            redis_users.login_env_file_args(redis_users.METRICS, remote) as login_args,
+        ):
             cmd += [
                 *certificate_args,
+                *login_args,
                 # The controller image's entrypoint launches the GC; override it to
                 # run the collector instead.
                 "--entrypoint",
@@ -462,8 +482,8 @@ def _wait_until_reachable(address, timeout):
 
 
 def _remote(controller, host, user):
-    """`internal_ca.certificate_env_file_args`'s `remote` for a container on `host`:
-    None on this machine."""
+    """The `remote` of a private env file (env_file.values_env_file_args) for a container
+    on `host`: None on this machine."""
     return None if _is_local_host(host) else (controller, host, user)
 
 

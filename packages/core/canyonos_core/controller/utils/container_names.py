@@ -76,6 +76,13 @@ def redis_container_name(host):
     return f"{_prefix()}-redis-{host.replace('.', '-')}"
 
 
+def redis_data_volume(host):
+    """Return the Docker volume the Redis container on `host` keeps its data in (AOF), so
+    a Redis that restarts, or is started again after its container was removed, has
+    every key it had. `canyonos stop` removes it with the workflow group."""
+    return f"{redis_container_name(host)}-data"
+
+
 def metrics_container_name(host):
     """Return the name of the machine-metrics collector on one host; the controller
     reuses a running one and clears a stopped one under this name."""

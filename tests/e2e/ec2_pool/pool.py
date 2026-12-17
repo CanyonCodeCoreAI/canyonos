@@ -25,10 +25,14 @@ API = "http://127.0.0.1:8080"
 POOL = {"t3.micro": 2, "t3.small": 1}
 CAPACITY = {"t3.micro": ("2", "1024"), "t3.small": ("2", "2048")}
 
+# The Global Controller's Redis login, which ec2_pool.sh reads.
+USERNAME = os.environ.get("CANYONOS_REDIS_USERNAME")
 PASSWORD = os.environ.get("CANYONOS_REDIS_PASSWORD")
 # The API key ec2_pool.sh deploys with.
 BEARER = {"Authorization": f"Bearer {os.environ['CANYONOS_API_KEY']}"}
-controller_redis = redis.Redis(port=6390, password=PASSWORD, decode_responses=True)
+controller_redis = redis.Redis(
+    port=6390, username=USERNAME, password=PASSWORD, decode_responses=True
+)
 ec2 = boto3.client("ec2", region_name=os.environ["EC2_REGION"])
 
 
@@ -106,7 +110,10 @@ def check_placement():
             continue
         machine = pool[record["machine"]]
         price = redis.Redis(
-            host=record["private_host"], password=PASSWORD, decode_responses=True
+            host=record["private_host"],
+            username=USERNAME,
+            password=PASSWORD,
+            decode_responses=True,
         ).get(f"agent:{replica_id}:hourly_cost")
         share = float(record["cpu"]) / float(machine["cpu"])
         expected = machine_hourly_cost(machine["machine_type"]) * share
@@ -279,6 +286,7 @@ def drain_overlap(agent_name, timeout):
     machine_redis = redis.Redis(
         host=record["private_host"],
         port=record["redis_port"],
+        username=USERNAME,
         password=PASSWORD,
         decode_responses=True,
     )
@@ -374,7 +382,9 @@ def redis_and_collector_restarted(timeout):
         + [KILL_REDIS_AND_COLLECTOR, host, machine["user"]],
         check=True,
     )
-    machine_redis = redis.Redis(host=host, password=PASSWORD, decode_responses=True)
+    machine_redis = redis.Redis(
+        host=host, username=USERNAME, password=PASSWORD, decode_responses=True
+    )
 
     def restarted():
         try:

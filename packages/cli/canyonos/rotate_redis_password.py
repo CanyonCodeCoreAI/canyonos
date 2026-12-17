@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """
-Logic for `canyonos rotate-redis-password`: give the running workflow group's Redis a
-new password, with no downtime, and follow the rotation until no pod uses the old one.
+Logic for `canyonos rotate-redis-password`: give each user of the running workflow
+group's Redis a new password, without restarting Redis, and follow the rotation until
+nothing uses an old one.
 """
 
 import time
@@ -16,13 +17,16 @@ POLL_SECONDS = 3
 
 
 def run_rotate_redis_password():
-    """Run `canyonos rotate-redis-password`: ask the CanyonOS API for a new Redis
-    password, then report the rotation until it is done. Redis takes both passwords
-    while the pods move to the new one, so no call fails. Returns True once no pod
-    uses the old password; raises when the API refuses the rotation."""
+    """Run `canyonos rotate-redis-password`: ask the CanyonOS API for new Redis
+    passwords, then report the rotation until it is done. Redis takes the old and the
+    new ones while the agents move to the new ones. Returns True once nothing uses an
+    old password; raises when the API refuses the rotation."""
     state = require_state()
     requested = rotate_redis_password(state)["requested"]
-    ui.say("Asked for a new Redis password; Redis takes both while the pods move to it")
+    ui.say(
+        "Asked for new Redis passwords; Redis takes the old ones too while the agents "
+        "move to the new ones"
+    )
     deadline, said = time.monotonic() + ROTATION_TIMEOUT_SECONDS, None
     while time.monotonic() < deadline:
         time.sleep(POLL_SECONDS)
@@ -35,7 +39,7 @@ def run_rotate_redis_password():
             return True
         if rotation["state"] == "rotated":
             ui.ok(
-                "Rotated: every pod uses the new password, and the old one no longer works"
+                "Rotated: everything uses the new passwords, and the old ones no longer work"
             )
             return True
         if rotation["state"] == "refused":

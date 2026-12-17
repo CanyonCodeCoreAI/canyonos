@@ -128,12 +128,13 @@ export const RUNNING_ROTATION_STATES: readonly (typeof ROTATION_STATES)[number][
   'failed',
 ];
 
-// The last Redis password rotation asked for, on Kubernetes: `requested` names the request, and
-// `state` says how far the operator got with it: `rotating` while the pods move to the new
-// password, `stalled` while a pod that would move has no node to run on, `rotated` once the old
-// password no longer works, `refused` when the operator does not rotate this Redis, `failed`
-// when its last step failed (it tries again). `message` is the operator's word on it, null when
-// it has none to add.
+// The last Redis password rotation asked for: `requested` names the request, and `state` says
+// how far the operator (on Docker, the reconciler) got with it: `rotating` while the containers
+// move to the new passwords; `stalled` while one that would move cannot start (on Kubernetes, a
+// pod has no node to run on; on Docker, an agent's last launch failed); `rotated` once the old
+// passwords no longer work; `refused` when the operator does not rotate this Redis; `failed`
+// while a step that failed is tried again. `message` says more, null when there is nothing to
+// add.
 export const RedisPasswordRotationSchema = z.object({
   requested: z.string(),
   state: z.enum(ROTATION_STATES),

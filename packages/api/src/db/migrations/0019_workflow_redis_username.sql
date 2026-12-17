@@ -1,0 +1,1 @@
+ALTER TABLE "workflows" ADD COLUMN "redis_username" text;

@@ -226,6 +226,7 @@ class DashboardRegistration(TypedDict, closed=True):
     workflows: dict[str, str]
     redis_host: str
     redis_port: int
+    redis_username: NotRequired[str]
     redis_password: str
     redis_tls: RedisClientTls | None
 

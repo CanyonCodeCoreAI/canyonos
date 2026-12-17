@@ -522,7 +522,9 @@ password in the Secret `<project>-canyonos-redis`:
 
 So the `agent` user, the one your code runs as, can't change routing, budget settings,
 governance or scaling. It can change a request's own budget, such as its max cost,
-because the LLM gateway in the agent's pod keeps it with that user. Apart from the
+because the LLM gateway in the agent's pod keeps it with that user, and any replica's
+status. So your code can get around a request's max cost and a pausing spend rule, as it
+can without Redis: they are a safety net, not a hard limit. Apart from the
 operator's `ACL SETUSER`, `ACL GETUSER` and `CLIENT KILL`, no user can run admin or
 dangerous commands such as `CONFIG`, `KEYS` or `FLUSHALL`. The `default` user is off. Each pod gets its user and password
 in `CANYONOS_REDIS_USERNAME` and `CANYONOS_REDIS_PASSWORD`.
@@ -562,6 +564,9 @@ A project on an external Redis is refused: change that password in its own Secre
 Deleting `<project>-canyonos-redis` also gives every user a new password, but Redis
 restarts with only the new ones, and requests fail until every pod has restarted on
 them.
+
+On Docker and EC2, see
+[Redis users and passwords](../architecture/CONTROLLER.md#redis-users-and-passwords).
 
 ## OpenShift
 

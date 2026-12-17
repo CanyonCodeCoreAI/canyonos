@@ -6,7 +6,7 @@ Logic for `canyonos stop`: tear down the deploys of the workflow groups it is gi
 (see selection.py), or of every workflow group with --all, found by label whether or not its
 folder still exists.
 The CanyonOS API stops a workflow group's Global Controller, so on Docker it comes up
-first. Its containers, /workspace volume and network go; its images and `.canyon` stay
+first. Its containers, /workspace and Redis volumes and network go; its images and `.canyon` stay
 for a fast redeploy, and the shared dashboard is stopped with its history kept once no
 other workflow group's Global Controller runs. `canyonos deploy` and `canyonos clean`
 reuse it.
@@ -216,19 +216,22 @@ def _tear_down(name, state, env):
     if failure:
         failures.append(failure)
 
-    # Remove the workspace volume only after the container is gone (docker
-    # refuses to remove a volume still in use). A missing volume is already
+    # Remove the workspace and Redis login volumes only after the container is gone
+    # (docker refuses to remove a volume still in use). A missing volume is already
     # the desired end state; every other failure remains retryable.
-    volume = deployment.workspace_volume(name)
-    failure = cleanup_docker(
-        ["docker", "volume", "rm", volume],
-        action=f"Removing workspace volume {volume}",
-        missing_text="No such volume",
-        timeout=DOCKER_CLEANUP_TIMEOUT,
-        env=env,
-    )
-    if failure:
-        failures.append(failure)
+    for volume, what in (
+        (deployment.workspace_volume(name), "workspace volume"),
+        (deployment.redis_login_volume(name), "Redis login volume"),
+    ):
+        failure = cleanup_docker(
+            ["docker", "volume", "rm", volume],
+            action=f"Removing {what} {volume}",
+            missing_text="No such volume",
+            timeout=DOCKER_CLEANUP_TIMEOUT,
+            env=env,
+        )
+        if failure:
+            failures.append(failure)
 
     if not failures:
         # The controller's gone; state.json goes last so a failed removal can be retried.

@@ -26,6 +26,8 @@ export const workflows = pgTable('workflows', {
   // with the workflow-key design in CAN-521 (the api should not hold per-workflow Redis addresses).
   redis_host: text('redis_host'),
   redis_port: integer('redis_port'),
+  // The Redis user the api signs in as (`dashboard`), with redis_password; null for none.
+  redis_username: text('redis_username'),
   redis_password: text('redis_password'),
   // The client certificate a Docker workflow group's Redis takes, as sealed JSON.
   redis_tls: text('redis_tls'),

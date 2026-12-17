@@ -25,6 +25,7 @@ import {
   seed_replica,
   seed_running_workflow,
   seed_scaling_agents,
+  with_test_redis,
 } from './redis-test.utils';
 import { bearer } from './workflow-test.utils';
 
@@ -50,17 +51,31 @@ const run_id = Bun.randomUUIDv7().replaceAll('-', '').slice(-8);
 const name = `e2e-${run_id}`;
 const workflow_group_id = crypto.randomUUID();
 const project = `canyonos-${name}`;
+const login_volume = `${project}-redis-login`;
+// Where the Global Controller's reconciler takes a Redis password rotation on Docker.
+const ROTATION_KEY = 'reconciler:redis_password_rotation';
+// The Redis users `canyonos deploy` gives a workflow group, each with its own password.
+const REDIS_USERS = ['controller', 'agent', 'dashboard', 'metrics'];
+const redis_password = (user: string) => `${user}-${run_id}`;
 
-/** The Global Controller container as `canyonos deploy` creates it, with its network and
- * /workspace volume, not started. */
+/** The Global Controller container as `canyonos deploy` creates it, with its network,
+ * /workspace volume and Redis login volume, not started. */
 async function create_controller(redis_port: number): Promise<string> {
   await docker(['network', 'create', '--label', `com.docker.compose.project=${project}`, project]);
+  for (const volume of [`${project}-workspace`, login_volume]) {
+    await docker(['volume', 'create', '--label', `com.docker.compose.project=${project}`, volume]);
+  }
+  const passwords = REDIS_USERS.map((user) => `printf %s ${redis_password(user)} > /s/${user}`);
   await docker([
-    'volume',
-    'create',
-    '--label',
-    `com.docker.compose.project=${project}`,
-    `${project}-workspace`,
+    'run',
+    '--rm',
+    '-v',
+    `${login_volume}:/s`,
+    '--entrypoint',
+    'sh',
+    CORE_IMAGE,
+    '-c',
+    `umask 077 && ${passwords.join(' && ')}`,
   ]);
   return docker([
     'create',
@@ -79,6 +94,8 @@ async function create_controller(redis_port: number): Promise<string> {
     `${DOCKER_SOCKET}:${DOCKER_SOCKET}`,
     '-v',
     `${project}-workspace:/workspace`,
+    '-v',
+    `${login_volume}:/run/canyonos/redis`,
     '-e',
     `CANYONOS_REDIS_HOST=${project}-redis-localhost`,
     '-e',
@@ -94,7 +111,9 @@ async function create_controller(redis_port: number): Promise<string> {
     '-e',
     `CANYONOS_WORKFLOW_GROUP_ID=${workflow_group_id}`,
     '-e',
-    `CANYONOS_REDIS_PASSWORD=${run_id}`,
+    'CANYONOS_REDIS_USERNAME=controller',
+    '-e',
+    'CANYONOS_REDIS_PASSWORD_FILE=/run/canyonos/redis/controller',
     CORE_IMAGE,
   ]);
 }
@@ -221,7 +240,9 @@ afterAll(async () => {
   for (const network of [`${project}-joined`, `${project}-own`]) {
     await docker(['network', 'rm', network]).catch(() => undefined);
   }
-  await docker(['volume', 'rm', `${project}-workspace`]).catch(() => undefined);
+  for (const volume of [`${project}-workspace`, login_volume, `${project}-redis-localhost-data`]) {
+    await docker(['volume', 'rm', volume]).catch(() => undefined);
+  }
 }, 60_000);
 
 describe('the workflow groups API drives the Global Controller container', () => {
@@ -572,7 +593,8 @@ describe('the workflow groups API drives the Global Controller container', () =>
         workflows: { [helloworld_id]: 'helloworld' },
         redis_host: `${project}-redis-localhost`,
         redis_port: redis_port,
-        redis_password: run_id,
+        redis_username: 'dashboard',
+        redis_password: redis_password('dashboard'),
         redis_tls: null,
       },
       { headers: authorized }
@@ -682,6 +704,7 @@ describe('canyonos deploy registers the workflow group with the dashboard, and t
     workflows: names,
     redis_host: `canyonos-${name}-redis-localhost`,
     redis_port: config.canyonos.redisPort,
+    redis_username: '',
     redis_password: '',
     redis_tls: null,
     ...redis,
@@ -761,7 +784,12 @@ describe('canyonos deploy registers the workflow group with the dashboard, and t
       group_id,
       registration(
         { [beta]: 'beta', [alpha]: 'alpha' },
-        { redis_port: CLOSED_PORT, redis_password: 's3cret', redis_tls: TLS }
+        {
+          redis_port: CLOSED_PORT,
+          redis_username: 'dashboard',
+          redis_password: 's3cret',
+          redis_tls: TLS,
+        }
       )
     );
 
@@ -783,6 +811,7 @@ describe('canyonos deploy registers the workflow group with the dashboard, and t
       expect(row?.redis_password).not.toContain('s3cret');
       expect(row?.redis_tls).not.toContain('cert-pem');
       expect(await registry_repo.find_redis(workflow_id)).toMatchObject({
+        redis_username: 'dashboard',
         redis_password: 's3cret',
         redis_tls: TLS,
       });
@@ -793,6 +822,7 @@ describe('canyonos deploy registers the workflow group with the dashboard, and t
     expect(again.data).toEqual({ workflows: [{ workflow_id: alpha, name: 'alpha' }] });
     expect(await registry_repo.find_redis(alpha)).toMatchObject({
       redis_port: config.canyonos.redisPort,
+      redis_username: '',
       redis_password: '',
       redis_tls: null,
     });
@@ -890,20 +920,72 @@ describe('canyonos deploy registers the workflow group with the dashboard, and t
     ]);
   }, 60_000);
 
-  test('refuses a Redis password rotation on Docker, saying how to get a new password', async () => {
+  test("asks the reconciler in the group's Redis for a Redis password rotation, reports it, and refuses another while it runs", async () => {
     const group_id = crypto.randomUUID();
     await create_up_controller(group_id);
-    expect(await group_status_when(group_id, ({ phase }) => phase === 'up')).toMatchObject({
-      redis_password_rotation: null,
+    const workflow_id = crypto.randomUUID();
+    const rotate = () => v1(`/${group_id}/redis-password/rotate`, { method: 'POST' });
+
+    // Not registered: the dashboard knows no Redis to ask in.
+    const unregistered = await rotate();
+    expect(unregistered.status).toBe(409);
+    expect(await unregistered.json()).toMatchObject({ error: 'workflow_groups.not_registered' });
+
+    expect((await register(group_id, registration({ [workflow_id]: 'app' }))).error).toBeNull();
+    await seed_running_workflow(workflow_id, { prompts: {} });
+    const asked = await rotate();
+    expect(asked.status).toBe(202);
+    const rotation = await asked.json();
+    expect(rotation).toEqual({ requested: expect.any(String), state: 'rotating', message: null });
+    // The API writes the request alone; the rest is the reconciler's.
+    expect(await with_test_redis((redis) => redis.hgetall(ROTATION_KEY))).toEqual({
+      requested: rotation.requested,
+    });
+    expect(
+      await group_status_when(group_id, ({ redis_password_rotation }) => !!redis_password_rotation)
+    ).toMatchObject({ redis_password_rotation: rotation });
+
+    // As the reconciler takes it and reports a step.
+    await with_test_redis((redis) =>
+      redis.hset(ROTATION_KEY, {
+        answering: rotation.requested,
+        phase: 'replacing',
+        state: 'stalled',
+        message: 'Replacing the replicas',
+      })
+    );
+    expect(
+      await group_status_when(
+        group_id,
+        ({ redis_password_rotation }) => redis_password_rotation?.state === 'stalled'
+      )
+    ).toMatchObject({
+      redis_password_rotation: { ...rotation, state: 'stalled', message: 'Replacing the replicas' },
+    });
+    const running = await rotate();
+    expect(running.status).toBe(409);
+    expect(await running.json()).toMatchObject({
+      error: 'workflow_groups.rotation_running',
+      message: expect.stringContaining('Replacing the replicas'),
     });
 
-    const refused = await v1(`/${group_id}/redis-password/rotate`, { method: 'POST' });
-
-    expect(refused.status).toBe(409);
-    expect(await refused.json()).toMatchObject({
-      error: 'workflow_groups.rotation_unsupported',
-      message: expect.stringContaining('`canyonos stop`'),
+    // Once it ended, another is asked for; the reconciler's record of the last one stays.
+    await with_test_redis((redis) =>
+      redis.hset(ROTATION_KEY, { state: 'rotated', message: 'The old passwords no longer work' })
+    );
+    const again = await rotate();
+    expect(again.status).toBe(202);
+    const next = await again.json();
+    expect(await with_test_redis((redis) => redis.hgetall(ROTATION_KEY))).toMatchObject({
+      requested: next.requested,
+      answering: rotation.requested,
     });
+    expect(
+      await group_status_when(
+        group_id,
+        ({ redis_password_rotation }) => redis_password_rotation?.requested === next.requested
+      )
+    ).toMatchObject({ redis_password_rotation: { ...next, state: 'rotating', message: null } });
   }, 60_000);
 });
 

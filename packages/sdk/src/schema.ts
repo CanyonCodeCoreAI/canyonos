@@ -356,9 +356,9 @@ export interface paths {
     put?: never;
     /**
      * Rotate the Redis password
-     * @description Asks for a new password for the Redis of the running deploy, and returns at once. Redis takes the new password beside the old one, the pods move to the new one a few at a time, then the old one stops working. Nothing restarts Redis and no call fails. The `redis_password_rotation` of the status reports how far it got.
+     * @description Asks for a new password for each user of the Redis of the running deploy, and returns at once. Redis takes each new password beside the old one, the pods (on Docker, the agent replicas, each drained first, and the metrics collectors) move to the new ones a few at a time, then the old ones stop working. Nothing restarts Redis. The `redis_password_rotation` of the status reports how far it got.
      *
-     *     Kubernetes only, for now. On Docker, returns 409 `rotation_unsupported`; stop the workflow group and deploy it again for a new password. Also returns 409 `rotation_unsupported` for a workflow group on an external Redis, 409 `rotation_running` while a rotation runs, and 409 `not_running` when the deploy is not running.
+     *     Returns 409 `rotation_unsupported` for a workflow group on an external Redis, 409 `rotation_running` while a rotation runs, and 409 `not_running` when the deploy is not running.
      */
     post: operations['rotateRedisPassword'];
     delete?: never;
@@ -1386,6 +1386,8 @@ export interface components {
       };
       redis_host: string;
       redis_port: number;
+      /** @default  */
+      redis_username: string;
       redis_password: string;
       redis_tls: components['schemas']['RedisClientTls'] | null;
     };

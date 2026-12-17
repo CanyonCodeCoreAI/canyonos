@@ -41,6 +41,26 @@ export async function find_controller(workflow_group_id: string): Promise<Contai
   }
 }
 
+// Where the Global Controller holds its workflow group's Redis logins, a file per Redis user,
+// on Docker (core's controller/utils/redis_users.py).
+const REDIS_LOGIN_DIR = '/run/canyonos/redis';
+const REDIS_USERNAME = /^[a-z]+$/;
+
+/** The current password of the Redis user `username` of the workflow group, as its Global
+ * Controller holds it; null when it has no such container or file. */
+export async function controller_redis_password(
+  workflow_group_id: string,
+  username: string
+): Promise<string | null> {
+  if (!REDIS_USERNAME.test(username)) return null;
+  const controller = await find_controller(workflow_group_id);
+  if (!controller) return null;
+  const archive = await docker.get_archive(controller.id, `${REDIS_LOGIN_DIR}/${username}`);
+  if (!archive) return null;
+  const [file] = (await docker.untar(archive)).values();
+  return (await file?.text())?.trim() || null;
+}
+
 /** Connects `container` to each network of the workflow group's Global Controller container it
  * is not on, but Docker's own; returns the networks it joined, or null when the group has no
  * such container. */

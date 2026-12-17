@@ -372,13 +372,20 @@ def canyonos_in_terminal(
 
 
 def docker(
-    recorder: Recorder, args: list[str], *, timeout: int = 600, check: bool = True
+    recorder: Recorder,
+    args: list[str],
+    *,
+    timeout: int = 600,
+    check: bool = True,
+    env: dict[str, str] | None = None,
 ) -> Call:
-    """Run a `docker` command from the repository root."""
+    """Run a `docker` command from the repository root, with `env` added to its
+    environment: the way to hand `docker exec -e NAME` a secret, off its command line."""
     return run(
         recorder,
         ["docker", *args],
         cwd=REPO_ROOT,
+        env={**os.environ, **env} if env else None,
         timeout=timeout,
         check=check,
         kind="docker",
@@ -919,17 +926,33 @@ def redis_tls_context(recorder: Recorder, workspace: Path) -> ssl.SSLContext | N
     return context
 
 
-def redis_password(recorder: Recorder, workspace: Path) -> str:
-    """The password the deployed workflow group's Redis container was started with."""
-    container = f"{deployment_group(recorder, workspace)}-redis-localhost"
-    env = docker(recorder, ["inspect", "-f", "{{json .Config.Env}}", container]).json()
-    return dict(entry.split("=", 1) for entry in env)["CANYONOS_REDIS_PASSWORD"]
+def redis_password(
+    recorder: Recorder, workspace: Path, user: str = "controller"
+) -> str:
+    """The current password of Redis user `user` of the deployed workflow group, from its
+    login volume (canyonos/redis_login.py)."""
+    volume = f"{deployment_group(recorder, workspace)}-redis-login"
+    return docker(
+        recorder,
+        [
+            "run",
+            "--rm",
+            "-v",
+            f"{volume}:/s:ro",
+            "--entrypoint",
+            "cat",
+            "redis:7.4-alpine",
+            f"/s/{user}",
+        ],
+    ).output.strip()
 
 
-def workflow_group_redis(recorder: Recorder, workspace: Path) -> redis.Redis:
+def workflow_group_redis(
+    recorder: Recorder, workspace: Path, user: str = "controller"
+) -> redis.Redis:
     """The deployed workflow group's Redis, on the host port the CLI recorded for it, signed in
-    with its container's password, over TLS with a client certificate its CA signs when
-    its Redis takes only that."""
+    as `user` (by default the Global Controller's, which may read and write every key),
+    over TLS with a client certificate its CA signs when its Redis takes only that."""
     files = redis_client_files(recorder, workspace)
     tls = (
         {
@@ -944,7 +967,8 @@ def workflow_group_redis(recorder: Recorder, workspace: Path) -> redis.Redis:
     return redis.Redis(
         host="127.0.0.1",
         port=redis_port(recorder, workspace),
-        password=redis_password(recorder, workspace),
+        username=user,
+        password=redis_password(recorder, workspace, user),
         decode_responses=True,
         **tls,
     )

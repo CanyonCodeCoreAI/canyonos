@@ -70,7 +70,9 @@ var redisCommands = []string{"+@all", "-@admin", "-@dangerous"}
 
 // redisPermissions is what each user may do, in ACL SETUSER's terms. The agent's keys
 // are the ones canyonos_core writes from a replica (local_controller.py,
-// local_controller_frontend.py, otel_writer.py).
+// local_controller_frontend.py, otel_writer.py). They include each request's budget
+// and every replica's status, so the customer's code can change them: see AGENT in
+// canyonos_core's redis_users.py, which this must match.
 var redisPermissions = map[string][]string{
 	RedisUserController: slices.Concat([]string{"~*", "&*"}, redisCommands),
 	RedisUserAgent: slices.Concat([]string{

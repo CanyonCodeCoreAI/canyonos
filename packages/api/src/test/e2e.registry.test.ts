@@ -218,6 +218,7 @@ describe("a controller's identity", () => {
   const REDIS = {
     redis_host: 'canyonos-billing-redis-localhost',
     redis_port: 6380,
+    redis_username: 'dashboard',
     redis_password: 's3cret',
     redis_tls: null,
   };
@@ -241,7 +242,7 @@ describe("a controller's identity", () => {
     expect(await count_workflows()).toBe(before);
   });
 
-  test('gives an existing workflow the workflow group, the Redis and its password, encrypted: name and creation time stay', async () => {
+  test('gives an existing workflow the workflow group, the Redis and its login, the password encrypted: name and creation time stay', async () => {
     const [seeded] = await db.insert(workflows).values({ name: 'kept-owner' }).returning();
     const workflow_id = seeded!.id;
     const before = await read_workflow(workflow_id);
@@ -256,12 +257,14 @@ describe("a controller's identity", () => {
       workflow_group_id: WORKFLOW_GROUP_ID,
       redis_host: REDIS.redis_host,
       redis_port: REDIS.redis_port,
+      redis_username: REDIS.redis_username,
       redis_password: expect.not.stringContaining(REDIS.redis_password),
       updated_at: expect.any(String),
     });
     expect(Date.parse(after!.updated_at)).toBeGreaterThanOrEqual(Date.parse(before!.updated_at));
-    expect((await registry_repo.find_redis(workflow_id))?.redis_password).toBe(
-      REDIS.redis_password
-    );
+    expect(await registry_repo.find_redis(workflow_id)).toMatchObject({
+      redis_username: REDIS.redis_username,
+      redis_password: REDIS.redis_password,
+    });
   });
 });

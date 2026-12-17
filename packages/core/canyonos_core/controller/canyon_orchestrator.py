@@ -62,10 +62,11 @@ class CanyonOrchestrator:
             self.gc._reconciler_since = time.time()
 
     def undo_support_services(self):
-        """Undo `start_support_services` after initialization failed."""
+        """Undo `start_support_services` after initialization failed: remove the Redis it
+        started, keeping its data, and leave one it reused, with the last run's data."""
         self.gc._stop_metrics_collectors()
         try:
-            redis_failures = self.gc._stop_redis_containers()
+            redis_failures = self.gc._stop_redis_containers(launched_only=True)
             if redis_failures:
                 logger.warning(
                     "Redis cleanup after initialization failure was incomplete: %s",

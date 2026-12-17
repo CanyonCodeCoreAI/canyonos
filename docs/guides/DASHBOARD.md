@@ -92,9 +92,10 @@ canyonos deploy . --no-api-key               # remove it: the workflow group ope
 
 How to set, send and replace a key is in [API key](AUTHORIZATION.md).
 
-The CanyonOS API also keeps each workflow group's Redis password, encrypted with
-`REDIS_PASSWORD_ENCRYPTION_KEY`, and won't start without that key (32 characters or
-more). `canyonos serve` makes the key once and keeps it in
+The CanyonOS API also keeps each workflow group's Redis password for its `dashboard`
+user, encrypted with `REDIS_PASSWORD_ENCRYPTION_KEY`, and won't start without that key
+(32 characters or more). After a rotation it reads the new password from the workflow
+group's Global Controller. `canyonos serve` makes the key once and keeps it in
 `~/.canyonos/dashboard/.env`.
 
 ## Keep metrics longer
