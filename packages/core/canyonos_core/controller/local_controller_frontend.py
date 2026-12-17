@@ -13,12 +13,6 @@ from threading import Thread
 import json
 import queue
 import logging
-import sys
-
-# Add generated grpc_stubs to the path (Docker context copies them directly to /app)
-sys.path.insert(0, ".")
-sys.path.insert(0, "/app")
-sys.path.insert(0, os.path.abspath("grpc_stubs"))
 
 import local_controller_pb2
 import local_controller_pb2_grpc

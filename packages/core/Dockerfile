@@ -69,7 +69,7 @@ RUN --mount=type=cache,target=/root/.cache/pip pip install /src
 COPY . /src
 RUN pip install --no-deps /src
 
-# global_controller.py bare-imports these; pip install only ships the .proto source.
+# The controller modules bare-import these; pip install only ships the .proto source.
 RUN python -m grpc_tools.protoc \
     -I/src/canyonos_core/controller/proto \
     --python_out=/usr/local/lib/python3.11/site-packages \

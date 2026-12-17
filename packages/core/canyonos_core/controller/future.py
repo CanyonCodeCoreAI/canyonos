@@ -9,7 +9,6 @@ import asyncio
 import time
 import json
 import secrets
-import sys
 import os
 import logging
 import threading
@@ -243,11 +242,6 @@ def wait_for_result(
             if not waiters:
                 del _result_waiters[future_id]
 
-
-# Add generated grpc_stubs to path (Docker context copies them directly to /app, and local relies on workflow dir)
-sys.path.insert(0, ".")
-sys.path.insert(0, "/app")
-sys.path.insert(0, os.path.abspath("grpc_stubs"))
 
 try:
     from canyonos_core.controller.utils.redis_client import (

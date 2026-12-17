@@ -108,9 +108,8 @@ from canyonos_core.schema.otel_destinations import (
 )
 from canyonos_core.schema.yaml_lines import parse_failure
 
-sys.path.insert(0, os.path.abspath("grpc_stubs"))
-import local_controller_pb2  # noqa: E402
-import local_controller_pb2_grpc  # noqa: E402
+import local_controller_pb2
+import local_controller_pb2_grpc
 
 logging.basicConfig(level=logging.INFO)
 # How long a finished request may wait for its telemetry to be delivered before cleanup

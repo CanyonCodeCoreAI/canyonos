@@ -90,11 +90,6 @@ except ImportError:
     from log_entry import build_failure_entry, logs_with_entry
     from worker_controller import WorkerLimit
 
-# Add local generated grpc_stubs to path (Docker context copies them directly to /app)
-sys.path.insert(0, ".")
-sys.path.insert(0, "/app")
-sys.path.insert(0, os.path.abspath("grpc_stubs"))
-
 try:
     import canyonos_core.controller.canyonos_context as canyonos_context
 except ImportError:

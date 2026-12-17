@@ -11,10 +11,9 @@ What it holds:
 - Running commands locally or over SSH, and copying the env file to a remote machine.
 - Reading replica records (agent_instance:*) out of Redis, as plain functions.
 
-The reconciler runs as a separate process and cannot import global_controller.py, which
-adds a grpc_stubs folder to the import path based on the current directory. GlobalController
-extends this class with the controller-only work; the reconciler creates one directly and
-hands it to the machine and replica provisioners.
+The reconciler runs as a separate process and does not import global_controller.py.
+GlobalController extends this class with the controller-only work; the reconciler creates
+one directly and hands it to the machine and replica provisioners.
 """
 
 import logging
