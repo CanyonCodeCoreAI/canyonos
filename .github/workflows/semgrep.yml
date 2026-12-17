@@ -21,7 +21,12 @@ jobs:
     container:
       image: semgrep/semgrep:1.176.1@sha256:34ab619bf1391a24bfda3f05debd0d8a6ce3093c2d5f9d39cfc00f83c1397823
     steps:
+      # On pull requests, scan the PR head, not the test merge commit, and file the result against the head.
+      # GitHub rebuilds the merge commit when main moves, leaving the result on a commit the code-scanning rule no longer checks.
+      # The head changes only on a push, which reruns this workflow.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Semgrep scan
         run: >
@@ -37,3 +42,6 @@ jobs:
         uses: github/codeql-action/upload-sarif@b96794f015dfd88f77b49b1c93e0fa7110f94c63 # v4
         with:
           sarif_file: semgrep.sarif
+          # The action takes both ref and sha or neither. On push and schedule these are its defaults.
+          ref: ${{ github.event.pull_request && format('refs/pull/{0}/head', github.event.pull_request.number) || github.ref }}
+          sha: ${{ github.event.pull_request.head.sha || github.sha }}
