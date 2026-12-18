@@ -4,7 +4,8 @@
 # helloworld with a Workflow that calls HelloAgent from threads, asyncio,
 # reused thread, process and multiprocessing pools, and fork and spawn
 # processes, and returns the request context each call saw and the Python
-# each agent runs on.
+# each agent runs on. Its Workflow replica takes 10 s to exit, longer than a
+# reconciler sweep.
 source: examples/helloworld/helloworld
 overlay:
   config/workflow_config.yaml: workflow_config.yaml

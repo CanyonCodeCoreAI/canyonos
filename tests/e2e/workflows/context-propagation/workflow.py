@@ -3,13 +3,16 @@
 
 # Calls HelloAgent from threads, asyncio, reused thread and process pools, and fork and spawn
 # processes, and reports the request context each call saw and the Python each agent runs on.
+# Its controller takes EXIT_SECONDS to exit.
 # tests/e2e/workflows/context-propagation lays it over helloworld.
 
 import _thread
 import asyncio
+import atexit
 import multiprocessing
 import platform
 import threading
+import time
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from multiprocessing.pool import ThreadPool
 
@@ -82,11 +85,16 @@ async def _observe_async():
 
 
 # Python 3.14+ starts workers with forkserver, and they import this module again; only the controller makes the pool.
-MP_POOL = (
-    multiprocessing.Pool(1)
-    if multiprocessing.current_process().name == "MainProcess"
-    else None
-)
+IN_CONTROLLER = multiprocessing.current_process().name == "MainProcess"
+MP_POOL = multiprocessing.Pool(1) if IN_CONTROLLER else None
+
+# Longer than the reconciler's sweep (poll_interval, 5 s) and shorter than the 15 s its
+# heartbeat stays fresh, as an agent flushing its telemetry at exit can take, so the
+# `docker stop` case in cases/test_4_actions.py sees the reconciler let a drained
+# replica exit instead of killing it mid-exit.
+EXIT_SECONDS = 10
+if IN_CONTROLLER:
+    atexit.register(time.sleep, EXIT_SECONDS)
 
 
 class Workflow:

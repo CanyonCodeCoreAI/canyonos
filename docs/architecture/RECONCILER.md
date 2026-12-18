@@ -35,7 +35,8 @@ flowchart LR
   desired count in Redis, except an agent stopped from the dashboard or an autoscaled
   agent that already runs, which keeps its count.
 - **Each pass removes, then fills.** A replica that is no longer wanted drains before
-  it is removed. An unhealthy replica is removed at once.
+  it is removed. An unhealthy replica is removed at once, unless it stopped itself
+  and its container is still exiting: that one is removed once it has exited.
 - **Scale-down drains the newest.** Replicas are sorted by `created_at`, so going from
   5 to 2 keeps the two oldest. A draining replica no longer counts, so its replacement
   starts in the same pass.
@@ -127,8 +128,10 @@ A replica is alive while it keeps writing a heartbeat.
 - **A Redis read error is not unhealthy.** An outage says nothing about the replica.
 
 A dead replica is removed at once, with no drain, and a replacement starts in the same
-pass. A replica is counted as up in `routing_table:up` when it is not draining, reports
-`healthy` and has a fresh heartbeat.
+pass, unless it stopped itself and its container is still exiting (see
+[On SIGTERM](#on-sigterm)): that one is removed once it has exited. A replica is counted
+as up in `routing_table:up` when it is not draining, reports `healthy` and has a fresh
+heartbeat.
 
 ## Draining a replica
 
@@ -167,6 +170,9 @@ involved. Docker sends it on `docker stop`, Kubernetes when it rolls or scales d
 `CANYONOS_SHUTDOWN_GRACE_SECONDS` tells the replica how long it has. The Reconciler
 starts containers with a matching `--stop-timeout` of 180 s, and the operator sets it
 from the pod's grace period. The replica drains until idle or until that time, then exits.
+It reports `stopped` and closes its port before its process ends, so on Docker and EC2
+the Reconciler leaves its container to exit, as long as its heartbeat is fresh, and only
+then removes it and starts a replacement. `docker rm -f` would kill it mid-exit.
 
 On spot machines, set the operator's `maxDrainSeconds` below the cloud's notice before it
 takes a machine back (for example 90 on AWS, which gives 120). The operator then gives

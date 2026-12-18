@@ -202,9 +202,11 @@ def test_docker_stop_drains_a_replica_mid_call(recorder, deployed, check):
     """Every other agent's replica is paused, so the endpoint agent's call is held
     waiting on the one it calls; `docker stop` lands then. The pause ends as soon as
     the replica's heartbeat reports it draining, well before the reconciler would
-    replace a paused replica. Exit code 0 means it drained: Docker's kill at the end
-    of the grace period exits 137. Once `canyonos status` reports the replacement, a
-    request sent then must be answered, not lost on the replica that is gone."""
+    replace a paused replica. Exit code 0 means it drained and exited on its own:
+    Docker's kill at the end of the grace period exits 137, as does the reconciler's
+    `docker rm -f` of a replica still exiting, which context-propagation's slow exit
+    makes sure to catch. Once `canyonos status` reports the replacement, a request
+    sent then must be answered, not lost on the replica that is gone."""
     endpoint_agent = deployed.endpoint.agent
     redis_client = store(recorder, deployed)
     desired, _, _ = agent_status(recorder, deployed, endpoint_agent)

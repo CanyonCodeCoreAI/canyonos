@@ -582,7 +582,8 @@ def remove_container(controller, record):
 
 def is_running(controller, record):
     """True if the replica's container is running on its machine; an unreachable machine
-    counts as not running. Used before reusing a replica that already has a record."""
+    counts as not running. Used before reusing a replica that already has a record, and
+    before removing one that stopped itself."""
     return container_running(
         controller, record["container_name"], record["private_host"], record.get("user")
     )

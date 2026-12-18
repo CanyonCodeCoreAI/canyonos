@@ -31,7 +31,7 @@ from canyonos_core.reconciler.machine_provisioner import MachineProvisioner
 from canyonos_core.reconciler.parallel import run_in_parallel
 from canyonos_core.reconciler.redis_rotation import RedisPasswordRotation
 from canyonos_core.reconciler.replica_provisioner import ReplicaProvisioner
-from canyonos_core.reconciler.replicas import log_tail
+from canyonos_core.reconciler.replicas import is_running, log_tail
 from canyonos_core.reconciler.routing import publish_up_agents
 
 logging.basicConfig(level=logging.INFO)
@@ -271,7 +271,14 @@ class Reconciler(object):
 
     def _remove_without_draining(self, replica_id, replica, reason):
         """Remove a replica that can't drain, an unhealthy one or any of a toy workflow
-        group's, at once, first copying an unhealthy one's last output into this log."""
+        group's, at once, first copying an unhealthy one's last output into this log.
+        One still exiting on its own (_is_exiting) is left until it has exited, since
+        `docker rm -f` would kill it mid-exit. Returns True once removed."""
+        if self._is_exiting(replica):
+            logger.info(
+                "Replica %s stopped itself; removing it once it exits", replica_id
+            )
+            return False
         logger.info("Removing replica %s (%s)", replica_id, reason)
         self._stale_since.pop(replica.get("address"), None)
         if reason == "unhealthy":
@@ -281,6 +288,7 @@ class Reconciler(object):
             self._record_failure(replica, replica_id)
         self._seen_healthy.discard(replica_id)
         self.replica_provisioner.remove_replica(replica_id, drain=False)
+        return True
 
     def _record_failure(self, replica, replica_id):
         """Add an unhealthy replica's failure to its agent's list in this Redis, which
@@ -354,15 +362,13 @@ class Reconciler(object):
 
     def _drain_replica(self, replica_id, replica, reason):
         """Advance one step towards removing a replica, draining it first. One that stopped
-        answering, and any of a toy workflow group's, is removed at once. Returns True once
-        removed."""
+        answering, and any of a toy workflow group's, is removed without a drain, and if it
+        stopped itself, only once it has exited. Returns True once removed."""
         if self.context.config["deploy_mode"] == "toy":
-            self._remove_without_draining(replica_id, replica, reason)
-            return True
+            return self._remove_without_draining(replica_id, replica, reason)
         # One that stopped answering has no requests left to finish.
         if not self._is_healthy(replica, replica_id):
-            self._remove_without_draining(replica_id, replica, "unhealthy")
-            return True
+            return self._remove_without_draining(replica_id, replica, "unhealthy")
 
         if "draining_at" not in replica:
             logger.info("Draining replica %s (%s)", replica_id, reason)
@@ -444,13 +450,27 @@ class Reconciler(object):
             logger.warning("Failed to publish the agents up: %s", e)
 
     def _is_up(self, replica):
+        return self._status(replica) == "healthy" and self._reports_are_fresh(replica)
+
+    def _is_exiting(self, replica):
+        """Whether the replica stopped itself and its container still runs, exiting: as
+        after the drain `docker stop` starts, when it has closed its port but may take a
+        while to exit. Only while its heartbeat is fresh, so one stuck exiting is still
+        removed."""
+        return (
+            self._status(replica) == "stopped"
+            and self._reports_are_fresh(replica)
+            and is_running(self.context, replica)
+        )
+
+    def _status(self, replica):
+        """The status the replica reports, or None if it can't be read."""
         machine_redis = self.context.machine_redis_for_replica(replica)
         try:
-            status = machine_redis.get(f"controller:{replica['address']}:status")
+            return machine_redis.get(f"controller:{replica['address']}:status")
         except Exception as e:
             logger.warning("Failed to read the status of %s: %s", replica["address"], e)
-            return False
-        return status == "healthy" and self._reports_are_fresh(replica)
+            return None
 
     def _may_still_be_booting(self, replica):
         """Whether the replica was created within the startup grace period."""
