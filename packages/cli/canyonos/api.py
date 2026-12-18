@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """
-The CanyonOS API's `/v1/workflow-groups` routes, so the commands that deploy, stop and
-read a workflow group don't each restate the same routes, payloads and failure modes.
+The CanyonOS API's `/v1/workflow-groups` routes, and the `/status/<request_id>` route a
+request sent to a workflow is read at (`await_request` polls it for `test` and
+`quickstart`), so the commands that deploy, stop, read or call a workflow group don't
+each restate the same routes, payloads and failure modes.
 
 On Docker the API is the local stack's (`dashboard_stack`), on 127.0.0.1 at its host
 port, and every call sends this machine's deploy key, which opens every workflow
@@ -38,6 +40,14 @@ DASHBOARD_REQUEST_TIMEOUT_SECONDS = 10
 # it does after it starts listening.
 READY_TIMEOUT_SECONDS = 60
 READY_POLL_SECONDS = 1
+# `await_request` reads a request's status every REQUEST_STATUS_POLL_SECONDS, each
+# read waiting up to REQUEST_STATUS_READ_TIMEOUT_SECONDS for its answer.
+REQUEST_STATUS_POLL_SECONDS = 2
+REQUEST_STATUS_READ_TIMEOUT_SECONDS = 10
+# The HTTP error codes such a read is tried again after: a proxy's 502 and 504 while
+# the API behind it restarts, and the API's 503 while its database is not ready. Any
+# other ends the wait.
+REQUEST_STATUS_RETRIED_HTTP_CODES = (502, 503, 504)
 
 PREFIX = "/v1/workflow-groups"
 # The CanyonOS API names its errors `workflow_groups.<code>`.
@@ -581,6 +591,41 @@ def request_status_url(route_url, request_id):
     """Where the status of request `request_id`, sent to the route at `route_url`, is
     read."""
     return f"{api_base(route_url)}/status/{request_id}"
+
+
+def await_request(status_url, sign, until, timeout):
+    """Read the request status at `status_url`, each time with the header `sign`
+    returns, until its status is one of `until`, and return that answer; return
+    `{"status": "timeout"}` when `timeout` seconds pass first. A read that gets no
+    answer, an unreadable one or one of REQUEST_STATUS_RETRIED_HTTP_CODES is tried
+    again; any other HTTP error answer raises ApiError at once, with the API's
+    message."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        request = urllib.request.Request(status_url, headers=sign())
+        try:
+            # The URL is the status URL the CanyonOS API reports, never a caller's
+            # scheme, which the rule cannot see.
+            # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
+            with urllib.request.urlopen(
+                request, timeout=REQUEST_STATUS_READ_TIMEOUT_SECONDS
+            ) as answer:
+                data = json.loads(answer.read())
+            if data.get("status") in until:
+                return data
+        except urllib.error.HTTPError as e:
+            if e.code not in REQUEST_STATUS_RETRIED_HTTP_CODES:
+                detail = error_detail(e.read(), e.code)["error"]
+                raise ApiError(
+                    f"Could not read the request's status at {status_url}: {detail}",
+                    status=e.code,
+                ) from None
+        except (OSError, ValueError):
+            # A network blip or a half-written body while the workflow is busy; the
+            # deadline ends this loop, not one failed read.
+            pass
+        time.sleep(REQUEST_STATUS_POLL_SECONDS)
+    return {"status": "timeout"}
 
 
 def answers_url(route_url, workflow_group_id, request_id):

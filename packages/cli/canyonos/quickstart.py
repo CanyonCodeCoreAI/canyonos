@@ -18,7 +18,6 @@ import shlex
 import subprocess
 import sys
 import time
-import urllib.request
 
 from canyonos import ui
 from canyonos.clean import run_clean
@@ -33,7 +32,7 @@ from canyonos.dashboard_registration import (
     add_sample_data,
     register_workflows,
 )
-from canyonos.api import deploy_status, is_running
+from canyonos.api import ApiError, await_request, deploy_status, is_running
 from canyonos.dashboard_stack import dashboard_url, running_web_port
 from canyonos.deploy import run_deploy
 from canyonos.doctor import run_doctor
@@ -67,12 +66,9 @@ MAX_REPLY_SHOWN = 200
 # The workflow's env file, which the manifest passes to every container.
 ENV_FILENAME = ".env"
 
-# Stage 6's request, in seconds: accepting it, answering it, one poll, and the
-# gap between polls.
+# Stage 6's request, in seconds: accepting it, and answering it.
 SUBMIT_TIMEOUT = 30
 REQUEST_TIMEOUT = 300
-POLL_INTERVAL = 2
-POLL_TIMEOUT = 10
 
 # Where typed commands are entered. Fixed rather than the working directory,
 # which changes part-way through the run.
@@ -454,31 +450,6 @@ def _show_dashboard(caption="Watch it run in the dashboard:"):
     ui.command(f"  {dashboard_url(port)}")
 
 
-def _await_result(endpoint, request_id, key, timeout=REQUEST_TIMEOUT):
-    """Poll the request's status with the API key `key`, if any, until the request is done or
-    errors, showing a spinner in the terminal meanwhile. Returns what it answered with,
-    or `{"status": "timeout"}`."""
-    url = f"{endpoint['status_url']}/{request_id}"
-    request = urllib.request.Request(url, headers=bearer_header(key))
-    deadline = time.time() + timeout
-    with ui.status("Waiting for the workflow..."):
-        while time.time() < deadline:
-            try:
-                # The URL is the status URL the CanyonOS API reports, never a caller's
-                # scheme, which the rule cannot see.
-                # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
-                with urllib.request.urlopen(request, timeout=POLL_TIMEOUT) as answer:
-                    data = json.loads(answer.read())
-                if data.get("status") in ("done", "error"):
-                    return data
-            except (OSError, ValueError):
-                # A blip or a half-written body while the workflow is busy; the
-                # deadline ends this loop, not one failed poll.
-                pass
-            time.sleep(POLL_INTERVAL)
-    return {"status": "timeout"}
-
-
 def _curl_for(endpoint, folder, keyed):
     """The `curl` stage 6 asks for, with the API key's placeholder header when the
     deploy is `keyed`, and the file its query came from.
@@ -550,7 +521,18 @@ def _send_request(command, endpoint, key):
         return False
 
     ui.ok(f"Accepted as request {request_id}.")
-    data = _await_result(endpoint, request_id, key)
+    try:
+        with ui.status("Waiting for the workflow..."):
+            data = await_request(
+                f"{endpoint['status_url']}/{request_id}",
+                lambda: bearer_header(key),
+                ("done", "error"),
+                REQUEST_TIMEOUT,
+            )
+    except ApiError as e:
+        ui.blank()
+        ui.fail(str(e))
+        return False
 
     if data.get("status") == "done":
         ui.blank()

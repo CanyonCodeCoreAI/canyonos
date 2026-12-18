@@ -113,7 +113,7 @@ elif "port-forward" in args:
             self.end_headers()
             self.wfile.write(data)
 
-        do_GET = do_PUT = do_DELETE = answer
+        do_GET = do_POST = do_PUT = do_DELETE = answer
 
         def log_message(self, *_args):
             pass
@@ -778,6 +778,68 @@ def test_a_deploy_that_is_up_waits_for_its_endpoint(cli_case: CliCase, close_for
     assert f"{local}/alpha -H" in said, said
     assert f"{local}/status/<request_id>" in said, said
     assert in_cluster not in said, said
+
+
+def test_test_polls_through_a_503_and_stops_at_an_http_error(
+    cli_case: CliCase, close_forwards
+):
+    """`canyonos test` reads its request's status again after a 503, which the API
+    answers while its database is not ready, and stops at once at an HTTP error answer
+    other than a 502, 503 or 504, such as a 401, naming it, rather than polling on
+    until its timeout. Each read sends the workflow group's key."""
+    in_cluster = "http://canyonos-dashboard-api.canyonos-dashboard.svc:8080"
+    endpoint = {
+        "routes": [
+            {
+                "workflow": "alpha",
+                "workflow_id": "alpha",
+                "agent": "Echo",
+                "method": "POST",
+                "arguments": ["query"],
+                "url": f"{in_cluster}/alpha",
+            }
+        ],
+        "webhooks": [],
+        "status_url": f"{in_cluster}/status",
+    }
+    environment, records = _kubernetes_group(
+        cli_case,
+        {
+            "GET": [200, {**APPLIED, "endpoint": endpoint}],
+            f"GET /v1/workflow-groups/{WORKFLOW_GROUP_ID}/workflows": [
+                [200, {"workflows": [{"name": "alpha", "test_query": "hi"}]}]
+            ],
+            "POST /alpha": [[202, {"request_id": "r-1"}]],
+            "GET /status/r-1": [
+                [
+                    503,
+                    {
+                        "error": "The CanyonOS API's database is not ready yet; "
+                        "try again shortly.",
+                        "error_name": "database.unavailable",
+                    },
+                ],
+                [401, {"error": "Invalid API key", "error_name": "auth.invalid_key"}],
+            ],
+        },
+    )
+
+    result = cli_case.run_cli(
+        ["test", "--json", "--timeout", "30"],
+        env={**environment, "CANYONOS_API_KEY": "e2e-key"},
+        timeout=90,
+    )
+
+    assert result.returncode == 1, _said(result)
+    error = json.loads(result.stdout)["error"]
+    assert error.startswith("Could not read the request's status at http://127.0.0.1:")
+    assert error.endswith("/status/r-1: Invalid API key"), error
+    reads = [
+        request["authorization"]
+        for request in _lines(records / "requests.jsonl")
+        if request["path"] == "/status/r-1"
+    ]
+    assert reads == ["Bearer e2e-key"] * 2, reads
 
 
 def test_stop_in_a_workflow_folder_reaches_its_workflow_group_s_cluster(

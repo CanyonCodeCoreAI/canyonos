@@ -25,6 +25,7 @@ from canyonos.errors import CommandError
 from canyonos.api import (
     NoDeployError,
     answers_url,
+    await_request,
     deployed_endpoint,
     existing_deploy,
     request_status_url,
@@ -36,7 +37,6 @@ from canyonos.theme import GREEN, WHITE
 DEFAULT_QUERY = "hello"
 REQUEST_TIMEOUT = 300
 SUBMIT_TIMEOUT = 30
-POLL_INTERVAL = 2
 # A request waiting on the person: a question, or a budget question to approve.
 WAITING_STATUSES = ("input_required", "waiting_for_approval")
 
@@ -75,27 +75,18 @@ def _send_query(url, body, headers):
 
 
 def _await_result(route_url, request_id, timeout, sign):
-    """Poll the status of request `request_id`, sent to the route at `route_url`, each
-    call with the header `sign` returns, until it is done, errors or waits for an
-    answer, or return `{"status": "timeout"}`."""
-    url = request_status_url(route_url, request_id)
-    deadline = time.time() + timeout
+    """Wait for request `request_id`, sent to the route at `route_url`, reading its
+    status each time with the header `sign` returns, until it is done, errors or waits
+    for an answer; `{"status": "timeout"}` when it is still running after `timeout`
+    seconds. Raises ApiError at an HTTP error answer `await_request` does not read
+    again after."""
     with ui.status("Running query..."):
-        while time.time() < deadline:
-            request = urllib.request.Request(url, headers=sign())
-            try:
-                # The URL is the status URL the CanyonOS API reports, never a caller's
-                # scheme, which the rule cannot see.
-                # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
-                with urllib.request.urlopen(request, timeout=10) as resp:
-                    data = json.loads(resp.read())
-                if data.get("status") in ("done", "error", *WAITING_STATUSES):
-                    return data
-            except (OSError, ValueError):
-                # A network blip or a malformed body while the workflow is busy; keep polling.
-                pass
-            time.sleep(POLL_INTERVAL)
-    return {"status": "timeout"}
+        return await_request(
+            request_status_url(route_url, request_id),
+            sign,
+            ("done", "error", *WAITING_STATUSES),
+            timeout,
+        )
 
 
 class _Run:
