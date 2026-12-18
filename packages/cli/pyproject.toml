@@ -28,7 +28,7 @@ dependencies = [
     "canyonos-shared==0.2.4",
     # The standard library's tomllib, before Python 3.11.
     "tomli>=2.2.1 ; python_full_version < '3.11'",
-    "uv==0.13.8",
+    "uv==0.13.14",
 ]
 
 [project.urls]
