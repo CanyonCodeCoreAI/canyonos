@@ -27,7 +27,7 @@ export const request_root_key = (request_id: string): string => `request:${reque
 /** The root call's outcome, kept an hour after the request's calls are cleaned up. A result
  * over 1 MB is left out and `result_omitted` set: the root span then has it. */
 export const request_result_key = (request_id: string): string => `request:${request_id}:result`;
-/** The Local Controller sets this before cleanup to stop writes from recreating keys. */
+/** The Global Controller sets this when it cleans up the request, to stop writes from recreating keys. */
 export const request_locked_key = (request_id: string): string => `request:${request_id}:locked`;
 /** Every request not finished yet, scored by when it was sent in epoch milliseconds, for the
  * Global Controller to check its time limits (controller/request_deadlines.py). */

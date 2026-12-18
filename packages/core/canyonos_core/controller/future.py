@@ -391,9 +391,10 @@ class Future(object):
             raise
         self.children = []
         self.consumers = []
-        # For simplicity I am making a decision here, the future value only be sent back to the parent
+        # The value goes back to the caller and to every consumer: each replica this
+        # future was passed to as an argument (see LocalController._fan_out_to_consumers).
         # Store scalar fields in a Redis Hash: future:<id>, and register it under its
-        # request so local controllers can clean it up.
+        # request so the Global Controller deletes it when it cleans up the request.
         fields = {
             "id": self.id,
             "request_id": self.request_id or "",
