@@ -25,6 +25,11 @@ import urllib.request
 from http.client import HTTPException
 from pathlib import Path
 
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    import tomli as tomllib
+
 from canyonos import env, ui
 from canyonos.os_support import shell_command
 
@@ -45,7 +50,11 @@ MAX_POLICY_BYTES = 64 * 1024
 
 _RELEASE = re.compile(r"\d+\.\d+\.\d+")
 _RELEASE_PREFIX = re.compile(r"(\d+)\.(\d+)\.(\d+)")
-_UV_TOOL_ENTRY = re.compile(r"^canyonos v(\S+)(?: \[required: (.+)\])?$", re.MULTILINE)
+# The canyonos requirement's version constraint, as uv writes it in a tool's receipt:
+# `{ name = "canyonos", specifier = "==0.2.4.dev8" }`.
+_CANYONOS_SPECIFIER = re.compile(
+    r'(\{\s*name = "canyonos"[^{}]*?), specifier = "[^"]*"'
+)
 
 
 def _release_key(version):
@@ -161,10 +170,52 @@ def notify_if_outdated():
         pass
 
 
+def _uv_receipt_path():
+    """Where `uv tool install` leaves its receipt: at the root of the environment it
+    made, which is this CLI's when uv installed it."""
+    return Path(sys.prefix) / "uv-receipt.toml"
+
+
 def _installed_by_uv_tool():
-    """True when this CLI runs from an environment `uv tool install` made, which uv
-    marks with a receipt at its root."""
-    return (Path(sys.prefix) / "uv-receipt.toml").is_file()
+    """True when this CLI runs from an environment `uv tool install` made."""
+    return _uv_receipt_path().is_file()
+
+
+def _canyonos_requirement(receipt):
+    """The canyonos entry among a uv receipt's requirements, or None."""
+    requirements = receipt.get("tool", {}).get("requirements", [])
+    return next(
+        (
+            r
+            for r in requirements
+            if isinstance(r, dict) and r.get("name") == "canyonos"
+        ),
+        None,
+    )
+
+
+def _drop_version_constraint(receipt_path):
+    """Remove the version constraint canyonos was installed with, such as
+    `==0.2.4.dev8`, from its uv receipt, and return it, or None when there is none.
+
+    `uv tool upgrade` keeps that constraint, so a pinned CLI never moves. Reinstalling
+    with `uv tool install canyonos@latest` would lift it, but also drops the Python,
+    `--with` packages and index settings the receipt records; editing only the
+    constraint keeps them for `uv tool upgrade`. Raises ValueError when the receipt
+    can't be edited that way, leaving it unchanged."""
+    text = receipt_path.read_text(encoding="utf-8")
+    receipt = tomllib.loads(text)
+    requirement = _canyonos_requirement(receipt)
+    if requirement is None or "specifier" not in requirement:
+        return None
+    constraint = requirement.pop("specifier")
+    edited, edits = _CANYONOS_SPECIFIER.subn(r"\1", text)
+    if edits != 1 or tomllib.loads(edited) != receipt:
+        raise ValueError(f"{receipt_path} is not in the form uv writes")
+    partial = receipt_path.with_suffix(f".{os.getpid()}.tmp")
+    partial.write_text(edited, encoding="utf-8")
+    os.replace(partial, receipt_path)
+    return constraint
 
 
 def _reinstall_command():
@@ -203,39 +254,11 @@ def _reinstall_command():
     return f"curl -fsSL {INSTALL_SCRIPT_URL} | {target}sh"
 
 
-def _explain_held_back(uv):
-    """After `uv tool upgrade`, explain in the terminal when the version constraint the
-    CLI was installed with kept it from the latest release. uv keeps that constraint,
-    and so does this command; replacing it is left to the user."""
-    listed = subprocess.run(
-        [uv, "tool", "list", "--show-version-specifiers"],
-        capture_output=True,
-        encoding="utf-8",
-        errors="replace",
-    )
-    entry = _UV_TOOL_ENTRY.search(listed.stdout) if listed.returncode == 0 else None
-    if entry is None or entry.group(2) is None:
-        return
-    version, constraint = entry.groups()
-    policy = load_policy()
-    held_back = (
-        _release_key(version) < _release_key(policy[0])
-        if policy and _release_key(version)
-        else version == env.VERSION
-    )
-    if not held_back:
-        return
-    ui.warn(
-        f"canyonos stays at {version} because it was installed with the constraint "
-        f"`{constraint}`, which uv keeps. To replace it with the latest release, run:"
-    )
-    ui.command("uv tool install canyonos@latest")
-
-
 def run_upgrade():
-    """Run `canyonos upgrade`: upgrade the CLI with `uv tool` when uv installed it.
-    Otherwise leave the installation alone and show in the terminal the command that
-    reinstalls it. Returns the exit status."""
+    """Run `canyonos upgrade`: when uv installed the CLI, upgrade it with `uv tool` to
+    the latest release, whatever version constraint it was installed with. Otherwise
+    leave the installation alone and show in the terminal the command that reinstalls
+    it. Returns the exit status."""
     if not _installed_by_uv_tool():
         ui.say(
             "This canyonos was not installed with `uv tool`, so it is left as it is. "
@@ -250,8 +273,19 @@ def run_upgrade():
             "Run `uv tool upgrade canyonos` once it is."
         )
         return 1
-    upgraded = subprocess.run([uv, "tool", "upgrade", "canyonos"])
-    if upgraded.returncode != 0:
-        return upgraded.returncode
-    _explain_held_back(uv)
-    return 0
+    try:
+        constraint = _drop_version_constraint(_uv_receipt_path())
+    except (OSError, ValueError) as error:
+        ui.warn(
+            f"Could not read canyonos's uv receipt ({error}). If it was installed with "
+            "a version constraint, uv keeps it. To reinstall it at the latest release, "
+            "run:"
+        )
+        ui.command("uv tool install canyonos@latest")
+    else:
+        if constraint is not None:
+            ui.say(
+                f"Removing the version constraint `{constraint}` canyonos was installed "
+                "with, so it moves to the latest release."
+            )
+    return subprocess.run([uv, "tool", "upgrade", "canyonos"]).returncode
