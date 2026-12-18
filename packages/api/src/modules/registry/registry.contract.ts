@@ -12,6 +12,7 @@ import { parse_json } from '@core/json';
 // reconciler/state.py (LAUNCH_ERRORS_KEY, MACHINE_ERRORS_KEY, STOPPED_AGENTS_KEY, desired_key),
 // controller/utils/config_specs.py (agents:active, agent:<name>:spec),
 // controller/controller_context.py (list_replicas: agent:<name>:instances, agent_instance:<id>),
+// controller/utils/redis_client.py (replica_failures:<name>),
 // scaling/contract.py (agent:<name>:samples), reconciler/routing.py (routing_table:up),
 // controller/governance.py (governance:config, governance:spend),
 // controller/local_controller.py (REQUEST_EVENTS_CHANNEL) and
@@ -54,6 +55,9 @@ export const desired_replicas_key = (name: string): string => `agent:${name}:des
 export const agent_samples_key = (name: string): string => `agent:${name}:samples`;
 export const agent_replicas_key = (name: string): string => `agent:${name}:instances`;
 export const replica_key = (replica_id: string): string => `agent_instance:${replica_id}`;
+/** An agent's replica failures, newest first, as JSON `{at, replica_id, reason}` with `at` in
+ * epoch seconds (controller/utils/redis_client.py replica_failures_key). */
+export const replica_failures_key = (name: string): string => `replica_failures:${name}`;
 
 /** A JSON string field of a Redis hash, parsed, then checked by `schema`. */
 const json_field = <T extends z.ZodTypeAny>(schema: T, name: string) =>

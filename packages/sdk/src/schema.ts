@@ -1240,6 +1240,13 @@ export interface components {
       desired_replicas: number;
       running_replicas: number;
       launch_error: string | null;
+      failures_last_hour: number;
+      last_failure: {
+        at: string;
+        replica_id: string | null;
+        reason: string;
+      } | null;
+      crashlooping: boolean;
     };
     LastApply: {
       generation: number;

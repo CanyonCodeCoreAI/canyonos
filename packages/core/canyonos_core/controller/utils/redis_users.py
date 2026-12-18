@@ -59,8 +59,8 @@ USERS = (CONTROLLER, AGENT, DASHBOARD, METRICS)
 # no CanyonOS process runs, except INFO for the controller user.
 _COMMANDS = ("+@all", "-@admin", "-@dangerous")
 # The keys an agent may write, and so read: requests' keys (futures, requests, affinity,
-# executions, delivered telemetry) and each replica's status and metrics (the
-# heartbeat check reads other replicas' metrics). Kept in step with
+# executions, delivered telemetry), each replica's status and metrics (the heartbeat
+# check reads other replicas' metrics) and each agent's replica failures. Kept in step with
 # redisAgentWriteKeys in the operator's redis_acl.go.
 AGENT_WRITE_KEYS = (
     "future:*",
@@ -70,6 +70,7 @@ AGENT_WRITE_KEYS = (
     "telemetry:delivered:*",
     "controller:*:status",
     "controller:*:metrics",
+    "replica_failures:*",
 )
 # The keys an agent may only read: routing, a replica's drain flag, the group's
 # identity, policy and governance, budget actions, each workflow's request limits, LLM

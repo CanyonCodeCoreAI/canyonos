@@ -92,6 +92,12 @@ export const EndpointSchema = z.object({
   status_url: z.string(),
 });
 
+export const ReplicaFailureSchema = z.object({
+  at: z.string(),
+  replica_id: z.string().nullable(),
+  reason: z.string(),
+});
+
 export const AgentStatusSchema = z.object({
   // One per agent name in its workflow; null when the deploy publishes no workflow of that name.
   agent_id: z.string().nullable(),
@@ -99,6 +105,11 @@ export const AgentStatusSchema = z.object({
   desired_replicas: z.number().int(),
   running_replicas: z.number().int(),
   launch_error: z.string().nullable(),
+  // How many of its replicas failed in the last hour: gave up, or stopped reporting.
+  failures_last_hour: z.number().int(),
+  last_failure: ReplicaFailureSchema.nullable(),
+  // Its replicas keep failing: CRASHLOOP_FAILURES or more in the last hour.
+  crashlooping: z.boolean(),
 });
 
 export const APPLY_ACTIONS = ['none', 'start', 'restart', 'reload', 'stop'] as const;
@@ -377,6 +388,7 @@ export type Uploaded = z.infer<typeof UploadedSchema>;
 export type SlowestStep = z.infer<typeof SlowestStepSchema>;
 export type Endpoint = z.infer<typeof EndpointSchema>;
 export type AgentStatus = z.infer<typeof AgentStatusSchema>;
+export type ReplicaFailure = z.infer<typeof ReplicaFailureSchema>;
 export type ApplyAction = (typeof APPLY_ACTIONS)[number];
 export type ApplyFailureCode = (typeof APPLY_FAILURES)[number];
 export type LastApply = z.infer<typeof LastApplySchema>;

@@ -3,6 +3,7 @@
 
 """Redis client used across the runtime: wraps redis-py and returns decoded strings."""
 
+import json
 import os
 import socket
 import threading
@@ -501,6 +502,35 @@ def hide_password(text):
     """Return `text` with the workflow group's Redis password masked."""
     password = os.environ.get(PASSWORD_ENV)
     return text.replace(password, "***") if password else text
+
+
+REPLICA_FAILURES_LIMIT = 50
+# A day: the CanyonOS API reports the last hour, and a quiet agent's record goes away.
+REPLICA_FAILURES_TTL_SECONDS = 86400
+
+
+def replica_failures_key(agent_name):
+    """The list of an agent's replica failures, newest first, each a JSON object with
+    `at` (epoch seconds), `replica_id` and `reason`. The replica writes its own reason
+    when it gives up; the reconciler adds one for a replica that stopped reporting
+    without one. The CanyonOS API reads it (workflow-groups.runtime.ts)."""
+    return f"replica_failures:{agent_name}"
+
+
+def record_replica_failure(client, agent_name, replica_id, reason, at=None):
+    """Add a failure to `agent_name`'s list on the redis-py `client`, keeping the newest
+    REPLICA_FAILURES_LIMIT."""
+    key = replica_failures_key(agent_name)
+    entry = {
+        "at": time.time() if at is None else at,
+        "replica_id": replica_id,
+        "reason": reason,
+    }
+    pipe = client.pipeline(transaction=True)
+    pipe.lpush(key, json.dumps(entry))
+    pipe.ltrim(key, 0, REPLICA_FAILURES_LIMIT - 1)
+    pipe.expire(key, REPLICA_FAILURES_TTL_SECONDS)
+    pipe.execute()
 
 
 # What write_unless_locked returns when `unless_ended` names a request that ended.

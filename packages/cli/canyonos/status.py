@@ -99,6 +99,14 @@ def _read_status():
             ui.warn(
                 f"{agent['name']} could not start a replica: {agent['launch_error']}"
             )
+        # .get: an API from before replica failures reports neither.
+        last_failure = agent.get("last_failure")
+        if agent.get("crashlooping") and last_failure:
+            ui.warn(
+                f"{agent['name']}'s replicas keep failing: "
+                f"{agent['failures_last_hour']} in the last hour. "
+                f"Last: {last_failure['reason']}"
+            )
     rotation = report.get("redis_password_rotation")
     if isinstance(rotation, dict) and rotation["state"] != "rotated":
         line = f"Redis password rotation {rotation['state']}"

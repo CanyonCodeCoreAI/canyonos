@@ -6,6 +6,7 @@ recorded in Redis."""
 # Level-triggered process converging running replicas onto desired replica counts in Redis.
 
 import argparse
+import json
 import logging
 import os
 import signal
@@ -14,11 +15,17 @@ import sys
 import time
 from functools import partial
 
+import redis
+
 from canyonos_core.controller.controller_context import (
     ControllerContext,
     list_replicas,
 )
 from canyonos_core.controller.utils.container_log import dump_container_log
+from canyonos_core.controller.utils.redis_client import (
+    record_replica_failure,
+    replica_failures_key,
+)
 from canyonos_core.reconciler import state
 from canyonos_core.reconciler.machine_provisioner import MachineProvisioner
 from canyonos_core.reconciler.parallel import run_in_parallel
@@ -271,8 +278,34 @@ class Reconciler(object):
             dump_container_log(
                 replica, reason, partial(log_tail, self.context._run_cmd)
             )
+            self._record_failure(replica, replica_id)
         self._seen_healthy.discard(replica_id)
         self.replica_provisioner.remove_replica(replica_id, drain=False)
+
+    def _record_failure(self, replica, replica_id):
+        """Add an unhealthy replica's failure to its agent's list in this Redis, which
+        the CanyonOS API reads: the reason the replica recorded in its machine's Redis,
+        else that it stopped reporting. Best effort: removing it matters more."""
+        agent_name = replica["agent_name"]
+        machine_redis = self.context.machine_redis_for_replica(replica)
+        try:
+            own = [
+                entry
+                for raw in machine_redis.lrange(replica_failures_key(agent_name))
+                if (entry := json.loads(raw)).get("replica_id") == replica_id
+            ]
+            # Its machine's Redis is this one: the replica's own entry is already here.
+            if own and machine_redis is self.context.redis:
+                return
+            record_replica_failure(
+                self.context.redis.client,
+                agent_name,
+                replica_id,
+                own[0]["reason"] if own else "The replica stopped reporting its health",
+                at=own[0]["at"] if own else None,
+            )
+        except (redis.RedisError, ValueError, KeyError) as e:
+            logger.warning("Could not record why replica %s failed: %s", replica_id, e)
 
     def _remove_replicas_of_removed_agents(self):
         """Drain replicas of agents that are no longer in the published specs."""

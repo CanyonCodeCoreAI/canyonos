@@ -16,6 +16,8 @@ import redis
 
 from canyonos_core.controller.utils.redis_client import (
     MAX_VALUE_BYTES,
+    record_replica_failure,
+    replica_failures_key,
     write_unless_locked,
 )
 
@@ -65,6 +67,9 @@ def test_an_agent_writes_only_a_requests_own_keys(recorder, deployed):
     agent = workflow_group_redis(recorder, deployed.dir, "agent")
     assert agent.set("future:e2e-users", "ok")
     agent.delete("future:e2e-users")
+    # A replica that gives up records why, for the CanyonOS API to report.
+    record_replica_failure(agent, "e2e-users", "e2e-users-00000000", "probe")
+    agent.delete(replica_failures_key("e2e-users"))
     # It reads the routing, governance and prompts it acts on.
     agent.hgetall("routing_table:addresses")
     agent.get("governance:config")

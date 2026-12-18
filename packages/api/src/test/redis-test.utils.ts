@@ -23,6 +23,7 @@ import {
   ON_MAX_COST_KEY,
   PROMPTS_CONFIG_KEY,
   PROMPTS_YAML_KEY,
+  replica_failures_key,
   replica_key,
   SCALING_CONFIG_KEY,
   STOPPED_AGENTS_KEY,
@@ -150,7 +151,14 @@ export async function reset_controller(): Promise<void> {
     const replica_keys = (await redis.send('KEYS', [replica_key('*')])) as string[];
     const request_keys = (await redis.send('KEYS', ['request:*'])) as string[];
     const future_keys = (await redis.send('KEYS', ['future:*'])) as string[];
-    for (const key of [...agent_keys, ...replica_keys, ...request_keys, ...future_keys]) {
+    const failure_keys = (await redis.send('KEYS', [replica_failures_key('*')])) as string[];
+    for (const key of [
+      ...agent_keys,
+      ...replica_keys,
+      ...request_keys,
+      ...future_keys,
+      ...failure_keys,
+    ]) {
       await redis.del(key);
     }
     await redis.del(ENDPOINT_KEY);
@@ -274,6 +282,20 @@ export async function seed_reconciler_errors(
     }
     for (const [machine_type, error] of Object.entries(machine_errors)) {
       await redis.hset(MACHINE_ERRORS_KEY, machine_type, error);
+    }
+  });
+}
+
+/** Records `agent`'s replica failures, `seconds_ago` each, as its replicas and the reconciler
+ * do. */
+export async function seed_replica_failures(
+  agent: string,
+  failures: { seconds_ago: number; replica_id: string; reason: string }[]
+): Promise<void> {
+  await with_test_redis(async (redis) => {
+    for (const { seconds_ago, replica_id, reason } of failures) {
+      const at = Date.now() / 1000 - seconds_ago;
+      await redis.lpush(replica_failures_key(agent), JSON.stringify({ at, replica_id, reason }));
     }
   });
 }

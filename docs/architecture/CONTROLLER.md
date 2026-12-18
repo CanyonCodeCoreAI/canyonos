@@ -149,8 +149,9 @@ external Redis can't be rotated this way.
 
 The agents run your code as the `agent` user, so it gets the least access:
 
-- It writes only requests' keys and replicas' status and metrics: `future:*`, `request:*`, `affinity:*`, `execute:*`, `telemetry:delivered:*`,
-  `controller:*:status` and `controller:*:metrics`. It can't change routing,
+- It writes only requests' keys, replicas' status and metrics, and agents' replica
+  failures: `future:*`, `request:*`, `affinity:*`, `execute:*`, `telemetry:delivered:*`,
+  `controller:*:status`, `controller:*:metrics` and `replica_failures:*`. It can't change routing,
   governance, workflow budgets or scaling.
 - It can still write the keys of any request in the workflow group, and any replica's
   status. That includes a request's max cost and its lock, because the LLM gateway in
@@ -791,6 +792,7 @@ The keys another component or a contributor needs. The Reconciler's are in
 | `router:urls`                                                     | each workflow's `router:`, which its LLM gateways ask before each model call | rewritten on each config publish |
 | `routing_table:addresses`, `:stateful`, `:replicas`, `:up`        | where each agent's replicas are                                 | kept current by the Reconciler or operator         |
 | `controller:<host>:<port>:status`, `:metrics`, `:draining`        | replica status, heartbeat and counters (`canyonos.agent.results.dropped` among them), drain flag | deleted when the replica is removed; heartbeat every `CANYONOS_POLL_INTERVAL` (5 s) |
+| `replica_failures:<agent>`                                        | the agent's last 50 replica failures, newest first, each `{"at", "replica_id", "reason"}` (`at` in epoch seconds): written by a replica that gives up, and by the Reconciler for one that stopped reporting or ran on another machine; the CanyonOS API reports the last hour | expires a day after its last write |
 | `limits:max_input_bytes`, `limits:max_running_seconds`, `limits:max_waiting_seconds` | each workflow's request limits from the `limits:` of its `policy.yaml`, by workflow name, on every machine's Redis | rewritten on each config publish |
 | `future:<future_id>`, `:children`, `:consumers`, `:logs`          | one call's record, the replicas waiting on it, and its logs. A root future in the main Redis also has `taken_by` and `taken_started_at`: the address of the replica that took it and that replica's process start time | deleted at cleanup; expires 24 h after its first write |
 | `request:<request_id>:futures`, `:context`, `:future`, `:waiting` | a request's futures, context, root future and open questions. `:waiting` is in the main Redis. Each entry is `{"future_id", "question", "asked_at", "expires_at", "agent", "address"}`, times in epoch ms. `address` is the asking replica's address, where the answer goes ([Answering a question](#answering-a-question)) | deleted at cleanup; expires 24 h after its first write, renewed while the request is open |

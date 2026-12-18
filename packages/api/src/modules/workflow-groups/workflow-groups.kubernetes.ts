@@ -19,6 +19,7 @@ import { core_answer } from './workflow-groups.core';
 import { refuse_while_rotating, unknown_workflow_group } from './workflow-groups.errors';
 import { with_group_lock } from './workflow-groups.lock';
 import { workflow_groups_repo } from './workflow-groups.repo';
+import { NO_REPLICA_FAILURES, with_replica_failures } from './workflow-groups.runtime';
 import {
   bundle_path,
   core_version,
@@ -29,6 +30,7 @@ import {
 } from './workflow-groups.sidecar';
 import type { CoreReply } from './workflow-groups.core';
 import type { WorkflowGroupRow } from './workflow-groups.repo';
+import type { ReplicaFailures } from './workflow-groups.runtime';
 import type { ApplyFailure, DeployReport, WorkflowGroupTarget } from './workflow-groups.target';
 import type {
   AgentStatus,
@@ -890,7 +892,10 @@ function endpoint_of(
   });
 }
 
-function agents_of(agents: CanyonAgent[], row: WorkflowGroupRow | null): AgentStatus[] {
+function agents_of(
+  agents: CanyonAgent[],
+  row: WorkflowGroupRow | null
+): Omit<AgentStatus, keyof ReplicaFailures>[] {
   const ids = workflow_ids(row?.config ?? null);
   return agents.map((agent) => {
     const ready = conditions_of(agent).Ready;
@@ -1244,8 +1249,14 @@ export const kubernetes_target: WorkflowGroupTarget = {
     try {
       const { project, agents } = await project_objects(deploy);
       report.endpoint = endpoint_of(workflow_group_id, project, row);
-      report.agents = agents_of(agents, row);
+      const statuses = agents_of(agents, row);
+      report.agents = statuses.map((agent) => ({ ...agent, ...NO_REPLICA_FAILURES }));
       report.redis_password_rotation = project ? rotation_of(project) : null;
+      try {
+        report.agents = (await with_replica_failures(workflow_group_id, statuses)) ?? report.agents;
+      } catch (error) {
+        report.errors.push(`Could not read the replica failures: ${message_of(error)}`);
+      }
     } catch (error) {
       report.errors.push(`Could not read the deploy in the cluster: ${message_of(error)}`);
     }

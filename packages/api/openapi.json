@@ -250,9 +250,42 @@
           "launch_error": {
             "type": "string",
             "nullable": true
+          },
+          "failures_last_hour": {
+            "type": "integer"
+          },
+          "last_failure": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "string"
+              },
+              "replica_id": {
+                "type": "string",
+                "nullable": true
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": ["at", "replica_id", "reason"],
+            "additionalProperties": false,
+            "nullable": true
+          },
+          "crashlooping": {
+            "type": "boolean"
           }
         },
-        "required": ["agent_id", "name", "desired_replicas", "running_replicas", "launch_error"],
+        "required": [
+          "agent_id",
+          "name",
+          "desired_replicas",
+          "running_replicas",
+          "launch_error",
+          "failures_last_hour",
+          "last_failure",
+          "crashlooping"
+        ],
         "additionalProperties": false
       },
       "LastApply": {

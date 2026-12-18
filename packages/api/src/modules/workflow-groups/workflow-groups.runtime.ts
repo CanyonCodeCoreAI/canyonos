@@ -15,6 +15,7 @@ import {
   LAUNCH_ERRORS_KEY,
   MACHINE_ERRORS_KEY,
   REDIS_PASSWORD_ROTATION_KEY,
+  replica_failures_key,
   replica_key,
   REQUEST_EVENTS_CHANNEL,
 } from '../registry/registry.contract';
@@ -24,7 +25,12 @@ import { read_endpoint, reported_endpoint } from '../runtime/runtime.endpoint';
 import { refuse_while_rotating } from './workflow-groups.errors';
 import { ROTATION_STATES } from './workflow-groups.types';
 import type { DeployReport } from './workflow-groups.target';
-import type { AgentStatus, Endpoint, RedisPasswordRotation } from './workflow-groups.types';
+import type {
+  AgentStatus,
+  Endpoint,
+  RedisPasswordRotation,
+  ReplicaFailure,
+} from './workflow-groups.types';
 
 // The running deploy's endpoint, agents, machine errors and Redis password rotation, read from
 // the workflow group's Redis as the Global Controller and the reconciler keep them there,
@@ -75,6 +81,73 @@ function desired_replicas(raw: string | null): number {
   return Number.isInteger(desired) ? Math.max(0, desired) : 0;
 }
 
+/** Failures in the last hour that make an agent crashlooping. */
+export const CRASHLOOP_FAILURES = 3;
+const FAILURE_WINDOW_MS = 3_600_000;
+
+const ReplicaFailureEntrySchema = z.object({
+  at: z.number(),
+  replica_id: z.string().nullable().catch(null),
+  reason: z.string(),
+});
+
+export type ReplicaFailures = Pick<
+  AgentStatus,
+  'failures_last_hour' | 'last_failure' | 'crashlooping'
+>;
+
+export const NO_REPLICA_FAILURES: ReplicaFailures = {
+  failures_last_hour: 0,
+  last_failure: null,
+  crashlooping: false,
+};
+
+/** How often `name`'s replicas failed in the last hour, and the newest failure, as its replicas
+ * and the reconciler record them; an entry that does not parse is skipped. */
+export async function read_replica_failures(
+  redis: RedisClient,
+  name: string,
+  now = Date.now()
+): Promise<ReplicaFailures> {
+  const failures = (await redis.lrange(replica_failures_key(name), 0, -1)).flatMap((raw) => {
+    const entry = ReplicaFailureEntrySchema.safeParse(parse_json(raw));
+    return entry.success ? [entry.data] : [];
+  });
+  const newest = failures.reduce<(typeof failures)[number] | null>(
+    (latest, failure) => (latest === null || failure.at > latest.at ? failure : latest),
+    null
+  );
+  const failures_last_hour = failures.filter(
+    (failure) => now - failure.at * 1000 <= FAILURE_WINDOW_MS
+  ).length;
+  const last_failure: ReplicaFailure | null = newest && {
+    at: new Date(newest.at * 1000).toISOString(),
+    replica_id: newest.replica_id,
+    reason: newest.reason,
+  };
+  return {
+    failures_last_hour,
+    last_failure,
+    crashlooping: failures_last_hour >= CRASHLOOP_FAILURES,
+  };
+}
+
+/** Each of `agents` with its replica failures from the workflow group's Redis; null while the
+ * dashboard knows no Redis of the group. */
+export function with_replica_failures(
+  workflow_group_id: string,
+  agents: Omit<AgentStatus, keyof ReplicaFailures>[]
+): Promise<AgentStatus[] | null> {
+  return with_group_redis(workflow_group_id, (redis) =>
+    Promise.all(
+      agents.map(async (agent) => ({
+        ...agent,
+        ...(await read_replica_failures(redis, agent.name)),
+      }))
+    )
+  );
+}
+
 /** Each published agent's desired and running replica counts and why its last launch failed,
  * if it did; none while no agent spec is published. */
 async function read_agents(
@@ -98,6 +171,7 @@ async function read_agents(
         desired_replicas: desired_replicas(await redis.get(desired_replicas_key(name))),
         running_replicas: await running_replicas(redis, name),
         launch_error: launch_errors[name] ?? null,
+        ...(await read_replica_failures(redis, name)),
       };
     })
   );

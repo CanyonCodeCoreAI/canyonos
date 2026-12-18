@@ -65,7 +65,7 @@ flowchart LR
 - The Local Controller starts the gateway before it loads the agent, and waits up to 60 seconds for `/healthz`.
 - The gateway has its own venv, `/opt/canyonos-gateway`, so the agent's dependencies stay untouched.
 - Every supported call goes through it, with no fallback to a direct call.
-- If it exits, the Local Controller restarts it. After 3 restarts it fails the replica, which is replaced.
+- If it exits, the Local Controller restarts it. After 3 restarts in a row it fails the replica, which is replaced. A gateway that ran 10 minutes before exiting starts the count over.
 
 ### How calls reach it
 

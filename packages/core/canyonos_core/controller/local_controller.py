@@ -54,6 +54,7 @@ try:
         count_dropped,
         is_impatient,
         mark_impatient,
+        record_replica_failure,
         write_unless_locked,
     )
     from canyonos_core.controller.utils import replica_identity, request_end
@@ -85,6 +86,7 @@ except ImportError:
         count_dropped,
         is_impatient,
         mark_impatient,
+        record_replica_failure,
         write_unless_locked,
     )
     import canyonos_replica_identity as replica_identity
@@ -205,6 +207,8 @@ RESULT_WAIT_MARGIN_SECONDS = 300
 ENDPOINT_LOG_SOURCE = "Endpoint"
 # Every outbound call goes through the gateway, so a gateway that keeps dying fails the replica.
 MAX_GATEWAY_RESTARTS = 3
+# A gateway that ran this long before exiting was not dying in a loop: its restarts start over.
+GATEWAY_STABLE_SECONDS = 600
 # Put on the request queue once a drain started by drain_until is over; run() then stops.
 _DRAINED = object()
 
@@ -398,6 +402,7 @@ class LocalController(object):
 
         # Agent LLM calls go through the gateway, so it starts before ready.
         self._gateway_restarts = 0
+        self._gateway_started_at = time.monotonic()
         self._redis_address = (redis_host, redis_port)
         if runs_agent:
             try:
@@ -406,6 +411,15 @@ class LocalController(object):
                 # The status key has no TTL, so a stale "healthy" would outlive
                 # this container.
                 self.redis.set(self._status_key, "failed")
+                try:
+                    record_replica_failure(
+                        self.redis.client,
+                        self.agent_name,
+                        replica_identity.from_environment(),
+                        "The LLM gateway did not start",
+                    )
+                except redis.RedisError as e:
+                    logger.warning("Could not record why this replica failed: %s", e)
                 self.server.stop(0)
                 raise
 
@@ -513,7 +527,7 @@ class LocalController(object):
         if self.agents is None:
             self._metrics_stop_event.set()
             self._metrics_thread.join(timeout=2)
-            self.mark_failed()
+            self.mark_failed("The agent failed to load")
             self.server.stop(0)
             stop_health_server(self._health_server)
             # Otherwise the gateway keeps the container alive, answering every
@@ -559,10 +573,17 @@ class LocalController(object):
         waits for before routing to it."""
         self._set_status("healthy")
 
-    def mark_failed(self):
+    def mark_failed(self, reason):
         """Set this replica's status to `failed`, so the Global Controller no longer
-        counts it as healthy. Best effort in Redis, as it starts a teardown."""
+        counts it as healthy, and add `reason` to its agent's replica failures, which the
+        CanyonOS API reports. Best effort in Redis, as it starts a teardown."""
         self._set_status("failed", best_effort=True)
+        try:
+            record_replica_failure(
+                self.redis.client, self.agent_name, self.replica_id, reason
+            )
+        except redis.RedisError as e:
+            logger.warning("Could not record why this replica failed: %s", e)
 
     def mark_stopped(self):
         self._set_status("stopped", best_effort=True)
@@ -764,21 +785,28 @@ class LocalController(object):
         return cpu_seconds / (cpu_read[1] - previous[1]) / (quota / period) * 100
 
     def _watch_llm_gateway(self):
-        """Restart the LLM gateway if it has exited. After MAX_GATEWAY_RESTARTS restarts, fail
-        this replica and stop serving and heartbeating instead, so the reconciler replaces it."""
+        """Restart the LLM gateway if it has exited. After MAX_GATEWAY_RESTARTS restarts in a
+        row, fail this replica and stop serving and heartbeating instead, so the reconciler
+        replaces it. A gateway that ran GATEWAY_STABLE_SECONDS before exiting starts the
+        count over, so occasional exits never add up to a failed replica."""
         # Only a replica that runs an agent starts a gateway.
         if not self.agent_files:
             return
         if self._gateway_process.poll() is None:
             return
         code = self._gateway_process.returncode
+        if time.monotonic() - self._gateway_started_at >= GATEWAY_STABLE_SECONDS:
+            self._gateway_restarts = 0
         if self._gateway_restarts >= MAX_GATEWAY_RESTARTS:
             logger.error(
                 "LLM gateway exited (code %s) after %d restarts; failing this replica",
                 code,
                 self._gateway_restarts,
             )
-            self.mark_failed()
+            self.mark_failed(
+                f"The LLM gateway exited {self._gateway_restarts + 1} times "
+                f"(last exit code {code})"
+            )
             self.server.stop(0)
             self._metrics_stop_event.set()
             return
@@ -790,6 +818,7 @@ class LocalController(object):
             MAX_GATEWAY_RESTARTS,
         )
         self._gateway_process = self._start_llm_gateway(*self._redis_address)
+        self._gateway_started_at = time.monotonic()
 
     def _metrics_loop(self):
         """Background thread: periodically publish replica metrics, refresh status, and
@@ -2749,8 +2778,8 @@ def main(port=50051):
     )
     try:
         controller.run()
-    except BaseException:
-        controller.mark_failed()
+    except BaseException as e:
+        controller.mark_failed(f"The replica stopped on an error: {e!r}"[:500])
         raise
 
 

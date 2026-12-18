@@ -63,12 +63,21 @@ class Endpoint(TypedDict, closed=True):
     status_url: str
 
 
+class LastFailure(TypedDict, closed=True):
+    at: str
+    replica_id: str | None
+    reason: str
+
+
 class AgentStatus(TypedDict, closed=True):
     agent_id: str | None
     name: str
     desired_replicas: int
     running_replicas: int
     launch_error: str | None
+    failures_last_hour: int
+    last_failure: LastFailure | None
+    crashlooping: bool
 
 
 class LastApply(TypedDict, closed=True):

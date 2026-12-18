@@ -23,6 +23,7 @@ import {
   seed_endpoint,
   seed_reconciler_errors,
   seed_replica,
+  seed_replica_failures,
   seed_running_workflow,
   seed_scaling_agents,
   with_test_redis,
@@ -871,6 +872,13 @@ describe('canyonos deploy registers the workflow group with the dashboard, and t
     // Still starting: its launch has not written its address.
     await seed_replica('app.Alpha', 'app.Alpha-5e6f7a8b', null);
     await seed_reconciler_errors({ 'app.Beta': 'no such image' }, { 't3.small': 'quota' });
+    // Three in the last hour make it crashlooping; one from two hours ago doesn't count.
+    await seed_replica_failures('app.Beta', [
+      { seconds_ago: 7200, replica_id: 'app.Beta-00000000', reason: 'old' },
+      { seconds_ago: 600, replica_id: 'app.Beta-11111111', reason: 'first' },
+      { seconds_ago: 300, replica_id: 'app.Beta-22222222', reason: 'second' },
+      { seconds_ago: 60, replica_id: 'app.Beta-33333333', reason: 'The LLM gateway exited' },
+    ]);
 
     const running = await group_status_when(group_id, ({ endpoint }) => endpoint !== null);
     expect(running).toMatchObject({
@@ -886,6 +894,9 @@ describe('canyonos deploy registers the workflow group with the dashboard, and t
           desired_replicas: 2,
           running_replicas: 1,
           launch_error: null,
+          failures_last_hour: 0,
+          last_failure: null,
+          crashlooping: false,
         },
         {
           agent_id: Bun.randomUUIDv5('app.Beta', workflow_id),
@@ -893,6 +904,13 @@ describe('canyonos deploy registers the workflow group with the dashboard, and t
           desired_replicas: 0,
           running_replicas: 0,
           launch_error: 'no such image',
+          failures_last_hour: 3,
+          last_failure: {
+            at: expect.any(String),
+            replica_id: 'app.Beta-33333333',
+            reason: 'The LLM gateway exited',
+          },
+          crashlooping: true,
         },
       ],
       machine_errors: { 't3.small': 'quota' },
