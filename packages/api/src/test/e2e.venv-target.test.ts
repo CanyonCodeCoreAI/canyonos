@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import postgres from 'postgres';
 
 import type { WorkflowGroupStatus } from '@api/modules/workflow-groups/workflow-groups.types';
 
@@ -28,6 +29,8 @@ const core = join(root, 'core.sh');
 const calls_log = join(root, 'calls.log');
 const authorized = bearer(TEST_DEPLOY_KEY);
 const APPLY_TIMEOUT_MS = 30_000;
+// Status reads while a second connection writes on the PGlite socket.
+const SHARED_SOCKET_ROUNDS = 100;
 
 // `core.sh -m canyonos_core.cli <command> ...`: each call adds a line to calls.log, its command,
 // cwd, CANYONOS_TARGET and env names. `run-deploy` reports itself up, answers each reload, records
@@ -300,6 +303,47 @@ describe('the venv target', () => {
     },
     APPLY_TIMEOUT_MS + 5_000
   );
+
+  test("the API's queries and a Global Controller's writes share the PGlite socket", async () => {
+    // As a venv Global Controller writes telemetry: a transaction begun with a simple query,
+    // then a statement with parameters, which uses the session's unnamed statement.
+    const controller = postgres({
+      path: join(database, '.s.PGSQL.5432'),
+      max: 1,
+      onnotice: () => undefined,
+    });
+    const write_errors: string[] = [];
+    let writing = true;
+    const writes = (async () => {
+      while (writing) {
+        await controller
+          .begin((tx) =>
+            tx.unsafe(
+              'insert into workflow_requests (request_id, workflow_group_id, workflow_id) ' +
+                'values ($1, $2, $3)',
+              [crypto.randomUUID(), crypto.randomUUID(), 'hello']
+            )
+          )
+          .catch((error: Error) => write_errors.push(error.message));
+      }
+    })();
+    // A status looks the workflow group up with a statement with parameters too, and answers
+    // 404 for one it doesn't find.
+    const unknown = crypto.randomUUID();
+    const other_answers: string[] = [];
+    try {
+      for (let i = 0; i < SHARED_SOCKET_ROUNDS; i++) {
+        const answer = await v1(`/${unknown}`);
+        if (answer.status !== 404) other_answers.push(`${answer.status} ${await answer.text()}`);
+      }
+    } finally {
+      writing = false;
+      await writes;
+      await controller.end();
+    }
+    expect(other_answers).toEqual([]);
+    expect(write_errors).toEqual([]);
+  }, 30_000);
 
   test('logs returns the tail of controller.log', async () => {
     const tail = await v1(`/${FAILING}/logs/controller?tail=2`);

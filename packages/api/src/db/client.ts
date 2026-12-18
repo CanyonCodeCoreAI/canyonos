@@ -17,6 +17,28 @@ import { config } from '@core/env';
 const CONNECT_TIMEOUT_S = 5;
 // This API's one connection, plus one for each workflow group's Global Controller.
 const PGLITE_MAX_CONNECTIONS = 100;
+// The extended-query messages after which a query stays open until its connection's Sync:
+// Parse, Bind, Describe, Execute, Close and Flush.
+const OPEN_QUERY_MESSAGES = new Set(
+  ['P', 'B', 'D', 'E', 'C', 'H'].map((type) => type.charCodeAt(0))
+);
+
+/** `db`, whose isInTransaction() is also true while a connection's extended query waits for its
+ * Sync. PGLiteSocketServer runs every connection's messages on PGlite's one session, one message
+ * at a time, and switches to another connection only while isInTransaction() is false. Between a
+ * Parse and its Sync, another connection's simple query or Parse would drop or replace the
+ * session's unnamed statement, and the Bind after it would fail. */
+function holding_open_queries(db: PGlite): PGlite {
+  const exec_message = db.execProtocolRawStream.bind(db);
+  const in_transaction_block = db.isInTransaction.bind(db);
+  let query_open = false;
+  db.execProtocolRawStream = (message, options) => {
+    query_open = OPEN_QUERY_MESSAGES.has(message[0] ?? 0);
+    return exec_message(message, options);
+  };
+  db.isInTransaction = () => query_open || in_transaction_block();
+  return db;
+}
 
 // A folder DATABASE_URL is PGlite, served on a Unix socket in it to venv Global Controllers too.
 const pglite_socket = /^postgres(ql)?:/.test(config.database.url)
@@ -27,7 +49,7 @@ if (pglite_socket) {
   // A process that was killed leaves its socket file behind.
   rmSync(pglite_socket, { force: true });
   pglite_server = new PGLiteSocketServer({
-    db: await PGlite.create(config.database.url),
+    db: holding_open_queries(await PGlite.create(config.database.url)),
     path: pglite_socket,
     maxConnections: PGLITE_MAX_CONNECTIONS,
   });
