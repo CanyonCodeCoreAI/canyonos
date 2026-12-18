@@ -2031,7 +2031,10 @@ class GlobalController(ControllerContext):
 
     def _trigger_cleanup(self):
         """Drain completed requests whose futures are gone, and delete every delivered
-        one's keys from every machine's Redis."""
+        one's keys from every machine's Redis. A request is judged on every machine's
+        futures, so a machine whose Redis does not answer within its client's timeouts
+        (redis_client.timeout_options) ends the cycle before anything is cleaned up on
+        any machine; the next cycle tries again."""
         # Falls back to self.redis alone if machine_redis is unset/empty.
         machine_redis_map = getattr(self, "machine_redis", None) or {}
         redis_clients = list(machine_redis_map.values()) or [self.redis]
@@ -2079,7 +2082,9 @@ class GlobalController(ControllerContext):
                 )
 
         # One round trip per machine, each in its own thread, so a slow Redis does not
-        # hold up the others.
+        # delay the others' cleanup. The block still waits for every thread, but a Redis
+        # that stopped answering fails within its client's timeouts, so it delays the
+        # next cycle rather than stopping it.
         with ThreadPoolExecutor(max_workers=len(redis_clients)) as executor:
             list(executor.map(clean, redis_clients))
         logger.info(
