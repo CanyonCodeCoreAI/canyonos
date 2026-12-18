@@ -126,7 +126,10 @@ path you explicitly configured.
 The AWS-side key pair is always automatic either way: canyonos imports
 whichever key you end up with (generated or your own) into AWS on first use,
 named `canyonos-ec2-<workflow_group_id>-<pubkey hash>`, so the AMI never needs the
-key pre-authorized.
+key pre-authorized. When deployed from an EC2 machine, the key pair is tagged
+`canyonos-deployed-from=<that machine's id>` like the agent machines, so tearing that
+machine down with `canyonos provision` deletes it too. Tagging it needs `ec2:CreateTags`
+on `ImportKeyPair`; without that the key pair is imported untagged.
 
 ## [OPTIONAL] Creating your own AMI
 

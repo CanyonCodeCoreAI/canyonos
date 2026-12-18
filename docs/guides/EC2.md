@@ -309,18 +309,20 @@ is listed with how many agent machines it runs, since those go with it.
 
 Teardown lists what it will delete before deleting anything:
 
-| What                                             | Deleted when                                                                                                                     |
-| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
-| The Global Controller machine                    | Always                                                                                                                           |
-| Its security group                               | Provisioning created it, and no other running machine uses it                                                                    |
-| The key pair, and its private key under `~/.ssh` | Provisioning created it, no other running machine uses it, and you say yes                                                       |
-| Agent machines still running                     | They carry its `canyonos-deployed-from=<machine ID>` tag, or run in a security group provisioning created for it that is deleted |
+| What                                                                    | Deleted when                                                                                                                                         |
+| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The Global Controller machine                                           | Always                                                                                                                                               |
+| Its security group                                                      | Provisioning created it, and no other running machine uses it                                                                                        |
+| The key pair, and its private key under `~/.ssh`                        | Provisioning created it, no other running machine uses it, and you say yes                                                                           |
+| Agent machines still running                                            | They carry its `canyonos-deployed-from=<machine ID>` tag, or run in a security group provisioning created for it that is deleted                     |
+| The agent machines' key pair, `canyonos-ec2-<workflow group ID>-<hash>` | It carries its `canyonos-deployed-from=<machine ID>` tag, or an agent machine deleted with it launched with it, and no other running machine uses it |
 
 Teardown only deletes resources tagged with that machine's provision ID
-(`CreatedBy=canyonos provision`, `canyonos-provision=<provision ID>`). A security group
-or key pair you chose yourself is kept, and so is the `canyonos-controller` role:
-delete it in the IAM console once nothing uses it. Keep a key pair you've used anywhere
-AWS can't see, such as GitHub.
+(`CreatedBy=canyonos provision`, `canyonos-provision=<provision ID>`), or made by its
+deploys. A security group or key pair you chose yourself is kept, and so is the
+`canyonos-controller` role: delete it in the IAM console once nothing uses it. Keep a
+key pair you've used anywhere AWS can't see, such as GitHub. The agent machines' key
+pair goes without asking: its private key is on the Global Controller machine.
 
 ## Configuration
 

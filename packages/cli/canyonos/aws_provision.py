@@ -9,7 +9,8 @@ the machine goes and how it is reached, then launch an EC2 machine that runs
 Nothing is created in AWS until you confirm the summary, except a default VPC when the
 region has no VPC at all. A run that stops partway removes what it created. Everything
 a run creates is tagged with its provision ID, so tearing it down later deletes
-that machine with its own security group and key pair, and nothing you made yourself.
+that machine with its own security group and key pair, the agent machines it deployed
+and their key pair, and nothing you made yourself.
 The machine's subnet and security group are what its agent machines get too: when the
 `ec2-pool:` or `ec2-assign:` section of `workflow_config.yaml` leaves them out, the EC2
 provider reads them from the machine it runs on.
@@ -103,11 +104,15 @@ CONTROLLER_POLICY = {
                 "StringEquals": {"aws:ResourceTag/CreatedBy": "EC2 Fast Launch"}
             },
         },
+        # Only tags given at creation: the agent machines', and the key pair's that a
+        # deploy imports for them.
         {
             "Effect": "Allow",
             "Action": "ec2:CreateTags",
             "Resource": "*",
-            "Condition": {"StringEquals": {"ec2:CreateAction": "RunInstances"}},
+            "Condition": {
+                "StringEquals": {"ec2:CreateAction": ["RunInstances", "ImportKeyPair"]}
+            },
         },
     ],
 }
@@ -205,9 +210,11 @@ def release_exists(version):
 OLD_CREATED_BY = ("canyonos install", "canyonos setup")
 OLD_ID_TAGS = ("canyonos-install", "canyonos-setup")
 # How the EC2 provider tags the agent machines it launches: by what made them, and with
-# the EC2 id of the machine that deployed them.
+# the EC2 id of the machine that deployed them. The key pair it imports for them gets
+# that id too, and its name starts with AGENT_KEY_PAIR_PREFIX.
 AGENT_CREATED_BY = "EC2 Fast Launch"
 DEPLOYED_FROM_TAG = "canyonos-deployed-from"
+AGENT_KEY_PAIR_PREFIX = "canyonos-ec2-"
 # A terminated machine's network interface takes a while to let go of its group.
 GROUP_RELEASE_SECONDS = 120
 LIVE_STATES = ["pending", "running", "stopping", "stopped"]
@@ -520,15 +527,41 @@ def _live_machines(ec2, filters):
 
 def removal_plan(ec2, provision_id, machine_ids=(), id_tag=PROVISION_ID_TAG):
     """What tearing down one provision run deletes: the given machines, and the security groups
-    and key pairs tagged with its provision ID. Never touches a key pair or group provisioning
-    didn't make. A tagged one that another running machine still uses is kept, under
-    `kept` with the machines using it. The agent machines the given machines deployed
+    and key pairs tagged with its provision ID. The agent machines the given machines deployed
     are terminated too, and so are any in a removed group, since they would keep it from
-    being deleted. `tags` holds each removed group,
-    agent machine and key pair's `provenance`."""
+    being deleted. So are the key pairs the deploy made for them, under
+    `agent_key_names`: those tagged with a given machine's id, and those the removed
+    agent machines launched with, which a deploy from before that tag left untagged.
+    Never touches a key pair or group that neither provisioning nor a deploy made. One that
+    another running machine still uses is kept, under `kept` with the machines using it.
+    `tags` holds each removed group, agent machine and key pair's `provenance`."""
     machine_ids = list(machine_ids)
     by_provision = [{"Name": f"tag:{id_tag}", "Values": [provision_id]}]
-    group_ids, agent_ids, key_names, kept, tags = [], [], [], {}, {}
+    group_ids, agent_ids, key_names, agent_key_names = [], [], [], []
+    kept, tags = {}, {}
+    # The deploy's key pairs the removed agent machines launched with.
+    launched_with = set()
+
+    def remove_agent(agent):
+        if agent["InstanceId"] not in agent_ids:
+            agent_ids.append(agent["InstanceId"])
+            tags[agent["InstanceId"]] = provenance(agent)
+            if agent.get("KeyName", "").startswith(AGENT_KEY_PAIR_PREFIX):
+                launched_with.add(agent["KeyName"])
+
+    def remove_key_pair(pair, names):
+        name = pair["KeyName"]
+        others = [
+            m["InstanceId"]
+            for m in _live_machines(ec2, [{"Name": "key-name", "Values": [name]}])
+            if m["InstanceId"] not in machine_ids + agent_ids
+        ]
+        if others:
+            kept[f"key pair {name}"] = others
+        else:
+            names.append(name)
+            tags[name] = provenance(pair)
+
     for group in _all(
         ec2, "describe_security_groups", "SecurityGroups", Filters=by_provision
     ):
@@ -549,37 +582,27 @@ def removal_plan(ec2, provision_id, machine_ids=(), id_tag=PROVISION_ID_TAG):
         group_ids.append(group_id)
         tags[group_id] = provenance(group)
         for agent in agents:
-            if agent["InstanceId"] not in agent_ids:
-                agent_ids.append(agent["InstanceId"])
-                tags[agent["InstanceId"]] = provenance(agent)
-    deployed = (
-        _live_machines(
-            ec2, [{"Name": f"tag:{DEPLOYED_FROM_TAG}", "Values": machine_ids}]
-        )
-        if machine_ids
-        else []
-    )
-    for agent in deployed:
-        if agent["InstanceId"] not in agent_ids:
-            agent_ids.append(agent["InstanceId"])
-            tags[agent["InstanceId"]] = provenance(agent)
+            remove_agent(agent)
+    agent_pairs = []
+    if machine_ids:
+        deployed_from = [{"Name": f"tag:{DEPLOYED_FROM_TAG}", "Values": machine_ids}]
+        for agent in _live_machines(ec2, deployed_from):
+            remove_agent(agent)
+        agent_pairs += ec2.describe_key_pairs(Filters=deployed_from)["KeyPairs"]
+    if launched_with:
+        agent_pairs += ec2.describe_key_pairs(
+            Filters=[{"Name": "key-name", "Values": sorted(launched_with)}]
+        )["KeyPairs"]
     for pair in ec2.describe_key_pairs(Filters=by_provision)["KeyPairs"]:
-        name = pair["KeyName"]
-        others = [
-            m["InstanceId"]
-            for m in _live_machines(ec2, [{"Name": "key-name", "Values": [name]}])
-            if m["InstanceId"] not in machine_ids + agent_ids
-        ]
-        if others:
-            kept[f"key pair {name}"] = others
-        else:
-            key_names.append(name)
-            tags[name] = provenance(pair)
+        remove_key_pair(pair, key_names)
+    for pair in {pair["KeyName"]: pair for pair in agent_pairs}.values():
+        remove_key_pair(pair, agent_key_names)
     return {
         "machine_ids": machine_ids,
         "agent_ids": agent_ids,
         "group_ids": group_ids,
         "key_names": key_names,
+        "agent_key_names": agent_key_names,
         "kept": kept,
         "tags": tags,
     }
@@ -611,6 +634,10 @@ def describe_plan(plan, ssh_dir=None, with_tags=False):
         lines.append(line("key pair", key_name))
         if (ssh_dir / f"{key_name}.pem").exists():
             lines.append(f"private key {ssh_dir / f'{key_name}.pem'}")
+    lines += [
+        line("agent machines' key pair", key_name)
+        for key_name in plan["agent_key_names"]
+    ]
     return lines
 
 
@@ -635,7 +662,9 @@ def remove_resources(ec2, plan, ssh_dir=None, group_release_seconds=None):
     """Delete what a removal plan lists: terminate the machines and wait until they are
     gone, then delete the security groups, the key pairs, and the private keys saved
     for them under `~/.ssh`. Returns what was removed, one line each. Callers confirm
-    the key pairs with you first and take out any you keep."""
+    the key pairs provisioning made (`key_names`) with you first and take out any you
+    keep. The agent machines' key pairs go with them: their private key is on the
+    machine that deployed them."""
     removed = describe_plan(plan, ssh_dir)
     machine_ids = plan["machine_ids"] + plan["agent_ids"]
     if machine_ids:
@@ -653,6 +682,8 @@ def remove_resources(ec2, plan, ssh_dir=None, group_release_seconds=None):
     for key_name in plan["key_names"]:
         ec2.delete_key_pair(KeyName=key_name)
         (ssh_dir / f"{key_name}.pem").unlink(missing_ok=True)
+    for key_name in plan["agent_key_names"]:
+        ec2.delete_key_pair(KeyName=key_name)
     return removed
 
 
@@ -825,7 +856,8 @@ class _AwsProvision:
     def teardown(self):
         """Run `canyonos provision` → Tear down: sign in, pick a region and one of
         the Global Controller machines provisioned there, then remove it with what
-        provisioning made for it and the agent machines it deployed."""
+        provisioning made for it, and the agent machines it deployed with their key
+        pair."""
         self.session = self._sign_in()
         self.region = self._choose_region(warn_about_ami=False)
         self.ec2 = self.session.client("ec2", region_name=self.region)
@@ -865,7 +897,7 @@ class _AwsProvision:
         machine_id = self._chosen_machine(machines) or pick(
             entries,
             "Which Global Controller machine should be removed? "
-            "Its agent machines are removed with it.",
+            "Its agent machines and their key pair are removed with it.",
         )
         machine = next(m for m in machines if m["InstanceId"] == machine_id)
         id_tag = next(
@@ -885,6 +917,7 @@ class _AwsProvision:
                 "agent_ids": [],
                 "group_ids": [],
                 "key_names": [],
+                "agent_key_names": [],
                 "kept": {},
                 "tags": {},
             }
@@ -892,7 +925,8 @@ class _AwsProvision:
         if plan["key_names"] and not self._confirm_key_removal(plan["key_names"]):
             plan["key_names"] = []
         for resource, users in plan["kept"].items():
-            ui.say(f"Keeping {resource}: {', '.join(users)} still use it.")
+            verb = "uses" if len(users) == 1 else "use"
+            ui.say(f"Keeping {resource}: {', '.join(users)} still {verb} it.")
         ui.say("This removes:")
         for line in describe_plan(plan, with_tags=True):
             ui.say(f"  {line}")

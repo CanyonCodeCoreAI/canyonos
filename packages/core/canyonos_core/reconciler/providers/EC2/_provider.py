@@ -42,8 +42,9 @@ METADATA_URL = "http://169.254.169.254/latest"
 METADATA_TIMEOUT_SECONDS = 2
 # How long an unreachable metadata service is taken as the answer before asking again.
 METADATA_RETRY_SECONDS = 60
-# Tags each agent machine with the EC2 id of the machine that deployed it, so tearing
-# down that machine (`canyonos provision`) finds its agent machines too.
+# Tags each agent machine, and the key pair they launch with, with the EC2 id of the
+# machine that deployed them, so tearing down that machine (`canyonos provision`) finds
+# them too.
 DEPLOYED_FROM_TAG = "canyonos-deployed-from"
 # Section keys that default to the deploying machine's own network.
 NETWORK_KEYS = ("region", "subnet_id", "security_group_ids")
@@ -224,6 +225,11 @@ def _ensure_key_pair_imported(cfg, key_path, client):
     (rather than one fixed name) keeps unrelated workflow groups, and a key that gets
     regenerated after the original file is lost, from colliding under the same
     AWS key pair name and silently drifting out of sync with it.
+
+    Deployed from an EC2 machine, the key pair is tagged with that machine's id like the
+    agent machines are, so tearing it down with `canyonos provision` removes it too. A
+    role that can't tag a key pair, such as one an older `canyonos provision` made, gets
+    it untagged.
     """
     public_key = subprocess.run(
         ["ssh-keygen", "-y", "-f", key_path],
@@ -236,17 +242,52 @@ def _ensure_key_pair_imported(cfg, key_path, client):
     key_name = f"canyonos-ec2-{deployment_id}-{fingerprint}"
     from botocore.exceptions import ClientError
 
+    request = {"KeyName": key_name, "PublicKeyMaterial": public_key}
+    own_machine = _deploying_machine()
+    if own_machine:
+        request["TagSpecifications"] = [
+            {
+                "ResourceType": "key-pair",
+                "Tags": [
+                    {"Key": DEPLOYED_FROM_TAG, "Value": own_machine["machine_id"]}
+                ],
+            }
+        ]
+
     imported = (cfg["region"], key_name)
     with _key_pair_lock:
         if imported in _imported_key_pairs:
             return key_name
         try:
-            client.import_key_pair(KeyName=key_name, PublicKeyMaterial=public_key)
+            _import_key_pair(client, request)
         except ClientError as exc:
-            if exc.response.get("Error", {}).get("Code") != "InvalidKeyPair.Duplicate":
+            code = exc.response.get("Error", {}).get("Code")
+            if code != "UnauthorizedOperation" or "TagSpecifications" not in request:
                 raise
+            logger.warning(
+                "Importing key pair %s without its %s tag: this machine may not tag "
+                "key pairs (ec2:CreateTags on ImportKeyPair), so tearing it down with "
+                "`canyonos provision` finds the key pair only while an agent machine "
+                "uses it.",
+                key_name,
+                DEPLOYED_FROM_TAG,
+            )
+            del request["TagSpecifications"]
+            _import_key_pair(client, request)
         _imported_key_pairs.add(imported)
     return key_name
+
+
+def _import_key_pair(client, request):
+    """Import a key pair, taking one already under its name as the same key: the name
+    holds a hash of the public key."""
+    from botocore.exceptions import ClientError
+
+    try:
+        client.import_key_pair(**request)
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") != "InvalidKeyPair.Duplicate":
+            raise
 
 
 def start_machine(machine_spec, launch_id):
