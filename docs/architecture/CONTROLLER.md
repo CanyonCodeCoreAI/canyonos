@@ -655,9 +655,10 @@ the path writes into. Its fields are in `controller/FUTURE_SCHEMA.md`.
   The [LLM Gateway](LLM_GATEWAY.md#telemetry) adds its telemetry.
 - When a request's root call finishes, its ID goes into `request:completed`.
 - The Global Controller's cleanup thread collects those, stores their telemetry in the
-  CanyonOS API's database and hands it to the OTel Collector, then cleans each one up in
-  every machine's Redis itself (`controller/utils/request_cleanup.py`), in one round trip per
-  machine.
+  CanyonOS API's database and hands it to the OTel Collector
+  (`otel_writer.deliver_completed_requests`, a few round trips per machine, all machines at
+  once, and a few more per 200 calls of a backlog), then cleans each one up in every machine's Redis itself
+  (`controller/utils/request_cleanup.py`), in one round trip per machine.
 - The Global Controller marks a request delivered (`telemetry:delivered:<request_id>`)
   only after the CanyonOS API's database stored its spans and logs. While that database
   does not answer, the request stays in Redis and is tried again each cycle. A database

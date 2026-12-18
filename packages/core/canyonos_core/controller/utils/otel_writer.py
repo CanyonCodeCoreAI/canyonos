@@ -13,6 +13,7 @@ import collections
 import json
 import logging
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 from canyonos_core.controller.utils import (
     otel_collector,
@@ -32,6 +33,10 @@ from canyonos_core.llm_gateway import pricing
 logger = logging.getLogger(__name__)
 
 DELIVERED_MARKER_TTL_SECONDS = 24 * 3600
+# The futures whose records deliver_completed_requests reads from a Redis in one round
+# trip. Redis holds a pipeline's replies in memory, counted toward its limit, until they
+# are read, so a backlog is read in steps of this size (as redis_memory._BATCH).
+_FUTURES_PER_READ = 200
 # How many of its own log rows the Global Controller keeps while the CanyonOS API's
 # database does not answer.
 MAX_KEPT_ROWS = 10_000
@@ -65,9 +70,10 @@ def _normalize_json_text(value):
     return value
 
 
-def _span_row(raw, redis_client, workflow_group_id):
+def _span_row(raw, hourly_costs, workflow_group_id):
     """One finished future row from Redis as a span row with typed values and its costs,
-    or None when it lacks a future or request id. `redis_client` is read for the agent's hourly cost."""
+    or None when it lacks a future or request id. `hourly_costs` holds each replica's
+    hourly cost (_hourly_costs)."""
     fid = raw.get("future_id")
     session_id = raw.get("request_id")
     if not fid or not session_id:
@@ -118,11 +124,7 @@ def _span_row(raw, redis_client, workflow_group_id):
         _log_cost_failure("Token cost", e)
         token_cost = 0.0
     try:
-        hourly_cost = (
-            redis_client.get(f"agent:{replica_id}:hourly_cost")
-            if redis_client is not None and replica_id
-            else None
-        )
+        hourly_cost = hourly_costs.get(replica_id)
         server_cost = float(hourly_cost or 0) * (finished_at - started_at) / 3600e9
     except Exception as e:
         _log_cost_failure("Server cost", e)
@@ -437,29 +439,49 @@ def _pull_telemetry(redis_client, finished=None):
 
 
 def _read_futures(redis_client, future_ids):
-    """Rows for exactly these futures, from one Redis (missing ones skipped)."""
+    """Rows for exactly these futures, from one Redis (missing ones skipped), in one
+    round trip."""
+    future_ids = list(future_ids)
+    hashes = redis_client.hashes(f"future:{future_id}" for future_id in future_ids)
     rows = []
-    for future_id in future_ids:
-        data = redis_client.hgetall(f"future:{future_id}")
+    for future_id, data in zip(future_ids, hashes):
         if data:
             data["future_id"] = data.get("id") or future_id
             rows.append(data)
     return rows
 
 
+def _hourly_costs(redis_client, replica_ids):
+    """Each replica's hourly cost in `redis_client`, by replica ID, in one round trip.
+    Empty when it can't be read, so their spans cost no server time."""
+    replica_ids = [replica_id for replica_id in set(replica_ids) if replica_id]
+    if not replica_ids:
+        return {}
+    try:
+        costs = redis_client.mget(
+            [f"agent:{replica_id}:hourly_cost" for replica_id in replica_ids]
+        )
+    except Exception as e:
+        _log_cost_failure("Server cost", e)
+        return {}
+    return dict(zip(replica_ids, costs))
+
+
 def _records(rows, redis_client, workflow_group_id, workflow_ids, log_cursors=None):
     """The span and log records of these future rows, in the shape of the dashboard's
     tables, and the log cursors past the logs read (_stream_entries): a span for each
     finished future, and every log, or with `log_cursors` only the logs not read before.
-    Each gets its agent's workflow_id from `workflow_ids`, by workflow name."""
+    Each gets its agent's workflow_id from `workflow_ids`, by workflow name, and its
+    replica's hourly cost from `redis_client`, the Redis the rows were read from."""
     for row in rows:
         # A future's service is its agent, named `<workflow>.<agent>`.
         row["workflow_id"] = workflow_ids.get(row.get("service", "").partition(".")[0])
+    finished = [raw for raw in rows if raw.get("finished_at")]
+    hourly_costs = _hourly_costs(redis_client, (raw.get("agent") for raw in finished))
     spans = [
         postgres_writer.span_record(span)
-        for raw in rows
-        if raw.get("finished_at")
-        and (span := _span_row(raw, redis_client, workflow_group_id))
+        for raw in finished
+        if (span := _span_row(raw, hourly_costs, workflow_group_id))
     ]
     stream_entries, read_to = _stream_entries(redis_client, rows, log_cursors)
     logs = [
@@ -508,6 +530,14 @@ def send_telemetry(
     return rows
 
 
+def _on_each_machine(redis_clients, step):
+    """`step(redis_client)` on every machine's Redis at once, each in its own thread, so
+    a slow Redis does not hold up the others. Returns the results in `redis_clients`'
+    order; once every step has ended, raises the first error in that order."""
+    with ThreadPoolExecutor(max_workers=len(redis_clients)) as executor:
+        return list(executor.map(step, redis_clients))
+
+
 def deliver_completed_requests(
     redis_clients, request_ids, workflow_group_id, workflow_ids
 ):
@@ -520,6 +550,10 @@ def deliver_completed_requests(
     While the CanyonOS API's database does not answer, no request is marked, so cleanup
     keeps every record in Redis until it is stored.
 
+    Each step reads or writes every machine's Redis at once, in a few round trips per
+    machine however many requests there are; a backlog of more than _FUTURES_PER_READ
+    futures takes a few more per _FUTURES_PER_READ.
+
     Returns ``(delivered, gone, stored)``: ``delivered`` requests have every expected
     future terminal and are now marked; ``gone`` requests have no futures left on any
     machine -- already cleaned up -- so they can leave ``request:completed``; ``stored``
@@ -531,36 +565,55 @@ def deliver_completed_requests(
         return set(), set(), set()
 
     def futures_of(requests):
+        requests = list(requests)
+        names = [f"request:{request_id}:futures" for request_id in requests]
         expected = {request_id: set() for request_id in requests}
-        for redis_client in redis_clients:
-            for request_id in requests:
-                expected[request_id].update(
-                    redis_client.smembers(f"request:{request_id}:futures")
-                )
+        futures_by_machine = _on_each_machine(
+            redis_clients, lambda client: client.sets(names)
+        )
+        for futures in futures_by_machine:
+            for request_id, future_ids in zip(requests, futures):
+                expected[request_id] |= future_ids
         return expected
 
     # Marked on any machine by an earlier cycle: delivered already, nothing to re-read;
     # only whether its futures are gone yet matters.
-    marked = {
-        request_id
-        for request_id in request_ids
-        if any(
-            redis_client.get(f"telemetry:delivered:{request_id}")
-            for redis_client in redis_clients
+    ordered_request_ids = list(request_ids)
+    markers = [
+        f"telemetry:delivered:{request_id}" for request_id in ordered_request_ids
+    ]
+    marked = set()
+    for values in _on_each_machine(redis_clients, lambda client: client.mget(markers)):
+        marked.update(
+            request_id
+            for request_id, value in zip(ordered_request_ids, values)
+            if value
         )
-    }
     pending = request_ids - marked
 
     # Only these requests' futures are read (not every future in Redis), from every
     # machine, and written before anything is judged.
-    wanted = set().union(*futures_of(pending).values()) if pending else set()
+    wanted = list(set().union(*futures_of(pending).values())) if pending else []
     terminal_by_request = {request_id: set() for request_id in request_ids}
     spans, logs = {}, {}
-    for redis_client in redis_clients:
-        rows = _read_futures(redis_client, wanted)
-        client_spans, client_logs, _ = _records(
-            rows, redis_client, workflow_group_id, workflow_ids
-        )
+
+    def read(redis_client):
+        """This Redis's rows of the wanted futures and their span and log records,
+        _FUTURES_PER_READ futures per round trip."""
+        rows, client_spans, client_logs = [], [], []
+        for start in range(0, len(wanted), _FUTURES_PER_READ):
+            batch_rows = _read_futures(
+                redis_client, wanted[start : start + _FUTURES_PER_READ]
+            )
+            batch_spans, batch_logs, _ = _records(
+                batch_rows, redis_client, workflow_group_id, workflow_ids
+            )
+            rows += batch_rows
+            client_spans += batch_spans
+            client_logs += batch_logs
+        return rows, client_spans, client_logs
+
+    for rows, client_spans, client_logs in _on_each_machine(redis_clients, read):
         spans.update((record["span_id"], record) for record in client_spans)
         logs.update((record["log_id"], record) for record in client_logs)
         for row in rows:
@@ -596,13 +649,19 @@ def deliver_completed_requests(
     if not sent:
         # Left unmarked, so the next cycle reads and forwards them again.
         delivered -= newly_delivered
-    for redis_client in redis_clients:
+
+    def mark(redis_client):
+        pipe = redis_client.client.pipeline(transaction=False)
         for request_id in delivered:
-            redis_client.set(
+            pipe.set(
                 f"telemetry:delivered:{request_id}",
                 "1",
                 ex=DELIVERED_MARKER_TTL_SECONDS,
             )
+        pipe.execute()
+
+    if delivered:
+        _on_each_machine(redis_clients, mark)
     # Only a request whose calls have all finished counts as stored: one with a call
     # still running has records to come.
     complete = {

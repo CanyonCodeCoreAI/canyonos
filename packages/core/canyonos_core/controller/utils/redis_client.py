@@ -622,6 +622,13 @@ class RedisClient(object):
             return self._decode(value)
         return None
 
+    def mget(self, keys):
+        """The value of each key in `keys`, in one round trip; None for a missing one."""
+        return [
+            self._decode(value) if value is not None else None
+            for value in self.client.mget(keys)
+        ]
+
     def delete(self, *keys):
         """Delete one or more keys from Redis."""
         self.client.delete(*keys)
@@ -715,6 +722,18 @@ class RedisClient(object):
         data = self.client.hgetall(name)
         return {self._decode(k): self._decode(v) for k, v in data.items()}
 
+    def hashes(self, names):
+        """Every hash in `names`, each read whole, in one round trip; a missing one
+        reads as empty. Redis holds every reply in memory until all are read, so keep
+        `names` to a batch."""
+        pipe = self.client.pipeline(transaction=False)
+        for name in names:
+            pipe.hgetall(name)
+        return [
+            {self._decode(k): self._decode(v) for k, v in data.items()}
+            for data in pipe.execute()
+        ]
+
     # --- Set operations ---
 
     def sadd(self, name, *values):
@@ -729,6 +748,14 @@ class RedisClient(object):
         """Get all members of a set."""
         return {self._decode(v) for v in self.client.smembers(name)}
 
+    def sets(self, names):
+        """Every set in `names`, each read whole, in one round trip; a missing one
+        reads as empty."""
+        pipe = self.client.pipeline(transaction=False)
+        for name in names:
+            pipe.smembers(name)
+        return [{self._decode(v) for v in members} for members in pipe.execute()]
+
     # --- List operations ---
 
     def push_capped(self, name, value, max_length):
@@ -741,14 +768,6 @@ class RedisClient(object):
     def lrange(self, name, start=0, end=-1):
         """Get a range of list values, newest first for lists written by push_capped."""
         return [self._decode(v) for v in self.client.lrange(name, start, end)]
-
-    def lists(self, names):
-        """Every list in `names`, each read whole, in one round trip; a missing one
-        reads as empty."""
-        pipe = self.client.pipeline(transaction=False)
-        for name in names:
-            pipe.lrange(name, 0, -1)
-        return [[self._decode(v) for v in values] for values in pipe.execute()]
 
     # --- Scan operations ---
 
