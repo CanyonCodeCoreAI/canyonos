@@ -21,6 +21,7 @@ from canyonos import ui
 from canyonos.auth import auth_header
 from canyonos.constants import existing_config_path
 from canyonos.deploy import _curl_example
+from canyonos.errors import CommandError
 from canyonos.api import (
     NoDeployError,
     answers_url,
@@ -67,7 +68,7 @@ def _send_query(url, body, headers):
     try:
         return json.loads(payload)["request_id"]
     except (ValueError, KeyError, TypeError) as e:
-        raise RuntimeError(
+        raise CommandError(
             f"The workflow accepted the request but returned an unexpected response "
             f"(no request_id): {e}"
         ) from None
@@ -188,19 +189,19 @@ def _query_route(run, url, workflow_group_id, body, timeout, sign, answer=_type_
     except urllib.error.HTTPError as e:
         detail = _error_body(e)["error"]
         if e.code == 403:
-            raise RuntimeError(
+            raise CommandError(
                 f"Workflow query was refused: {detail}. "
                 "Run `canyonos status` to check the deploy."
             ) from None
-        raise RuntimeError(f"Workflow query failed: {detail}") from None
+        raise CommandError(f"Workflow query failed: {detail}") from None
     except OSError as e:
-        raise RuntimeError(f"Could not reach the workflow at {url}: {e}") from None
+        raise CommandError(f"Could not reach the workflow at {url}: {e}") from None
 
     run.request_id = request_id
     data = _await_result(url, request_id, timeout, sign)
     while data.get("status") in WAITING_STATUSES:
         if workflow_group_id is None:
-            raise RuntimeError(
+            raise CommandError(
                 f"The workflow at {url} asks a question, but its workflow group is not "
                 "recorded here, so there is nowhere known to send the answer."
             )
@@ -211,7 +212,7 @@ def _query_route(run, url, workflow_group_id, body, timeout, sign, answer=_type_
         if ui.console.quiet or not is_terminal(sys.stdin):
             run.answer_url = answer_url
             example = {key: f"<{kind}>" for key, kind in schema.items()}
-            raise RuntimeError(
+            raise CommandError(
                 f"The workflow asks {json.dumps(asked['question'])}, but `canyonos test` can "
                 "only take an answer typed in a terminal, without --json. The deploy stays "
                 f"up, so answer request {request_id} with: "
@@ -221,19 +222,19 @@ def _query_route(run, url, workflow_group_id, body, timeout, sign, answer=_type_
         try:
             _send_query(answer_url, body, sign())
         except urllib.error.HTTPError as e:
-            raise RuntimeError(
+            raise CommandError(
                 f"Could not send the answer to {answer_url}: {_error_body(e)['error']}"
             ) from None
         except OSError as e:
-            raise RuntimeError(
+            raise CommandError(
                 f"Could not send the answer to {answer_url}: {e}"
             ) from None
         data = _await_result(url, request_id, timeout, sign)
     status = data.get("status")
     if status == "error":
-        raise RuntimeError(data.get("error") or "the workflow returned an error.")
+        raise CommandError(data.get("error") or "the workflow returned an error.")
     if status != "done":
-        raise RuntimeError(f"The workflow did not finish within {timeout}s.")
+        raise CommandError(f"The workflow did not finish within {timeout}s.")
     return data.get("result")
 
 
@@ -348,11 +349,10 @@ def run_test(prompt=None, as_json=False, timeout=REQUEST_TIMEOUT):
             run.error = (
                 "The workflow asked a question, but there is no terminal to answer it."
             )
-        except RuntimeError as e:
-            # Every phase raises RuntimeError with a message fit for the terminal and `--json`.
+        except CommandError as e:
             run.error = str(e)
-            run.error_code = getattr(e, "error_code", None)
-            failure_code = getattr(e, "exit_code", 1)
+            run.error_code = e.error_code
+            failure_code = e.exit_code
 
         if run.error is not None:
             run.failed(run.error)

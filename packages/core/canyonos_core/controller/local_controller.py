@@ -387,15 +387,17 @@ class LocalController(object):
         # This process's start time, in its heartbeat and in its answer to every
         # forward. Set before the server serves, so even the first forward carries it.
         self._started_at = str(time.time())
+        # The servicer fans a result out to this machine's consumers as soon as it
+        # arrives via WriteResult (see _fan_out_to_consumers).
         self.server, self.servicer = start_server(
-            port, my_address=self._my_address, started_at=self._started_at
+            port,
+            on_result=self._fan_out_to_consumers,
+            on_request_done=self._root_ended,
+            admit=self._admit,
+            my_address=self._my_address,
+            started_at=self._started_at,
         )
         self.request_queue = self.servicer.request_queue
-        # Let the gRPC servicer fan a result out to this machine's consumers as
-        # soon as it arrives via WriteResult (see _fan_out_to_consumers).
-        self.servicer.on_result = self._fan_out_to_consumers
-        self.servicer.on_request_done = self._root_ended
-        self.servicer.admit = self._admit
 
         self._load_routing()
         self._status_key = f"controller:{self.agent_host}:{self.public_port}:status"

@@ -38,6 +38,7 @@ from canyonos.constants import (
     write_config,
 )
 from canyonos.docker_cmd import DOCKER_QUICK_TIMEOUT, run_docker
+from canyonos.errors import CommandError
 from canyonos.targets import TARGETS, target_named
 
 DOCKER_PROJECT_ENV = "CANYONOS_DOCKER_PROJECT"
@@ -210,12 +211,12 @@ def configured_target(config_path=None):
     except FileNotFoundError:
         return DEFAULT_TARGET
     except (OSError, yaml.YAMLError) as error:
-        raise RuntimeError(f"Could not read {config_path}: {error}") from None
+        raise CommandError(f"Could not read {config_path}: {error}") from None
     value = config.get("target") if isinstance(config, dict) else None
     if value is None:
         return DEFAULT_TARGET
     if not isinstance(value, str) or value.casefold() not in TARGETS:
-        raise RuntimeError(
+        raise CommandError(
             f"`target: {value}` in {config_path} is not one of {', '.join(TARGETS)}"
         )
     return value.casefold()

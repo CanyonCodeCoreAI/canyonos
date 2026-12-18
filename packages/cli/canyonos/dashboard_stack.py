@@ -34,6 +34,7 @@ from canyonos.docker_cmd import (
     DOCKER_QUICK_TIMEOUT,
     mounted_docker_socket,
 )
+from canyonos.errors import CommandError
 from canyonos.os_support import (
     container_user,
     file_lock,
@@ -550,7 +551,7 @@ def _https_env(https: bool) -> dict[str, str]:
 def deploy_key() -> str:
     """This machine's deploy key, kept in the dashboard's folder under `~/.canyonos`
     and readable only by you; made there the first time it is needed, by whichever
-    command gets there first. Raises RuntimeError when it can't be read or made."""
+    command gets there first. Raises CommandError when it can't be read or made."""
     path = _state_dir() / DEPLOY_KEY_FILE
     try:
         if not path.exists():
@@ -567,11 +568,11 @@ def deploy_key() -> str:
                 staged.unlink(missing_ok=True)
         key = path.read_text(encoding="utf-8").strip()
     except OSError as error:
-        raise RuntimeError(
+        raise CommandError(
             f"Could not read or make the deploy key {path}: {error.strerror or error}"
         ) from error
     if not key:
-        raise RuntimeError(
+        raise CommandError(
             f"The deploy key {path} is empty. Remove it, then run `canyonos serve`, "
             "which makes a new one and restarts the CanyonOS API with it."
         )

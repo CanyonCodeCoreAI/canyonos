@@ -10,6 +10,8 @@ import threading
 
 import yaml
 
+from canyonos.errors import CommandError
+
 # The cluster-admin ServiceAccount the CLI signs in as on a cluster it made.
 ADMIN_ACCOUNT = "canyonos-admin"
 # kubectl's options that take the next argument as their value, left out of the step a
@@ -54,11 +56,11 @@ def kubectl(args, *, input_text=None, check=True, timeout=120):
             timeout=timeout,
         )
     except FileNotFoundError:
-        raise RuntimeError(
+        raise CommandError(
             "kubectl is not installed or not on PATH: https://kubernetes.io/docs/tasks/tools/"
         ) from None
     if check and result.returncode:
-        raise RuntimeError(
+        raise CommandError(
             f"kubectl {describe_kubectl(args)} failed: "
             f"{(result.stderr or result.stdout).strip()}"
         )

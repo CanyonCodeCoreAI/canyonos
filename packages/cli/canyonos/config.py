@@ -7,15 +7,28 @@ Logic for `canyonos config`: view or change the workflow group's `workflow_group
 View merely prints out the config, while change opens up a separate temp screen for easy changes.
 """
 
+from enum import Enum
+
 import yaml
 from rich.table import Table
 
 from canyonos.constants import existing_config_path, round_trip_yaml, write_config
 from canyonos.theme import GREEN, WHITE
 from canyonos import ui
-from utils.tui import DELETE_ACTION, QUIT_ACTION, select_menu
+from utils.tui import MenuAction, action_menu, select_menu
 
 BACK = "__back__"
+
+
+class _Outcome(Enum):
+    """How one level of the config ended when you choose Change in `canyonos config`:
+    a value in it was changed or deleted, you went back up a level, or you quit,
+    which leaves every level."""
+
+    CHANGED = "changed"
+    BACK = "back"
+    QUIT = "quit"
+
 
 OPTIONS = [
     ("view", "View"),
@@ -219,11 +232,10 @@ def _confirm_delete(screen, node, key, breadcrumb):
 
 
 def _navigate(screen, node, breadcrumb):
-    """Go into a mapping/sequence. Returns True if any value was changed or
-    deleted, None if the user backed out of this level, or QUIT_ACTION if the
-    user quit (which unwinds the whole session from any depth)."""
+    """Go into a mapping/sequence, and return how it ended (`_Outcome`)."""
     while True:
         screen.render(breadcrumb)
+        options: list[tuple[object, str]]
         if isinstance(node, dict):
             options = [(k, f"{k}: {_preview(v)}") for k, v in node.items()]
         else:  # list
@@ -233,49 +245,41 @@ def _navigate(screen, node, breadcrumb):
             ]
         options.append((BACK, "\u2190 Back"))
 
-        choice = select_menu(
+        choice = action_menu(
             options,
             title="Select a field (d to delete)",
             deletable=True,
             quittable=True,
         )
-        if choice is None:
-            return None
-        # 'q' anywhere -> unwind the entire session, not just this level.
-        if choice is QUIT_ACTION:
-            return QUIT_ACTION
+        if choice.action is MenuAction.CANCEL:
+            return _Outcome.BACK
+        if choice.action is MenuAction.QUIT:
+            return _Outcome.QUIT
 
-        # 'd' over an item -> (DELETE_ACTION, hovered_value).
-        if isinstance(choice, tuple) and choice[0] is DELETE_ACTION:
-            target = choice[1]
-            if target == BACK:
+        key = choice.value
+        if choice.action is MenuAction.DELETE:
+            if key == BACK:
                 continue  # the Back entry isn't deletable
-            if _confirm_delete(screen, node, target, breadcrumb):
-                label = (
-                    target
-                    if isinstance(node, dict)
-                    else _seq_label(target, node[target])
-                )
-                del node[target]
+            if _confirm_delete(screen, node, key, breadcrumb):
+                label = key if isinstance(node, dict) else _seq_label(key, node[key])
+                del node[key]
                 screen.status = f"Deleted '{label}'"
-                return True
+                return _Outcome.CHANGED
             continue  # delete cancelled: stay on this menu
 
-        if choice == BACK:
-            return None
+        if key == BACK:
+            return _Outcome.BACK
 
-        child = node[choice]
-        label = choice if isinstance(node, dict) else _seq_label(choice, child)
+        child = node[key]
+        label = key if isinstance(node, dict) else _seq_label(key, child)
         if _is_leaf(child):
-            if _edit_leaf(screen, node, choice, breadcrumb + [str(label)]):
-                return True
+            if _edit_leaf(screen, node, key, breadcrumb + [str(label)]):
+                return _Outcome.CHANGED
             # cancelled/invalid: stay on this menu
         else:
-            result = _navigate(screen, child, breadcrumb + [str(label)])
-            if result is QUIT_ACTION:
-                return QUIT_ACTION
-            if result:
-                return True
+            outcome = _navigate(screen, child, breadcrumb + [str(label)])
+            if outcome is not _Outcome.BACK:
+                return outcome
             # backed out of the child: stay on this menu
 
 
@@ -297,9 +301,7 @@ def _run_change_config():
     ui.console.set_alt_screen(True)
     try:
         while True:
-            changed = _navigate(screen, data, ["config"])
-            # None = backed out at root, QUIT_ACTION = quit from any depth.
-            if changed is None or changed is QUIT_ACTION:
+            if _navigate(screen, data, ["config"]) is not _Outcome.CHANGED:
                 break
             write_config(config_path, data, yaml_rt)
             saves += 1

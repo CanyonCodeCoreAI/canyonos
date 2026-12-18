@@ -15,6 +15,7 @@ from urllib.parse import urlsplit, urlunsplit
 from canyonos import env, records, ui
 from canyonos.constants import deployment_config_path, read_config
 from canyonos.deployment import deployment_name
+from canyonos.errors import CommandError
 from canyonos.forwards import DASHBOARD, close_forward, forward_port, open_forward
 from canyonos.kubectl import kubectl
 from canyonos.kubernetes_local import LOCAL_KUBERNETES
@@ -40,7 +41,7 @@ UPGRADE_CHART = (
 )
 
 
-class CanyonOSMissingError(RuntimeError):
+class CanyonOSMissingError(CommandError):
     """The cluster has no CanyonOS API: CanyonOS isn't installed there, or an older chart
     without it is. `--json` names it `canyonos_missing`."""
 
@@ -82,7 +83,7 @@ def _exec_plugin_token(plugin):
         text=True,
     )
     if result.returncode:
-        raise RuntimeError(
+        raise CommandError(
             f"kubectl's login plugin {plugin['command']} failed with exit code "
             f"{result.returncode}"
         )
@@ -97,7 +98,7 @@ def _token_file_token(path):
         with open(path, encoding="utf-8") as f:
             return f.read().strip() or None
     except OSError as error:
-        raise RuntimeError(
+        raise CommandError(
             f"Could not read the token file the current kubectl context names, {path}: "
             f"{error.strerror}"
         ) from None
@@ -119,7 +120,7 @@ def state():
     if not token and "exec" in user:
         token = _exec_plugin_token(user["exec"])
     if not token:
-        raise RuntimeError(
+        raise CommandError(
             "The current kubectl context signs in without a token (with a client "
             "certificate, say), and canyonos can only send the cluster a token. Switch "
             "to a context that signs in with a token, a token file or a login plugin: "

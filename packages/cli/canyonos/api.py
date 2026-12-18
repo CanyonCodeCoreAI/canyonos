@@ -22,6 +22,7 @@ import urllib.request
 
 from canyonos import deployment, env
 from canyonos.auth import api_key_path, bearer_header
+from canyonos.errors import CommandError
 from canyonos.init import load_state
 
 REQUEST_TIMEOUT_SECONDS = 60
@@ -64,7 +65,7 @@ DATABASE_UNAVAILABLE = "database.unavailable"
 _docker_url = None
 
 
-class ApiError(RuntimeError):
+class ApiError(CommandError):
     """A failed CanyonOS API request, carrying a message fit to print, the HTTP
     `status` the API answered (None when it could not be reached), its error `code`
     without the `workflow_groups.` prefix and, for a rejected workflow, its `findings`
@@ -83,7 +84,7 @@ class ApiError(RuntimeError):
         return self.code
 
 
-class NoDeployError(RuntimeError):
+class NoDeployError(CommandError):
     """No deploy of this workflow group is running; `canyonos` exits with 3."""
 
     exit_code = 3

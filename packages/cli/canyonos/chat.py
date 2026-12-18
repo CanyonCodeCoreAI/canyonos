@@ -361,14 +361,14 @@ def run_chat():
                 _open(workflow)
             elif values[0] == "/switch":
                 options = [(w, w["url"]) for w in workflows]
-                picked = tui.select_menu(options, "Switch to", deletable=True)
-                if isinstance(picked, tuple):
-                    workflows.remove(picked[1])
+                picked = tui.action_menu(options, "Switch to", deletable=True)
+                if picked.action is tui.MenuAction.DELETE:
+                    workflows.remove(picked.value)
                     _save(workflows)
-                    if picked[1] == workflow:
+                    if picked.value == workflow:
                         workflow = workflows[0] if workflows else None
-                elif picked:
-                    workflow = picked
+                elif picked.action is tui.MenuAction.SELECT:
+                    workflow = picked.value
                     _remember(workflows, [workflow])
                 _open(workflow)
             elif values[0] == "/clear":

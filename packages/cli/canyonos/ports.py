@@ -19,6 +19,7 @@ import json
 import os
 
 from canyonos import deployment, ui
+from canyonos.errors import CommandError
 from canyonos.os_support import file_lock
 from canyonos.port_utils import find_free_port
 
@@ -73,7 +74,11 @@ def pick(preferred, what, claims):
     """The first port at or after `preferred` that is free and not in `claims`, with a
     warning naming where `what` went when that isn't `preferred` (none without
     `what`, for a caller that shows the port itself)."""
-    port = find_free_port(preferred, skip=frozenset(claims))
+    try:
+        port = find_free_port(preferred, skip=frozenset(claims))
+    except RuntimeError as error:
+        # port_utils stays byte for byte core's copy, so it can't raise CommandError.
+        raise CommandError(str(error)) from None
     if port != preferred and what:
         why = "is the dashboard's" if claims.get(preferred) == DASHBOARD else "is taken"
         ui.warn(f"Port {preferred} {why}, so {what} is on {port}.")

@@ -7,6 +7,7 @@ controllers and hands them to the Local Controller."""
 # Accepts incoming Execute requests and pushes them into a Python queue for processing.
 
 import grpc
+from collections.abc import Callable
 from concurrent import futures
 import os
 from threading import Thread
@@ -15,6 +16,7 @@ import queue
 import logging
 import threading
 import time
+from typing import TYPE_CHECKING
 
 import local_controller_pb2
 import local_controller_pb2_grpc
@@ -42,6 +44,9 @@ except ImportError:
         write_unless_locked,
     )
     from canyonos_request_end import TAKEN_BY_FIELD, TAKEN_STARTED_AT_FIELD
+
+if TYPE_CHECKING:
+    from canyonos_core.controller.governance import Refusal
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -85,10 +90,29 @@ def root_taken_key(future_id, rerun=None):
 STARTED_AT_METADATA = "canyonos-started-at"
 
 
+# The Local Controller's callbacks, which the servicer has before it takes a call.
+# Fans a result that arrived out to this machine's consumers: (future_id, request_id,
+# result, failed, error_message, relay), where relay is False for a value this Redis
+# already held.
+OnResult = Callable[[str, str | None, str | None, int, str, bool], None]
+# Finishes a request whose root call ended here: (future_id, request_id).
+OnRequestDone = Callable[[str, str], None]
+# Governance's verdict on a call's first hop: a Refusal that fails its future, or None.
+Admit = Callable[[dict], "Refusal | None"]
+
+
 class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer):
     """gRPC servicer that accepts requests and pushes them into a queue."""
 
-    def __init__(self, my_address="unknown", started_at=None):
+    def __init__(
+        self,
+        *,
+        on_result: OnResult,
+        on_request_done: OnRequestDone,
+        admit: Admit,
+        my_address="unknown",
+        started_at=None,
+    ):
         self.request_queue = queue.Queue()
         self.my_address = my_address
         # This process's start time, sent back with every Execute answer so the sender
@@ -123,15 +147,9 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
         # from a retry of one already queued.
         self._taken_here = {}
         self._taken_here_lock = threading.Lock()
-        # Set by LocalController: fans a just-arrived result out to this machine's
-        # consumers. Signature: on_result(future_id, request_id, result, failed, error_message).
-        self.on_result = None
-        # Set by LocalController: called with the future id and request id when a root
-        # call's result arrives.
-        self.on_request_done = None
-        # Set by LocalController: governance's verdict on a call's first hop, a
-        # Refusal that fails its future or None. Signature: admit(payload_dict).
-        self.admit = None
+        self.on_result = on_result
+        self.on_request_done = on_request_done
+        self.admit = admit
         # Set by LocalController while a stateless replica drains: forwarded work is refused.
         self.refusing = False
         # Set by LocalController while this replica drains, stateful or not: a new
@@ -195,7 +213,7 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
                 # Never queued, so the sender's retry picks another replica.
                 context.abort(grpc.StatusCode.UNAVAILABLE, "Replica is draining")
         # Later hops trust the first, which already admitted the call.
-        if isinstance(payload, dict) and not forwarded and self.admit:
+        if isinstance(payload, dict) and not forwarded:
             refusal = self.admit(payload)
             if refusal:
                 return local_controller_pb2.JsonResponse(
@@ -392,15 +410,14 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
                 # Relay the just-arrived value to any consumers registered on
                 # this machine (the origin is where consumer sets live). This is
                 # what walks the value hop-by-hop through the graph.
-                if self.on_result:
-                    self.on_result(
-                        future_id,
-                        data.get("request_id"),
-                        result=result,
-                        failed=failed,
-                        error_message=error_message,
-                        **({"relay": False} if repeat else {}),
-                    )
+                self.on_result(
+                    future_id,
+                    data.get("request_id"),
+                    result,
+                    failed,
+                    error_message,
+                    not repeat,
+                )
                 # Only a root call's own record has an empty parent; a failure note has none.
                 if data.get("parent") == "" and data.get("request_id"):
                     # On its own thread, so the sender never waits on the request's end.
@@ -416,8 +433,17 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
         return local_controller_pb2.JsonResponse(response="Result written")
 
 
-def start_server(port=50051, my_address="unknown", started_at=None):
-    """Start the gRPC server."""
+def start_server(
+    port: int,
+    *,
+    on_result: OnResult,
+    on_request_done: OnRequestDone,
+    admit: Admit,
+    my_address="unknown",
+    started_at=None,
+):
+    """Start the gRPC server, with the Local Controller's callbacks in place before it
+    takes its first call."""
     try:
         from canyonos_core.controller.utils.grpc_options import (
             GRPC_SERVER_OPTIONS,
@@ -426,7 +452,13 @@ def start_server(port=50051, my_address="unknown", started_at=None):
     except ImportError:
         from grpc_options import GRPC_SERVER_OPTIONS, add_server_port
 
-    servicer = LocalControllerServicer(my_address=my_address, started_at=started_at)
+    servicer = LocalControllerServicer(
+        on_result=on_result,
+        on_request_done=on_request_done,
+        admit=admit,
+        my_address=my_address,
+        started_at=started_at,
+    )
 
     # Several, so incoming calls and returning results do not wait on each other.
     server = grpc.server(
@@ -438,12 +470,3 @@ def start_server(port=50051, my_address="unknown", started_at=None):
     logger.info(f"Local controller frontend started on port {port}")
 
     return server, servicer
-
-
-if __name__ == "__main__":
-    server, request_queue = start_server()
-    try:
-        server.wait_for_termination()
-    except KeyboardInterrupt:
-        logger.info("Shutting down server...")
-        server.stop(0)

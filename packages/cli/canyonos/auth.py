@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 
 from canyonos import deployment, records, ui
+from canyonos.errors import CommandError
 from canyonos.os_support import make_private_dir, write_private_file
 
 # packages/core/canyonos_core/auth.py repeats this on purpose: the CLI cannot import
@@ -53,13 +54,13 @@ def _machine_key_path() -> Path:
 
 def _read_key(path: Path) -> str | None:
     """The key in the file at `path`, or None when there is no file or it is empty;
-    raise RuntimeError when it can't be read."""
+    raise CommandError when it can't be read."""
     try:
         key = path.read_text(encoding="utf-8").strip()
     except FileNotFoundError:
         return None
     except OSError as error:
-        raise RuntimeError(
+        raise CommandError(
             f"Could not read {path}: {error.strerror or error}"
         ) from error
     return key or None

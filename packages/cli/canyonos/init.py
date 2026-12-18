@@ -49,6 +49,7 @@ from canyonos.docker_cmd import (
     mounted_docker_socket,
     run_docker,
 )
+from canyonos.errors import CommandError
 
 
 # Production is `env.PROD_CORE_IMAGE`; a developer can point this at the image
@@ -468,7 +469,7 @@ def load_state(state_path=None):
     except FileNotFoundError:
         raise
     except (OSError, json.JSONDecodeError) as e:
-        raise RuntimeError(
+        raise CommandError(
             f"Could not read CanyonOS state at {state_path}: {e}. "
             "Move or remove that file, then run `canyonos deploy` again."
         ) from None
@@ -478,7 +479,7 @@ def load_state(state_path=None):
         or not isinstance(state.get("container_id"), str)
         or not state["container_id"]
     ):
-        raise RuntimeError(
+        raise CommandError(
             f"CanyonOS state at {state_path} is invalid. "
             "Move or remove that file, then run `canyonos deploy` again."
         )

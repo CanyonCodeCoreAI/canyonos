@@ -395,6 +395,42 @@ def test_a_context_without_a_token_fails_and_says_so(cli_case: CliCase):
 
 
 @pytest.mark.parametrize(
+    ("user", "no_api", "code", "error"),
+    [
+        (None, True, "canyonos_missing", "CanyonOS isn't installed on the cluster"),
+        (
+            {"client-certificate-data": "Y2VydA==", "client-key-data": "a2V5"},
+            False,
+            "failed",
+            "signs in without a token",
+        ),
+    ],
+    ids=["no-canyonos", "no-token"],
+)
+def test_test_json_reports_why_it_could_not_reach_the_cluster(
+    cli_case: CliCase,
+    close_forwards,
+    user: dict | None,
+    no_api: bool,
+    code: str,
+    error: str,
+):
+    """`canyonos test --json` that fails before it queries anything still prints one
+    JSON object, with the failure's code: its own for a cluster without CanyonOS, and
+    `failed` for a kubectl context it can't sign in with."""
+    environment, records = _kubernetes_group(cli_case, UNKNOWN_GROUP, user=user)
+    if no_api:
+        (records / "no-api").write_text("")
+
+    result = cli_case.run_cli(["test", "--json"], env=environment, timeout=60)
+
+    assert result.returncode == 1, _said(result)
+    report = json.loads(result.stdout)
+    assert report["ok"] is False and report["code"] == code, report
+    assert error in report["error"], report
+
+
+@pytest.mark.parametrize(
     ("status", "body"),
     [
         (

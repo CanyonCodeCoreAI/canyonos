@@ -18,6 +18,7 @@ from canyonos.api import (
     workflow_group_status,
 )
 from canyonos.deploy import summary_body
+from canyonos.errors import CommandError
 from canyonos.rotate_redis_password import report_rotation
 from canyonos.targets import target
 
@@ -79,7 +80,8 @@ def _read_status():
     # RuntimeError: on Kubernetes, the forward to the cluster's API could not open.
     except (ApiError, RuntimeError) as e:
         report["errors"].append(str(e))
-        report["failure_code"] = getattr(e, "error_code", None) or "failed"
+        failure_code = e.error_code if isinstance(e, CommandError) else None
+        report["failure_code"] = failure_code or "failed"
         return report, e
     if not status.get("running"):
         ui.warn("No workflow group is currently running.")

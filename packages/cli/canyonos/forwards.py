@@ -23,6 +23,7 @@ import sys
 import time
 
 from canyonos import ports
+from canyonos.errors import CommandError
 from canyonos.os_support import spawn_detached
 from canyonos.port_utils import is_port_free
 
@@ -142,7 +143,7 @@ def open_forward(
         # shadow it there.
         claims = ports.claimed(dashboard_port, picking_dashboard=shared)
         if fixed and (port in claims or not is_port_free(port)):
-            raise RuntimeError(
+            raise CommandError(
                 f"port {port} is taken; a port the config sets is not moved"
             )
         record = {**wanted, "port": port if fixed else ports.pick(port, None, claims)}
@@ -158,7 +159,7 @@ def open_forward(
         time.sleep(0.5)
     error = _last_error(name)
     close_forward(name)
-    raise RuntimeError(
+    raise CommandError(
         f"Could not keep {service} in {namespace} on 127.0.0.1:{record['port']}: "
         f"{error or 'kubectl port-forward did not start'}"
     )

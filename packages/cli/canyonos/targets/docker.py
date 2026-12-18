@@ -11,6 +11,7 @@ import yaml
 
 from canyonos import dashboard_stack, deployment, env, internal_ca, ui
 from canyonos.constants import dashboard_port, deployment_config_path, https_setting
+from canyonos.errors import CommandError
 
 # Providers whose agents run on machines other than this one.
 _REMOTE_PROVIDERS = ("ec2-pool", "ec2-assign")
@@ -26,7 +27,7 @@ def add_default_settings(config):
     pass
 
 
-class DockerUnavailableError(RuntimeError):
+class DockerUnavailableError(CommandError):
     """Docker isn't installed, running or usable here; `canyonos` exits with 4."""
 
     exit_code = 4

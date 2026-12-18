@@ -30,6 +30,7 @@ from canyonos.convert import (
 from canyonos.dashboard import run_open_dashboard
 from canyonos.deploy import run_deploy
 from canyonos.doctor import run_doctor
+from canyonos.errors import CommandError
 from canyonos import kubernetes_local
 from canyonos.targets import target
 from canyonos.feedback import run_feedback
@@ -400,8 +401,9 @@ def _run_command(settings_at_start):
                 code = e.code
             except RuntimeError as e:
                 ui.fail(e)
-                code = getattr(e, "exit_code", 1)
-                failure = getattr(e, "error_code", None)
+                code = 1
+                if isinstance(e, CommandError):
+                    code, failure = e.exit_code, e.error_code
             ok = code == 0
             print(
                 json.dumps(
@@ -863,7 +865,7 @@ def _run_command(settings_at_start):
                 sys.exit(environments.run_on_environment(environment, args))
     except RuntimeError as e:
         ui.fail(e)
-        sys.exit(getattr(e, "exit_code", 1))
+        sys.exit(e.exit_code if isinstance(e, CommandError) else 1)
     finally:
         start_delivery(args.command, settings_at_start)
 

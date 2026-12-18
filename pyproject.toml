@@ -65,7 +65,6 @@ exclude = [
     "packages/cli/canyonos/aws_provision.py",
     "packages/cli/canyonos/clean.py",
     "packages/cli/canyonos/cluster_provision.py",
-    "packages/cli/canyonos/config.py",
     "packages/cli/canyonos/constants.py",
     "packages/cli/canyonos/convert.py",
     "packages/cli/canyonos/dashboard_stack.py",
@@ -78,7 +77,6 @@ exclude = [
     "packages/cli/canyonos/routers.py",
     "packages/cli/canyonos/usage/outbox.py",
     "packages/cli/canyonos/validate.py",
-    "packages/cli/utils/tui.py",
 ]
 
 [tool.ty.analysis]

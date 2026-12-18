@@ -14,6 +14,7 @@ import yaml
 from ruamel.yaml import YAML
 from ruamel.yaml.error import MarkedYAMLError
 
+from canyonos.errors import CommandError
 from canyonos.port_utils import is_port_free
 
 DEFAULT_REDIS_PORT = 6379
@@ -57,7 +58,7 @@ def deployment_config_path():
     whether or not the file is there. Raises when the folder still has it under its
     old name."""
     if not os.path.exists(DEPLOYMENT_CONFIG) and os.path.isfile(OLD_DEPLOYMENT_CONFIG):
-        raise RuntimeError(
+        raise CommandError(
             f"{OLD_DEPLOYMENT_CONFIG} is now called {DEPLOYMENT_CONFIG}: rename it, "
             "and its deployment_id to workflow_group_id."
         )
@@ -74,7 +75,7 @@ def existing_config_path():
     """`deployment_config_path()`; raises when the file is not there."""
     config_path = deployment_config_path()
     if not os.path.isfile(config_path):
-        raise RuntimeError(
+        raise CommandError(
             "No workflow group here. Deploy one with `canyonos deploy <workflow "
             "folder>...`, or pick one with `canyonos context --set-group <workflow group>`."
         )

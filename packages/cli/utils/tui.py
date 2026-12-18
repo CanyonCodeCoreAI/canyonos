@@ -9,6 +9,10 @@ Used by any command that involves selecting options, no other purpose beyond thi
 
 import shutil
 import sys
+from collections.abc import Sequence
+from dataclasses import dataclass
+from enum import Enum
+from typing import Generic, TypeVar
 
 from rich.cells import cell_len, set_cell_size
 
@@ -25,17 +29,28 @@ QUIT_KEYS = ("q", "Q")
 
 _GREEN = "\x1b[38;2;{};{};{}m".format(*(int(GREEN[i : i + 2], 16) for i in (1, 3, 5)))
 
-# Sentinel returned (paired with the hovered value) when the delete key is
-# pressed and `deletable=True`. Callers check `result[0] is DELETE_ACTION`.
-DELETE_ACTION = object()
-
-# Sentinel returned when the quit key is pressed and `quittable=True`. Distinct
-# from None (which callers use for a single-level cancel/back) so a caller can
-# unwind an entire nested session. Callers check `result is QUIT_ACTION`.
-QUIT_ACTION = object()
-
 # What a menu's key handler returns to keep the menu open.
 MENU_CONTINUE = object()
+
+T = TypeVar("T")
+
+
+class MenuAction(Enum):
+    """The key that closed an `action_menu`."""
+
+    SELECT = "select"
+    DELETE = "delete"
+    QUIT = "quit"
+    CANCEL = "cancel"
+
+
+@dataclass(frozen=True)
+class MenuChoice(Generic[T]):
+    """What `action_menu` returns: the `action` that closed it and, for SELECT and
+    DELETE, the `value` of the option chosen or hovered; None for QUIT and CANCEL."""
+
+    action: MenuAction
+    value: T | None = None
 
 
 def can_prompt():
@@ -46,27 +61,36 @@ def can_prompt():
 
 
 def select_menu(
-    options, title, deletable=False, quittable=False, footer=None, header=None
-):
+    options: Sequence[tuple[T, object]], title, footer=None, header=None
+) -> T | None:
     """Arrow-key single-select over `options` (a list of (value, label) pairs).
 
     Returns the chosen value, or None if there's nothing to choose from or
     the user cancelled (Esc/Ctrl-C).
 
-    If `deletable` is True, pressing the delete key ('d') over an item returns
-    the tuple `(DELETE_ACTION, hovered_value)` so the caller can act on the
-    currently-hovered item instead of selecting it.
-
-    If `quittable` is True, pressing the quit key ('q') returns the sentinel
-    `QUIT_ACTION` -- distinct from None -- so the caller can unwind an entire
-    nested session rather than just this one menu.
-
     A label may span several lines (split on newlines); the cursor sits on its
     first line. `header` lines are drawn above the options and `footer` lines
     under them; neither can be selected.
     """
+    choice = action_menu(options, title, footer=footer, header=header)
+    return choice.value if choice.action is MenuAction.SELECT else None
+
+
+def action_menu(
+    options: Sequence[tuple[T, object]],
+    title,
+    deletable=False,
+    quittable=False,
+    footer=None,
+    header=None,
+) -> MenuChoice[T]:
+    """Show `select_menu`'s menu and return which key closed it, with the option it
+    chose. With `deletable`, the delete key ('d') returns DELETE with the hovered
+    value, so the caller acts on it instead of choosing it. With `quittable`, the quit
+    key ('q') returns QUIT, so the caller can leave a whole nested session, where Esc
+    (CANCEL) leaves only this menu."""
     if not options or not can_prompt():
-        return None
+        return MenuChoice(MenuAction.CANCEL)
     n = len(options)
     # Shown only when single digits can reach every option.
     hints = [f"1-{n} jump", "enter select"] if 1 < n <= 9 else ["enter select"]
@@ -77,16 +101,17 @@ def select_menu(
 
     def on_key(key, idx):
         if key in ENTER_KEYS:
-            return options[idx][0]
+            return MenuChoice(MenuAction.SELECT, options[idx][0])
         if deletable and key in DELETE_KEYS:
-            return (DELETE_ACTION, options[idx][0])
+            return MenuChoice(MenuAction.DELETE, options[idx][0])
         if quittable and key in QUIT_KEYS:
-            return QUIT_ACTION
+            return MenuChoice(MenuAction.QUIT)
         if key.isdigit() and key != "0" and int(key) <= n:
-            return options[int(key) - 1][0]
+            return MenuChoice(MenuAction.SELECT, options[int(key) - 1][0])
         return MENU_CONTINUE
 
-    return _run_menu(options, title, hints, on_key, header=header, footer=footer)
+    choice = _run_menu(options, title, hints, on_key, header=header, footer=footer)
+    return MenuChoice(MenuAction.CANCEL) if choice is None else choice
 
 
 def multi_select_menu(options, title, selected=()):
@@ -218,6 +243,7 @@ def input_form(labels, hint, error=None, commands=None, history=()):
     if not can_prompt():
         return None
 
+    commands = commands or {}
     out = sys.stderr
     values = [""] * len(labels)
     cursors = [0] * len(labels)
@@ -230,7 +256,7 @@ def input_form(labels, hint, error=None, commands=None, history=()):
     def suggestions():
         if idx or not values[0].startswith("/"):
             return []
-        return [command for command in commands or {} if command.startswith(values[0])]
+        return [command for command in commands if command.startswith(values[0])]
 
     def draw():
         nonlocal drawn_top

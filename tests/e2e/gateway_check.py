@@ -133,6 +133,17 @@ def new_future():
     return created[-1]
 
 
+def write_only_servicer():
+    """A Local Controller servicer that writes the results it receives to Redis and
+    hands them to no Local Controller: no consumer, request end or admission check."""
+    return LocalControllerServicer(
+        on_result=lambda *_: None,
+        on_request_done=lambda *_: None,
+        admit=lambda _: None,
+        my_address="gateway-check",
+    )
+
+
 def post(
     path,
     body,
@@ -503,7 +514,7 @@ def check_late_writes():
     REDIS.hset(reserved_key, "late-call", 1)
     marker = f"telemetry:delivered:{request_id}"
     REDIS.set(marker, "1", ex=60)
-    servicer = LocalControllerServicer(my_address="gateway-check")
+    servicer = write_only_servicer()
     futures_key = f"request:{request_id}:futures"
     late_future = uuid.uuid4().hex
     late_key = f"future:{late_future}"
@@ -606,7 +617,7 @@ def check_copied_futures_are_cleaned():
     and a late write can't recreate it (CAN-1006)."""
     request_id, future = uuid.uuid4().hex, new_future()
     future_key = f"future:{future}"
-    servicer = LocalControllerServicer(my_address="gateway-check")
+    servicer = write_only_servicer()
     peer = types.SimpleNamespace(peer=lambda: "gateway-check")
 
     def write(result):
