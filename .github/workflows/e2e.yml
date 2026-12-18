@@ -176,6 +176,8 @@ jobs:
   venv:
     name: ${{ matrix.workflow }} on venv
     needs: workflows
+    # A run by hand with workflow names runs only those workflows.
+    if: github.event_name != 'workflow_dispatch' || contains(fromJson('["", "pr", "release"]'), inputs.workflows)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -234,8 +236,8 @@ jobs:
 
   python:
     name: Agents on Python ${{ matrix.python }}
-    # Nightly and by hand; pull requests and main cover the default Python through `workflow`.
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    # Nightly, and by hand with `pr`, `release` or nothing; pull requests and main cover the default Python through `workflow`.
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && contains(fromJson('["", "pr", "release"]'), inputs.workflows))
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
