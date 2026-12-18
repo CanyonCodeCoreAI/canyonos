@@ -10,7 +10,8 @@ child process is caught too, that other calls pass through, that a call or log l
 ends after its future expired leaves no key behind, that the prices the global controller
 published load, that the model and provider the workflow's router picks for
 an agent function replace the ones its calls ask for, that a future's copy is cleaned up
-with its request, that calls whose cost can't be recorded are counted with a reason, and
+with its request, that a cleanup lock with no TTL does not hold off its request's
+cleanup, that calls whose cost can't be recorded are counted with a reason, and
 that a killed gateway comes back. The futures it records tokens on are deleted from Redis
 when it ends, whether it passed or not.
 
@@ -637,6 +638,41 @@ def check_copied_futures_are_cleaned():
     check("a late copy recreates nothing", not REDIS.exists(future_key))
 
 
+def check_stale_cleanup_lock():
+    """A cleanup lock taken with a TTL holds off its request's cleanup until it is
+    released. One with no TTL, as a Local Controller that cleaned up requests itself
+    left when it was stopped mid-cleanup, does not: the request is cleaned up and the
+    lock deleted with it."""
+    client = RedisClient(
+        os.environ["CANYONOS_REDIS_HOST"], int(os.environ["CANYONOS_REDIS_PORT"])
+    )
+    held, stale = uuid.uuid4().hex, uuid.uuid4().hex
+    for request_id in (held, stale):
+        REDIS.sadd(f"request:{request_id}:futures", new_future())
+        REDIS.set(f"telemetry:delivered:{request_id}", "1", ex=60)
+    REDIS.set(f"request:{held}:cleanup_lock", "gateway-check", ex=60)
+    REDIS.set(f"request:{stale}:cleanup_lock", "gateway-check")
+    cleanup_requests(client, [held, stale])
+    check(
+        "a cleanup lock with a TTL holds off its request's cleanup",
+        REDIS.exists(f"request:{held}:futures"),
+    )
+    check(
+        "a cleanup lock with no TTL is deleted with its request",
+        not REDIS.exists(
+            f"request:{stale}:futures",
+            f"request:{stale}:cleanup_lock",
+            f"telemetry:delivered:{stale}",
+        ),
+    )
+    REDIS.delete(f"request:{held}:cleanup_lock")
+    cleanup_requests(client, [held])
+    check(
+        "a released cleanup lock lets its request be cleaned up",
+        not REDIS.exists(f"request:{held}:futures"),
+    )
+
+
 def gaps():
     """The gateway's missing-cost counts for this replica's workflow, as numbers."""
     workflow = os.environ["CANYONOS_AGENT_NAME"].partition(".")[0]
@@ -843,6 +879,7 @@ def main():
     )
     check_late_writes()
     check_copied_futures_are_cleaned()
+    check_stale_cleanup_lock()
     check_cost_gaps()
 
     prices = subprocess.run(

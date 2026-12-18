@@ -103,8 +103,8 @@ CanyonOS API (packages/api), on Docker, through the Docker Engine API:
         ├─ SMEMBERS request:completed          (every machine Redis)
         ├─ SREM request:completed              (requests whose futures are gone)
         └─ cleanup_requests, one round trip per machine Redis: a script per delivered request
-              ├─ SET request:<id>:locked (1 day) ─▶ LC drops it from open_requests
-              ├─ Keep the root outcome (1 day)
+              ├─ SET request:<id>:locked (1 hour) ─▶ LC drops it from open_requests
+              ├─ Keep the root outcome (1 hour)
               └─ DEL futures and request bookkeeping
 ```
 
