@@ -16,10 +16,8 @@ Where the workflow group runs is its `target`: Docker on this machine, or the Ku
 cluster `kubectl` points at. Its `workflow_group.yaml` says it once, so every command
 in its folder goes there.
 
-The container and image names mirror
-`canyonos_core/controller/utils/container_names.py`. The CLI and the
-canyonos_core image ship separately and cannot share an import, so keep the
-two in step.
+The container, image and volume names the Global Controller uses too come from
+`canyonos_shared.docker_names`.
 """
 
 import os
@@ -40,9 +38,9 @@ from canyonos.constants import (
 from canyonos.docker_cmd import DOCKER_QUICK_TIMEOUT, run_docker
 from canyonos.errors import CommandError
 from canyonos.targets import TARGETS, target_named
+from canyonos_shared import docker_names
+from canyonos_shared.docker_names import PROJECT_LABEL
 
-DOCKER_PROJECT_ENV = "CANYONOS_DOCKER_PROJECT"
-PROJECT_LABEL = "com.docker.compose.project"
 ROLE_LABEL = "canyonos.role"
 GC_ROLE = "global-controller"
 # The CanyonOS API finds a workflow group's Global Controller container by it.
@@ -225,7 +223,7 @@ def configured_target(config_path=None):
 def deployment_group(name=None):
     """Return the Docker group every container of workflow group `name`, by default this
     folder's, is labelled with."""
-    return f"canyonos-{name or deployment_name()}"
+    return docker_names.docker_group(name or deployment_name())
 
 
 def deployment_label_args():
@@ -255,36 +253,30 @@ def network_label_args():
 def redis_container_name():
     """Return the name of this workflow group's Redis container, as the Global Controller
     names it."""
-    return f"canyonos-{deployment_name()}-redis-localhost"
+    return docker_names.redis_container_name(deployment_name(), "localhost")
 
 
 def gc_container_name():
     """Return the name of this workflow group's Global Controller container."""
-    return f"canyonos-{deployment_name()}-global-controller"
+    return f"{deployment_group()}-global-controller"
 
 
 def workspace_volume(name=None):
     """Return the Docker volume the files of workflow group `name`, by default this
     folder's, are copied into for a deploy."""
-    return f"canyonos-{name or deployment_name()}-workspace"
+    return docker_names.workspace_volume_name(name or deployment_name())
 
 
 def redis_login_volume(name=None):
     """Return the Docker volume that holds the Redis passwords of workflow group `name`,
     by default this folder's (canyonos/redis_login.py)."""
-    return f"canyonos-{name or deployment_name()}-redis-login"
-
-
-def docker_name(agent):
-    """Return an agent name as Docker names it: lowercase, and the `.` of
-    `<workflow>.<agent>` written `--`."""
-    return agent.lower().replace(".", "--")
+    return f"{deployment_group(name)}-redis-login"
 
 
 def image_name(agent):
     """Return the image the Global Controller builds for one of this workflow group's
     agents, named `<workflow>.<agent>`."""
-    return f"canyonos-{deployment_name()}-{docker_name(agent)}"
+    return docker_names.image_name(deployment_name(), agent)
 
 
 def deployments_dir():

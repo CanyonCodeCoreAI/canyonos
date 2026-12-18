@@ -22,3 +22,5 @@ node_modules
 dist
 *.egg-info
 tests
+shared/build
+shared/*.egg-info

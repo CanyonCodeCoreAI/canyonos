@@ -19,14 +19,12 @@ import time
 
 try:
     import canyonos_core.controller.canyonos_context as canyonos_context
-    from canyonos_core.controller.future import (
-        PERSON_AGENT_NAME,
-        AgentCallError,
-        Future,
-    )
+    from canyonos_core.controller.future import AgentCallError, Future
 except ImportError:
     import canyonos_context
-    from future import PERSON_AGENT_NAME, AgentCallError, Future
+    from future import AgentCallError, Future
+from canyonos_shared.endpoint import PERSON_AGENT_NAME
+from canyonos_shared.failure_codes import REVIEW_REJECTED, REVIEW_TIMED_OUT
 
 logger = logging.getLogger(__name__)
 
@@ -35,9 +33,6 @@ QUESTION_TIMEOUT_SECONDS = 3600
 APPROVAL_SCHEMA = {"approve": "bool", "message": "str | None"}
 # How much of one argument's JSON text a review question shows; the rest is cut.
 REVIEW_ARGUMENT_MAX_CHARACTERS = 10_000
-# The codes a gated call fails with. The dashboard API's FAILURE_CODES lists them too.
-REVIEW_REJECTED = "review.rejected"
-REVIEW_TIMED_OUT = "review.timed_out"
 
 
 def _question(question, input_schema, timeout):

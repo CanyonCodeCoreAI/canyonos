@@ -6,8 +6,8 @@
 A call is lost when the replica that took it can no longer finish it (`why_lost`).
 The Local Controller checks the calls it sent to another replica. The Global
 Controller checks each request's root call, which the CanyonOS API sent. Both fail a
-lost call with REPLICA_REMOVED_ERROR and `stopped_message`, so a caller reads the same
-words whichever call was lost.
+lost call with REPLICA_REMOVED_ERROR (canyonos_shared.failure_codes) and
+`stopped_message`, so a caller reads the same words whichever call was lost.
 
 A request that ends closes the questions it still waits on (`take_waiting_questions`).
 They are listed in the main machine's Redis, each with the address of the replica
@@ -28,11 +28,8 @@ HEARTBEAT_MISSED_LIMIT = 6
 # republished without a replica that still runs, as around a Redis restart, fails nothing.
 GONE_AFTER_HEARTBEATS = 3
 
-# The error_name of a call whose replica was lost. The dashboard API's FAILURE_CODES
-# lists it too.
-REPLICA_REMOVED_ERROR = "ReplicaRemovedError"
-# The error_name of a question whose request ended before anyone answered it.
-REQUEST_FINISHED = "RequestFinished"
+# The error of a question whose request ended before anyone answered it; its
+# error_name is REQUEST_FINISHED (canyonos_shared.failure_codes).
 QUESTION_NOT_ANSWERED = "Request finished before the question was answered"
 
 # The fields a root call's record gets in the main Redis when a replica takes it: the

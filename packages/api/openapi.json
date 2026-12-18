@@ -5153,11 +5153,11 @@
                               "UnknownMethod",
                               "ResultNotDelivered",
                               "ReplicaRemovedError",
+                              "InputTooLarge",
+                              "RequestTimedOut",
                               "InvalidFutureArg",
                               "NoEndpointFound",
-                              "ResultCallbackFailed",
-                              "InputTooLarge",
-                              "RequestTimedOut"
+                              "ResultCallbackFailed"
                             ],
                             "nullable": true
                           },

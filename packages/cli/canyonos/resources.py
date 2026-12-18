@@ -15,6 +15,7 @@ from ruamel.yaml.comments import CommentedMap
 from canyonos import ui
 from canyonos.constants import load_yaml, read_config, round_trip_yaml, write_config
 from canyonos.theme import GREEN, WHITE
+from canyonos_shared.ec2 import ASSIGN_PROVIDER, POOL_PROVIDER
 from utils.tui import can_prompt, input_line, select_menu
 
 DEPLOY = "__deploy__"
@@ -31,11 +32,8 @@ FIELD_HELP = (
     "memory: max memory each replica can use, in MiB",
     "gpu: max GPUs each replica can use",
 )
-# ec2-assign gives each replica an EC2 machine of its own, of the type its section maps
-# the agent to; ec2-pool starts the machines its section lists, which every replica
-# shares. Both are shown before deploying, but set in the config, not here.
-EC2_ASSIGN = "ec2-assign"
-EC2_POOL = "ec2-pool"
+# The machine types of ec2-assign's and ec2-pool's sections are shown before deploying,
+# but set in the config, not here.
 MACHINE_HELP = "machine: the EC2 machine type each replica gets one of"
 POOL_COLUMNS = ("machine", "count")
 
@@ -105,7 +103,7 @@ def _machine_types(data, workflow):
     """The workflow's agent names to the machine type each of their replicas is
     deployed to, from the workflow group's ec2-assign section, which names agents
     `<workflow>.<agent>`; None when the provider is not ec2-assign."""
-    assigned = _section_machine_types(data, EC2_ASSIGN)
+    assigned = _section_machine_types(data, ASSIGN_PROVIDER)
     if assigned is None:
         return None
     return {
@@ -118,7 +116,7 @@ def _machine_types(data, workflow):
 def _pool(data):
     """Machine types to how many of each the pool starts, or None when the config's
     provider is not ec2-pool."""
-    return _section_machine_types(data, EC2_POOL)
+    return _section_machine_types(data, POOL_PROVIDER)
 
 
 def _cells(agent_specs, machine_types=None):

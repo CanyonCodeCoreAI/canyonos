@@ -19,9 +19,6 @@ ADDRESS_KEY = "endpoint:address"
 # The Global Controller writes every webhook, secret included, here for the API.
 WEBHOOKS_KEY = "endpoint:webhooks"
 
-# The Global Controller writes the workflow group's id and its workflows here.
-IDENTITY_KEY = "controller:identity"
-
 
 def endpoint_routes(config):
     """Return the `endpoint.routes` of a workflow group's raw config, each with its

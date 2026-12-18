@@ -21,7 +21,11 @@ import (
 // read how full Redis is.
 //
 // The Docker target gives its Redis the same users and permissions
-// (packages/core/canyonos_core/controller/utils/redis_users.py): keep them in step.
+// (packages/core/canyonos_core/controller/utils/redis_users.py). `bun run
+// copied-values:check` checks the names of the users both have against
+// canyonos_shared/redis_users.py, and the agent's keys against that file's
+// AGENT_WRITE_KEYS and AGENT_READ_KEYS; the rest of redisPermissions is still kept in
+// step by hand.
 const (
 	// RedisUserController is the Global Controller's: every key, and INFO.
 	RedisUserController = "controller"
@@ -74,9 +78,9 @@ var redisCommands = []string{"+@all", "-@admin", "-@dangerous"}
 // redisAgentWriteKeys are the keys an agent may write, and so read: the ones
 // canyonos_core writes from a replica (local_controller.py,
 // local_controller_frontend.py, llm_gateway/), and each agent's replica failures
-// (redis_client.py). They include each request's budget
-// and every replica's status, so the customer's code can change them: see AGENT in
-// canyonos_core's redis_users.py. AGENT_WRITE_KEYS there, which this must match.
+// (redis_client.py). They include each request's budget and every replica's status,
+// so the customer's code can change them: see PERMISSIONS[AGENT] in canyonos_core's
+// redis_users.py. `bun run copied-values:check` checks them against AGENT_WRITE_KEYS there.
 var redisAgentWriteKeys = []string{
 	"future:*", "request:*", "affinity:*", "execute:*", "telemetry:delivered:*",
 	"controller:*:status", "controller:*:metrics", "replica_failures:*",
@@ -85,7 +89,7 @@ var redisAgentWriteKeys = []string{
 // redisAgentReadKeys are the keys an agent may only read: routing, a replica's drain
 // flag, the project's identity, policy and governance, budget actions, each
 // workflow's request limits, LLM config, prices, prompts and router addresses.
-// AGENT_READ_KEYS in redis_users.py.
+// `bun run copied-values:check` checks them against AGENT_READ_KEYS in redis_users.py.
 var redisAgentReadKeys = []string{
 	"routing_table:*", "controller:*:draining", "controller:identity", "policy:rules",
 	"governance:config", "governance:spend", "budget:on_max_cost", "limits:*", "llms:config",

@@ -41,7 +41,7 @@ from canyonos.os_support import (
     make_private_dir,
     write_private_file,
 )
-from canyonos.port_utils import (
+from canyonos_shared.port_utils import (
     DEFAULT_MAX_PORT_ATTEMPTS,
     clashed_port,
     is_port_free,

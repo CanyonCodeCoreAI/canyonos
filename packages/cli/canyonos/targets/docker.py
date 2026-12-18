@@ -12,9 +12,10 @@ import yaml
 from canyonos import dashboard_stack, deployment, env, internal_ca, ui
 from canyonos.constants import dashboard_port, deployment_config_path, https_setting
 from canyonos.errors import CommandError
+from canyonos_shared.ec2 import ASSIGN_PROVIDER, POOL_PROVIDER
 
 # Providers whose agents run on machines other than this one.
-_REMOTE_PROVIDERS = ("ec2-pool", "ec2-assign")
+_REMOTE_PROVIDERS = (POOL_PROVIDER, ASSIGN_PROVIDER)
 
 
 def state():

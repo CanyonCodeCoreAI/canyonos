@@ -613,10 +613,10 @@ Forwarding failures:
   has a deadline of 210 seconds. The caller also drops its cached channel to a restarted
   replica, so the next call looks up its address again. A replica whose heartbeat is in
   another machine's Redis is checked by its routing entry only.
-- The `error_name` values are constants in `controller/local_controller.py`,
-  `controller/future.py`, `controller/governance.py` and `controller/utils/human_input.py`.
-  The CanyonOS API's `FAILURE_CODES` (`modules/requests/requests.types.ts`) lists them
-  too, and reports any other value as `null`.
+- The `error_name` values are constants in `canyonos_shared/failure_codes.py`. The
+  CanyonOS API's `FAILURE_CODES` (`modules/requests/requests.types.ts`) lists them too,
+  and reports any other value as `null`; `bun run copied-values:check` checks the two
+  lists match.
 
 ### Futures
 
@@ -883,9 +883,10 @@ a call and its status, answers, questions and webhooks, and the gRPC client.
 - The fields of a waiting question are in `WaitingQuestionSchema`
   (`packages/api/src/modules/runtime/runtime.contract.ts`) and in the Local Controller's
   `_waiting_question`. Change both together.
-- Agent images carry only the files in `_AGENT_FLAT_SOURCES` (`stub_generator.py`) as flat
-  modules, plus the `canyonos_core.llm_gateway` package. Those files import from
-  `canyonos_core` first and fall back to the flat name; keep both, and give a new import a
-  flat copy too.
+- Agent images carry only the files in `FLAT_SOURCES` (`canyonos_shared/agent_image.py`)
+  as flat modules, plus the `canyonos_core.llm_gateway` and `canyonos_shared` packages.
+  Those files import from `canyonos_core` first and fall back to the flat name; keep both,
+  and give a new import a flat copy too. A value they share with the rest of core goes in
+  `canyonos_shared`, which they import the same way in both.
 - A new orchestrator method needs both implementations, and any Redis key the Global
   Controller reads needs a writer on both targets: the Reconciler and the operator.

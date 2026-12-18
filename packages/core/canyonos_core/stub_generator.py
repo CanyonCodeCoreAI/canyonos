@@ -21,11 +21,13 @@ import subprocess
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.version import InvalidVersion, Version
 
+import canyonos_shared
 from canyonos_core.controller.utils.container_names import CONTAINER_PORT
 from canyonos_core.reconciler import providers
 from canyonos_core.reconciler.providers.shared_utils.llm_gateway_env import (
     _llm_gateway_env_vars,
 )
+from canyonos_shared.agent_image import FLAT_SOURCES
 
 # Lowest versions the image's own code runs on; an app asking for older fails the install.
 BASE_AGENT_REQUIREMENTS = [
@@ -57,42 +59,17 @@ PROTOBUF_FLOOR = Requirement(
 UV_VERSION = "0.13.8"
 UV_IMAGE = f"ghcr.io/astral-sh/uv:{UV_VERSION}@sha256:5cc1805e2426484abca4ad46ea783bab281fdb225fd82d8ce6d66a81254bac85"
 
-# A .python-version picks a 3.<minor> in this range, and a workflow without one gets
-# the newest. The range is the `python` matrix of .github/workflows/e2e.yml and
-# .github/workflows/agent-base.yml; bump the three together.
-OLDEST_IMAGE_PYTHON_MINOR = 10
-NEWEST_IMAGE_PYTHON_MINOR = 15
-DEFAULT_IMAGE_PYTHON_VERSION = f"3.{NEWEST_IMAGE_PYTHON_MINOR}"
+# The Pythons agent images run, oldest first: a .python-version picks one, and a
+# workflow without one gets the newest. The `python` matrix of
+# .github/workflows/agent-base.yml builds a base image for each, and that of e2e.yml tests
+# each; `bun run copied-values:check` checks both against this list.
+IMAGE_PYTHON_VERSIONS = ("3.10", "3.11", "3.12", "3.13", "3.14", "3.15")
+DEFAULT_IMAGE_PYTHON_VERSION = IMAGE_PYTHON_VERSIONS[-1]
 
 # A toy bundle's start script, and where it keeps uv and its packages: a volume every bundle shares.
 TOY_START_SCRIPT = "canyonos_toy_start.sh"
 TOY_PACKAGES_DIR = "/opt/canyonos-toy"
 TOY_PACKAGES_VOLUME = "canyonos-toy-packages"
-
-# Runtime modules copied flat into the context root, which `canyonos validate` checks app files against.
-_AGENT_FLAT_SOURCES = {
-    "future.py": ("controller", "future.py"),
-    "canyonos_context.py": ("controller", "canyonos_context.py"),
-    "gateway_headers.py": ("controller", "gateway_headers.py"),
-    # canyonos_ prefix: flat names are reserved against the app's own files.
-    "canyonos_governance.py": ("controller", "governance.py"),
-    "canyonos_health.py": ("controller", "health.py"),
-    "local_controller.py": ("controller", "local_controller.py"),
-    "local_controller_frontend.py": ("controller", "local_controller_frontend.py"),
-    "redis_client.py": ("controller", "utils", "redis_client.py"),
-    "canyonos_internal_tls.py": ("controller", "utils", "internal_tls.py"),
-    "canyonos_replica_identity.py": ("controller", "utils", "replica_identity.py"),
-    "canyonos_request_end.py": ("controller", "utils", "request_end.py"),
-    "grpc_options.py": ("controller", "utils", "grpc_options.py"),
-    "log_entry.py": ("controller", "utils", "log_entry.py"),
-    "gpu_metrics.py": ("controller", "utils", "gpu_metrics.py"),
-    "log_handler.py": ("controller", "utils", "log_handler.py"),
-    "human_input.py": ("controller", "utils", "human_input.py"),
-    "canyonos_lazy.py": ("controller", "lazy_values.py"),
-    "worker_controller.py": ("controller", "utils", "worker_controller.py"),
-}
-
-AGENT_FLAT_MODULES = frozenset(_AGENT_FLAT_SOURCES)
 
 # First lines of every generated stub; the second keeps lazy_values from rewriting it.
 STUB_HEADER = (
@@ -577,6 +554,17 @@ def _copy_llm_gateway(output_dir, script_dir):
     )
 
 
+def _copy_shared(output_dir):
+    """Copy the canyonos_shared package into the build context whole, beside the flat
+    modules, which import it as core's own modules do."""
+    shutil.copytree(
+        os.path.dirname(os.path.abspath(canyonos_shared.__file__)),
+        os.path.join(output_dir, "canyonos_shared"),
+        dirs_exist_ok=True,
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+    )
+
+
 def _copy_files(output_dir, files_to_copy):
     """Copy each (src, dst) pair into output_dir, refusing to write outside it (e.g. via a symlinked destination parent)."""
     real_output_dir = os.path.realpath(output_dir)
@@ -759,12 +747,10 @@ def agent_base_image(workflow_dir):
                 f"{python_version_file} is not UTF-8 text; save it as UTF-8."
             ) from exc
         match = re.fullmatch(r"3\.(0|[1-9]\d*)(\.(0|[1-9]\d*))?", python_version)
-        if not match or not (
-            OLDEST_IMAGE_PYTHON_MINOR <= int(match[1]) <= NEWEST_IMAGE_PYTHON_MINOR
-        ):
+        if not match or f"3.{match[1]}" not in IMAGE_PYTHON_VERSIONS:
             raise RuntimeError(
                 f"{python_version_file} says '{python_version}', but agents need "
-                f"Python 3.{OLDEST_IMAGE_PYTHON_MINOR} to 3.{NEWEST_IMAGE_PYTHON_MINOR}, "
+                f"Python {IMAGE_PYTHON_VERSIONS[0]} to {IMAGE_PYTHON_VERSIONS[-1]}, "
                 "written like 3.12 or 3.12.4."
             )
         # Base images exist per minor, so a patch version is ignored.
@@ -831,7 +817,7 @@ def generate_docker(
     # Copy general agent files
     files_to_copy += [
         (os.path.join(script_dir, *parts), destination)
-        for destination, parts in _AGENT_FLAT_SOURCES.items()
+        for destination, parts in FLAT_SOURCES.items()
     ]
 
     # Copy provided agent stubs both flat (for `from price_agent import ...` style
@@ -853,6 +839,7 @@ def generate_docker(
 
     _copy_files(output_dir, files_to_copy)
     _copy_llm_gateway(output_dir, script_dir)
+    _copy_shared(output_dir)
 
     # After _copy_files, so they win over swept copies; a bundle's own names keep each peer's flat stub.
     files_in_image = {

@@ -11,8 +11,9 @@ to the deploying machine's own when it is an EC2 machine, such as one made by
 `canyonos provision`."""
 
 from canyonos_core.reconciler.providers.EC2 import _schema_pool as _pool
+from canyonos_shared.ec2 import ASSIGN_PROVIDER
 
-SECTION = "ec2-assign"
+SECTION = ASSIGN_PROVIDER
 SECTION_KEYS = {
     **_pool.SECTION_KEYS,
     # Agent names to machine types, such as `{HelloAgent: t3.micro}`.

@@ -20,6 +20,7 @@ dependencies = [
     "packaging>=26.3",
     "psycopg[binary]>=3.3.6",
     "cryptography>=50.0.2",
+    "canyonos-shared==0.2.4",
 ]
 
 # Import-only: the core runtime ships no console script. The user-facing `canyonos`

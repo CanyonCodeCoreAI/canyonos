@@ -37,6 +37,7 @@ try:
     )
 except ImportError:
     from log_entry import build_failure_entry, log_commands
+from canyonos_shared.failure_codes import SEND_FAILED
 
 # How often a wait reads Redis anyway, for a value written by another process. A value
 # this process's local controller writes wakes it at once (notify_result).
@@ -56,10 +57,6 @@ def notify_result(future_id):
         waiters = list(_result_waiters.get(future_id, ()))
     for arrived in waiters:
         arrived.set()
-
-
-# The code of a call that could not be sent, as its `error_name`.
-SEND_FAILED = "SendFailed"
 
 
 class AgentCallError(RuntimeError):
@@ -264,11 +261,6 @@ import local_controller_pb2
 import local_controller_pb2_grpc
 
 logger = logging.getLogger(__name__)
-
-# The name a question to the person who made the request is sent to, as if to an agent.
-# Agents are named `<workflow>.<agent>`, so none can take it. The Local Controller of the
-# replica that asks keeps the question itself.
-PERSON_AGENT_NAME = "person"
 
 # Every Future this process holds. While it is empty, rewritten agent code skips
 # looking through call arguments for Futures (see lazy_values).

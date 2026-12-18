@@ -26,8 +26,8 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from canyonos_core.controller.utils import internal_tls
 from canyonos_core.controller.utils.env_file import values_env_file_args
+from canyonos_shared.internal_tls import CA_KEY_ENV
 
-CA_KEY_ENV = "CANYONOS_TLS_CA_KEY"
 # Every certificate also names this container's loopback, which a container's own
 # processes dial (an agent's Future reaches its controller at localhost).
 LOOPBACK_NAMES = ("localhost",)

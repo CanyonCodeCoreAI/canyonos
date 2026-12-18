@@ -6,7 +6,8 @@ import { z } from 'zod';
 // The Redis keys of a workflow call, in one place: what the API writes when it submits one and
 // reads to report it, as the workflow group's Local Controllers write and read them too
 // (controller/future.py, controller/local_controller.py, local_controller_frontend.py), and the
-// routing table the reconciler writes (reconciler/routing.py ROUTING_ADDRESSES_KEY).
+// routing table the reconciler writes (canyonos_shared/routing.py ROUTING_ADDRESSES_KEY, which
+// `bun run copied-values:check` checks this one against).
 
 /** Each agent's routed replica addresses, as a JSON list by agent name. */
 export const ROUTING_ADDRESSES_KEY = 'routing_table:addresses';

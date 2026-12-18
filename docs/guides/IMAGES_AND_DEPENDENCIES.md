@@ -96,7 +96,8 @@ win:
 3. The generated `*_pb2.py` and `*_pb2_grpc.py` modules, at the root.
 4. `canyonos_core/`, holding only the LLM Gateway and an `__init__.py` that sets
    `__version__`.
-5. The agent's own entrypoint, at the root.
+5. `canyonos_shared/`, the values the runtime modules share with the CLI and core.
+6. The agent's own entrypoint, at the root.
 
 A module of yours at the workflow root with one of those names is replaced.
 `canyonos validate` reports it as `CANYON-FLAT-COLLISION`.

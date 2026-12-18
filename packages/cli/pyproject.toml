@@ -24,6 +24,8 @@ dependencies = [
     "pyyaml",
     "rich",
     "ruamel.yaml",
+    # Standard library only, so it adds nothing more to an install.
+    "canyonos-shared==0.2.4",
 ]
 
 [project.urls]

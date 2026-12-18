@@ -46,7 +46,6 @@ KIND, K3D = "kind", "k3d"
 ENGINES = (KIND, K3D)
 # The same Kubernetes release as NODE_IMAGE.
 K3S_IMAGE = "rancher/k3s:v1.36.4-k3s1@sha256:edad48e12bf81c3a09ac1c05c0c0ffaaa22145980b989d6fae84543a76b83657"
-# Keep these in step with scripts/kind/up.sh; tests/test_kubernetes_local.py checks it.
 NODE_IMAGE = "kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed"
 REGISTRY_IMAGE = "registry:3.1.1"
 REGISTRY_NAME = "kind-registry"
@@ -54,7 +53,7 @@ REGISTRY_NAME = "kind-registry"
 REGISTRY_PORT = 5001
 CALICO_VERSION = "v3.32.2"
 METRICS_SERVER_VERSION = "v0.9.0"
-# helm 3.17.3, pinned by digest, as scripts/kind/operator.sh runs it.
+# Helm tools.HELM_VERSION, pinned by digest.
 HELM_IMAGE = "alpine/helm@sha256:d899e6316789fec04ee95300a18e454b7942539cbb3d89bde3e0655d6ca2e895"
 CHART = "oci://ghcr.io/canyoncodecoreai/charts/canyonos-operator"
 NAMESPACE = "canyonos-system"

@@ -4,11 +4,10 @@
 """The names of a project's Kubernetes objects, as the operator gives them
 (packages/operator/internal/builders/names.go). Several projects share a namespace, so
 each object is named after its project: `<project>-<the name it had when a namespace
-ran one project>`. The CLI keeps an identical copy (canyonos/kubernetes_names.py), and
-`bun run kubernetes-names:check` checks both against the cases the operator's tests
-check (packages/operator/internal/builders/testdata/object_names.json).
+ran one project>`. `bun run kubernetes-names:check` checks it against the cases the
+operator's tests check (packages/operator/internal/builders/testdata/object_names.json).
 
-No imports beyond the standard library: the CLI's copy is the same file."""
+No imports beyond the standard library: that check loads this file on its own."""
 
 import hashlib
 import re

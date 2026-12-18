@@ -14,6 +14,16 @@ export const manifests: Manifest[] = [
   { path: 'packages/cli/pyproject.toml', pattern: /^(version = ")([^"]+)(")$/m },
   { path: 'packages/core/pyproject.toml', pattern: /^(version = ")([^"]+)(")$/m },
   { path: 'packages/core/canyonos_core/__init__.py', pattern: /^(__version__ = ")([^"]+)(")$/m },
+  { path: 'packages/core/shared/pyproject.toml', pattern: /^(version = ")([^"]+)(")$/m },
+  // The CLI and core each pin canyonos-shared to the release they ship in.
+  {
+    path: 'packages/cli/pyproject.toml (canyonos-shared)',
+    pattern: /^(\s*"canyonos-shared==)([^"]+)(",?)$/m,
+  },
+  {
+    path: 'packages/core/pyproject.toml (canyonos-shared)',
+    pattern: /^(\s*"canyonos-shared==)([^"]+)(",?)$/m,
+  },
   // Bun drops a workspace's version from bun.lock when package.json does not hold SemVer,
   // and 1.0.0.dev1 is not.
   {
@@ -49,6 +59,10 @@ export const lockfileEntries: Manifest[] = [
   {
     path: 'uv.lock (canyonos-core)',
     pattern: /^(name = "canyonos-core"\nversion = ")([^"]+)(")$/m,
+  },
+  {
+    path: 'uv.lock (canyonos-shared)',
+    pattern: /^(name = "canyonos-shared"\nversion = ")([^"]+)(")$/m,
   },
   // Bun spells a pre-release the SemVer way, 1.0.0-rc1 or 1.0.0-dev1.
   {

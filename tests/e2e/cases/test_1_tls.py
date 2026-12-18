@@ -14,6 +14,7 @@ import os
 import socket
 import ssl
 
+from canyonos_shared.internal_tls import CA_KEY_ENV, CERT_ENV, KEY_ENV
 from cryptography import x509
 
 from ..fleet import routed_replicas, store
@@ -26,9 +27,6 @@ from ..harness import (
     redis_tls_context,
 )
 
-CA_KEY_ENV = "CANYONOS_TLS_CA_KEY"
-CERT_ENV = "CANYONOS_TLS_CERT"
-KEY_ENV = "CANYONOS_TLS_KEY"
 PING = b"*1\r\n$4\r\nPING\r\n"
 
 

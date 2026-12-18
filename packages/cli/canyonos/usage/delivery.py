@@ -37,7 +37,6 @@ from canyonos.usage.settings import (
 
 DELIVERY_ARGUMENT = "__usage-delivery"
 EVENTS_PATH = "/usage/events"
-# Must match MAX_EVENTS_PER_BATCH in packages/cli-usage-api/src/usage.contract.ts.
 MAX_EVENTS_PER_REQUEST = 25
 REQUEST_TIMEOUT_SECONDS = 5
 MAX_EVENT_FILE_BYTES = 1024

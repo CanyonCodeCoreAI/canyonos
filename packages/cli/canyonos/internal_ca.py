@@ -12,8 +12,8 @@ gRPC calls work the same way, on this machine and on EC2 machines alike. On Kube
 the operator makes and holds each project's CA instead.
 
 `packages/core/canyonos_core/controller/utils/internal_ca.py` signs the containers'
-certificates and `internal_tls.py` reads them; the CLI cannot import canyonos_core,
-so keep the variable names below in step with theirs.
+certificates and `internal_tls.py` reads them, from the variables both take from
+`canyonos_shared.internal_tls`.
 """
 
 import base64
@@ -30,11 +30,8 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 from canyonos import deployment
 from canyonos.docker_cmd import DOCKER_QUICK_TIMEOUT, run_docker
 from canyonos.os_support import make_private_dir, write_private_file
+from canyonos_shared.internal_tls import CA_CERT_ENV, CA_KEY_ENV, CERT_ENV, KEY_ENV
 
-CA_CERT_ENV = "CANYONOS_TLS_CA_CERT"
-CA_KEY_ENV = "CANYONOS_TLS_CA_KEY"
-CERT_ENV = "CANYONOS_TLS_CERT"
-KEY_ENV = "CANYONOS_TLS_KEY"
 CA_DAYS = 3650
 CLIENT_DAYS = 825
 

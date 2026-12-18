@@ -29,23 +29,25 @@ from typing import Any
 from canyonos_core.controller.controller_context import DEFAULT_SSH_KEY_PATH
 from canyonos_core.controller.utils.docker_utils import docker_available
 from canyonos_core.llm_gateway import pricing
+from canyonos_shared.ec2 import (
+    AGENT_CREATED_BY,
+    AGENT_KEY_PAIR_PREFIX,
+    ASSIGN_PROVIDER,
+    DEFAULT_AMI_ID,
+    DEPLOYED_FROM_TAG,
+    MACHINE_PLATFORM,
+    POOL_PROVIDER,
+)
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_SSH_USER = "ubuntu"
-# This default AMI is a public AMI created by Canyon Code, containing base Ubuntu + Docker + zstd. Can be overridden manually with your own ami_id
-DEFAULT_AMI_ID = "ami-0101d5f2a2a9cd55c"
-MACHINE_PLATFORM = "linux/amd64"
 # AWS can take minutes to list a machine it just launched.
 LAUNCH_LISTING_GRACE_SECONDS = 300
 METADATA_URL = "http://169.254.169.254/latest"
 METADATA_TIMEOUT_SECONDS = 2
 # How long an unreachable metadata service is taken as the answer before asking again.
 METADATA_RETRY_SECONDS = 60
-# Tags each agent machine, and the key pair they launch with, with the EC2 id of the
-# machine that deployed them, so tearing down that machine (`canyonos provision`) finds
-# them too.
-DEPLOYED_FROM_TAG = "canyonos-deployed-from"
 # Section keys that default to the deploying machine's own network.
 NETWORK_KEYS = ("region", "subnet_id", "security_group_ids")
 _controller: Any = None
@@ -194,7 +196,7 @@ def _section_name():
     """The config section this workflow group's EC2 settings are in: `ec2-assign:` for
     ec2-assign, else `ec2-pool:`."""
     provider = str(_controller.config.get("provider", ""))
-    return "ec2-assign" if provider.casefold() == "ec2-assign" else "ec2-pool"
+    return ASSIGN_PROVIDER if provider.casefold() == ASSIGN_PROVIDER else POOL_PROVIDER
 
 
 def _ec2_config():
@@ -239,7 +241,7 @@ def _ensure_key_pair_imported(cfg, key_path, client):
     ).stdout.encode()
     deployment_id = _controller.config.get("workflow_group_id") or "default"
     fingerprint = hashlib.sha256(public_key).hexdigest()[:8]
-    key_name = f"canyonos-ec2-{deployment_id}-{fingerprint}"
+    key_name = f"{AGENT_KEY_PAIR_PREFIX}{deployment_id}-{fingerprint}"
     from botocore.exceptions import ClientError
 
     request = {"KeyName": key_name, "PublicKeyMaterial": public_key}
@@ -327,7 +329,7 @@ def start_machine(machine_spec, launch_id):
                 "ResourceType": "instance",
                 "Tags": [
                     {"Key": "Name", "Value": f"canyonos-{launch_id[:8]}"},
-                    {"Key": "CreatedBy", "Value": "EC2 Fast Launch"},
+                    {"Key": "CreatedBy", "Value": AGENT_CREATED_BY},
                 ],
             },
             {
@@ -335,7 +337,7 @@ def start_machine(machine_spec, launch_id):
                 "Tags": [
                     {
                         "Key": "CreatedBy",
-                        "Value": "EC2 Fast Launch",
+                        "Value": AGENT_CREATED_BY,
                     }
                 ],
             },

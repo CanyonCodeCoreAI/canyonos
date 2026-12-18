@@ -12,6 +12,7 @@ Issues for newcomers are labeled `good first issue`; issues open to outside help
 | Path                     | What it is                                                                       | Language                 |
 | ------------------------ | -------------------------------------------------------------------------------- | ------------------------ |
 | `packages/core`          | Runtime: controllers, LLM Gateway, policy, telemetry (`canyonos_core`)           | Python                   |
+| `packages/core/shared`   | Values the CLI, core and agent images share (`canyonos_shared`)                  | Python                   |
 | `packages/cli`           | The `canyonos` command line                                                      | Python                   |
 | `packages/api`           | Dashboard API, and the API the CLI runs Docker workflow groups through           | TypeScript (Bun)         |
 | `packages/web`           | Dashboard frontend                                                               | TypeScript (React, Vite) |

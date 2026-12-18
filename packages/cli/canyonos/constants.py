@@ -15,7 +15,8 @@ from ruamel.yaml import YAML
 from ruamel.yaml.error import MarkedYAMLError
 
 from canyonos.errors import CommandError
-from canyonos.port_utils import is_port_free
+from canyonos_shared.port_utils import is_port_free
+from canyonos_shared.workflow_files import CANYON_DIR, DEPLOYMENT_CONFIG
 
 DEFAULT_REDIS_PORT = 6379
 DEFAULT_DASHBOARD_PORT = 8081
@@ -28,10 +29,8 @@ _EC2_PRIVATE_IP_URL = "http://169.254.169.254/latest/meta-data/local-ipv4"
 _metadata_cache = {}
 
 
-CANYON_DIR = ".canyon"
-# A workflow group's settings, in the folder `canyonos deploy` runs from.
-DEPLOYMENT_CONFIG = "workflow_group.yaml"
-# What a workflow group's config was called before; see deployment_config_path.
+# What a workflow group's config, DEPLOYMENT_CONFIG, was called before; see
+# deployment_config_path.
 OLD_DEPLOYMENT_CONFIG = "deployment.yaml"
 
 

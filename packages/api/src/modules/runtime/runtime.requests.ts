@@ -48,9 +48,11 @@ import type { Question, RequestStatus, WaitingQuestions } from './runtime.types'
 /** How many waiting questions a workflow's list holds at most, the oldest first. */
 const MAX_LISTED_QUESTIONS = 1000;
 const SCAN_COUNT = '1000';
-/** The `error_name` of a call the runtime never took, as core's SEND_FAILED. */
+/** The `error_name` of a call the runtime never took: canyonos_shared/failure_codes.py's
+ * SEND_FAILED, which `bun run copied-values:check` checks it against. */
 const SEND_FAILED = 'SendFailed';
-/** The `error_name` of a call refused for its input size, as core's INPUT_TOO_LARGE. */
+/** The `error_name` of a call refused for its input size: canyonos_shared/failure_codes.py's
+ * INPUT_TOO_LARGE, which `bun run copied-values:check` checks it against. */
 const INPUT_TOO_LARGE = 'InputTooLarge';
 /** A workflow's largest input when its policy.yaml sets none, as core's
  * DEFAULT_MAX_INPUT_BYTES. */

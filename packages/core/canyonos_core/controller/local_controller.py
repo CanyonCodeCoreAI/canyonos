@@ -107,8 +107,6 @@ import local_controller_pb2_grpc
 
 try:
     from canyonos_core.controller.future import (
-        PERSON_AGENT_NAME,
-        SEND_FAILED,
         AgentCallError,
         Future,
         convert_result,
@@ -119,8 +117,6 @@ try:
     from canyonos_core.controller.utils import human_input
 except ImportError:
     from future import (
-        PERSON_AGENT_NAME,
-        SEND_FAILED,
         AgentCallError,
         Future,
         convert_result,
@@ -129,6 +125,23 @@ except ImportError:
     )
     import canyonos_lazy as lazy_values
     import human_input
+from canyonos_shared.endpoint import PERSON_AGENT_NAME
+from canyonos_shared.failure_codes import (
+    INVALID_ARGUMENT,
+    MALFORMED_REQUEST,
+    NO_AGENT_LOADED,
+    NO_RUNNING_REPLICA,
+    REPLICA_REMOVED_ERROR,
+    REQUEST_FINISHED,
+    RESULT_NOT_DELIVERED,
+    SEND_FAILED,
+    UNKNOWN_METHOD,
+)
+from canyonos_shared.routing import (
+    ROUTING_ADDRESSES_KEY,
+    ROUTING_REPLICAS_KEY,
+    ROUTING_STATEFUL_KEY,
+)
 
 human_input.install()
 
@@ -148,20 +161,6 @@ CANYONOS_FILES = {
     sys.modules[Future.__module__].__file__,
 }
 
-# The codes a call CanyonOS failed itself carries as its `error_name`, beside
-# SEND_FAILED and those of governance.py and human_input.py. The dashboard API's
-# FAILURE_CODES lists them too.
-REQUEST_FINISHED = request_end.REQUEST_FINISHED
-MALFORMED_REQUEST = "MalformedRequest"
-NO_RUNNING_REPLICA = "NoRunningReplica"
-INVALID_ARGUMENT = "InvalidArgument"
-NO_AGENT_LOADED = "NoAgentLoaded"
-UNKNOWN_METHOD = "UnknownMethod"
-RESULT_NOT_DELIVERED = "ResultNotDelivered"
-REPLICA_REMOVED_ERROR = request_end.REPLICA_REMOVED_ERROR
-
-# Counts, in the replica's metrics hash, each result or failure not stored because
-# cleanup had already locked its request.
 # Redis errors that pass with time: an outage, a restart's load, a full memory or a
 # failover. _retry_redis waits these out.
 _PASSING_REDIS_ERRORS = (
@@ -173,8 +172,6 @@ _PASSING_REDIS_ERRORS = (
     redis.exceptions.TryAgainError,
 )
 
-ROUTING_ADDRESSES_KEY = "routing_table:addresses"
-ROUTING_STATEFUL_KEY = "routing_table:stateful"
 # Each budget question is published here, in the main machine's Redis, as it is asked,
 # for the CanyonOS API.
 REQUEST_EVENTS_CHANNEL = "request:events"
@@ -2550,7 +2547,7 @@ class LocalController(object):
         (request_end.why_lost), so its caller gets an error instead of waiting. A call
         that replica never took is left to _on_forwarded, which routes it again."""
         # Not routing_table:addresses, which drops a draining replica whose calls still finish.
-        published = self.redis.hgetall("routing_table:replicas")
+        published = self.redis.hgetall(ROUTING_REPLICAS_KEY)
         if not published:
             # Nothing has published the table (every writer lists each agent, even one
             # with no replica): failing every call as gone would be the wrong answer.

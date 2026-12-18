@@ -5,8 +5,8 @@
 
 Every place that creates, bootstraps, or cleans up a container, image, or volume
 derives the name from here, so replica launch and the controller's
-stale-container removal cannot drift apart. The `canyonos` CLI keeps a copy of
-the same scheme in `canyonos/deployment.py`, since it cannot import this package.
+stale-container removal cannot drift apart. The names the `canyonos` CLI uses too come
+from `canyonos_shared.docker_names`.
 
 The workflow group comes from `CANYONOS_DOCKER_PROJECT`, which the CLI sets on the
 Global Controller container. It is read on every call, never at import, so a
@@ -15,6 +15,9 @@ label falls back to the plain `canyonos-...` form used before workflow groups ex
 """
 
 import os
+
+from canyonos_shared import docker_names
+from canyonos_shared.docker_names import DOCKER_PROJECT_ENV, PROJECT_LABEL, docker_name
 
 # The gRPC port a local controller listens on inside every agent container.
 CONTAINER_PORT = 50051
@@ -28,24 +31,20 @@ CONTROLLER_IMAGE = os.environ.get("CANYONOS_CONTROLLER_IMAGE")
 # here, which they have no registry to pull from.
 COLLECTOR_IMAGE = os.environ.get("CANYONOS_COLLECTOR_IMAGE")
 
-DOCKER_PROJECT_ENV = "CANYONOS_DOCKER_PROJECT"
-PROJECT_LABEL = "com.docker.compose.project"
-
 
 class ForeignContainerError(RuntimeError):
     """A container with one of this workflow group's names is running but is not this
     workflow group's to replace or remove; nothing was launched in its place."""
 
 
-def _prefix():
-    workflow_group = os.environ.get(DOCKER_PROJECT_ENV, "")
-    return f"canyonos-{workflow_group}" if workflow_group else "canyonos"
+def _workflow_group():
+    return os.environ.get(DOCKER_PROJECT_ENV, "")
 
 
 def docker_group():
     """Return the Docker Desktop group this workflow group's containers show under,
     `canyonos-<workflow group>`, or `canyonos` when no workflow group is set."""
-    return _prefix()
+    return docker_names.docker_group(_workflow_group())
 
 
 def docker_group_label_args():
@@ -54,18 +53,11 @@ def docker_group_label_args():
     return ["--label", f"{PROJECT_LABEL}={docker_group()}"]
 
 
-def docker_name(name):
-    """Return an agent name or replica ID as Docker names it: lowercase, and the `.`
-    of `<workflow>.<agent>` written `--`, since a container name is also a hostname.
-    The manifest refuses two agents of a workflow that this names the same."""
-    return name.lower().replace(".", "--")
-
-
 def container_name(replica_id):
     """Return the Docker container name for one agent replica,
     `canyonos-<workflow group>-<replica ID>` (e.g.
     `canyonos-prod-portfolio--intentagent-1a2b3c4d`)."""
-    return f"{_prefix()}-{docker_name(replica_id)}"
+    return f"{docker_group()}-{docker_name(replica_id)}"
 
 
 def redis_container_name(host):
@@ -73,7 +65,7 @@ def redis_container_name(host):
     that creates it, and every launch that points an agent at it) must agree,
     or agents connect to a Redis container that doesn't exist under the name
     they were given."""
-    return f"{_prefix()}-redis-{host.replace('.', '-')}"
+    return docker_names.redis_container_name(_workflow_group(), host)
 
 
 def redis_data_volume(host):
@@ -86,15 +78,15 @@ def redis_data_volume(host):
 def metrics_container_name(host):
     """Return the name of the machine-metrics collector on one host; the controller
     reuses a running one and clears a stopped one under this name."""
-    return f"{_prefix()}-metrics-{host.replace('.', '-')}"
+    return f"{docker_group()}-metrics-{host.replace('.', '-')}"
 
 
 def image_name(agent_name):
     """Return the image tag a deploy builds for an agent and its replicas run, so a
     workflow group's rebuild never replaces another workflow group's image."""
-    return f"{_prefix()}-{docker_name(agent_name)}"
+    return docker_names.image_name(_workflow_group(), agent_name)
 
 
 def workspace_volume_name():
     """Return the Docker volume the workflow group's files are synced into, as the CLI names it."""
-    return f"{_prefix()}-workspace"
+    return docker_names.workspace_volume_name(_workflow_group())

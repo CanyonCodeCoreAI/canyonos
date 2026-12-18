@@ -19,6 +19,8 @@ import logging
 import time
 
 from canyonos_core.controller.utils import request_end
+from canyonos_shared.failure_codes import REPLICA_REMOVED_ERROR
+from canyonos_shared.routing import ROUTING_REPLICAS_KEY
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +50,7 @@ class LostRootCalls:
         try:
             if taken is None:
                 raise RuntimeError("the main Redis did not answer")
-            published = main.hgetall("routing_table:replicas")
+            published = main.hgetall(ROUTING_REPLICAS_KEY)
         except Exception as e:
             self._reachable_since.pop(id(main), None)
             logger.warning("Could not read the open requests' root calls: %s", e)
@@ -115,6 +117,6 @@ class LostRootCalls:
                 request_id,
                 root_id,
                 request_end.stopped_message(agent, method, why),
-                error_name=request_end.REPLICA_REMOVED_ERROR,
+                error_name=REPLICA_REMOVED_ERROR,
                 lost_address=address,
             )

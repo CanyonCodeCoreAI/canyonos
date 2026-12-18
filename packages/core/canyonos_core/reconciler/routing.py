@@ -8,18 +8,15 @@ import json
 import logging
 
 from canyonos_core.controller.controller_context import list_replicas
+from canyonos_shared.routing import (
+    AGENTS_SET_KEY,
+    ROUTING_ADDRESSES_KEY,
+    ROUTING_REPLICAS_KEY,
+    ROUTING_STATEFUL_KEY,
+    ROUTING_UP_KEY,
+)
 
 logger = logging.getLogger(__name__)
-
-# Where new calls go: a draining replica leaves this list as soon as its drain starts.
-ROUTING_ADDRESSES_KEY = "routing_table:addresses"
-ROUTING_STATEFUL_KEY = "routing_table:stateful"
-# Every replica that still exists, draining ones too, so their running calls can finish.
-ROUTING_REPLICAS_KEY = "routing_table:replicas"
-AGENTS_SET_KEY = "routing_table:agents"
-# The agents with a replica up: routed, reporting `healthy`, with a fresh heartbeat.
-# Governance and the dashboard read it; an agent missing from it counts as down.
-ROUTING_UP_KEY = "routing_table:up"
 
 
 def publish_routing_snapshot(agent_specs, primary_redis, machine_redis=None):

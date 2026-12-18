@@ -16,10 +16,8 @@ from pathlib import Path
 from canyonos import deployment, records, ui
 from canyonos.errors import CommandError
 from canyonos.os_support import make_private_dir, write_private_file
+from canyonos_shared.auth import API_KEY_HASH_ENV
 
-# packages/core/canyonos_core/auth.py repeats this on purpose: the CLI cannot import
-# canyonos_core, and both sides must agree on it.
-API_KEY_HASH_ENV = "CANYONOS_API_KEY_HASH"
 API_KEY_ENV = "CANYONOS_API_KEY"
 API_KEY_FILE = "api_key"
 

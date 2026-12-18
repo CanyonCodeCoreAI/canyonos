@@ -55,9 +55,9 @@ reports `Superseded` and runs nothing.
 Several projects share a namespace, so every object a project gets is named after it:
 `<project>-<the name it had when a namespace ran one project>`. The rule is
 `builders.ObjectName` (`internal/builders/names.go`), mirrored in
-`canyonos_core/kubernetes/names.py` and the CLI's `canyonos/kubernetes_names.py`. The
-cases in `internal/builders/testdata/object_names.json` are checked by the operator's
-Go tests and, for both Python copies, by `bun run kubernetes-names:check`.
+`canyonos_core/kubernetes/names.py`. The cases in
+`internal/builders/testdata/object_names.json` are checked by the operator's Go tests
+and, for the Python copy, by `bun run kubernetes-names:check`.
 
 | Object                                                           | Name                         | `app.kubernetes.io/name` |
 | ---------------------------------------------------------------- | ---------------------------- | ------------------------ |

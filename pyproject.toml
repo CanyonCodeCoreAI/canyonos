@@ -5,7 +5,8 @@
 name = "canyonos-python"
 
 [tool.uv.workspace]
-members = ["packages/*"]
+# packages/core/shared is canyonos-shared, which the CLI and core both depend on.
+members = ["packages/*", "packages/core/shared"]
 # Non-Python workspace packages (TypeScript, and the Go operator); the glob above
 # matches them, uv must not.
 exclude = [
@@ -24,6 +25,7 @@ required-version = ">=0.12.15"
 [tool.uv.sources]
 canyonos-core = { workspace = true }
 canyonos = { workspace = true }
+canyonos-shared = { workspace = true }
 
 [dependency-groups]
 dev = [
@@ -53,10 +55,13 @@ ignore = ["E402"]
 
 [tool.ty.environment]
 python = ".venv"
+# canyonos_shared, which the CLI and core both import: ty cannot follow its editable install.
+root = [".", "packages/core/shared"]
 
 [tool.ty.src]
 include = [
     "packages/core/canyonos_core",
+    "packages/core/shared",
     "packages/cli",
 ]
 exclude = [

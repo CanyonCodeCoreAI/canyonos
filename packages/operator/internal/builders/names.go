@@ -36,8 +36,8 @@ var dnsLabel = regexp.MustCompile(`^[a-z]([-a-z0-9]*[a-z0-9])?$`)
 // starts with "x" when the project's name does not start with a letter. A suffix too
 // long to keep is shortened with the rest: `<project>-<suffix>`, cut, then `-<hash>`.
 //
-// Core mirrors it (canyonos_core/kubernetes/names.py, and the CLI's copy);
-// testdata/object_names.json holds the cases both must agree on.
+// Core mirrors it (canyonos_core/kubernetes/names.py); testdata/object_names.json holds
+// the cases both must agree on.
 func ObjectName(project, suffix string) string {
 	name := project + "-" + suffix
 	if len(name) <= MaxObjectName && dnsLabel.MatchString(name) {

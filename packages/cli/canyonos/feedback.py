@@ -17,7 +17,6 @@ from canyonos.usage.settings import load_settings
 from utils.tui import select_menu
 
 FEEDBACK_PATH = "/feedback"
-# Must match MAX_FEEDBACK_MESSAGE_LENGTH in packages/cli-usage-api/src/feedback.contract.ts.
 MAX_MESSAGE_LENGTH = 4000
 WHAT_IS_SENT = [
     "It leaves your machine and is stored by Canyon Code.",

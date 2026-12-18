@@ -3,10 +3,12 @@
 
 import { z } from 'zod';
 
-export const ScalingMetricSchema = z.enum([
-  'queue_length_total',
-  'requests_per_minute_per_replica',
-]);
+// The Global Controller checks a policy it reads by the same rules, against copies of these two
+// (METRICS and MIN_REPLICAS_FLOOR in packages/core/canyonos_core/controller/scaling.py), which
+// `bun run copied-values:check` checks.
+export const SCALING_METRICS = ['queue_length_total', 'requests_per_minute_per_replica'] as const;
+
+export const ScalingMetricSchema = z.enum(SCALING_METRICS);
 
 // Nothing is measured at zero replicas, so an agent scaled to zero could never scale back up.
 export const MIN_REPLICAS_FLOOR = 1;

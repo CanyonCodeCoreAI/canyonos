@@ -9,6 +9,7 @@ A Bun + Turborepo workspace (TypeScript) and a uv workspace (Python) in one repo
 | Path                     | What it is                                                             | Language                 |
 | ------------------------ | ---------------------------------------------------------------------- | ------------------------ |
 | `packages/core`          | Runtime: controllers, LLM gateway, policy, telemetry (`canyonos_core`) | Python                   |
+| `packages/core/shared`   | Values the CLI, core and agent images share (`canyonos_shared`)        | Python                   |
 | `packages/cli`           | The `canyonos` command line                                            | Python                   |
 | `packages/api`           | Dashboard API, and the API the CLI runs Docker workflow groups through | TypeScript (Bun)         |
 | `packages/web`           | Dashboard frontend                                                     | TypeScript (React, Vite) |
@@ -54,7 +55,7 @@ Run `bun run check` and the E2E suite that covers the change before calling it d
 - A `canyonos` command that fails must exit non-zero, so a script or coding agent can tell. Its `run_*` function either returns `False` (or a non-zero code) and `cli.py` passes the result to `sys.exit`, or raises `RuntimeError`, which `cli.py` prints and exits 1. Raise its subclass `CommandError` (`canyonos/errors.py`) for a failure whose message is for the user: its `error_code` and `exit_code` set the `--json` `code` and the exit code, and `canyonos test` reports only a `CommandError` in its `--json` object. Never print an error and then `return` nothing.
 - Naming: one word per thing, in code, comments, logs and docs.
   - _machine_: a computer, this one or a cloud VM. Never "instance" or "node".
-  - _agent_: one entry under `agents:` in `workflow_config.yaml`, the endpoint included. Never "service". Its config is an _agent spec_: `agent_spec` for one, `agent_specs` for the list, `agent_specs_by_name` for the lookup.
+  - _agent_: one entry under `agents:` in `workflow_config.yaml`. Never "service". Its config is an _agent spec_: `agent_spec` for one, `agent_specs` for the list, `agent_specs_by_name` for the lookup.
   - _replica_: one running copy of an agent; an agent has N. Its ID is `<agent>-<8 hex characters>`, the first 8 of a UID its orchestrator gives it, e.g. `Alpha-1a2b3c4d`. Never "instance".
   - _container_: the Docker container itself (`container_name`, `container_port`, `docker` commands). Redis, the metrics collector and the Global Controller run in containers too, so not every container is a replica.
   - _orchestrator_: what starts, replaces and removes an agent's replicas; on Docker and EC2, CanyonOS's own reconciler; on Kubernetes, the operator and Kubernetes. The Global Controller decides how many replicas each agent should have and asks `gc.orchestrator` (`controller/orchestrator.py`) to run them. Never "replica manager" or "backend", and never call it "replicas", which are the running copies.
@@ -63,6 +64,7 @@ Run `bun run check` and the E2E suite that covers the change before calling it d
   - Names that predate this and stay: stored Redis keys such as `agent_instance:*` and `agent:<name>:instances`, AWS API names such as `run_instances` or `InstanceType`, and Kubernetes and operator names such as the `CanyonProject` resource, its `project_id` and `apply-project`.
 - Name a variable for what it holds, with its subject: `memory_per_call`, not `per_call`. If the code already has a word for that thing, use it rather than a new one: the cap on one replica's calls is `max_workers`, not `replica_limit`.
 - Core modules are also imported as flat modules inside container images. Do not "fix" those fallback imports or the `E402` ignore in `pyproject.toml`.
+- Never copy a value between the CLI and core, or into a flat module: put it in `canyonos_shared` (`packages/core/shared`), which the CLI, the core image and every agent image install. It imports only the standard library, so it keeps the CLI's install small. A value that must stay copied, across languages or into a package that ships apart, gets a pair in `scripts/copied-values-check.py`. `bun run check` runs it, and it fails on any other copy: a `canyonos_shared` value or function written again in the CLI or core, a constant both the CLI and core (or a flat module) define, or a `canyonos_shared` value in the TypeScript or Go of the API, dashboard, usage API or operator that no pair covers. Never make it pass by adding a real copy to its `COINCIDENCES` or `NOT_READ`: share the value, or pair it.
 
 ## Interfaces
 

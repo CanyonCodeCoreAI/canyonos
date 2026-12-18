@@ -25,7 +25,7 @@ import textwrap
 from typing import NamedTuple
 
 from canyonos_core.schema import CONFIG_PATH, check_workflow
-from canyonos_core.stub_generator import AGENT_FLAT_MODULES
+from canyonos_shared.agent_image import FLAT_FILES
 
 UNCHECKED = 2
 # Wide enough for a mechanism paragraph, narrow enough to stay readable.
@@ -408,7 +408,7 @@ def _check_method(report, class_path, class_name, function, methods, complete):
 def _check_flat_collisions(report, root):
     """A workflow module at the source root the runtime's own copy lands on."""
     for entry in sorted(os.listdir(root)):
-        if entry not in AGENT_FLAT_MODULES:
+        if entry not in FLAT_FILES:
             continue
         path = os.path.join(root, entry)
         if not os.path.isfile(path):

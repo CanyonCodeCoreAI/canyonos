@@ -37,12 +37,16 @@ from canyonos.provision import (
     numbered,
     pick,
 )
+from canyonos_shared.ec2 import (
+    AGENT_CREATED_BY,
+    AGENT_KEY_PAIR_PREFIX,
+    DEFAULT_AMI_ID,
+    DEFAULT_AMI_REGION,
+    DEPLOYED_FROM_TAG,
+    MACHINE_PLATFORM,
+)
 from utils.tui import select_menu
 
-# The EC2 provider's default AMI: Ubuntu with Docker and zstd. The CLI ships apart from
-# canyonos_core, so it keeps its own copy of the ID.
-CANYONOS_AMI_REGION = "us-east-1"
-CANYONOS_AMI_ID = "ami-0101d5f2a2a9cd55c"
 UBUNTU_AMI_PARAMETER = (
     "/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id"
 )
@@ -64,7 +68,8 @@ REPO = "CanyonCodeCoreAI/canyonos"
 INSTALL_URL = "https://raw.githubusercontent.com/{repo}/{tag}/packages/cli/install.sh"
 RELEASE_URL = "https://api.github.com/repos/{repo}/releases/tags/{tag}"
 # The uv a dev machine installs the CLI with: the version CI uses.
-UV_INSTALL_URL = "https://astral.sh/uv/0.12.15/install.sh"
+UV_VERSION = "0.12.15"
+UV_INSTALL_URL = f"https://astral.sh/uv/{UV_VERSION}/install.sh"
 # A new instance profile takes a few seconds before EC2 accepts it.
 PROFILE_READY_SECONDS = 60
 # x86 only: agent images are built for linux/amd64.
@@ -101,7 +106,7 @@ CONTROLLER_POLICY = {
             "Action": "ec2:TerminateInstances",
             "Resource": "*",
             "Condition": {
-                "StringEquals": {"aws:ResourceTag/CreatedBy": "EC2 Fast Launch"}
+                "StringEquals": {"aws:ResourceTag/CreatedBy": AGENT_CREATED_BY}
             },
         },
         # Only tags given at creation: the agent machines', and the key pair's that a
@@ -209,12 +214,6 @@ def release_exists(version):
 # `canyonos install`; teardown still finds them.
 OLD_CREATED_BY = ("canyonos install", "canyonos setup")
 OLD_ID_TAGS = ("canyonos-install", "canyonos-setup")
-# How the EC2 provider tags the agent machines it launches: by what made them, and with
-# the EC2 id of the machine that deployed them. The key pair it imports for them gets
-# that id too, and its name starts with AGENT_KEY_PAIR_PREFIX.
-AGENT_CREATED_BY = "EC2 Fast Launch"
-DEPLOYED_FROM_TAG = "canyonos-deployed-from"
-AGENT_KEY_PAIR_PREFIX = "canyonos-ec2-"
 # A terminated machine's network interface takes a while to let go of its group.
 GROUP_RELEASE_SECONDS = 120
 LIVE_STATES = ["pending", "running", "stopping", "stopped"]
@@ -725,7 +724,7 @@ class _AwsProvision:
         if self.dev:
             ui.say(
                 "Building the Global Controller and CanyonOS API images for "
-                f"{dev_machine.PLATFORM}. On an Arm machine this emulates x86 and "
+                f"{MACHINE_PLATFORM}. On an Arm machine this emulates x86 and "
                 "takes a while."
             )
             dev_machine.build_images()
@@ -1049,9 +1048,9 @@ class _AwsProvision:
         return region
 
     def _warn_about_ami(self, region, warn):
-        if warn and region != CANYONOS_AMI_REGION:
+        if warn and region != DEFAULT_AMI_REGION:
             ui.warn(
-                f"Agent machines outside {CANYONOS_AMI_REGION} need an AMI with Docker "
+                f"Agent machines outside {DEFAULT_AMI_REGION} need an AMI with Docker "
                 "and zstd: set ami_id under ec2-assign: or ec2-pool: in "
                 "workflow_config.yaml."
             )
@@ -1296,8 +1295,8 @@ class _AwsProvision:
         return pick(entries, "Which IAM role should the machine deploy with?")
 
     def _ami_id(self):
-        if self.region == CANYONOS_AMI_REGION:
-            return CANYONOS_AMI_ID
+        if self.region == DEFAULT_AMI_REGION:
+            return DEFAULT_AMI_ID
         ssm = self.session.client("ssm", region_name=self.region)
         return ssm.get_parameter(Name=UBUNTU_AMI_PARAMETER)["Parameter"]["Value"]
 

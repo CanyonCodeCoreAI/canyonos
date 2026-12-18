@@ -18,9 +18,10 @@ export const SpendRuleSchema = z.object({
   action: CostActionSchema,
 });
 
-// Duplicated from canyonos_core.controller.governance, whose Local Controllers run the gates: how
-// long a reviewer has to answer before a gated call fails with `review.timed_out`, and the longest
-// reviewer group name.
+// How long a reviewer has to answer before a gated call fails with `review.timed_out`, and the
+// longest reviewer group name. The Local Controllers that run the gates read copies of these four
+// (packages/core/canyonos_core/controller/governance.py), which
+// `bun run copied-values:check` checks.
 export const REVIEW_TIMEOUT_DEFAULT_SECONDS = 3600;
 export const REVIEW_TIMEOUT_MIN_SECONDS = 60;
 export const REVIEW_TIMEOUT_MAX_SECONDS = 3600;

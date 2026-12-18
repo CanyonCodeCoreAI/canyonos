@@ -42,6 +42,9 @@ const (
 	// build copies it into a docker config it may write (buildx keeps its state there).
 	EnvRegistryAuth = "CANYONOS_REGISTRY_AUTH"
 	registryAuthDir = "/etc/canyonos/registry"
+	// envDockerProject names the images a build makes: canyonos_shared's
+	// DOCKER_PROJECT_ENV, which `bun run copied-values:check` checks it against.
+	envDockerProject = "CANYONOS_DOCKER_PROJECT"
 )
 
 // BuildOptions is what the operator knows about the cluster's builder.
@@ -128,7 +131,7 @@ func BuildJob(build *canyonosv1alpha1.CanyonBuild, opts BuildOptions) *batchv1.J
 	env := []corev1.EnvVar{
 		{Name: envHome, Value: tmpDir},
 		// Images are named after the project, so projects sharing a registry keep apart.
-		{Name: "CANYONOS_DOCKER_PROJECT", Value: ResourceName(build.Spec.Project)},
+		{Name: envDockerProject, Value: ResourceName(build.Spec.Project)},
 		// The project runs the core image it was built with.
 		{Name: "CANYONOS_CORE_IMAGE", Value: opts.Image},
 	}

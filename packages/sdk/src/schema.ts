@@ -4527,11 +4527,11 @@ export interface operations {
                 | 'UnknownMethod'
                 | 'ResultNotDelivered'
                 | 'ReplicaRemovedError'
+                | 'InputTooLarge'
+                | 'RequestTimedOut'
                 | 'InvalidFutureArg'
                 | 'NoEndpointFound'
                 | 'ResultCallbackFailed'
-                | 'InputTooLarge'
-                | 'RequestTimedOut'
                 | null;
               error_message: string | null;
             }[];

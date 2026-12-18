@@ -17,16 +17,14 @@ from redis.backoff import ExponentialWithJitterBackoff, NoBackoff
 from redis.credentials import CredentialProvider
 from redis.retry import Retry
 
+from canyonos_shared.redis_users import PASSWORD_FILE_ENV, USERNAME_ENV
+
 try:
     from canyonos_core.controller.utils import internal_tls
 except ImportError:
     import canyonos_internal_tls as internal_tls
 
-USERNAME_ENV = "CANYONOS_REDIS_USERNAME"
 PASSWORD_ENV = "CANYONOS_REDIS_PASSWORD"
-# The Global Controller's password is a file instead (redis_users.py), read for each new
-# connection, so a rotated password reaches it without a restart.
-PASSWORD_FILE_ENV = "CANYONOS_REDIS_PASSWORD_FILE"
 _ENABLED = {"1", "true", "yes", "on"}
 
 # How long a connect or a command may take. Without it, a command sent to a Redis that

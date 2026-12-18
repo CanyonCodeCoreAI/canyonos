@@ -7,7 +7,9 @@ Only `machine_type` is required: `region`, `subnet_id` and `security_group_ids` 
 to the deploying machine's own when it is an EC2 machine, such as one made by
 `canyonos provision`."""
 
-SECTION = "ec2-pool"
+from canyonos_shared.ec2 import POOL_PROVIDER
+
+SECTION = POOL_PROVIDER
 SECTION_KEYS = {
     "region": (str, False),
     "machine_type": (dict, True),

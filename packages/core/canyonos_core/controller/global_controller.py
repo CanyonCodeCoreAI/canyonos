@@ -35,10 +35,11 @@ from canyonos_core.controller.lost_root_calls import LostRootCalls
 from canyonos_core.controller.orchestrator import Orchestrator, orchestrator_for
 from canyonos_core.endpoint import (
     ADDRESS_KEY,
-    IDENTITY_KEY,
     WEBHOOKS_KEY,
     endpoint_record,
 )
+from canyonos_shared.endpoint import IDENTITY_KEY
+from canyonos_shared.failure_codes import REQUEST_FINISHED, REQUEST_TIMED_OUT
 from canyonos_core.scaling import contract
 from canyonos_core.controller.utils import (
     otel_collector,
@@ -71,7 +72,7 @@ from canyonos_core.controller.utils.config_env import (
 )
 from canyonos_core.controller.utils import internal_ca
 from canyonos_core.controller.utils.process_supervisor import ProcessSupervisor
-from canyonos_core.controller.utils.port_utils import is_port_conflict
+from canyonos_shared.port_utils import is_port_conflict
 from canyonos_core.controller.utils.redis_utils import _wait_for_redis
 from canyonos_core.reconciler.providers.shared_utils.resource_limits import (
     resource_limit_args,
@@ -687,9 +688,8 @@ class GlobalController(ControllerContext):
                 len(targets),
             )
 
-    # The reconciler publishes the routing table; these keys are read-only here:
-    # - self.redis.hgetall(self.ROUTING_ADDRESSES_KEY)
-    # - self.redis.hget(self.ROUTING_ADDRESSES_KEY, service_name)
+    # The reconciler publishes the routing table (its keys are in canyonos_shared.routing);
+    # nothing here writes it.
 
     def get_machine_redis(self, host):
         """Get the RedisClient for a specific machine."""
@@ -1802,7 +1802,7 @@ class GlobalController(ControllerContext):
         request_id,
         root_id,
         message,
-        error_name=governance.REQUEST_TIMED_OUT,
+        error_name=REQUEST_TIMED_OUT,
         lost_address=None,
     ):
         """End a request before it finished. Store the failure of its root call in the
@@ -1860,7 +1860,7 @@ class GlobalController(ControllerContext):
                 "request_id": request_id,
                 "failed": 1,
                 "error": request_end.QUESTION_NOT_ANSWERED,
-                "error_name": request_end.REQUEST_FINISHED,
+                "error_name": REQUEST_FINISHED,
                 "finished_at": time.time_ns(),
             }
         )

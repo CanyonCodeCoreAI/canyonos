@@ -6,7 +6,8 @@ person's review, and which model its LLM calls switch to, from `policy.yaml`'s r
 and the dashboard-edited `governance:config`.
 
 Replica images import this file flat, beside `local_controller.py`, so it imports
-nothing from `canyonos_core`.
+nothing from `canyonos_core`; what it shares comes from `canyonos_shared`, which they
+carry whole.
 """
 
 import json
@@ -14,20 +15,23 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
+from canyonos_shared.endpoint import PERSON_AGENT_NAME
+from canyonos_shared.failure_codes import (
+    DEPENDENCY_DOWN,
+    INPUT_TOO_LARGE,
+    POLICY_DENIED,
+    SPEND_LIMIT,
+)
+from canyonos_shared.routing import ROUTING_UP_KEY
+
 POLICY_RULES_KEY = "policy:rules"
 CONFIG_KEY = "governance:config"
 SPEND_KEY = "governance:spend"
-# Duplicated from canyonos_core.reconciler.routing, which replica images do not carry:
-# the agents with a replica up, as the reconciler (or, on Kubernetes, the operator) judges.
-ROUTING_UP_KEY = "routing_table:up"
-# Duplicated from future.PERSON_AGENT_NAME: a question to the person, which no rule governs.
-PERSON_AGENT_NAME = "person"
 ACTION_KINDS = ("switch_model", "deny", "pause")
-# The codes of a refused call. The dashboard API's FAILURE_CODES lists them too.
-POLICY_DENIED = "PolicyDenied"
-DEPENDENCY_DOWN = "DependencyDown"
-SPEND_LIMIT = "SpendLimit"
-# A review gate's bounds: how long a reviewer has to answer, and its group's name.
+# A review gate's bounds: how long a reviewer has to answer, and its group's name. The
+# CanyonOS API checks the dashboard's edits against copies of these four
+# (packages/api/src/modules/governance/governance.types.ts), which
+# `bun run copied-values:check` checks.
 REVIEW_TIMEOUT_DEFAULT_SECONDS = 3600
 REVIEW_TIMEOUT_MIN_SECONDS = 60
 REVIEW_TIMEOUT_MAX_SECONDS = 3600
@@ -51,9 +55,6 @@ LIMIT_SETTINGS = {
     "max_running_seconds": (MAX_RUNNING_SECONDS_KEY, 1),
     "max_waiting_seconds": (MAX_WAITING_SECONDS_KEY, 1),
 }
-# The codes of a request a limit stopped. The dashboard API's FAILURE_CODES lists them too.
-INPUT_TOO_LARGE = "InputTooLarge"
-REQUEST_TIMED_OUT = "RequestTimedOut"
 
 logger = logging.getLogger(__name__)
 

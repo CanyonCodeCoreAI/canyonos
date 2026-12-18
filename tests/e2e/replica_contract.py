@@ -31,13 +31,13 @@ from canyonos_core.controller.utils.replica_identity import (
     UID_ENV,
     replica_id,
 )
+from canyonos_shared.targets import TARGETS
 
 CONTRACT_PATH = (
     Path(__file__).resolve().parents[2]
     / "packages/core/canyonos_core/controller/replica_contract.json"
 )
 ENDPOINT_AGENT_NAME = "endpoint"
-TARGETS = ("docker", "kubernetes")
 
 # A replica's env, from its record; None when it cannot be read.
 EnvOf = Callable[[dict[str, str]], "dict[str, str] | None"]

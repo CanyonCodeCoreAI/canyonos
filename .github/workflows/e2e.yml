@@ -181,8 +181,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The top entry is the default agents get without a .python-version, which `workflow` runs too:
-        # NEWEST_IMAGE_PYTHON_MINOR in packages/core/canyonos_core/stub_generator.py. Bump the two together.
+        # IMAGE_PYTHON_VERSIONS in packages/core/canyonos_core/stub_generator.py. The newest is the
+        # default agents get without a .python-version, which `workflow` runs too.
         python: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

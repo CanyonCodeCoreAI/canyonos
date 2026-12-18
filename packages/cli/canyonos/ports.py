@@ -21,7 +21,7 @@ import os
 from canyonos import deployment, ui
 from canyonos.errors import CommandError
 from canyonos.os_support import file_lock
-from canyonos.port_utils import find_free_port
+from canyonos_shared.port_utils import find_free_port
 
 DASHBOARD = "the dashboard"
 

@@ -63,6 +63,10 @@ COPY --from=otelcol /usr/local/bin/otelcol-otlp /usr/local/bin/otelcol-otlp
 # The base image's setuptools vendors wheel and jaraco.context releases with high CVEs.
 RUN pip install --no-cache-dir setuptools==84.0.0
 
+# canyonos-shared first, from this checkout: core pins its exact version, which PyPI
+# only has once that version is released.
+COPY shared /src/shared
+RUN pip install --no-cache-dir --no-deps /src/shared
 # Installs dependencies from pyproject.toml alone so source edits don't reinstall them.
 COPY pyproject.toml /src/
 RUN --mount=type=cache,target=/root/.cache/pip pip install /src

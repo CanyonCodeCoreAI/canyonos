@@ -19,9 +19,8 @@ import os
 import tempfile
 import threading
 
-CA_CERT_ENV = "CANYONOS_TLS_CA_CERT"
-CERT_ENV = "CANYONOS_TLS_CERT"
-KEY_ENV = "CANYONOS_TLS_KEY"
+from canyonos_shared.internal_tls import CA_CERT_ENV, CERT_ENV, KEY_ENV
+
 CREDENTIAL_ENVS = (CA_CERT_ENV, CERT_ENV, KEY_ENV)
 
 # The Redis client options `connection_options` reads; `export_files` sets them, so the

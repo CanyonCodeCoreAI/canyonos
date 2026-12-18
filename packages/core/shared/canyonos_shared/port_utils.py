@@ -21,14 +21,6 @@ A port conflict surfaces in one of two ways, depending on where the caller runs:
     a host-published conflict, so the only reliable signal is Docker's stderr --
     use `is_port_conflict()` on the `docker run` output, then hop (agent
     replicas) or exit (Redis).
-
-NOTE: this module is intentionally dependency-free (stdlib only) and is
-duplicated as a twin in the other build artifact:
-
-    cli/canyonos/port_utils.py  <->  canyonos_core/controller/utils/port_utils.py
-
-The CLI and the canyonos_core Docker image ship separately and cannot share an
-import, so keep the two copies byte-for-byte identical (a CLI test checks).
 """
 
 from __future__ import annotations

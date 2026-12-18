@@ -41,8 +41,8 @@ export async function find_controller(workflow_group_id: string): Promise<Contai
   }
 }
 
-// Where the Global Controller holds its workflow group's Redis logins, a file per Redis user,
-// on Docker (core's controller/utils/redis_users.py).
+// Where the Global Controller holds its workflow group's Redis logins on Docker, a file per Redis
+// user: LOGIN_DIR in canyonos_shared/redis_users.py, which `bun run copied-values:check` checks.
 const REDIS_LOGIN_DIR = '/run/canyonos/redis';
 const REDIS_USERNAME = /^[a-z]+$/;
 

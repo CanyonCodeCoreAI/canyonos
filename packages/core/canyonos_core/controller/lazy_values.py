@@ -49,38 +49,22 @@ try:
     from canyonos_core.controller.future import LIVE_FUTURES, Future
 except ImportError:
     from future import LIVE_FUTURES, Future
+from canyonos_shared.agent_image import FLAT_FILES
 
 # A line in a file that keeps it from being rewritten. The generated stubs carry it.
 NO_REWRITE_PRAGMA = "# canyonos: no-rewrite"
 
-# CanyonOS's own modules at the image root (stub_generator._AGENT_FLAT_SOURCES), which
-# are never agent code. A test keeps this in step with that list.
-CANYONOS_FLAT_FILES = frozenset(
-    {
-        "future.py",
-        "canyonos_context.py",
-        "gateway_headers.py",
-        "canyonos_governance.py",
-        "canyonos_health.py",
-        "canyonos_lazy.py",
-        "local_controller.py",
-        "local_controller_frontend.py",
-        "redis_client.py",
-        "canyonos_internal_tls.py",
-        "canyonos_request_end.py",
-        "grpc_options.py",
-        "log_entry.py",
-        "gpu_metrics.py",
-        "log_handler.py",
-        "human_input.py",
-        "worker_controller.py",
-    }
-)
-
-# Directories under the workflow that hold someone else's code: the image's copy of
-# the LLM Gateway, and a virtualenv left in the workflow.
+# Directories under the workflow that hold someone else's code: the image's copies of
+# the LLM Gateway and of canyonos_shared, and a virtualenv left in the workflow.
 _SKIPPED_DIRECTORIES = frozenset(
-    {"canyonos_core", "site-packages", "dist-packages", ".venv", "venv"}
+    {
+        "canyonos_core",
+        "canyonos_shared",
+        "site-packages",
+        "dist-packages",
+        ".venv",
+        "venv",
+    }
 )
 
 # Names the rewritten code calls; each module gets them as globals before it runs.
@@ -850,7 +834,8 @@ def _is_workflow_file(path, root):
     if _SKIPPED_DIRECTORIES.intersection(parts[:-1]):
         return False
     name = parts[-1]
-    if len(parts) == 1 and name in CANYONOS_FLAT_FILES:
+    # CanyonOS's own modules at the image root are never agent code.
+    if len(parts) == 1 and name in FLAT_FILES:
         return False
     return not (name.endswith("_pb2.py") or name.endswith("_pb2_grpc.py"))
 

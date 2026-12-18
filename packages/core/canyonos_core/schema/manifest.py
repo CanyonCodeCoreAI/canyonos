@@ -28,6 +28,8 @@ from canyonos_core.controller.utils.config_env import (
     resolve_env_file,
 )
 from canyonos_core.reconciler import providers
+from canyonos_shared.targets import TARGETS
+from canyonos_shared.workflow_files import DEPLOYMENT_CONFIG
 from canyonos_core.schema._checks import (
     _counts,
     _ENV_REF_HINT,
@@ -79,9 +81,7 @@ _AGENT_KEYS = frozenset(
     }
 )
 
-# The workflow group's settings, in the folder `canyonos deploy` runs from, and each
-# workflow folder's own config, relative to the folder.
-DEPLOYMENT_CONFIG = "workflow_group.yaml"
+# Each workflow folder's own config, relative to the folder.
 CONFIG_PATH = os.path.join("config", "workflow_config.yaml")
 
 # What a folder runs and serves, and the router its LLM gateways ask before each call.
@@ -112,10 +112,6 @@ _DEPLOYMENT_KEYS = frozenset(
         "kubernetes",
     }
 )
-# Who runs the workflow group: Docker on the deploying machine (the default) or the
-# Kubernetes cluster. Keep in sync with the CLI's canyonos/targets/__init__.py: the CLI
-# and the core image ship separately.
-TARGETS = ("docker", "kubernetes")
 # How each workflow's code agents run: replicas of their own each, or all in one replica.
 DEPLOY_MODES = ("distributed", "toy")
 _NO_API_PORT = (

@@ -47,10 +47,12 @@ TERRAFORM = Tool(
         "windows-amd64": "2244b7a379ea8c4b224a2eab411b7288f41ef36316fca27ae4b51b1cf2a53024",
     },
 )
-# The Helm that `canyonos cluster up` and the release workflow run.
+# The Helm that `canyonos provision` runs: the version in the image `canyonos cluster up`
+# (kubernetes_local.HELM_IMAGE) and the release workflow run it from.
+HELM_VERSION = "3.17.3"
 HELM = Tool(
     "helm",
-    "3.17.3",
+    HELM_VERSION,
     "https://get.helm.sh/helm-v{version}-{os}-{arch}.{ext}",
     "{os}-{arch}/helm{exe}",
     {

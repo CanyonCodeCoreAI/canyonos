@@ -31,7 +31,8 @@ Each module provides:
 | `doctor_after_deploy()` | `doctor`'s checks besides the workflow group's own once it runs, True or False for each: the CanyonOS API and dashboard on Docker, none on Kubernetes |
 | `place()` | Where it runs, as `status --json` reports it under `kubernetes`, or None |
 
-To add a target, add a module that provides these names, and its line in `TARGETS`.
+To add a target, add a module that provides these names, its line in `TARGETS`, and its
+name in canyonos_shared/targets.py, the list core's config check reads.
 
 The package's own `stop(all_deployments, refs, from_folder)` and
 `clean(all_deployments, refs, from_folder, yes)` call the `stop` or `clean` of each
@@ -44,7 +45,7 @@ import importlib
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Protocol, cast
 
-# Keep in sync with canyonos_core/schema/manifest.py.
+# Each target's module, by its name. A literal, which `bun run interfaces:check` reads.
 TARGETS = {
     "docker": "canyonos.targets.docker",
     "kubernetes": "canyonos.targets.kubernetes",

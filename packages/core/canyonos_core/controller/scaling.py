@@ -14,7 +14,12 @@ logger = logging.getLogger(__name__)
 # config/scaling.yaml as published by the GC; the dashboard edits it in place.
 CONFIG_KEY = "scaling:config"
 
+# The CanyonOS API checks the dashboard's edits by the same rules, against copies of
+# these two (packages/api/src/modules/scaling/scaling.types.ts), which
+# `bun run copied-values:check` checks.
 METRICS = ("queue_length_total", "requests_per_minute_per_replica")
+# Nothing is measured at zero replicas, so an agent scaled to zero could never scale back up.
+MIN_REPLICAS_FLOOR = 1
 
 
 def read_policies(redis_client):
@@ -36,8 +41,8 @@ def policy_error(policy):
         return "a policy must be a mapping"
     for field in ("min_replicas", "max_replicas"):
         value = policy.get(field)
-        if not _is_int(value) or value < 1:
-            return f"{field} must be an integer >= 1"
+        if not _is_int(value) or value < MIN_REPLICAS_FLOOR:
+            return f"{field} must be an integer >= {MIN_REPLICAS_FLOOR}"
     if policy["min_replicas"] > policy["max_replicas"]:
         return "min_replicas must not exceed max_replicas"
     if policy.get("metric") not in METRICS:

@@ -30,7 +30,7 @@ from canyonos_core.controller.utils.container_names import (
 )
 from canyonos_core.controller.utils import internal_ca, replica_identity
 from canyonos_core.controller.utils.env_file import env_file_args
-from canyonos_core.controller.utils.port_utils import is_port_conflict
+from canyonos_shared.port_utils import is_port_conflict
 from canyonos_core.controller.utils import redis_upgrade, redis_users
 from canyonos_core.controller.utils.redis_client import load_functions
 from canyonos_core.controller.utils.redis_container import (

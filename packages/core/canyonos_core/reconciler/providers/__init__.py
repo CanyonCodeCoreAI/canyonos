@@ -6,18 +6,20 @@
 import importlib
 from typing import TYPE_CHECKING, Any, Protocol
 
+from canyonos_shared.ec2 import ASSIGN_PROVIDER, POOL_PROVIDER
+
 # Each provider's package, and its schema module there. ec2-pool and ec2-assign share one
 # `_provider.py` and differ in their section and how it declares their machines.
 _PACKAGES = {
     "local": ("canyonos_core.reconciler.providers.Local", "_schema"),
-    "ec2-pool": ("canyonos_core.reconciler.providers.EC2", "_schema_pool"),
-    "ec2-assign": ("canyonos_core.reconciler.providers.EC2", "_schema_assign"),
+    POOL_PROVIDER: ("canyonos_core.reconciler.providers.EC2", "_schema_pool"),
+    ASSIGN_PROVIDER: ("canyonos_core.reconciler.providers.EC2", "_schema_assign"),
 }
 NAMES = tuple(_PACKAGES)
 DEFAULT = "local"
 # Provider names and sections that were renamed, each with its new name.
-RENAMED = {"EC2": "ec2-pool"}
-RENAMED_SECTIONS = {"ec2": "ec2-pool"}
+RENAMED = {"EC2": POOL_PROVIDER}
+RENAMED_SECTIONS = {"ec2": POOL_PROVIDER}
 SCHEMAS: dict[str, Any] = {
     name: importlib.import_module(f"{package}.{schema}")
     for name, (package, schema) in _PACKAGES.items()

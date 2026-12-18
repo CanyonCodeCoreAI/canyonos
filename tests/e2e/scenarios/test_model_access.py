@@ -23,9 +23,11 @@ from ..harness import REPO_ROOT, docker
 MODEL_HOST = "models.canyonos.test"
 CHECK = Path(__file__).parent.parent / "model_access_check.py"
 CORE = REPO_ROOT / "packages" / "core" / "canyonos_core"
-# The checkout's gateway where an agent image has it: the package, and the flat modules
-# it falls back to.
+SHARED = REPO_ROOT / "packages" / "core" / "shared" / "canyonos_shared"
+# The checkout's gateway where an agent image has it: the package, the flat modules it
+# falls back to, and canyonos_shared, which they import.
 GATEWAY_FILES = {
+    SHARED: "/gateway/canyonos_shared",
     CORE / "__init__.py": "/gateway/canyonos_core/__init__.py",
     CORE / "llm_gateway": "/gateway/canyonos_core/llm_gateway",
     CORE / "controller" / "governance.py": "/gateway/canyonos_governance.py",

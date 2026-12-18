@@ -33,6 +33,9 @@ const (
 
 	gcConfigPath = "/etc/canyonos/config"
 	apiGroup     = "canyonos.canyoncode.ai"
+	// envRedisUsername names the Redis user core logs in as: canyonos_shared's
+	// USERNAME_ENV, which `bun run copied-values:check` checks it against.
+	envRedisUsername = "CANYONOS_REDIS_USERNAME"
 )
 
 // GCServiceAccount is the global controller's identity, the only CanyonOS pod with
@@ -193,13 +196,13 @@ func RedisEnv(p *canyonosv1alpha1.CanyonProject, user string) []corev1.EnvVar {
 		if secret := p.Spec.Redis.PasswordSecretRef; secret != "" {
 			env = append(env,
 				secretEnv("CANYONOS_REDIS_PASSWORD", secret, ExternalRedisPasswordKey, false),
-				secretEnv("CANYONOS_REDIS_USERNAME", secret, ExternalRedisUsernameKey, true),
+				secretEnv(envRedisUsername, secret, ExternalRedisUsernameKey, true),
 			)
 		}
 		return env
 	}
 	return append(env,
-		corev1.EnvVar{Name: "CANYONOS_REDIS_USERNAME", Value: user},
+		corev1.EnvVar{Name: envRedisUsername, Value: user},
 		secretEnv("CANYONOS_REDIS_PASSWORD", RedisName(p.Name), RedisPasswordKey(user), false),
 	)
 }

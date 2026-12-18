@@ -50,16 +50,13 @@ from canyonos.docker_cmd import (
     run_docker,
 )
 from canyonos.errors import CommandError
+from canyonos_shared import docker_names, redis_users
 
 
 # Production is `env.PROD_CORE_IMAGE`; a developer can point this at the image
 # built from their checkout instead.
 GC_IMAGE = env.core_image
 REDIS_HOST_ENV = "CANYONOS_REDIS_HOST"
-REDIS_USERNAME_ENV = "CANYONOS_REDIS_USERNAME"
-# Its Redis password is a file in the login volume, read for each new connection, so a
-# rotated one reaches it with no restart.
-REDIS_PASSWORD_FILE_ENV = "CANYONOS_REDIS_PASSWORD_FILE"
 REDIS_PORT_ENV = "CANYONOS_REDIS_PORT"
 # The CanyonOS API's database, where the Global Controller writes metrics, spans and
 # logs. Always set, empty for none, so the workflow group's `.env`, which it loads
@@ -353,7 +350,7 @@ def _create_container(image=GC_IMAGE, redis_port=DEFAULT_REDIS_PORT, auth_env=()
         "-v",
         f"{deployment.workspace_volume()}:{GC_WORKSPACE_PATH}",
         "-v",
-        f"{deployment.redis_login_volume()}:{redis_login.MOUNT}",
+        f"{deployment.redis_login_volume()}:{redis_users.LOGIN_DIR}",
         "--add-host=host.docker.internal:host-gateway",
         "-e",
         f"{REDIS_HOST_ENV}={deployment.redis_container_name()}",
@@ -377,14 +374,14 @@ def _create_container(image=GC_IMAGE, redis_port=DEFAULT_REDIS_PORT, auth_env=()
         "CANYONOS_DOCKER_PLATFORM",
         # Names and labels every container the GC launches with this workflow group.
         "-e",
-        f"{deployment.DOCKER_PROJECT_ENV}={deployment.deployment_name()}",
+        f"{docker_names.DOCKER_PROJECT_ENV}={deployment.deployment_name()}",
         "-e",
         f"CANYONOS_WORKFLOW_GROUP_ID={workflow_group_id}",
         *auth_env,
         "-e",
-        f"{REDIS_USERNAME_ENV}={redis_login.CONTROLLER}",
+        f"{redis_users.USERNAME_ENV}={redis_users.CONTROLLER}",
         "-e",
-        f"{REDIS_PASSWORD_FILE_ENV}={redis_login.MOUNT}/{redis_login.CONTROLLER}",
+        f"{redis_users.PASSWORD_FILE_ENV}={redis_users.LOGIN_DIR}/{redis_users.CONTROLLER}",
         *(arg for name in (*ca_env, *database_env) for arg in ("-e", name)),
     ]
     if host_private_ip:
@@ -552,7 +549,7 @@ def controller_redis(state):
             f"{state['container_id'][:12]}."
         ) from None
     image = (container.get("Config") or {}).get("Image") or GC_IMAGE
-    password = redis_login.read_passwords(image).get(redis_login.DASHBOARD)
+    password = redis_login.read_passwords(image).get(redis_users.DASHBOARD)
     if not password:
         raise RuntimeError(
             f"The Redis login volume {deployment.redis_login_volume()} holds no password "
@@ -560,7 +557,7 @@ def controller_redis(state):
         )
     return {
         **redis,
-        "redis_username": redis_login.DASHBOARD,
+        "redis_username": redis_users.DASHBOARD,
         "redis_password": password,
     }
 

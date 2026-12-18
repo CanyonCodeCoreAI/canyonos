@@ -15,9 +15,9 @@ import re
 from contextlib import contextmanager
 from contextvars import ContextVar
 
+from canyonos_shared.workflow_files import CANYON_DIR
+
 ENV_REF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
-# The workflow root of a converted workflow, inside the folder `canyonos` runs in.
-CANYON_DIR = ".canyon"
 
 
 def read_dotenv(path):

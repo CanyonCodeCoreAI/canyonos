@@ -3,23 +3,19 @@
 
 """The workflow group's Redis passwords on Docker and EC2: one per Redis user, in the
 workflow group's login volume (`deployment.redis_login_volume()`), which the Global
-Controller mounts at MOUNT (core's controller/utils/redis_users.py says what each user
-may do). The first deploy makes them; a later one keeps them, as does a rotation, which
-the Global Controller writes there. Read and written by a short-lived container of the
-Global Controller's image, the passwords on its standard input or output, never in an
-argument. `canyonos stop` removes the volume.
+Controller mounts at LOGIN_DIR. The users and LOGIN_DIR are in
+canyonos_shared/redis_users.py; core's controller/utils/redis_users.py says what each
+user may do. The first deploy makes the passwords; a later one keeps them, as does a
+rotation, which the Global Controller writes there. Read and written by a short-lived
+container of the Global Controller's image, the passwords on its standard input or
+output, never in an argument. `canyonos stop` removes the volume.
 """
 
 import secrets
 
 from canyonos import deployment
 from canyonos.docker_cmd import DOCKER_QUICK_TIMEOUT, DOCKER_RUN_TIMEOUT, run_docker
-
-# The CLI cannot import canyonos_core: keep these in step with redis_users.py's LOGIN_DIR
-# and users.
-MOUNT = "/run/canyonos/redis"
-CONTROLLER, AGENT, DASHBOARD, METRICS = "controller", "agent", "dashboard", "metrics"
-USERS = (CONTROLLER, AGENT, DASHBOARD, METRICS)
+from canyonos_shared.redis_users import USERS
 
 
 def _run(volume, image, action, *, script=None, stdin=None):

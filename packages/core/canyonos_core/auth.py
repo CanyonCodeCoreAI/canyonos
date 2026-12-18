@@ -8,9 +8,8 @@ check."""
 
 import re
 
-# packages/cli/canyonos/auth.py repeats this on purpose: the CLI cannot import
-# canyonos_core, and both sides must agree on it.
-API_KEY_HASH_ENV = "CANYONOS_API_KEY_HASH"
+from canyonos_shared.auth import API_KEY_HASH_ENV
+
 API_KEY_HASH_KEY = "auth:api_key_hash"
 
 _HASH = re.compile(r"[0-9a-f]{64}")

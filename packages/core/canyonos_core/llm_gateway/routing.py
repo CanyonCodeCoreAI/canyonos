@@ -24,6 +24,7 @@ try:
     from canyonos_core.controller import governance
 except ImportError:
     import canyonos_governance as governance
+from canyonos_shared.endpoint import IDENTITY_KEY
 
 log = logging.getLogger("llm_gateway")
 
@@ -45,8 +46,7 @@ ROUTER_URLS_KEY = "router:urls"
 router_urls: dict = {}
 
 # The workflow group's id and each workflow's, as the Global Controller publishes them
-# (`endpoint.IDENTITY_KEY`, which the gateway's image cannot import).
-IDENTITY_KEY = "controller:identity"
+# under IDENTITY_KEY.
 # None until the Global Controller has published it.
 workflow_group_id: Optional[str] = None
 # Each workflow's workflow_id, by workflow name.

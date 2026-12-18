@@ -18,9 +18,9 @@ import subprocess
 import time
 
 from canyonos import env
+from canyonos_shared.ec2 import MACHINE_PLATFORM
+from canyonos_shared.workflow_files import CANYON_DIR
 
-# Agent machines are x86, so the images the machine runs are built for them too.
-PLATFORM = "linux/amd64"
 # Tags of their own here, so this machine's `canyonos-core:dev` and `canyonos-api:dev`
 # (often arm64) are kept.
 BUILD_TAG = f"{env.LOCAL_CORE_IMAGE}-amd64"
@@ -39,7 +39,7 @@ SYNC_EXCLUDES = (
     ".git",
     ".venv",
     "node_modules",
-    ".canyon",
+    CANYON_DIR,
     ".turbo",
     "__pycache__",
     "*.egg-info",
@@ -94,7 +94,7 @@ def build_images():
                 "docker",
                 "build",
                 "--platform",
-                PLATFORM,
+                MACHINE_PLATFORM,
                 "-f",
                 dockerfile,
                 "-t",

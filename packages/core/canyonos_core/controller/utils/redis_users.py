@@ -3,7 +3,11 @@
 
 """The users of a workflow group's Redis on Docker and EC2: one per kind of client, each
 with its own password and only the access it needs, as the operator gives them on
-Kubernetes (packages/operator/internal/builders/redis_acl.go): keep them in step.
+Kubernetes (packages/operator/internal/builders/redis_acl.go). Their names and LOGIN_DIR
+are in canyonos_shared/redis_users.py, which the CLI imports too. `bun run
+copied-values:check` checks the operator's user names against them, and its agent keys
+against AGENT_WRITE_KEYS and AGENT_READ_KEYS; the rest of its copy of PERMISSIONS
+(`redisPermissions`) is still kept in step by hand.
 
 Every machine's Redis has the same users and passwords. The passwords are files in the
 workflow group's Redis login volume, which the CLI makes on the first deploy and the
@@ -26,42 +30,26 @@ from contextlib import contextmanager
 
 from canyonos_core.controller.utils.env_file import values_env_file_args
 from canyonos_core.controller.utils.redis_client import PASSWORD_ENV, USERNAME_ENV
+from canyonos_shared.redis_users import (
+    AGENT,
+    CONTROLLER,
+    DASHBOARD,
+    LOGIN_DIR,
+    METRICS,
+    USERS,
+)
 
-# Where the Global Controller mounts the login volume.
-LOGIN_DIR = "/run/canyonos/redis"
 # The variable a new Redis container writes its ACL file from (redis_container.py).
 ACL_ENV = "CANYONOS_REDIS_ACL"
-
-# The Global Controller and its reconciler: every key, and the passwords themselves, for a
-# rotation (ACL SAVE keeps them in the ACL file). INFO too, to read how full Redis is
-# (redis_memory.py). It loads redis_client.FUNCTION_LIBRARY (FUNCTION LOAD is in
-# @scripting, not @admin or @dangerous).
-CONTROLLER = "controller"
-# Agents and the endpoint, where the customer's code runs: they write only requests' keys
-# and replicas' status and metrics, read only those and the configuration they act on
-# (AGENT_READ_KEYS), and publish only request events.
-# A request's own budget (`request:<id>:max_cost`, `:cost`, ...) is among those keys: the
-# LLM gateway and the Local Controller in the agent's container keep it with this user.
-# So the customer's code can change it, and any replica's status: Redis has no rule for
-# "only its own". No ACL can stop that while the budget checks run in the agent's own
-# process and container, which its code can also get around without Redis
-# (docs/guides/RUNTIME_CONTRACT.md: a safety net, not a hard limit). Closing it means
-# moving those checks and the gateway out of the agent's container, and a user per
-# replica.
-AGENT = "agent"
-# The CanyonOS API: workflow calls, budgets, governance, prompts and scaling: every key.
-DASHBOARD = "dashboard"
-# Each machine's metrics collector: machines' metrics hashes (HSET alone), nothing else.
-METRICS = "metrics"
-USERS = (CONTROLLER, AGENT, DASHBOARD, METRICS)
 
 # Every command but admin and dangerous ones (FLUSHALL, CONFIG, KEYS, INFO, ...), which
 # no CanyonOS process runs, except INFO for the controller user.
 _COMMANDS = ("+@all", "-@admin", "-@dangerous")
 # The keys an agent may write, and so read: requests' keys (futures, requests, affinity,
 # executions, delivered telemetry), each replica's status and metrics (the heartbeat
-# check reads other replicas' metrics) and each agent's replica failures. Kept in step with
-# redisAgentWriteKeys in the operator's redis_acl.go.
+# check reads other replicas' metrics) and each agent's replica failures.
+# `bun run copied-values:check` checks redisAgentWriteKeys in the operator's
+# redis_acl.go against it.
 AGENT_WRITE_KEYS = (
     "future:*",
     "request:*",
@@ -74,8 +62,9 @@ AGENT_WRITE_KEYS = (
 )
 # The keys an agent may only read: routing, a replica's drain flag, the group's
 # identity, policy and governance, budget actions, each workflow's request limits, LLM
-# config, prices, prompts and router addresses (local_controller.py, governance.py, llm_gateway/). Kept in step
-# with redisAgentReadKeys in the operator's redis_acl.go.
+# config, prices, prompts and router addresses (local_controller.py, governance.py,
+# llm_gateway/). `bun run copied-values:check` checks redisAgentReadKeys in the
+# operator's redis_acl.go against it.
 AGENT_READ_KEYS = (
     "routing_table:*",
     "controller:*:draining",
@@ -94,6 +83,10 @@ AGENT_READ_KEYS = (
 # functions of redis_client.FUNCTION_LIBRARY, which the Global Controller loads.
 _AGENT_COMMANDS = (*_COMMANDS, "-@scripting", "+fcall", "+fcall_ro")
 PERMISSIONS = {
+    # The Global Controller and its reconciler: every key, and the passwords themselves,
+    # for a rotation (ACL SAVE keeps them in the ACL file). INFO too, to read how full
+    # Redis is (redis_memory.py). It loads redis_client.FUNCTION_LIBRARY (FUNCTION LOAD is
+    # in @scripting, not @admin or @dangerous).
     CONTROLLER: (
         "~*",
         "&*",
@@ -103,6 +96,17 @@ PERMISSIONS = {
         "+acl|save",
         "+client|kill",
     ),
+    # Agents and the endpoint, where the customer's code runs: they write only requests'
+    # keys and replicas' status and metrics, read only those and the configuration they
+    # act on (AGENT_READ_KEYS), and publish only request events.
+    # A request's own budget (`request:<id>:max_cost`, `:cost`, ...) is among those keys:
+    # the LLM gateway and the Local Controller in the agent's container keep it with this
+    # user. So the customer's code can change it, and any replica's status: Redis has no
+    # rule for "only its own". No ACL can stop that while the budget checks run in the
+    # agent's own process and container, which its code can also get around without
+    # Redis (docs/guides/RUNTIME_CONTRACT.md: a safety net, not a hard limit). Closing it
+    # means moving those checks and the gateway out of the agent's container, and a user
+    # per replica.
     AGENT: (
         *(f"%R~{pattern}" for pattern in AGENT_READ_KEYS),
         *(f"~{pattern}" for pattern in AGENT_WRITE_KEYS),
@@ -110,7 +114,11 @@ PERMISSIONS = {
         "&request:events",
         *_AGENT_COMMANDS,
     ),
+    # The CanyonOS API: workflow calls, budgets, governance, prompts and scaling: every
+    # key.
     DASHBOARD: ("~*", "&*", *_COMMANDS),
+    # Each machine's metrics collector: machines' metrics hashes (HSET alone), nothing
+    # else.
     METRICS: (
         "~machine:*:metrics",
         "resetchannels",

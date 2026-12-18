@@ -29,7 +29,6 @@ from canyonos.usage.settings import (
     write_private_json,
 )
 
-# Must match REPORTED_COMMANDS in packages/cli-usage-api/src/usage.contract.ts.
 REPORTED_COMMANDS = frozenset(
     {
         "new-app",

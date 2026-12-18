@@ -25,7 +25,7 @@ import time
 from canyonos import ports
 from canyonos.errors import CommandError
 from canyonos.os_support import spawn_detached
-from canyonos.port_utils import is_port_free
+from canyonos_shared.port_utils import is_port_free
 
 FORWARD_ARGUMENT = "__port-forward"
 DASHBOARD = "dashboard"

@@ -33,9 +33,9 @@ export const RequestListSchema = z.object({
   items: z.array(RequestListItemSchema),
 });
 
-// The codes CanyonOS gives a call it failed itself, as `error_name`. Kept in step by hand with the
-// constants in packages/core/canyonos_core/controller: governance.py, human_input.py, future.py and
-// local_controller.py. The API writes InputTooLarge itself (runtime.requests.ts). The last three are no longer written, but older spans can hold them.
+// The codes CanyonOS gives a call it failed itself, as `error_name`: core's FAILURE_CODES
+// (packages/core/shared/canyonos_shared/failure_codes.py), which `bun run copied-values:check`
+// checks this list against. The API writes InputTooLarge itself too (runtime.requests.ts).
 export const FAILURE_CODES = [
   'PolicyDenied',
   'DependencyDown',
@@ -51,14 +51,18 @@ export const FAILURE_CODES = [
   'UnknownMethod',
   'ResultNotDelivered',
   'ReplicaRemovedError',
-  'InvalidFutureArg',
-  'NoEndpointFound',
-  'ResultCallbackFailed',
   'InputTooLarge',
   'RequestTimedOut',
 ] as const;
 
-export const FailureCodeSchema = z.enum(FAILURE_CODES);
+// Codes core no longer writes, which older spans can still hold.
+const RETIRED_FAILURE_CODES = [
+  'InvalidFutureArg',
+  'NoEndpointFound',
+  'ResultCallbackFailed',
+] as const;
+
+export const FailureCodeSchema = z.enum([...FAILURE_CODES, ...RETIRED_FAILURE_CODES]);
 
 export const RequestTraceBlockSchema = z.object({
   future_id: z.string(),

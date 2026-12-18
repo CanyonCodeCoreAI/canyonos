@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# The values the `canyonos` CLI, core and the agent images all need. It lives under
+# packages/core so the core image, built from that folder, has it; the CLI installs it
+# from PyPI. Standard library only, so it adds nothing else to a CLI install.
+
+[project]
+name = "canyonos-shared"
+version = "0.2.4"
+description = "Names and values the canyonos CLI and the CanyonOS runtime share"
+readme = "README.md"
+license = "AGPL-3.0-only"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.urls]
+Homepage = "https://canyonos.ai"
+Source = "https://github.com/CanyonCodeCoreAI/canyonos"
+
+[build-system]
+requires = ["setuptools>=84.1.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["canyonos_shared*"]
+
+# The CLI imports it on Linux, macOS and Windows, so it takes the CLI's rules.
+[tool.ruff]
+extend = "../../cli/pyproject.toml"
