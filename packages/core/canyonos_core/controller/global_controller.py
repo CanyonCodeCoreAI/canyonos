@@ -1033,6 +1033,14 @@ class GlobalController(ControllerContext):
                 redis_port,
             )
             self.launched_redis.add(host)
+        self._adopt_local_redis(container_name, redis_port)
+
+    def _adopt_local_redis(self, container_name, redis_port):
+        """Make this machine's Redis, `container_name` on `redis_port`, this controller's
+        and its primary client once it answers; exits the process if it never does. Used
+        for the Redis container and, on venv, the Redis process."""
+        host = "localhost"
+        connect_host = _redis_connect_host(host)
         # Launched or reused, such as by a restarted Global Controller, a stop removes it.
         self.redis_containers[host] = container_name
         self.redis_ports[host] = redis_port

@@ -84,7 +84,7 @@ Paths are under `packages/cli/`. `pyproject.toml` installs the `canyonos` comman
 | `canyonos/logs.py`, `status.py`, `doctor.py` | Reading logs, status and checks |
 | `canyonos/config.py`, `resources.py`, `validate.py`, `convert.py` | Config edits, the resource picker, validation, `convert` |
 | `canyonos/serve.py`, `dashboard_stack.py`, `dashboard_registration.py`, `dashboard.compose.yml` | The local dashboard stack, the CanyonOS API in it, and workflow group registration |
-| `canyonos/targets/` | Where this folder's workflow group runs, picked once from its `target`: `docker.py` on this machine, `kubernetes.py` through `kubectl`, with the kubectl helpers `cluster` and `provision` also use. No other module compares the target |
+| `canyonos/targets/` | Where this folder's workflow group runs, picked once from its `target`: `docker.py` on this machine, `venv.py` on this machine without Docker, `kubernetes.py` through `kubectl`, with the kubectl helpers `cluster` and `provision` also use. No other module compares the target |
 | `canyonos/kubernetes_local.py`, `forwards.py` | The kind cluster, port-forwards |
 | `canyonos/provision.py`, `aws_provision.py`, `dev_machine.py` | An EC2 machine to deploy from |
 | `canyonos/quickstart.py`, `new_app.py`, `new_app_template/` | `quickstart` and `new-app` |

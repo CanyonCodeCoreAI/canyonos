@@ -6,6 +6,7 @@ import { config } from '@core/env';
 
 import { docker_target } from './workflow-groups.docker';
 import { kubernetes_target } from './workflow-groups.kubernetes';
+import { venv_target } from './workflow-groups.venv';
 import type { OpenedWorkflowGroups } from '../auth/auth.plugin';
 import type { CoreReply } from './workflow-groups.core';
 import type { WorkflowGroupRow } from './workflow-groups.repo';
@@ -22,8 +23,9 @@ import type {
 
 // Where /v1/workflow-groups runs workflow groups. The routes, the models, the rows, the apply loop's decisions
 // and the status shape are the same on every target; a target only says how its deploys start,
-// stop, update and report. One per API process, from CANYONOS_TARGET: Docker, a Global Controller container per workflow group (workflow-groups.docker.ts), or
-// Kubernetes, a CanyonBuild and the CanyonProject it applies (workflow-groups.kubernetes.ts).
+// stop, update and report. One per API process, from CANYONOS_TARGET: Docker, a Global Controller container per workflow group (workflow-groups.docker.ts),
+// Kubernetes, a CanyonBuild and the CanyonProject it applies (workflow-groups.kubernetes.ts), or
+// venv, a Global Controller process per workflow group (workflow-groups.venv.ts).
 
 export interface ApplyFailure {
   error: string;
@@ -140,6 +142,9 @@ export interface WorkflowGroupTarget {
   ): Promise<DashboardWorkflows>;
 }
 
-/** This API process's target, from CANYONOS_TARGET: Kubernetes, else Docker. */
-export const target: WorkflowGroupTarget =
-  config.workflowGroups.target === 'kubernetes' ? kubernetes_target : docker_target;
+/** This API process's target, from CANYONOS_TARGET. */
+export const target: WorkflowGroupTarget = {
+  docker: docker_target,
+  kubernetes: kubernetes_target,
+  venv: venv_target,
+}[config.workflowGroups.target];

@@ -1058,6 +1058,21 @@ def load_deployment(workspace):
                 "deploy_mode",
                 "toy runs every agent on this machine, so it needs `provider: local`",
             )
+        if manifest.target == "venv" and (
+            provider != providers.DEFAULT
+            or (
+                document.get("deploy_mode") is not None
+                and manifest.deploy_mode != "toy"
+            )
+        ):
+            collector.add(
+                document,
+                "target",
+                "target",
+                "venv runs each workflow as one process on this machine, so it only "
+                "works with `provider: local` and `deploy_mode: toy`; leave both unset "
+                "or set them to those",
+            )
         if _unset_reference(_string(collector, document, "ssh_private_key_path", "")):
             collector.add(
                 document,
@@ -1093,6 +1108,9 @@ def load_deployment_config(workspace):
         os.path.join(workspace, DEPLOYMENT_CONFIG), os.path.join(workspace, ".env")
     )
     config["deploy_mode"] = str(config.get("deploy_mode", DEPLOY_MODES[0])).casefold()
+    # venv runs each workflow's agents together in one process.
+    if str(config.get("target", "")).casefold() == "venv":
+        config["deploy_mode"] = "toy"
     _agents_as_named(config)
     agent_specs = []
     routes = []

@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { isIP } from 'node:net';
+import { checkServerIdentity } from 'node:tls';
+
 import * as grpc from '@grpc/grpc-js';
 import { loadSync } from '@grpc/proto-loader';
 
@@ -128,12 +131,24 @@ function client_of(target: RuntimeTarget): OpenClient {
     clients.set(key, found);
     return found;
   }
+  const host = address.slice(0, address.lastIndexOf(':'));
+  // Bun refuses an IP as the TLS server name (a venv replica's address), so send a name and check the IP.
+  const by_ip = isIP(host) !== 0;
   const credentials = tls
-    ? grpc.credentials.createSsl(Buffer.from(tls.ca), Buffer.from(tls.key), Buffer.from(tls.cert))
+    ? grpc.credentials.createSsl(
+        Buffer.from(tls.ca),
+        Buffer.from(tls.key),
+        Buffer.from(tls.cert),
+        by_ip ? { checkServerIdentity: (_name, cert) => checkServerIdentity(host, cert) } : {}
+      )
     : grpc.credentials.createInsecure();
   const LocalController = local_controller_class();
   const open: OpenClient = {
-    client: new LocalController(address, credentials, CHANNEL_OPTIONS),
+    client: new LocalController(
+      address,
+      credentials,
+      by_ip ? { ...CHANNEL_OPTIONS, 'grpc.ssl_target_name_override': 'localhost' } : CHANNEL_OPTIONS
+    ),
     in_flight: 0,
     retired: false,
   };

@@ -6,6 +6,7 @@ up. Touches only replica records, routing and containers; the controller imports
 from here."""
 
 import logging
+import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
@@ -14,6 +15,7 @@ from canyonos_core.controller.controller_context import (
     _is_local_host,
     list_replicas,
 )
+from canyonos_core.controller.orchestrator import TARGET_ENV
 from canyonos_core.controller.utils import replica_identity
 from canyonos_core.controller.utils.container_names import (
     CONTAINER_PORT,
@@ -229,9 +231,15 @@ class ReplicaProvisioner(object):
         replica_id = new_replica["replica_id"]
         key = f"agent_instance:{replica_id}"
         if replicas.publishes_port(machine):
-            host_port = self._claim_host_port(machine["private_host"], key)
+            venv = os.environ.get(TARGET_ENV) == "venv"
+            # A venv replica's LLM gateway and proxy listen on this machine too.
+            host_port, *gateway_ports = self._claim_host_ports(
+                machine["private_host"],
+                key,
+                ("host_port", "gateway_port", "proxy_port") if venv else ("host_port",),
+            )
         else:
-            host_port = CONTAINER_PORT
+            host_port, gateway_ports = CONTAINER_PORT, []
         # Saved before the container exists, so a failed launch can still remove it.
         saved = {
             "private_host": machine["private_host"],
@@ -250,6 +258,7 @@ class ReplicaProvisioner(object):
                 host_port,
                 replica_id,
                 new_replica["replica_uid"],
+                *gateway_ports,
             )
         except ForeignContainerError:
             # The container under this name is another workflow group's: left in the
@@ -438,8 +447,9 @@ class ReplicaProvisioner(object):
         )
         return removed
 
-    def _claim_host_port(self, host, key):
-        """Claim the lowest free port on a machine for one replica and record the claim in Redis."""
+    def _claim_host_ports(self, host, key, fields):
+        """Claim the lowest free port on a machine for each of one replica's `fields`, record
+        the claims in Redis under those fields, and return the ports in their order."""
         # Held across scan and write so two reconcilers can't claim the same port.
         with self.redis.lock(f"port_claim_lock:{host}", PORT_CLAIM_LOCK_SECONDS):
             # Raw scan: port claims from this pass must count as used too.
@@ -448,16 +458,23 @@ class ReplicaProvisioner(object):
                 for record_key in self.redis.scan_keys("agent_instance:*")
             )
             used = {
-                int(replica["host_port"])
+                int(replica[field])
                 for replica in records
-                if replica.get("private_host") == host and replica.get("host_port")
+                if replica.get("private_host") == host
+                for field in fields
+                if replica.get(field)
             }
             # From the container port, so a replica alone on a machine publishes the port it listens on.
             port = CONTAINER_PORT
-            while port in used:
-                port += 1
+            ports = []
+            for _ in fields:
+                while port in used:
+                    port += 1
+                used.add(port)
+                ports.append(port)
 
             self.redis.hset_multiple(
-                key, {"private_host": host, "host_port": str(port)}
+                key,
+                {"private_host": host, **dict(zip(fields, map(str, ports)))},
             )
-        return port
+        return ports

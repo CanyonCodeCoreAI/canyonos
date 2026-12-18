@@ -28,6 +28,7 @@ dependencies = [
     "canyonos-shared==0.2.4",
     # The standard library's tomllib, before Python 3.11.
     "tomli>=2.2.1 ; python_full_version < '3.11'",
+    "uv==0.13.8",
 ]
 
 [project.urls]
@@ -107,6 +108,7 @@ extend-select = ["TID251", "PLW1514"]
 "select.select".msg = "Only sockets on Windows: use canyonos.os_support for terminal input."
 "canyonos.targets.docker".msg = "Use canyonos.targets.target()."
 "canyonos.targets.kubernetes".msg = "Use canyonos.targets.target()."
+"canyonos.targets.venv".msg = "Use canyonos.targets.target()."
 
 [tool.ruff.lint.per-file-ignores]
 # The one place each OS's own modules may be used.

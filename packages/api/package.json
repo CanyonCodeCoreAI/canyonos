@@ -82,6 +82,8 @@
     "zod": ">=3.25.3 <4"
   },
   "dependencies": {
+    "@electric-sql/pglite": "0.6.1",
+    "@electric-sql/pglite-socket": "0.3.1",
     "@elysiajs/cors": "1.4.2",
     "@elysiajs/openapi": "1.4.15",
     "@grpc/grpc-js": "^1.14.7",

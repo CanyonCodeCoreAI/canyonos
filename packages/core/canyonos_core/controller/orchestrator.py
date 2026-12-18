@@ -17,6 +17,10 @@ methods it calls stay on GlobalController, unchanged.
 Kubernetes run the pods, and the Global Controller only sets each CanyonAgent's replica
 count.
 
+`VenvOrchestrator` (canyon_orchestrator.py) is `CanyonOrchestrator` on venv: Redis and
+each replica run as processes on this machine, and the reconciler and the collector as
+threads of the Global Controller.
+
 `orchestrator_for` picks the implementation once, from CANYONOS_TARGET; unset means
 the reconciler.
 
@@ -73,11 +77,15 @@ def orchestrator_for(gc) -> Orchestrator:
         from canyonos_core.controller.canyon_orchestrator import CanyonOrchestrator
 
         return CanyonOrchestrator(gc)
+    if target == "venv":
+        from canyonos_core.controller.canyon_orchestrator import VenvOrchestrator
+
+        return VenvOrchestrator(gc)
     if target == "kubernetes":
         from canyonos_core.kubernetes.orchestrator import KubernetesOrchestrator
 
         return KubernetesOrchestrator(gc)
     raise ValueError(
-        f"Unknown {TARGET_ENV} {target!r}: use kubernetes, or leave it unset for "
-        "Docker and EC2."
+        f"Unknown {TARGET_ENV} {target!r}: use kubernetes or venv, or leave it unset "
+        "for Docker and EC2."
     )

@@ -17,14 +17,13 @@ from redis.backoff import ExponentialWithJitterBackoff, NoBackoff
 from redis.credentials import CredentialProvider
 from redis.retry import Retry
 
-from canyonos_shared.redis_users import PASSWORD_FILE_ENV, USERNAME_ENV
+from canyonos_shared.redis_users import PASSWORD_ENV, PASSWORD_FILE_ENV, USERNAME_ENV
 
 try:
     from canyonos_core.controller.utils import internal_tls
 except ImportError:
     import canyonos_internal_tls as internal_tls
 
-PASSWORD_ENV = "CANYONOS_REDIS_PASSWORD"
 _ENABLED = {"1", "true", "yes", "on"}
 
 # How long a connect or a command may take. Without it, a command sent to a Redis that

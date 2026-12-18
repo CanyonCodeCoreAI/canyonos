@@ -2,7 +2,8 @@
 
 ## Requirements
 
-- **Must have:** [Docker](https://docs.docker.com/get-docker/) with Compose v2.
+- **Must have:** [Docker](https://docs.docker.com/get-docker/) with Compose v2, unless you
+  deploy [without Docker](guides/LOCAL.md#without-docker) with `target: venv`.
 - **Optional**, each only for its task:
     - A coding agent that runs in your terminal, such as Claude Code or Codex, to
       [convert an existing workflow](guides/CONVERT_WORKFLOW.md).

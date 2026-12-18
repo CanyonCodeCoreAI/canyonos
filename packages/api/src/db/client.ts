@@ -1,6 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { rmSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { PGlite } from '@electric-sql/pglite';
+import { PGLiteSocketServer } from '@electric-sql/pglite-socket';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
@@ -10,8 +15,28 @@ import { config } from '@core/env';
 // postgres.js connects on the first query; a database that does not answer within this many
 // seconds fails the query, which the API then answers 503 `database.unavailable`.
 const CONNECT_TIMEOUT_S = 5;
+// This API's one connection, plus one for each workflow group's Global Controller.
+const PGLITE_MAX_CONNECTIONS = 100;
 
-export const sql = postgres(config.database.url, { connect_timeout: CONNECT_TIMEOUT_S });
+// A folder DATABASE_URL is PGlite, served on a Unix socket in it to venv Global Controllers too.
+const pglite_socket = /^postgres(ql)?:/.test(config.database.url)
+  ? null
+  : join(config.database.url, '.s.PGSQL.5432');
+let pglite_server: PGLiteSocketServer | null = null;
+if (pglite_socket) {
+  // A process that was killed leaves its socket file behind.
+  rmSync(pglite_socket, { force: true });
+  pglite_server = new PGLiteSocketServer({
+    db: await PGlite.create(config.database.url),
+    path: pglite_socket,
+    maxConnections: PGLITE_MAX_CONNECTIONS,
+  });
+  await pglite_server.start();
+}
+
+export const sql = pglite_socket
+  ? postgres({ path: pglite_socket, max: 1, connect_timeout: CONNECT_TIMEOUT_S })
+  : postgres(config.database.url, { connect_timeout: CONNECT_TIMEOUT_S });
 
 export const db = drizzle(sql);
 
@@ -27,4 +52,6 @@ const CLOSE_TIMEOUT_S = 2;
 
 export async function close_db(): Promise<void> {
   await sql.end({ timeout: CLOSE_TIMEOUT_S });
+  await pglite_server?.stop();
+  await pglite_server?.db.close();
 }

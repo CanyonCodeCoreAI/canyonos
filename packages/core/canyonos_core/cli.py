@@ -22,6 +22,7 @@ from functools import partial
 from canyonos_core import controller_status, deploy_runner, job_worker, workspace_jobs
 from canyonos_core.controller.utils.config_env import resolve_env_file
 from canyonos_core.controller.utils.docker_utils import docker_available
+from canyonos_core.controller.orchestrator import TARGET_ENV
 from canyonos_core.controller.utils.container_names import docker_name, image_name
 from canyonos_core.reconciler import providers, state
 from canyonos_core.schema import (
@@ -274,12 +275,18 @@ def _run_build(workspace):
     """
     Generate stubs, compile gRPC protos and generate Docker contexts. Returns a
     function that, given a list to add its build processes to, builds the agent
-    images, so `canyonos deploy` can start the Global Controller while the images
-    build.
+    images, or on venv the agents' venvs, so `canyonos deploy` can start the Global
+    Controller while they build.
 
     Invoked as the first phase of `canyonos deploy`.
     """
     manifest, config = _checked_config(workspace)
+
+    if os.environ.get(TARGET_ENV) == "venv":
+        _generate_build_contexts(manifest, config, workspace)
+        # The Global Controller imports these; outside the core image only the workspace has them.
+        sys.path.append(os.path.join(workspace, "grpc_stubs"))
+        return partial(_build_venvs, workspace, config)
 
     from canyonos_core.stub_generator import target_docker_platform
 
@@ -295,16 +302,33 @@ def _run_build(workspace):
     return partial(_build_images, workspace, bake_targets, platform)
 
 
+def _run_tracked(cmd, processes, **popen_kwargs):
+    """Run `cmd`, adding its process to `processes`; raises if it fails."""
+    build = subprocess.Popen(cmd, **popen_kwargs)
+    processes.append(build)
+    if build.wait():
+        raise subprocess.CalledProcessError(build.returncode, cmd)
+
+
+def _build_venvs(workspace, config, processes):
+    """Build the venv of every toy bundle `_run_build` generated a context for, then the
+    LLM gateway's, one at a time, adding each build process to `processes`."""
+    from canyonos_core.stub_generator import build_bundle_venv, build_gateway_venv
+
+    run = partial(_run_tracked, processes=processes)
+    for spec in config["agents"]:
+        build_bundle_venv(
+            os.path.join(workspace, "docker_container", docker_name(spec["name"])),
+            os.path.join(workspace, spec["workflow"]),
+            _normalize_requirements(spec),
+            run,
+        )
+    build_gateway_venv(run)
+
+
 def _build_images(workspace, bake_targets, platform, processes):
     """Build every agent image `_run_build` generated a Docker context for, adding each
     build process to `processes`; raises if any of them fails."""
-
-    def run_build(cmd):
-        build = subprocess.Popen(cmd)
-        processes.append(build)
-        if build.wait():
-            raise subprocess.CalledProcessError(build.returncode, cmd)
-
     if not bake_targets:
         logger.info("No Docker images to build.")
     elif docker_available() and docker_available(("docker", "buildx", "version")):
@@ -318,7 +342,10 @@ def _build_images(workspace, bake_targets, platform, processes):
             "Building %d Docker image(s) via `docker buildx bake`.",
             len(bake_targets),
         )
-        run_build(["docker", "buildx", "bake", "--file", bake_file_path, *target_names])
+        _run_tracked(
+            ["docker", "buildx", "bake", "--file", bake_file_path, *target_names],
+            processes,
+        )
     else:
         logger.info(
             "Building %d Docker image(s) via sequential `docker build`: docker buildx "
@@ -327,7 +354,7 @@ def _build_images(workspace, bake_targets, platform, processes):
         )
         for target in bake_targets:
             logger.info("Building Docker image: %s", target["image_name"])
-            run_build(
+            _run_tracked(
                 [
                     "docker",
                     "build",
@@ -336,7 +363,8 @@ def _build_images(workspace, bake_targets, platform, processes):
                     "-t",
                     target["image_name"],
                     target["context"],
-                ]
+                ],
+                processes,
             )
 
     logger.info("Build complete.")
@@ -485,6 +513,8 @@ def _cmd_deploy(args):
     builder.join()
     if build_failures:
         logger.critical("%s", build_failures[0])
+        # Not at exit, when venv's reconciler thread can no longer remove replicas.
+        controller.cleanup()
         sys.exit(1)
     _mark_images_ready(controller)
 
@@ -496,8 +526,10 @@ def _cmd_deploy(args):
         # that tripped the failure as the root cause, and the cause itself sits in
         # the container logs dumped just above it.
         logger.critical("%s", e)
+        controller.cleanup()
         sys.exit(1)
-    _restart_on_failure(controller)
+    if os.environ.get(TARGET_ENV) != "venv":
+        _restart_on_failure(controller)
     controller.run()
 
 

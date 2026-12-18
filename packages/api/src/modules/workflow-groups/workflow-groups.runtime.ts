@@ -47,7 +47,11 @@ const NOT_PUBLISHED = 'The Global Controller has not published to its Redis yet'
 const ENDPOINT_UNREADABLE = 'The endpoint the Global Controller published in Redis is unreadable';
 
 const AgentNamesSchema = z.array(z.string());
-const AgentSpecSchema = z.object({ name: z.string().min(1) });
+const AgentSpecSchema = z.object({
+  name: z.string().min(1),
+  // A toy bundle: one replica that runs every agent listed here.
+  agents: z.array(z.object({ name: z.string().min(1) })).optional(),
+});
 
 const unread = (errors: string[]): RuntimeStatus => ({
   endpoint: null,
@@ -149,7 +153,8 @@ export function with_replica_failures(
 }
 
 /** Each published agent's desired and running replica counts and why its last launch failed,
- * if it did; none while no agent spec is published. */
+ * if it did; none while no agent spec is published. Each agent of a toy bundle is listed with
+ * its bundle's counts. */
 async function read_agents(
   redis: RedisClient,
   running: Record<string, string>
@@ -159,23 +164,26 @@ async function read_agents(
   if (!names.success) return [];
   const launch_errors = await redis.hgetall(LAUNCH_ERRORS_KEY);
   const agents = await Promise.all(
-    names.data.map(async (listed): Promise<AgentStatus | null> => {
+    names.data.map(async (listed): Promise<AgentStatus[]> => {
       const spec = AgentSpecSchema.safeParse(parse_json(await redis.get(agent_spec_key(listed))));
-      if (!spec.success) return null;
+      if (!spec.success) return [];
       const { name } = spec.data;
       // Agents are named `<workflow>.<agent>`.
       const workflow_id = workflow_ids.get(name.split('.')[0]!);
-      return {
-        agent_id: workflow_id ? Bun.randomUUIDv5(name, workflow_id) : null,
-        name,
-        desired_replicas: desired_replicas(await redis.get(desired_replicas_key(name))),
-        running_replicas: await running_replicas(redis, name),
+      const desired = desired_replicas(await redis.get(desired_replicas_key(name)));
+      const running_count = await running_replicas(redis, name);
+      const failures = await read_replica_failures(redis, name);
+      return (spec.data.agents ?? [spec.data]).map((agent) => ({
+        agent_id: workflow_id ? Bun.randomUUIDv5(agent.name, workflow_id) : null,
+        name: agent.name,
+        desired_replicas: desired,
+        running_replicas: running_count,
         launch_error: launch_errors[name] ?? null,
-        ...(await read_replica_failures(redis, name)),
-      };
+        ...failures,
+      }));
     })
   );
-  return agents.filter((agent) => agent !== null);
+  return agents.flat();
 }
 
 /** The Redis password rotation asked for last, as far as the reconciler got; null when none

@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from canyonos_core.reconciler.replicas import PROCESSES_DIR, process_pid
 from dotenv import dotenv_values
 
 from .harness import (
@@ -57,6 +58,11 @@ DEPLOY_TIMEOUT = 1800
 def pytest_addoption(parser):
     parser.addoption("--workflow", help="name of a directory under tests/e2e/workflows")
     parser.addoption("--artifacts-dir", help="where junit.xml and traces/ are written")
+    parser.addoption(
+        "--target",
+        default="docker",
+        help="what runs the workflow group: docker or venv",
+    )
 
 
 def pytest_configure(config):
@@ -153,7 +159,7 @@ def session_recorder(session) -> Recorder:
     """The recorder kept on the session, created on first use: hooks and fixtures
     share it, so a trace can include the calls of session fixtures."""
     if not hasattr(session, "e2e_recorder"):
-        session.e2e_recorder = Recorder()
+        session.e2e_recorder = Recorder(target=session.config.getoption("--target"))
     return session.e2e_recorder
 
 
@@ -192,8 +198,10 @@ def secrets_of(workflow: Workflow) -> dict[str, str]:
 
 @pytest.fixture(scope="session")
 def images(recorder) -> None:
-    """The core, api and web images built from this checkout, unless CI built them."""
-    build_images(recorder)
+    """The core, api and web images built from this checkout, unless CI built them or
+    the workflow group runs on venv, which needs none."""
+    if recorder.target != "venv":
+        build_images(recorder)
 
 
 @pytest.fixture(scope="session")
@@ -289,7 +297,7 @@ def _tear_down(recorder, workspace: Path, artifacts_dir: Path, *, raise_on_failu
     """Save every container's log under containers/, then run `canyonos clean`, so a
     workflow the `lifecycle` cases do not stop and clean leaves no agent images
     either; nothing is left to clean after they ran. With `raise_on_failure`, a failed
-    clean raises CallFailed."""
+    clean fails the run with CallFailed, and on venv so does a process it left running."""
     try:
         collect_container_logs(recorder, artifacts_dir / "containers")
     except Exception:
@@ -297,6 +305,9 @@ def _tear_down(recorder, workspace: Path, artifacts_dir: Path, *, raise_on_failu
     stop = stop_workflow_group(recorder, workspace, clean=True)
     if raise_on_failure and stop is not None and stop.code != 0:
         raise CallFailed(stop)
+    if raise_on_failure and recorder.target == "venv":
+        running = [name for name in os.listdir(PROCESSES_DIR) if process_pid(name)]
+        assert not running, f"canyonos clean left these running: {running}"
 
 
 @pytest.fixture(scope="session")

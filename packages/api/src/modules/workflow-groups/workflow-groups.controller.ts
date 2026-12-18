@@ -31,11 +31,11 @@ const JOB_INPUT_DIR = '/tmp';
 // The progress file's clock and Docker's may differ by a little; a file this much older than the
 // container's start belongs to an earlier run.
 const START_SLACK_MS = 2_000;
-const RUNNER = "The Global Controller's core";
+export const RUNNER = "The Global Controller's core";
 // Past the 240 s the Global Controller gives its replicas to stop, so its cleanup can finish.
 export const STOP_TIMEOUT_SECONDS = 255;
 const KILL_TIMEOUT_MS = 30_000;
-const JOB_TIMEOUT_MS = 300_000;
+export const JOB_TIMEOUT_MS = 300_000;
 export const EXEC_TIMEOUT_MS = 60_000;
 
 /** What `run-deploy` writes to /var/lib/canyonos/progress.json; times are epoch seconds. */
@@ -60,7 +60,7 @@ const ProgressFileSchema = z.object({
   exit_code: z.number().int().nullable(),
 });
 
-type ProgressFile = z.infer<typeof ProgressFileSchema>;
+export type ProgressFile = z.infer<typeof ProgressFileSchema>;
 
 /** The deploy as the status reports it, from the container and the progress file of its
  * current run. */
@@ -120,15 +120,26 @@ export async function list_controllers(): Promise<Map<string, string>> {
   return controllers;
 }
 
-async function read_progress_file(container: Container): Promise<ProgressFile | string | null> {
+/** The progress file's record, or why `text` is not one. */
+export function parse_progress_file(text: string): ProgressFile | string {
+  try {
+    const parsed = ProgressFileSchema.safeParse(JSON.parse(text));
+    if (parsed.success) return parsed.data;
+    return `the progress file does not match its schema: ${parsed.error.message}`;
+  } catch (error) {
+    return `the progress file is unreadable: ${error instanceof Error ? error.message : String(error)}`;
+  }
+}
+
+async function read_progress_file(
+  container: Pick<Container, 'id'>
+): Promise<ProgressFile | string | null> {
   const archive = await docker.get_archive(container.id, PROGRESS_FILE);
   if (!archive) return null;
   try {
     const [file] = (await docker.untar(archive)).values();
     if (!file) return null;
-    const parsed = ProgressFileSchema.safeParse(JSON.parse(await file.text()));
-    if (parsed.success) return parsed.data;
-    return `the progress file does not match its schema: ${parsed.error.message}`;
+    return parse_progress_file(await file.text());
   } catch (error) {
     return `the progress file is unreadable: ${error instanceof Error ? error.message : String(error)}`;
   }
@@ -139,9 +150,14 @@ const round_tenth = (seconds: number) => Math.round(seconds * 10) / 10;
 /** The progress of the container's current run. A file from an earlier run, or none yet, reads
  * as a deploy that is starting while the container runs; a run that ended without recording
  * its end, such as one SIGKILL stopped, failed unless it was asked to stop. */
-export async function read_progress(container: Container): Promise<DeployProgress> {
+export async function read_progress<
+  C extends Pick<Container, 'id' | 'running' | 'started_at_ms'> & { exit_code: number | null },
+>(
+  container: C,
+  read_file: (container: C) => Promise<ProgressFile | string | null> = read_progress_file
+): Promise<DeployProgress> {
   if (container.started_at_ms === null) return NO_PROGRESS;
-  const read = await read_progress_file(container);
+  const read = await read_file(container);
   const problem = typeof read === 'string' ? read : null;
   const file =
     read !== null &&

@@ -34,7 +34,6 @@ Maintained by [Canyon Code](https://canyoncode.ai/).
 
 ## Requirements
 - Python 3.10+
-- [Docker](https://docs.docker.com/desktop/) with Compose v2
 - Agents run on Python 3.15 by default. For an earlier one (3.10 or later), add a `.python-version` file with that version, such as `3.12`, to your workflow folder.
 - _Optional_: A coding agent of your choice to convert an existing workflow
 

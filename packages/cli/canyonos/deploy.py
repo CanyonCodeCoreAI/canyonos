@@ -167,7 +167,9 @@ def run_deploy(
         for name in workflows
         if only is None or name in only
     }
-    if not configure_resources(workflow_configs, config_path, ask=not yes):
+    # A venv deploy is a quick local run: it keeps the default limits without asking.
+    ask = not yes and deployment.configured_target(config_path) != "venv"
+    if not configure_resources(workflow_configs, config_path, ask=ask):
         ui.say("Deploy cancelled.")
         return None
 

@@ -31,3 +31,5 @@ FLAT_SOURCES = {
 }
 
 FLAT_FILES = frozenset(FLAT_SOURCES)
+# The flat files a replica runs: the output wrapper, which runs the Local Controller.
+REPLICA_COMMAND = ("canyonos_replica_output.py", "local_controller.py")

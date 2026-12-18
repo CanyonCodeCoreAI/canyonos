@@ -76,15 +76,18 @@ def file_lock(path, *, wait, on_wait=None):
         os.close(descriptor)
 
 
-def spawn_detached(argv, cwd=None):
-    """Start `argv` with no input or output, detached from this terminal so it keeps
-    running after the CLI exits and never gets the terminal's Ctrl+C. Returns at once."""
-    subprocess.Popen(
-        argv,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        cwd=cwd,
-        close_fds=True,
-        **_system.DETACHED_PROCESS_OPTIONS,
-    )
+def spawn_detached(argv, cwd=None, env=None, log_path=None):
+    """Start `argv` with no input and its output appended to `log_path` or dropped,
+    detached from this terminal so it keeps running after the CLI exits and never gets
+    the terminal's Ctrl+C. Returns its pid at once."""
+    with open(log_path or os.devnull, "ab") as output:
+        return subprocess.Popen(
+            argv,
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            stderr=output,
+            cwd=cwd,
+            env=env,
+            close_fds=True,
+            **_system.DETACHED_PROCESS_OPTIONS,
+        ).pid

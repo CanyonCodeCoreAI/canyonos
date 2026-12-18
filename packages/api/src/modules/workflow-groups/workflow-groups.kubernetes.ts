@@ -1032,7 +1032,7 @@ export function deploy_namespace(workflow_group_id: string): string | null {
 export const holds_deploy = (workflow_group_id: string) => deploys.has(workflow_group_id);
 
 /** Streams an upload's body to a file in /workspace, outside every workflow group's folder. */
-async function receive_archive(body: ReadableStream<Uint8Array>): Promise<Blob> {
+export async function receive_archive(body: ReadableStream<Uint8Array>): Promise<Blob> {
   await mkdir(uploads_dir(), { recursive: true });
   const path = join(uploads_dir(), `${crypto.randomUUID()}.tar.gz`);
   const sink = Bun.file(path).writer();
@@ -1065,7 +1065,7 @@ async function remove_workflows(workflow_group_id: string, names: string[]): Pro
 
 /** Writes workflow_group.yaml and its `.env` into the workflow group's folder, each whole, and
  * removes that `.env` for none. */
-async function write_group_files(
+export async function write_group_files(
   workflow_group_id: string,
   config: string,
   env: string | null

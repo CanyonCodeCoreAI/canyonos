@@ -7,6 +7,7 @@ the queue, and runs them on the agent or forwards them to another controller."""
 # Starts the gRPC frontend server and polls the request queue for incoming requests.
 # Routes requests to the correct agent — either locally or by forwarding to another controller.
 
+import argparse
 import ctypes
 import json
 import logging
@@ -31,6 +32,7 @@ import redis
 from canyonos_core.llm_gateway import bedrock_paths, budget, llms, pricing
 from canyonos_core.llm_gateway.budget import MAX_COST_MODEL_HEADER, RESERVATION_HEADER
 from canyonos_core.llm_gateway.hooks import (
+    GATEWAY_PORT,
     PROXY_PORT,
     REQUEST_ID_HEADER,
     _guess_model,
@@ -180,6 +182,10 @@ _PASSING_REDIS_ERRORS = (
 REQUEST_EVENTS_CHANNEL = "request:events"
 EXECUTOR_SHUTDOWN_TIMEOUT_SECONDS = 5
 CGROUP = Path("/sys/fs/cgroup")
+# Set only on a venv replica; Docker images have no psutil, so it is imported only then.
+MEMORY_LIMIT_MB = os.environ.get("CANYONOS_MEMORY_LIMIT_MB")
+if MEMORY_LIMIT_MB:
+    import psutil
 # A replica only queues a request forwarded to it, so one slower than this to
 # accept it is stuck.
 FORWARD_TIMEOUT_SECONDS = 2
@@ -539,14 +545,21 @@ class LocalController(object):
             raise RuntimeError(f"Failed to load configured agent {self.agent_name}.")
 
         if runs_agent:
-            self._malloc_trim = ctypes.CDLL("libc.so.6").malloc_trim
+            # macOS has no libc.so.6, and a venv replica needs no trimming.
+            self._malloc_trim = (
+                (lambda _: None)
+                if MEMORY_LIMIT_MB
+                else ctypes.CDLL("libc.so.6").malloc_trim
+            )
             # Trim first so memory freed while the agent loaded doesn't count as base.
             self._malloc_trim(0)
             container_memory = self._container_memory()
             swap_max = CGROUP / "memory.swap.max"
             # Docker sets a swap limit even on a machine without swap, so the machine must have some too.
             has_swap = (
-                swap_max.exists()
+                psutil.swap_memory().total > 0
+                if MEMORY_LIMIT_MB
+                else swap_max.exists()
                 and swap_max.read_text().strip() != "0"
                 and next(
                     int(line.split()[1])
@@ -643,7 +656,7 @@ class LocalController(object):
         return {"/startupz": started, "/readyz": ready, "/livez": alive}
 
     def _start_llm_gateway(self, redis_host, redis_port):
-        """Start the LLM gateway as a subprocess in this container (127.0.0.1:8081).
+        """Start the LLM gateway as a subprocess in this container (127.0.0.1:GATEWAY_PORT).
 
         Fatal: the runtime force-injects env vars that point every Bedrock/Anthropic
         SDK call at this gateway and every other HTTP(S) call at its proxy
@@ -656,9 +669,9 @@ class LocalController(object):
         import subprocess
         import urllib.request
 
-        # An orphaned gateway on 8081 would answer the /healthz probe below and mask
+        # An orphaned gateway on GATEWAY_PORT would answer the /healthz probe below and mask
         # one of ours that never bound, so prove its ports free before spawning.
-        for port in (8081, PROXY_PORT):
+        for port in (GATEWAY_PORT, PROXY_PORT):
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as port_probe:
                 port_probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 try:
@@ -678,13 +691,15 @@ class LocalController(object):
         gateway_env.update(
             {
                 "GATEWAY_HOST": "127.0.0.1",
-                "GATEWAY_PORT": "8081",
+                "GATEWAY_PORT": str(GATEWAY_PORT),
                 "CANYONOS_REDIS_HOST": redis_host,
                 "CANYONOS_REDIS_PORT": str(redis_port),
             }
         )
         # The image gives the gateway its own venv so its packages never share versions with the agent's.
-        gateway_python = "/opt/canyonos-gateway/bin/python"
+        gateway_python = os.environ.get(
+            "CANYONOS_GATEWAY_PYTHON", "/opt/canyonos-gateway/bin/python"
+        )
         if not os.path.exists(gateway_python):
             gateway_python = sys.executable
         try:
@@ -712,7 +727,7 @@ class LocalController(object):
                 )
             try:
                 with urllib.request.urlopen(
-                    "http://127.0.0.1:8081/healthz", timeout=0.5
+                    f"http://127.0.0.1:{GATEWAY_PORT}/healthz", timeout=0.5
                 ):
                     break
             except OSError as e:
@@ -721,14 +736,16 @@ class LocalController(object):
         else:
             gateway_process.kill()
             raise RuntimeError(
-                "LLM gateway did not become healthy on 127.0.0.1:8081 within 60s "
+                f"LLM gateway did not become healthy on 127.0.0.1:{GATEWAY_PORT} within 60s "
                 f"(last health check: {last_error}); "
                 "agent LLM calls are routed through it unconditionally and would "
                 "otherwise fail silently."
             )
 
         logger.info(
-            "Started LLM gateway on 127.0.0.1:8081 (PID: %d)", gateway_process.pid
+            "Started LLM gateway on 127.0.0.1:%d (PID: %d)",
+            GATEWAY_PORT,
+            gateway_process.pid,
         )
         return gateway_process
 
@@ -757,8 +774,22 @@ class LocalController(object):
         }
 
     def _container_memory(self):
-        """Read this replica's container memory use and limit, for the metrics heartbeat.
-        Use leaves out file cache the kernel can reclaim and includes swap."""
+        """Read this replica's memory use and limit, for the metrics heartbeat. On Docker,
+        use leaves out file cache the kernel can reclaim and includes swap; on venv, it is
+        the resident memory and swap of this process and its children."""
+        if MEMORY_LIMIT_MB:
+            process = psutil.Process()
+            # macOS has no swap per process and refuses another process's full info.
+            memory = [
+                p.memory_full_info() if psutil.LINUX else p.memory_info()
+                for p in [process, *process.children(recursive=True)]
+            ]
+            return {
+                "canyonos.agent.memory.used": str(
+                    sum(m.rss + getattr(m, "swap", 0) for m in memory)
+                ),
+                "canyonos.agent.memory.limit": str(int(MEMORY_LIMIT_MB) * 1024 * 1024),
+            }
         memory_stat = dict(
             line.split() for line in (CGROUP / "memory.stat").read_text().splitlines()
         )
@@ -777,15 +808,25 @@ class LocalController(object):
         }
 
     def _cpu_percent(self):
-        """Read how much of its CPU limit this replica's container used since the previous
-        call, as a percent, for the call limit; 0 on the first call."""
-        quota, period = map(int, (CGROUP / "cpu.max").read_text().split())
-        cpu_read = (int((CGROUP / "cpu.stat").read_text().split()[1]), time.monotonic())
+        """Read how much of its CPU limit this replica used since the previous call, as a
+        percent, for the call limit; 0 on the first call."""
+        if MEMORY_LIMIT_MB:
+            process = psutil.Process()
+            cpu_times = [
+                p.cpu_times() for p in [process, *process.children(recursive=True)]
+            ]
+            cpu_used_usec = 1e6 * sum(t.user + t.system for t in cpu_times)
+            cpu_limit = float(os.environ["CANYONOS_CPU_LIMIT"])
+        else:
+            quota, period = map(int, (CGROUP / "cpu.max").read_text().split())
+            cpu_used_usec = int((CGROUP / "cpu.stat").read_text().split()[1])
+            cpu_limit = quota / period
+        cpu_read = (cpu_used_usec, time.monotonic())
         previous, self._cpu_read = self._cpu_read, cpu_read
         if previous is None:
             return 0.0
         cpu_seconds = (cpu_read[0] - previous[0]) / 1e6
-        return cpu_seconds / (cpu_read[1] - previous[1]) / (quota / period) * 100
+        return cpu_seconds / (cpu_read[1] - previous[1]) / cpu_limit * 100
 
     def _watch_llm_gateway(self):
         """Restart the LLM gateway if it has exited. After MAX_GATEWAY_RESTARTS restarts in a
@@ -3029,10 +3070,13 @@ class LocalController(object):
         stop_health_server(self._health_server)
 
 
-def main(port=50051):
-    """Run this replica's Local Controller until it is interrupted, or until the drain
-    SIGTERM starts is over; a controller that stops on an error is marked failed."""
-    controller = LocalController(port=port)
+def main():
+    """Run this replica's Local Controller on `--port` until it is interrupted, or until
+    the drain SIGTERM starts is over; a controller that stops on an error is marked
+    failed."""
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=50051)
+    controller = LocalController(port=parser.parse_args().port)
     grace_seconds = shutdown_grace_seconds()
     # SIGTERM, the standard request to stop, starts the reconciler's drain.
     signal.signal(
@@ -3047,8 +3091,4 @@ def main(port=50051):
 
 
 if __name__ == "__main__":
-    import argparse
-
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--port", type=int, default=50051)
-    main(parser.parse_args().port)
+    main()

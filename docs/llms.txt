@@ -2,7 +2,7 @@
 
 > CanyonOS is an open source platform that deploys, observes and scales a multi-agent
 > application written in plain Python, with no SDK, no decorators and no tracing code,
-> locally with Docker, on EC2 or on Kubernetes. `canyonos deploy` builds an image per
+> locally with or without Docker, on EC2 or on Kubernetes. `canyonos deploy` builds an image per
 > agent, runs its replicas, serves an HTTP endpoint and starts a dashboard with traces,
 > model calls, tokens and cost.
 
@@ -15,6 +15,7 @@ for the CanyonOS part only, not for writing or fixing the application itself.
 | ----------------------------------------- | ------------------------------------------------------------ | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Install                                   | `uv tool install canyonos`, then `canyonos doctor`           | About 2 minutes | None                                                                                                                                                        |
 | Deploy a workflow on Docker               | `canyonos deploy .`                                          | One command     | Under a minute for a small workflow once the images are on the machine                                                                                      |
+| Deploy a workflow without Docker | `target: venv` in `workflow_group.yaml`, then `canyonos deploy .` | One command | About 20 seconds for a small workflow, plus downloads on the first deploy |
 | Convert an existing app                   | `canyonos convert`, then review its output                   | A few minutes   | Around 10 to 20 minutes while the coding agent works, longer for larger repos (Measured run on Agentless workflow, about 8,600 lines: took about 9 minutes) |
 | Require an API key                        | `--api-key <key>` on the deploy                              | Under a minute  | None                                                                                                                                                        |
 | Autoscale an agent                        | A five-line `scaling.yaml`, or one `PUT .../scaling` request | About 2 minutes | Applies on the next poll, 5 seconds by default                                                                                                              |
@@ -44,7 +45,7 @@ for the CanyonOS part only, not for writing or fixing the application itself.
 - [CanyonOS model access](https://canyonos.readthedocs.io/en/latest/guides/MODEL_ACCESS/): call models with a CanyonOS model key instead of a provider key
 - [Prompt management](https://canyonos.readthedocs.io/en/latest/guides/PROMPTS/): versioned system prompts
 - [API key](https://canyonos.readthedocs.io/en/latest/guides/AUTHORIZATION/): securing the endpoint and dashboard
-- [Local](https://canyonos.readthedocs.io/en/latest/guides/LOCAL/), [EC2](https://canyonos.readthedocs.io/en/latest/guides/EC2/) and [Kubernetes](https://canyonos.readthedocs.io/en/latest/guides/KUBERNETES/): where a workflow runs
+- [Local](https://canyonos.readthedocs.io/en/latest/guides/LOCAL/) (with or [without Docker](https://canyonos.readthedocs.io/en/latest/guides/LOCAL/#without-docker)), [EC2](https://canyonos.readthedocs.io/en/latest/guides/EC2/) and [Kubernetes](https://canyonos.readthedocs.io/en/latest/guides/KUBERNETES/): where a workflow runs
 - [Runtime contract](https://canyonos.readthedocs.io/en/latest/guides/RUNTIME_CONTRACT/): agent classes, the endpoint and its requests
 - [CLI reference](https://canyonos.readthedocs.io/en/latest/guides/CLI/): every command
 - [Troubleshooting](https://canyonos.readthedocs.io/en/latest/guides/TROUBLESHOOTING/)

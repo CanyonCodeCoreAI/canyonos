@@ -77,20 +77,7 @@ def redis_server_command(port, tls=False):
     command += ["--maxmemory", MAXMEMORY, "--maxmemory-policy", "noeviction"]
     command += ["--aclfile", ACL_FILE]
     if tls:
-        command += [
-            "--port",
-            "0",
-            "--tls-port",
-            str(port),
-            "--tls-ca-cert-file",
-            f"{SERVER_TLS_DIR}/ca.crt",
-            "--tls-cert-file",
-            f"{SERVER_TLS_DIR}/tls.crt",
-            "--tls-key-file",
-            f"{SERVER_TLS_DIR}/tls.key",
-            "--tls-auth-clients",
-            "yes",
-        ]
+        command += redis_tls_args(port)
     else:
         command += ["--port", str(port)]
     setup = ["umask 077", *(_tls_setup() if tls else []), *_acl_setup()]
@@ -98,6 +85,25 @@ def redis_server_command(port, tls=False):
         "sh",
         "-c",
         f"{' && '.join(setup)} && exec docker-entrypoint.sh {' '.join(command)}",
+    ]
+
+
+def redis_tls_args(port, tls_dir=SERVER_TLS_DIR):
+    """The redis-server flags that serve `port` over TLS alone, to clients with a
+    certificate the workflow group's CA signed, the certificate files being in `tls_dir`."""
+    return [
+        "--port",
+        "0",
+        "--tls-port",
+        str(port),
+        "--tls-ca-cert-file",
+        f"{tls_dir}/ca.crt",
+        "--tls-cert-file",
+        f"{tls_dir}/tls.crt",
+        "--tls-key-file",
+        f"{tls_dir}/tls.key",
+        "--tls-auth-clients",
+        "yes",
     ]
 
 

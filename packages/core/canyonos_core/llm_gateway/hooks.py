@@ -60,11 +60,14 @@ AGENT_HEADER = "x-canyonos-agent"
 WORKFLOW_GROUP_HEADER = "x-canyonos-workflow-group"
 WORKFLOW_HEADER = "x-canyonos-workflow"
 # The gateway always runs on localhost inside the agent's own container.
-GATEWAY_HOST = "http://127.0.0.1:8081"
+GATEWAY_PORT = int(os.environ.get("CANYONOS_GATEWAY_PORT") or 8081)
+GATEWAY_HOST = f"http://127.0.0.1:{GATEWAY_PORT}"
 # Every HTTP(S) call in the container leaves through the gateway's proxy on this port.
-PROXY_PORT = 8082
+PROXY_PORT = int(os.environ.get("CANYONOS_PROXY_PORT") or 8082)
 # Trusted roots plus the proxy's certificate authority, so clients accept its certificates.
-PROXY_CA_BUNDLE = "/tmp/canyonos-proxy/ca-bundle.pem"
+PROXY_CA_BUNDLE = (
+    os.environ.get("CANYONOS_PROXY_CA_BUNDLE") or "/tmp/canyonos-proxy/ca-bundle.pem"
+)
 # Where an LLM call was addressed (scheme://host:port) before the proxy sent it to the gateway.
 UPSTREAM_HEADER = "x-canyonos-upstream"
 # The paths of each provider's LLM calls, which the container's proxy sends to the gateway.

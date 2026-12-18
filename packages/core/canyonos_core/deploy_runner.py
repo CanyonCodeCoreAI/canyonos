@@ -20,9 +20,10 @@ from canyonos_core.deploy_progress import DeployProgress
 
 logger = logging.getLogger("canyonos_core.deploy_runner")
 
-# In the container's own filesystem: written from the first line on, kept after it
-# exits, and read by the CanyonOS API with Docker's archive API.
-PROGRESS_FILE = "/var/lib/canyonos/progress.json"
+# Written from the first line on, kept after exit, and read by the CanyonOS API.
+PROGRESS_FILE = os.environ.get(
+    "CANYONOS_PROGRESS_FILE", "/var/lib/canyonos/progress.json"
+)
 STARTUP_TIMEOUT_SECONDS = 30 * 60
 # A failed deploy usually stops itself; waited out so its log and root cause are complete.
 SELF_STOP_SECONDS = 30

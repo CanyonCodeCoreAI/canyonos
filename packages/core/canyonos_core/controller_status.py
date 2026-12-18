@@ -105,7 +105,17 @@ def agent_logs(workspace, name, tail):
     try:
         config = _deploy_config(workspace)
         redis_client = _deploy_redis(config)
-        names = [spec["name"] for spec in read_config_specs(redis_client) or []]
+        specs = read_config_specs(redis_client) or []
+        names = [spec["name"] for spec in specs]
+        # An agent of a toy bundle writes to its bundle's replica log.
+        name = next(
+            (
+                s["name"]
+                for s in specs
+                if name in (a["name"] for a in s.get("agents", []))
+            ),
+            name,
+        )
         matching = [
             replica
             for replica in list_replicas(redis_client)

@@ -6,7 +6,8 @@ nor `provider` deploys this way. This page covers what a deploy starts, the port
 opens, and how to check, change and stop it.
 
 You need CanyonOS [installed](../INSTALLATION.md) and Docker running; `canyonos doctor`
-checks Docker.
+checks Docker. No Docker? [Without Docker](#without-docker) runs the same workflow with
+nothing but CanyonOS installed.
 
 ## Deploy
 
@@ -130,19 +131,49 @@ a workflow folder.
 
 If something goes wrong, see [Troubleshooting](TROUBLESHOOTING.md).
 
+## Without Docker
+
+The quickest way to run a workflow on your machine: put `target: venv` in its
+`workflow_group.yaml`, then `canyonos deploy .` as above. It needs nothing installed but
+CanyonOS: no Docker, Postgres or Redis.
+
+```yaml
+target: venv
+```
+
+What differs from a Docker deploy:
+
+- Each workflow runs as one process holding all its agents, as with `deploy_mode: toy`.
+  No images are built, and the deploy doesn't show the resources screen.
+- `provider` stays `local`, and there's one process per workflow, so `scaling.yaml`
+  does nothing.
+- There's no web dashboard. The CanyonOS API keeps its records in
+  `~/.canyonos/venv/database`, or in the Postgres that `DATABASE_URL` names.
+  [`otel:` destinations](WORKFLOW_CONFIG.md#oteldestinations) still get every trace and
+  log.
+- The first deploy on a machine downloads Redis, the CanyonOS API and the Python
+  packages each workflow needs, once.
+
+`canyonos status`, `test`, `logs` and `stop` work as on Docker.
+
+**Estimated time:** a small workflow is live in about 20 seconds. The first deploy on a
+machine also waits for its downloads.
+
 ## Where a workflow deploys
 
 Two settings in the workflow group's `workflow_group.yaml`, in its record
 `~/.canyonos/workflows/<workflow group>/`, decide where a workflow runs:
 
 - `target` picks what runs it: `docker`, CanyonOS on the machine that runs
-  `canyonos deploy` (the default), or `kubernetes`, the CanyonOS operator on a cluster.
+  `canyonos deploy` (the default), `venv`, the same machine without Docker, or
+  `kubernetes`, the CanyonOS operator on a cluster.
 - `provider` picks where the agents run, and only applies to the `docker` target:
   `local` (the default), or EC2 with `ec2-pool` or `ec2-assign`.
 
 | Deploy to                   | `target`     | `provider`                 | Set it with                       |
 | --------------------------- | ------------ | -------------------------- | --------------------------------- |
 | Locally, with Docker        | `docker`     | `local`                    | Nothing; it's the default         |
+| [Locally, without Docker](#without-docker) | `venv` | `local`             | `target` in `workflow_group.yaml`     |
 | [EC2](EC2.md)               | `docker`     | `ec2-pool` or `ec2-assign` | `provider` in `workflow_group.yaml`   |
 | [Kubernetes](KUBERNETES.md) | `kubernetes` | not used                   | `target` in `workflow_group.yaml`     |
 

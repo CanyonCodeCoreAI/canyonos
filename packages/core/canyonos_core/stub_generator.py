@@ -18,6 +18,7 @@ import platform
 import re
 import shutil
 import subprocess
+from functools import partial
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.version import InvalidVersion, Version
 
@@ -70,6 +71,11 @@ DEFAULT_IMAGE_PYTHON_VERSION = IMAGE_PYTHON_VERSIONS[-1]
 TOY_START_SCRIPT = "canyonos_toy_start.sh"
 TOY_PACKAGES_DIR = "/opt/canyonos-toy"
 TOY_PACKAGES_VOLUME = "canyonos-toy-packages"
+
+# On venv: where the bundle and gateway venvs live, and a bundle context's link to its venv and its env.
+VENVS_DIR = os.path.expanduser("~/.canyonos/venvs")
+BUNDLE_VENV_LINK = "canyonos_venv"
+BUNDLE_ENV_FILE = "canyonos_agent_env.json"
 
 # First lines of every generated stub; the second keeps lazy_values from rewriting it.
 STUB_HEADER = (
@@ -733,8 +739,8 @@ RUN --mount=type=cache,target=/root/.cache/uv --mount=from={UV_IMAGE},source=/uv
 """
 
 
-def agent_base_image(workflow_dir):
-    """The agent base image a workflow's agents run on: its `.python-version`'s Python, else the newest."""
+def workflow_python_version(workflow_dir):
+    """The `3.<minor>` a workflow's agents run on: its `.python-version`'s, else the newest."""
     python_version = DEFAULT_IMAGE_PYTHON_VERSION
     # Named from the workflow group folder the build runs in, as the user sees it.
     python_version_file = os.path.relpath(os.path.join(workflow_dir, ".python-version"))
@@ -755,10 +761,77 @@ def agent_base_image(workflow_dir):
             )
         # Base images exist per minor, so a patch version is ignored.
         python_version = f"3.{match[1]}"
+    return python_version
+
+
+def _agent_base_hash():
     script_dir = os.path.dirname(os.path.abspath(__file__))
     with open(os.path.join(script_dir, "agent_base", "Dockerfile"), "rb") as f:
-        base_hash = hashlib.sha256(f.read()).hexdigest()[:12]
-    return f"{AGENT_BASE_IMAGE}:py{python_version}-{base_hash}"
+        return hashlib.sha256(f.read()).hexdigest()[:12]
+
+
+def agent_base_image(workflow_dir):
+    """The agent base image a workflow's agents run on: its `.python-version`'s Python, else the newest."""
+    return f"{AGENT_BASE_IMAGE}:py{workflow_python_version(workflow_dir)}-{_agent_base_hash()}"
+
+
+def _ensure_venv(path, python_version, install, run):
+    """Make a venv at `path` and run the shell command `install` with `$env` set to it,
+    unless an earlier build finished it. `run` runs each command and raises if it fails."""
+    done = os.path.join(path, "done")
+    if os.path.exists(done):
+        return
+    shutil.rmtree(path, ignore_errors=True)
+    run(["uv", "venv", "--python", python_version, path])
+    run(["sh", "-c", install], env={**os.environ, "env": path})
+    open(done, "w").close()
+
+
+def build_bundle_venv(bundle_dir, workflow_dir, requirements, run):
+    """Install a toy bundle's packages into a venv under VENVS_DIR, shared by every bundle
+    with the same packages, and link it at `bundle_dir`/BUNDLE_VENV_LINK."""
+    python_version = workflow_python_version(workflow_dir)
+    with open(os.path.join(bundle_dir, "requirements.txt")) as f:
+        requirements_txt = f.read()
+    # psutil gives local_controller the process's memory and CPU, which Docker reads from cgroups.
+    install = (
+        _app_install_command(
+            _platform_overrides(requirements),
+            requirements,
+            '--python "$env/bin/python"',
+        )
+        + ' && uv pip install --python "$env/bin/python" psutil'
+    )
+    key = hashlib.sha256(
+        json.dumps([python_version, requirements_txt, install]).encode()
+    ).hexdigest()[:16]
+    venv = os.path.join(VENVS_DIR, key)
+    _ensure_venv(venv, python_version, install, partial(run, cwd=bundle_dir))
+    link = os.path.join(bundle_dir, BUNDLE_VENV_LINK)
+    if os.path.lexists(link):
+        os.remove(link)
+    os.symlink(venv, link)
+
+
+def gateway_venv_dir():
+    return os.path.join(VENVS_DIR, f"gateway-{_agent_base_hash()}")
+
+
+def build_gateway_venv(run):
+    """Install the LLM gateway's venv with the Python and pins agent_base/Dockerfile gives
+    the gateway, plus Bedrock's boto3."""
+    with open(os.path.join(os.path.dirname(__file__), "agent_base", "Dockerfile")) as f:
+        ((python_version, pins),) = re.findall(
+            r"uv venv --python (\S+) /opt/canyonos-gateway.*\n"
+            r".*uv pip install --python /opt/canyonos-gateway/bin/python (.+)",
+            f.read(),
+        )
+    _ensure_venv(
+        gateway_venv_dir(),
+        python_version,
+        f'uv pip install --python "$env/bin/python" {pins} {GATEWAY_BEDROCK_REQUIREMENT}',
+        run,
+    )
 
 
 def generate_docker(
@@ -906,6 +979,15 @@ exec "$env/app/bin/python" canyonos_replica_output.py local_controller.py --port
 """
         with open(os.path.join(output_dir, TOY_START_SCRIPT), "w") as f:
             f.write(script)
+        with open(os.path.join(output_dir, BUNDLE_ENV_FILE), "w") as f:
+            json.dump(
+                {
+                    "PYTHONUNBUFFERED": "1",
+                    "CANYONOS_AGENT_NAME": agent_name,
+                    "CANYONOS_AGENTS": json.dumps(files_in_image),
+                },
+                f,
+            )
 
     print(f"Generated Docker context for '{agent_name}' -> {output_dir}")
     return output_dir

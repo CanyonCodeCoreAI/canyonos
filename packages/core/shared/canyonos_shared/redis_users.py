@@ -12,6 +12,8 @@ LOGIN_DIR = "/run/canyonos/redis"
 
 # The variable that names a container's Redis user.
 USERNAME_ENV = "CANYONOS_REDIS_USERNAME"
+# The variable that holds a Redis password, an agent's or, on venv, every process's.
+PASSWORD_ENV = "CANYONOS_REDIS_PASSWORD"
 # The Global Controller's password is a file in LOGIN_DIR instead, read for each new
 # connection, so a rotated password reaches it without a restart.
 PASSWORD_FILE_ENV = "CANYONOS_REDIS_PASSWORD_FILE"

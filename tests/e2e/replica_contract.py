@@ -6,8 +6,8 @@ packages/core/canyonos_core/controller/replica_contract.json, the same way on ev
 target: each replica's record and the keys around it in the workflow group's Redis, the
 env the replica runs with, and the ID the calls it ran carry.
 
-cases/test_8_replica_contract.py runs it on Docker. On Kubernetes, scripts/kind/e2e.sh
-runs this file, which reads each pod's env with `kubectl exec`:
+cases/test_8_replica_contract.py runs it on Docker and venv. On Kubernetes,
+scripts/kind/e2e.sh runs this file, which reads each pod's env with `kubectl exec`:
 
     python tests/e2e/replica_contract.py --namespace <ns> --redis-port <forwarded port> \\
         [--redis-username <user>] --redis-password <password> [--certificate-dir <dir>] \\
@@ -31,6 +31,10 @@ from canyonos_core.controller.utils.replica_identity import (
     UID_ENV,
     replica_id,
 )
+from canyonos_core.reconciler.providers.shared_utils.llm_gateway_env import (
+    _llm_gateway_env_vars,
+)
+from canyonos_core.reconciler.replicas import PROCESSES_DIR
 from canyonos_shared.targets import TARGETS
 
 CONTRACT_PATH = (
@@ -60,7 +64,7 @@ def problems(
     that no orchestrator sets, such as Kubernetes' service links."""
     terms = contract()
     keys = terms["keys"]
-    other = next(name for name in TARGETS if name != target)
+    others = [name for name in TARGETS if name != target]
     pattern = re.compile(terms["replica_id"]["pattern"])
     records = {}
     for key in sorted(redis_client.scan_iter("agent_instance:*")):
@@ -72,7 +76,7 @@ def problems(
 
     for name, record in records.items():
         agent = record.get("agent_name", "")
-        yield from _record_problems(terms, target, other, pattern, name, record)
+        yield from _record_problems(terms, target, others, pattern, name, record)
         replica_set = keys["replica_set"].replace("<agent>", agent)
         if not redis_client.sismember(replica_set, name):
             yield f"{name}: not in {replica_set}"
@@ -81,7 +85,19 @@ def problems(
         if env is None:
             yield f"{name}: its env could not be read"
             continue
-        yield from _env_problems(terms, target, other, kind, name, record, env, ignored)
+        yield from _env_problems(
+            terms, target, others, kind, name, record, env, ignored
+        )
+
+    if target == "venv":
+        # Every venv process listens on this machine, so no two may share a port.
+        claims = {}
+        for name, record in records.items():
+            for field in ("host_port", "gateway_port", "proxy_port"):
+                claims.setdefault(record[field], []).append(f"{name} {field}")
+        for port, claimed in sorted(claims.items()):
+            if len(claimed) > 1:
+                yield f"port {port} is claimed by {' and '.join(claimed)}"
 
     addresses = {record["address"] for record in records.values()}
     for agent in sorted(redis_client.smembers(keys["routing_agents"])):
@@ -97,7 +113,7 @@ def problems(
                 yield f"call {future_id} ran on {ran_on}, which has no record"
 
 
-def _record_problems(terms, target, other, pattern, name, record):
+def _record_problems(terms, target, others, pattern, name, record):
     fields = terms["record"]
     if record.get("replica_id") != name:
         yield f"{name}: its record says replica_id {record.get('replica_id')!r}"
@@ -112,17 +128,26 @@ def _record_problems(terms, target, other, pattern, name, record):
             yield f"{name}: its record has no {field}"
     known = {*fields["both"], *fields[target], *fields["sometimes"][target]}
     for field in sorted(set(record) - known):
-        where = (
-            "only on " + other
-            if field in fields[other] or field in fields["sometimes"][other]
-            else "in no contract"
+        where = next(
+            (
+                f"only on {other}"
+                for other in others
+                if field in fields[other] or field in fields["sometimes"][other]
+            ),
+            "in no contract",
         )
         yield f"{name}: its record has {field}, {where}"
 
 
-def _env_problems(terms, target, other, kind, name, record, env, ignored):
+def _env_problems(terms, target, others, kind, name, record, env, ignored):
     spec = terms["env"][kind]
     gateway = terms["llm_gateway_env"]
+    if target == "venv":
+        gateway = _llm_gateway_env_vars(
+            int(record["gateway_port"]),
+            int(record["proxy_port"]),
+            f"{PROCESSES_DIR}/{record['container_name']}/proxy/ca-bundle.pem",
+        )
     for variable in [*spec["both"], *spec["image"], *spec[target]]:
         if variable not in env:
             yield f"{name} ({kind}): no {variable} in its env"
@@ -136,7 +161,10 @@ def _env_problems(terms, target, other, kind, name, record, env, ignored):
     for variable in sorted(env):
         checked = variable.startswith("CANYONOS_") or variable in gateway
         if checked and variable not in known and not ignored(variable):
-            where = "only on " + other if variable in spec[other] else "in no contract"
+            where = next(
+                (f"only on {other}" for other in others if variable in spec[other]),
+                "in no contract",
+            )
             yield f"{name} ({kind}): {variable} is in its env, {where}"
     for variable, value in gateway.items():
         if variable in env and variable in known and env[variable] != value:

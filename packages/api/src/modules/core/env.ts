@@ -118,8 +118,8 @@ const docker = {
 };
 
 /** `CANYONOS_TARGET`: where /v1/workflow-groups runs workflow groups, `kubernetes` in the cluster this API runs
- * in, anything else on Docker. One per process, never both. */
-export type WorkflowGroupTargetName = 'docker' | 'kubernetes';
+ * in, `venv` as processes on this machine, anything else on Docker. One per process. */
+export type WorkflowGroupTargetName = 'docker' | 'kubernetes' | 'venv';
 
 /** How the API calls the Local Controllers of a workflow group's agent replicas over gRPC. */
 const runtime = {
@@ -129,9 +129,11 @@ const runtime = {
 };
 
 const workflowGroups = {
-  target: (env.CANYONOS_TARGET === 'kubernetes'
-    ? 'kubernetes'
+  target: (env.CANYONOS_TARGET === 'kubernetes' || env.CANYONOS_TARGET === 'venv'
+    ? env.CANYONOS_TARGET
     : 'docker') as WorkflowGroupTargetName,
+  // `CANYONOS_CORE_PYTHON`: on venv, the Python with canyonos_core that runs each Global Controller.
+  corePython: env.CANYONOS_CORE_PYTHON,
 };
 
 const kubernetes = {

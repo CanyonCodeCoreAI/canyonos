@@ -121,6 +121,7 @@ PAIRS = [
     (f"{SHARED}/routing.py", "ROUTING_UP_KEY", f"{OPERATOR}/redisstate/redisstate.go", "UpKey"),
     (f"{SHARED}/docker_names.py", "DOCKER_PROJECT_ENV", f"{OPERATOR}/builders/build.go", "envDockerProject"),
     (f"{SHARED}/redis_users.py", "USERNAME_ENV", f"{OPERATOR}/builders/gc.go", "envRedisUsername"),
+    (f"{SHARED}/redis_users.py", "PASSWORD_ENV", f"{OPERATOR}/builders/gc.go", "envRedisPassword"),
     (f"{CORE}/controller/utils/container_names.py", "CONTAINER_PORT",
      f"{OPERATOR}/redisstate/redisstate.go", "ReplicaPort"),
     # The Redis users the Docker target and the operator both have, and where the

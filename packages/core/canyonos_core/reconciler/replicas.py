@@ -2,17 +2,27 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """Start, check and remove the Docker container one replica runs in. Every machine runs
-containers the same way: this one directly, any other over SSH."""
+containers the same way: this one directly, any other over SSH. On venv, a replica is a
+process on this machine instead."""
 
+import base64
+import collections
+import json
 import logging
 import os
+import shutil
+import signal
 import socket
 import ssl
+import subprocess
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from functools import partial
 
+import psutil
+
 from canyonos_core.controller.controller_context import _is_local_host
+from canyonos_core.controller.orchestrator import TARGET_ENV
 from canyonos_core.controller.utils.container_log import dump_container_log
 from canyonos_core.controller.utils.container_names import (
     CONTAINER_PORT,
@@ -29,32 +39,41 @@ from canyonos_core.controller.utils.container_names import (
     workspace_volume_name,
 )
 from canyonos_core.controller.utils import internal_ca, replica_identity
+from canyonos_core.controller.utils.config_env import read_dotenv
 from canyonos_core.controller.utils.env_file import env_file_args
+from canyonos_shared.agent_image import REPLICA_COMMAND
 from canyonos_shared.port_utils import is_port_conflict
 from canyonos_core.controller.utils import redis_upgrade, redis_users
-from canyonos_core.controller.utils.redis_client import load_functions
+from canyonos_core.controller.utils.redis_client import PASSWORD_ENV, load_functions
 from canyonos_core.controller.utils.redis_container import (
+    _SERVER_TLS_FILES,
     REDIS_IMAGE,
     redis_run_args,
     redis_server_command,
+    redis_tls_args,
 )
 from canyonos_core.controller.utils.redis_utils import _wait_for_redis
+from canyonos_core.llm_gateway.hooks import GATEWAY_PORT, PROXY_CA_BUNDLE, PROXY_PORT
 from canyonos_core.reconciler import providers
 from canyonos_core.reconciler.providers.shared_utils.docker_host import (
     container_log_tail,
     container_running,
 )
 from canyonos_core.reconciler.providers.shared_utils.llm_gateway_env import (
-    llm_gateway_docker_env_args,
+    _llm_gateway_env_vars,
 )
 from canyonos_core.reconciler.providers.shared_utils.resource_limits import (
+    DEFAULT_MEMORY_MB,
     resource_limit_args,
 )
 from canyonos_core.stub_generator import (
+    BUNDLE_ENV_FILE,
+    BUNDLE_VENV_LINK,
     TOY_PACKAGES_DIR,
     TOY_PACKAGES_VOLUME,
     TOY_START_SCRIPT,
     agent_base_image,
+    gateway_venv_dir,
 )
 
 logger = logging.getLogger(__name__)
@@ -64,6 +83,58 @@ MAX_PORT_ATTEMPTS = 50
 # its grace period from SIGTERM to the kill, as a pod's is on Kubernetes.
 DRAIN_TIMEOUT_SECONDS = 180
 HOST_GATEWAY = "host.docker.internal"
+# On venv: a folder per process, with its pid and output.log.
+PROCESSES_DIR = os.path.expanduser("~/.canyonos/processes")
+
+
+def start_process(name, command, env, cwd):
+    """Start `command` in a session of its own, its output appended to `output.log` in
+    `name`'s folder, and save its pid there. Returns the pid."""
+    folder = os.path.join(PROCESSES_DIR, name)
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, "output.log"), "a") as output:
+        process = subprocess.Popen(
+            command,
+            env=env,
+            cwd=cwd,
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+    with open(os.path.join(folder, "pid"), "w") as f:
+        f.write(str(process.pid))
+    return process.pid
+
+
+def process_pid(name):
+    """The pid `start_process` saved for `name` while that process runs, else None. An
+    exited process its starter has not reaped yet counts as gone."""
+    try:
+        with open(os.path.join(PROCESSES_DIR, name, "pid")) as f:
+            pid = int(f.read())
+        return pid if psutil.Process(pid).status() != psutil.STATUS_ZOMBIE else None
+    except (FileNotFoundError, psutil.NoSuchProcess):
+        return None
+
+
+def stop_process(name):
+    """Kill the process groups `start_process` started under `name` at once, as
+    `docker rm -f` does, then delete its folder. A process already gone is not an error."""
+    folder = os.path.join(PROCESSES_DIR, name)
+    # The whole group, even when its first process has exited but a child still runs.
+    with (
+        suppress(FileNotFoundError, ProcessLookupError),
+        open(os.path.join(folder, "pid")) as f,
+    ):
+        pid = int(f.read())
+        # The output wrapper runs the Local Controller in a process group of its own.
+        with suppress(psutil.NoSuchProcess):
+            for child in psutil.Process(pid).children():
+                with suppress(ProcessLookupError):
+                    os.killpg(child.pid, signal.SIGKILL)
+        os.killpg(pid, signal.SIGKILL)
+    shutil.rmtree(folder, ignore_errors=True)
 
 
 def _refuse_other_workflow_groups_container(controller, container, host, user):
@@ -101,16 +172,29 @@ def _refuse_other_workflow_groups_container(controller, container, host, user):
 def publishes_port(machine):
     """Whether a replica's container port is published on its machine. Only callers on
     other machines need it, so only a replica on another machine publishes it. A replica
-    on this machine is reached by name on the workflow group's network."""
-    return not _is_local_host(machine["private_host"])
+    on this machine is reached by name on the workflow group's network. A venv replica
+    listens on a port of this machine."""
+    return os.environ.get(TARGET_ENV) == "venv" or not _is_local_host(
+        machine["private_host"]
+    )
 
 
-def launch(controller, machine, agent_spec, host_port, replica_id, replica_uid):
+def launch(
+    controller,
+    machine,
+    agent_spec,
+    host_port,
+    replica_id,
+    replica_uid,
+    gateway_port=GATEWAY_PORT,
+    proxy_port=PROXY_PORT,
+):
     """Start a replica's container on its machine, publishing it on `host_port` or the
     next free port when `publishes_port` says so (replacing a leftover one with the same
     name), and return the replica's record. An agent's own image must already be on the machine.
     Starts another machine's Redis first if it isn't running. Used by the provisioner for
-    every launch."""
+    every launch. On venv, starts a process on `host_port` whose LLM gateway and proxy
+    take `gateway_port` and `proxy_port`."""
     agent_name = agent_spec["name"]
     image = image_name(agent_name)
     host = machine["private_host"]
@@ -120,20 +204,30 @@ def launch(controller, machine, agent_spec, host_port, replica_id, replica_uid):
     # carries the workflow group too, can pass DNS's 63-character limit.
     network_name = docker_name(replica_id)
     is_local = _is_local_host(host)
-    # A remote machine has no workflow group network, so reach its Redis via the host.
-    redis_host = redis_container_name(host) if is_local else HOST_GATEWAY
-
-    inspect = controller._run_cmd(
-        ["docker", "inspect", "-f", "{{.State.Running}}", container], host, user
-    )
-    if inspect.returncode == 0 and inspect.stdout.strip() == "true":
-        _refuse_other_workflow_groups_container(controller, container, host, user)
-        logger.warning(
-            "No Redis record for %s but a container with that name is already running; "
-            "treating it as orphaned and recreating.",
-            container,
+    venv = os.environ.get(TARGET_ENV) == "venv"
+    if venv:
+        redis_host = "127.0.0.1"
+        proxy_ca_bundle = os.path.join(
+            PROCESSES_DIR, container, "proxy", "ca-bundle.pem"
         )
-        controller._run_cmd(["docker", "rm", "-f", "-v", container], host, user)
+        # A process left under this name has no record, like an orphaned container.
+        stop_process(container)
+    else:
+        # A remote machine has no workflow group network, so reach its Redis via the host.
+        redis_host = redis_container_name(host) if is_local else HOST_GATEWAY
+        proxy_ca_bundle = PROXY_CA_BUNDLE
+
+        inspect = controller._run_cmd(
+            ["docker", "inspect", "-f", "{{.State.Running}}", container], host, user
+        )
+        if inspect.returncode == 0 and inspect.stdout.strip() == "true":
+            _refuse_other_workflow_groups_container(controller, container, host, user)
+            logger.warning(
+                "No Redis record for %s but a container with that name is already running; "
+                "treating it as orphaned and recreating.",
+                container,
+            )
+            controller._run_cmd(["docker", "rm", "-f", "-v", container], host, user)
 
     redis_port = controller.redis_ports.get(host, 6379)
     machine_redis = controller.machine_redis_for_replica(
@@ -150,13 +244,80 @@ def launch(controller, machine, agent_spec, host_port, replica_id, replica_uid):
     for attempt in range(MAX_PORT_ATTEMPTS):
         # Other machines can't resolve container names, so they reach a replica on
         # another machine at its host, on its published port.
-        if is_local:
+        if venv:
+            agent_host, agent_port = "127.0.0.1", host_port
+        elif is_local:
             agent_host, agent_port = network_name, CONTAINER_PORT
         else:
             agent_host, agent_port = host, host_port
         address = f"{agent_host}:{agent_port}"
         # Last thing before `docker run`, after any orphan under this name is gone.
         _clear_stale_status(machine_redis, host, address, container)
+
+        env = {
+            "CANYONOS_SHUTDOWN_GRACE_SECONDS": str(DRAIN_TIMEOUT_SECONDS),
+            "CANYONOS_AGENT_PORT": str(agent_port),
+            "CANYONOS_AGENT_HOST": agent_host,
+            # The replica builds its ID from these, as `replica_id` was built.
+            replica_identity.AGENT_ENV: agent_name,
+            replica_identity.UID_ENV: replica_uid,
+            "CANYONOS_REDIS_HOST": redis_host,
+            "CANYONOS_REDIS_PORT": str(redis_port),
+            **(
+                {
+                    "CANYONOS_BUDGET_REDIS": f"{private_ip_for_other_machines(controller)}:"
+                    f"{controller.redis_ports['localhost']}"
+                }
+                if not is_local
+                else {}
+            ),
+            "CANYONOS_POLL_INTERVAL": str(controller.config.get("poll_interval", 5)),
+            # Route the agent's LLM SDK calls through the in-container gateway for telemetry.
+            **_llm_gateway_env_vars(gateway_port, proxy_port, proxy_ca_bundle),
+            "CANYONOS_LOGS_ENABLED": str(
+                bool(controller.config.get("logs", True))
+            ).lower(),
+        }
+        if venv:
+            cwd = os.path.join(
+                controller.workspace, "docker_container", docker_name(agent_name)
+            )
+            env_file = controller.env_file_of(agent_spec)
+            workflow_env = read_dotenv(env_file) if env_file else {}
+            with open(os.path.join(cwd, BUNDLE_ENV_FILE)) as f:
+                bundle_env = json.load(f)
+            command = [
+                os.path.realpath(os.path.join(cwd, BUNDLE_VENV_LINK)) + "/bin/python",
+                *REPLICA_COMMAND,
+            ]
+            resources = agent_spec["resources"]
+            start_process(
+                container,
+                [*command, "--port", str(host_port)],
+                {
+                    # Nothing else from this environment: it holds the CA's key.
+                    "PATH": os.environ["PATH"],
+                    "HOME": os.environ["HOME"],
+                    **workflow_env,
+                    **env,
+                    PASSWORD_ENV: os.environ[PASSWORD_ENV],
+                    **internal_ca.certificate_env([container, "127.0.0.1"]),
+                    **bundle_env,
+                    "CANYONOS_LC_PORT": str(host_port),
+                    "CANYONOS_GATEWAY_PORT": str(gateway_port),
+                    "CANYONOS_PROXY_PORT": str(proxy_port),
+                    "CANYONOS_PROXY_CA_BUNDLE": proxy_ca_bundle,
+                    "CANYONOS_GATEWAY_PYTHON": os.path.join(
+                        gateway_venv_dir(), "bin", "python"
+                    ),
+                    "CANYONOS_MEMORY_LIMIT_MB": str(
+                        resources.get("memory") or DEFAULT_MEMORY_MB
+                    ),
+                    "CANYONOS_CPU_LIMIT": str(resources["cpu"]),
+                },
+                cwd,
+            )
+            break
 
         cmd = [
             "docker",
@@ -177,36 +338,7 @@ def launch(controller, machine, agent_spec, host_port, replica_id, replica_uid):
             *(_publish_args(bind_ip, host_port, CONTAINER_PORT) if publish else []),
             "--stop-timeout",
             str(DRAIN_TIMEOUT_SECONDS),
-            "-e",
-            f"CANYONOS_SHUTDOWN_GRACE_SECONDS={DRAIN_TIMEOUT_SECONDS}",
-            "-e",
-            f"CANYONOS_AGENT_PORT={agent_port}",
-            "-e",
-            f"CANYONOS_AGENT_HOST={agent_host}",
-            # The replica builds its ID from these, as `replica_id` was built.
-            "-e",
-            f"{replica_identity.AGENT_ENV}={agent_name}",
-            "-e",
-            f"{replica_identity.UID_ENV}={replica_uid}",
-            "-e",
-            f"CANYONOS_REDIS_HOST={redis_host}",
-            "-e",
-            f"CANYONOS_REDIS_PORT={redis_port}",
-            *(
-                [
-                    "-e",
-                    f"CANYONOS_BUDGET_REDIS={private_ip_for_other_machines(controller)}:"
-                    f"{controller.redis_ports['localhost']}",
-                ]
-                if not is_local
-                else []
-            ),
-            "-e",
-            f"CANYONOS_POLL_INTERVAL={controller.config.get('poll_interval', 5)}",
-            # Route the agent's LLM SDK calls through the in-container gateway for telemetry.
-            *llm_gateway_docker_env_args(),
-            "-e",
-            f"CANYONOS_LOGS_ENABLED={str(bool(controller.config.get('logs', True))).lower()}",
+            *(arg for name, value in env.items() for arg in ("-e", f"{name}={value}")),
         ]
 
         cmd.extend(resource_limit_args(agent_spec.get("resources")))
@@ -251,7 +383,7 @@ def launch(controller, machine, agent_spec, host_port, replica_id, replica_uid):
         "private_host": host,
         "public_host": machine["public_host"],
         "host_port": str(host_port),
-        "container_port": str(CONTAINER_PORT),
+        "container_port": str(host_port if venv else CONTAINER_PORT),
         # An unpublished replica's only address is the one on the workflow group's network, as a
         # pod's is on Kubernetes.
         "published_address": f"{host}:{host_port}" if publish else address,
@@ -361,6 +493,43 @@ def start_redis(controller, host, user):
     _wait_for_redis(machine_redis, host, redis_port)
 
 
+def start_redis_process(redis_port):
+    """On venv, start this machine's Redis as a process on `redis_port`, unless it runs,
+    with the TLS and password a Redis container gets. The password stays in a 0600
+    config file, off the command line."""
+    name = redis_container_name("localhost")
+    if process_pid(name) is not None:
+        return
+    folder = os.path.join(PROCESSES_DIR, name)
+    tls_dir = os.path.join(folder, "tls")
+    os.makedirs(tls_dir, exist_ok=True)
+    certificate_env = internal_ca.certificate_env([name, "127.0.0.1"])
+    config = f"bind 127.0.0.1\nrequirepass {os.environ[PASSWORD_ENV]}\ndir {folder}\n"
+    files = {
+        **{
+            os.path.join(tls_dir, file_name): base64.b64decode(
+                certificate_env[env_name]
+            )
+            for env_name, file_name in _SERVER_TLS_FILES
+        },
+        os.path.join(folder, "redis.conf"): config.encode(),
+    }
+    for path, content in files.items():
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(descriptor, "wb") as output:
+            output.write(content)
+    start_process(
+        name,
+        [
+            "redis-server",
+            os.path.join(folder, "redis.conf"),
+            *redis_tls_args(redis_port, tls_dir),
+        ],
+        {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"]},
+        folder,
+    )
+
+
 def machine_metrics_key(host):
     """The Redis hash a machine's metrics collector writes to, in that machine's Redis."""
     return f"machine:{host}:metrics"
@@ -369,7 +538,10 @@ def machine_metrics_key(host):
 def start_local_metrics_collector(controller):
     """Start this machine's metrics collector from the Global Controller's own image,
     reusing one already running, and return its container name, or None if it could not
-    start. Used by the Global Controller at startup and by each full reconcile pass."""
+    start. Used by the Global Controller at startup and by each full reconcile pass. None
+    on venv, where the Global Controller runs it as a thread."""
+    if os.environ.get(TARGET_ENV) == "venv":
+        return None
     if not CONTROLLER_IMAGE:
         logger.error(
             "CANYONOS_CONTROLLER_IMAGE is unset, so no machine metrics collector "
@@ -565,6 +737,9 @@ def remove_container(controller, record):
     container = record.get("container_name")
     if not container:
         return
+    if os.environ.get(TARGET_ENV) == "venv":
+        stop_process(container)
+        return
 
     result = controller._run_cmd(
         ["docker", "rm", "-f", "-v", container],
@@ -584,14 +759,29 @@ def is_running(controller, record):
     """True if the replica's container is running on its machine; an unreachable machine
     counts as not running. Used before reusing a replica that already has a record, and
     before removing one that stopped itself."""
+    if os.environ.get(TARGET_ENV) == "venv":
+        return process_pid(record["container_name"]) is not None
     return container_running(
         controller, record["container_name"], record["private_host"], record.get("user")
     )
 
 
 def log_tail(run_cmd, record, lines):
-    """Return the last `lines` lines of the replica container's output, read with
-    `run_cmd` on its machine. Raises RuntimeError with the reason if they can't be read."""
+    """Return the last `lines` lines (a number or `all`) of the replica container's
+    output, read with `run_cmd` on its machine. Raises RuntimeError with the reason if
+    they can't be read."""
+    if os.environ.get(TARGET_ENV) == "venv":
+        path = os.path.join(PROCESSES_DIR, record["container_name"], "output.log")
+        try:
+            with open(path) as f:
+                return [
+                    line.rstrip("\n")
+                    for line in collections.deque(
+                        f, maxlen=None if lines == "all" else int(lines)
+                    )
+                ]
+        except FileNotFoundError:
+            raise RuntimeError(f"no output log at {path}") from None
     return container_log_tail(
         run_cmd,
         record.get("container_name"),

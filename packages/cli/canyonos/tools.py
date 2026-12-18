@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """
-The command-line tools `canyonos provision` runs to make a cluster: Terraform and Helm,
-at the versions pinned here. Each is downloaded once from its publisher into
-~/.canyonos/tools and used only if its archive matches the SHA256 pinned here, so
-every machine runs the same build and nothing needs installing by hand.
+The command-line tools `canyonos provision` runs to make a cluster, Terraform and Helm,
+and the OpenTelemetry Collector the venv target runs, at the versions pinned here. Each
+is downloaded once from its publisher into ~/.canyonos/tools and used only if its
+archive matches the SHA256 pinned here, so every machine runs the same build and
+nothing needs installing by hand.
 """
 
 import hashlib
@@ -61,6 +62,20 @@ HELM = Tool(
         "linux-amd64": "ee88b3c851ae6466a3de507f7be73fe94d54cbf2987cbaa3d1a3832ea331f2cd",
         "linux-arm64": "7944e3defd386c76fd92d9e6fec5c2d65a323f6fadc19bfb5e704e3eee10348e",
         "windows-amd64": "8ea93e2f6285e649dede583ac90ff8cdb938ca53ec6cf5fe909f2303fbc22d96",
+    },
+)
+# Forwards a venv workflow group's telemetry to its external destinations; the version
+# packages/core/Dockerfile ships.
+OTELCOL = Tool(
+    "otelcol-otlp",
+    "0.165.0",
+    "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v{version}/otelcol-otlp_{version}_{os}_{arch}.{ext}",
+    "otelcol-otlp",
+    {
+        "darwin-amd64": "d3b13038aaf7bfc3e9f254a20da097fe35a9c6b38f8bd6d48b83c7b065fa081e",
+        "darwin-arm64": "9b220f91bcaca5d7a40ba0605f33c6f9ec78e00a87dc03c9af7f9aa315cab7d5",
+        "linux-amd64": "d3cdf316b2855bb95220d6038c4bb81b73fd3d5742652c8b55bc41cc463af589",
+        "linux-arm64": "3e5c51258ad87172c7488781d97f093adc90be1c57cfd38257ab6868853608ad",
     },
 )
 
@@ -121,13 +136,18 @@ def path(tool):
             f"{url} doesn't match the SHA256 CanyonOS pins for it ({digest}), so it "
             "wasn't used."
         )
-    contents = _extract(
-        archive, tool.member.format(os=system, arch=arch, exe=exe), is_zip
+    write_program(
+        program,
+        _extract(archive, tool.member.format(os=system, arch=arch, exe=exe), is_zip),
     )
+    return program
+
+
+def write_program(program, contents):
+    """Write `contents` to the executable file `program`, its folder made if needed."""
     program.parent.mkdir(parents=True, exist_ok=True)
     # Written beside it and renamed, so a run stopped halfway leaves no broken program.
     partial = program.with_name(program.name + ".partial")
     partial.write_bytes(contents)
     partial.chmod(0o755)
     os.replace(partial, program)
-    return program

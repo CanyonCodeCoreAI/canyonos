@@ -32,6 +32,7 @@ from urllib.parse import urlencode
 import redis
 import requests
 import yaml
+from canyonos_core.reconciler.replicas import PROCESSES_DIR
 
 from . import fake_bedrock, fake_openrouter
 
@@ -44,6 +45,8 @@ TERMINAL_SIZE = (40, 120)
 ESCAPE_SEQUENCE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 API_KEY_ENV = "CANYONOS_API_KEY"
 DATABASE_URL_ENV = "DATABASE_URL"
+# On venv: where the CLI keeps api.json and the workflow group folders.
+VENV_DIR = Path.home() / ".canyonos" / "venv"
 
 
 @dataclass
@@ -91,11 +94,13 @@ class Recorder:
     """The calls made so far in this session, in order, every workflow group folder
     `stage` made, each with the number of calls made before it, and the session's
     own API key, which every `canyonos` it runs gets as CANYONOS_API_KEY, so the
-    workflow groups it deploys take that key unless a case gives one its own."""
+    workflow groups it deploys take that key unless a case gives one its own. `target`
+    is the `--target` those workflow groups run on."""
 
     calls: list[Call] = field(default_factory=list)
     staged: list[tuple[int, Path]] = field(default_factory=list)
     api_key: str = field(default_factory=_new_api_key)
+    target: str = "docker"
 
     def record(self, call: Call) -> Call:
         self.calls.append(call)
@@ -524,8 +529,14 @@ def traces(api: Api, workspace: Path, workflow_id: str) -> list[dict]:
 
 def api_url(recorder: Recorder) -> str:
     """Where the running CanyonOS API answers on this machine, from the host port its
-    container publishes: 8080 is only the default, so it is read again on each call."""
-    return f"http://127.0.0.1:{_published_port(recorder, DASHBOARD_API, '8080/tcp')}"
+    container publishes, or on venv the port the CLI saved for its process: 8080 is
+    only the default, so it is read again on each call."""
+    port = (
+        _json.loads((VENV_DIR / "api.json").read_text())["port"]
+        if recorder.target == "venv"
+        else _published_port(recorder, DASHBOARD_API, "8080/tcp")
+    )
+    return f"http://127.0.0.1:{port}"
 
 
 def dashboard_key(recorder: Recorder) -> str | None:
@@ -545,8 +556,15 @@ def collect_container_logs(
     recorder: Recorder, directory: Path, tail: int = 200
 ) -> None:
     """Write the last `tail` lines of every container whose name has `canyonos`,
-    running or not, into `directory`, one file per container."""
+    running or not, into `directory`, one file per container. On venv, copy every
+    process's output.log and every workflow group's controller.log there instead."""
     directory.mkdir(parents=True, exist_ok=True)
+    if recorder.target == "venv":
+        for log in Path(PROCESSES_DIR).glob("*/output.log"):
+            shutil.copy(log, directory / f"{log.parent.name}.log")
+        for log in (VENV_DIR / "workspace").glob("*/.canyonos/controller.log"):
+            shutil.copy(log, directory / f"controller-{log.parents[1].name}.log")
+        return
     names = docker(
         recorder, ["ps", "-a", "--filter", "name=canyonos", "--format", "{{.Names}}"]
     ).output.split()
@@ -646,7 +664,8 @@ def stage(recorder: Recorder, workflow, parent: Path, secrets: dict[str, str]) -
     overlay files; then its `workflow_group.yaml`, if any, moved up into the workflow group
     folder; then the workflow's `env` and `secrets`, and the fake Bedrock's address as
     `BEDROCK_UPSTREAM_URL` and the fake OpenRouter's as `OPENROUTER_UPSTREAM_URL`, added
-    to the workflow folder's `.env`."""
+    to the workflow folder's `.env`. On venv, the workflow group folder's
+    `workflow_group.yaml` gets `target: venv`, and the fakes answer at 127.0.0.1."""
     from .workflows import Git
 
     deployment = parent / workflow.name
@@ -674,15 +693,21 @@ def stage(recorder: Recorder, workflow, parent: Path, secrets: dict[str, str]) -
         shutil.copy(file, staged / target)
     if (staged / "workflow_group.yaml").is_file():
         (staged / "workflow_group.yaml").rename(deployment / "workflow_group.yaml")
-    _write_env(
-        staged / ".env",
-        {
-            **workflow.env,
-            **secrets,
-            "BEDROCK_UPSTREAM_URL": fake_bedrock.url(),
-            "OPENROUTER_UPSTREAM_URL": fake_openrouter.url(),
-        },
-    )
+    fakes = {
+        "BEDROCK_UPSTREAM_URL": fake_bedrock.url(),
+        "OPENROUTER_UPSTREAM_URL": fake_openrouter.url(),
+    }
+    if recorder.target == "venv":
+        group_file = deployment / "workflow_group.yaml"
+        settings = (
+            yaml.safe_load(group_file.read_text()) if group_file.is_file() else {}
+        )
+        group_file.write_text(yaml.safe_dump({**(settings or {}), "target": "venv"}))
+        fakes = {
+            name: url.replace("host.docker.internal", "127.0.0.1")
+            for name, url in fakes.items()
+        }
+    _write_env(staged / ".env", {**workflow.env, **secrets, **fakes})
     return deployment
 
 
@@ -847,10 +872,12 @@ def stop_workflow_group(
     """`canyonos stop <name>` for the workflow group of `workspace`, or with `clean`
     `canyonos clean <name>`, which also removes its agents' images and its record;
     named so the command never has to ask which workflow group when others run too.
-    None when there is nothing to do: no record, or for a stop, no deploy state in
-    it."""
+    None when there is nothing to do: no record, or for a stop on Docker, no deploy
+    state in it."""
     found = record(workspace, missing_ok=True)
-    if found is None or (not clean and not (found / "state.json").is_file()):
+    if found is None or (
+        not clean and recorder.target != "venv" and not (found / "state.json").is_file()
+    ):
         return None
     command = "clean" if clean else "stop"
     return canyonos(
@@ -873,8 +900,16 @@ def deployed_workflow_id(api: Api, workspace: Path) -> str:
     return workflow_id
 
 
+def venv_controller_env(workspace: Path) -> dict[str, str]:
+    """On venv, the env the CLI hands the Global Controller of `workspace`'s group."""
+    group = VENV_DIR / "workspace" / workflow_group_id(workspace)
+    return _json.loads((group / ".canyonos" / "controller-env.json").read_text())
+
+
 def redis_port(recorder: Recorder, workspace: Path) -> int:
     """The host port of the deployed workflow group's Redis, as the CLI recorded it."""
+    if recorder.target == "venv":
+        return int(venv_controller_env(workspace)["CANYONOS_REDIS_PORT"])
     return cli_value(
         recorder,
         workspace,
@@ -930,7 +965,10 @@ def redis_password(
     recorder: Recorder, workspace: Path, user: str = "controller"
 ) -> str:
     """The current password of Redis user `user` of the deployed workflow group, from its
-    login volume (canyonos/redis_login.py)."""
+    login volume (canyonos/redis_login.py), or on venv, whose Redis has no users, the one
+    the CLI hands its Global Controller."""
+    if recorder.target == "venv":
+        return venv_controller_env(workspace)["CANYONOS_REDIS_PASSWORD"]
     volume = f"{deployment_group(recorder, workspace)}-redis-login"
     return docker(
         recorder,
@@ -967,7 +1005,7 @@ def workflow_group_redis(
     return redis.Redis(
         host="127.0.0.1",
         port=redis_port(recorder, workspace),
-        username=user,
+        username=None if recorder.target == "venv" else user,
         password=redis_password(recorder, workspace, user),
         decode_responses=True,
         **tls,

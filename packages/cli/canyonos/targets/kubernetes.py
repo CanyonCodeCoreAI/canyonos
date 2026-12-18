@@ -12,7 +12,7 @@ import os
 import subprocess
 from urllib.parse import urlsplit, urlunsplit
 
-from canyonos import env, records, ui
+from canyonos import env, ui
 from canyonos.constants import deployment_config_path, read_config
 from canyonos.deployment import deployment_name
 from canyonos.errors import CommandError
@@ -21,6 +21,7 @@ from canyonos.kubectl import kubectl
 from canyonos.kubernetes_local import LOCAL_KUBERNETES
 from canyonos.api import delete_workflow_group
 from canyonos.routers import tell_routers
+from canyonos.targets import delete_each
 
 # Where the chart installs the cluster's CanyonOS API (the dashboard's, with the web app
 # beside it): its dashboard.namespace default.
@@ -193,33 +194,11 @@ def start_dashboard_in_background():
 def stop(refs, from_folder):
     """`from_folder`, which spares Docker's stop the failure of a workflow group that
     isn't deployed, changes nothing here: the cluster's API's answer stands."""
-    return _delete_each(refs)
+    return delete_each(refs, _delete)
 
 
 def clean(refs):
-    return _delete_each(refs)
-
-
-def _delete_each(refs):
-    """Run `canyonos stop` or `canyonos clean` on Kubernetes: delete this folder's
-    workflow group, or each one `refs` names, from its record. A failure raises, or
-    with several names is reported and the next goes on. True once each is deleted."""
-    names = [records.resolve(ref) for ref in refs]
-    ui.json_result["workflow_groups"] = names or [deployment_name()]
-    here, ok = os.getcwd(), True
-    for name in names or [None]:
-        if name:
-            records.enter(name)
-        try:
-            _delete()
-        except RuntimeError as error:
-            if len(names) < 2:
-                raise
-            ui.fail(error)
-            ok = False
-        finally:
-            os.chdir(here)
-    return ok
+    return delete_each(refs, _delete)
 
 
 def _delete():

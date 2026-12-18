@@ -183,6 +183,7 @@ def doctor_before_deploy():
     from canyonos.doctor import _pre_deploy_checks, _run_checks
 
     ui.say("No workflow group running -- pre-deploy checks:")
+    ui.hint("Docker isn't needed with `target: venv` in workflow_group.yaml.")
     return _run_checks(_pre_deploy_checks())
 
 
