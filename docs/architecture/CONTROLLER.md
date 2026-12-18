@@ -149,9 +149,10 @@ external Redis can't be rotated this way.
 
 The agents run your code as the `agent` user, so it gets the least access:
 
-- It writes only requests' keys, replicas' status and metrics, and agents' replica
-  failures: `future:*`, `request:*`, `affinity:*`, `execute:*`, `telemetry:delivered:*`,
-  `controller:*:status`, `controller:*:metrics` and `replica_failures:*`. It can't change routing,
+- It writes only requests' keys, replicas' status, metrics and output, and agents'
+  replica failures: `future:*`, `request:*`, `affinity:*`, `execute:*`,
+  `telemetry:delivered:*`, `controller:*:status`, `controller:*:metrics`,
+  `replica:*:output` and `replica_failures:*`. It can't change routing,
   governance, workflow budgets or scaling.
 - It can still write the keys of any request in the workflow group, and any replica's
   status. That includes a request's max cost and its lock, because the LLM gateway in
@@ -309,7 +310,9 @@ What the Global Controller removes, in this order:
 2. The input (`args`) of a finished call whose span is already stored.
 3. The oldest log lines of a finished call past 100, once stored. They are trimmed from
    its log stream, and the others keep their ids.
-4. Requests past their deadline. Not done yet: requests have no deadline.
+4. The model responses a call keeps for a rerun (`future:<id>:model`). They are stored
+   nowhere else, so a rerun after this pays for its model calls again.
+5. Requests past their deadline. Not done yet: requests have no deadline.
 
 It never removes anything of a request that waits on a person (`request:<id>:waiting`
 not empty). It keeps the status, error, times and sizes, and notes what it removed in
@@ -451,7 +454,8 @@ up to date. The Reconciler writes them on Docker and EC2, the operator on Kubern
 
 ## Local Controller
 
-An agent image runs `python local_controller.py --port 50051`.
+An agent image runs `python canyonos_replica_output.py local_controller.py --port 50051`,
+which runs the Local Controller as its child (see [Replica output](#replica-output)).
 
 Startup:
 
@@ -481,6 +485,30 @@ still running two heartbeats before the deadline with `ReplicaRemovedError`, and
 status to `stopped`. See [Draining a replica](RECONCILER.md#draining-a-replica).
 
 On Kubernetes, `controller/health.py` answers the probes from memory, never from Redis.
+
+### Replica output
+
+A replica's stdout and stderr are kept after its container or machine is gone, so a
+crashed replica's last lines, its traceback among them, can still be read
+(`controller/utils/replica_output.py`).
+
+- The container's first process runs the Local Controller as a child. It passes the
+  child's output through unchanged, so `docker logs` and the pod's log read as before.
+- Once a second, it appends the new lines to `replica:<replica_id>:output` in the
+  replica's Redis. When the child stops, even on a kill it can't catch, it ends what the
+  child started, such as its LLM gateway, reads the pipes to their end, sends the last
+  lines and exits with the child's exit code.
+- At each poll, the Global Controller stores the lines in `otel_logs`, with the
+  replica's ID as the service name and `canyonos.log.source` set to `replica_output`,
+  and forwards them to the OTel destinations. Only then does it delete them from Redis.
+  They follow the retention of every other log line.
+- `GET /logs/agents/<agent_id>`, and so `canyonos logs <agent>`, lists in `stopped` the
+  last lines of up to 5 replicas that stopped in the last 24 hours. The dashboard's log
+  views leave these lines out: they repeat what the calls log.
+- On Kubernetes, a replica whose container restarted in place also shows its log from
+  before the restart.
+
+With `logs: false` nothing is kept: the container runs the Local Controller directly.
 
 ## Request lifecycle
 
@@ -735,12 +763,69 @@ both in the `limits:` of its `policy.yaml`
   `<agent>.<method> stopped before it finished: <why>.` As for a timeout, the failure
   goes straight into the main Redis with `request_ended`, and the request's waiting
   questions fail.
+- When the workflow sets `max_reruns`, a lost call runs again instead, until it has run
+  `max_reruns` more times. See [Running a call again](#running-a-call-again).
 - A call that waits on another call's result (a Future argument, or a Future a root
   call returns) waits up to its workflow's max running time plus 5 minutes. Time the
   request waits on a person does not count there either: the wait reads the request's
   clock, and never times out while a question waits.
 - While a request is open, the Global Controller renews the expiry of its keys every
   hour. A long review keeps its data, and so does a request allowed to run over a day.
+
+### Running a call again
+
+A workflow whose `limits:` sets `max_reruns` sends a lost call to another replica instead
+of failing it.
+
+- **Who sends it.** The Global Controller sends a lost root call
+  (`lost_root_calls.py`, `rerun`). The Local Controller that forwarded a lost child call
+  sends that one (`_rerun_lost_call`). Each adds 1 to the call's `reruns` and gives the
+  send a `rerun` token. The receiving replica's duplicate check counts the token, so a
+  restarted replica at the same address takes the call again.
+- **No replica up.** A lost call stays on its lost replica while its agent has no
+  other replica, and no new process answers at the lost replica's address. The next pass tries again, until the request's time limit ends it. This
+  holds for root calls and child calls.
+- **Stateful agents** are not run again: their state stayed on the lost replica.
+- **A drain that times out** leaves a call that may run again unfailed, so its caller
+  sends it on (`_fail_unfinished`).
+- **Fixed call IDs.** In a workflow with `max_reruns`, a call's ID is a hash of its
+  parent, its agent, method and arguments, and how many such calls the parent made
+  before (`future.call_id`). It is claimed with `HSETNX`, so two identical calls in
+  different processes take different numbers. A run after the first gets the same IDs.
+  Other workflows keep random IDs.
+- **Reuse.** In a rerun (the context's run token, `get_run`), a call whose ID is already
+  recorded for the same agent and method is not written again. Each run claims the
+  record with `HSETNX` on its `run:<token>` field, so two identical calls of one run
+  never share it.
+  - A finished call returns its outcome.
+  - A call that failed only because its replica was lost or no replica ran
+    (`ReplicaRemovedError`, `NoRunningReplica`) is opened again and sent, within
+    `max_reruns`.
+  - An open call is sent again with its own `rerun` token. A question is taken over.
+    Any other call goes to the parent's Local Controller first
+    (`_follow_running_call`). The replica that takes a child call records itself on the
+    call as `taken_by` and `taken_started_at` (`_note_taken`). The Local Controller
+    follows the call there as it does a call it forwarded, and adds itself to the
+    call's consumers. While that replica is up, the call is not run again. When its
+    check finds that replica lost (`request_end.why_lost`), the call runs again within
+    `max_reruns`, or fails. A call no replica took yet is sent.
+- **Count of runs.** The send carries the call's `reruns`, and the replica that takes
+  it records them. So a drain that times out on any machine knows whether the call may
+  run again (`_may_run_again`).
+- **Questions.** A question taken over replaces its entry in `request:<id>:waiting`,
+  matched by `future_id`, in one write. It keeps `asked_at` and `expires_at` and names
+  the new replica. When an answer's send to the old replica fails, the CanyonOS API
+  looks for the question listed again and sends the answer there.
+- **Model calls.** The LLM gateway keeps each response of a call in a workflow with
+  `max_reruns` in `future:<id>:model` (`llm_gateway/replay.py`). A rerun that sends the
+  same body gets it back without calling the model. The gateway counts each run's model
+  calls apart, by the `x-canyonos-run` header. The hash is deleted when the call stores
+  its result. It holds at most the workflow's `max_input_mb` of responses. The Global
+  Controller drops it when Redis is nearly full ([Redis memory](#redis-memory)).
+- **One machine.** Call records and kept responses are in the Redis of the machine
+  where the call ran. On a workflow group with several EC2 machines, a rerun on another
+  machine finds none of them. It runs every call again and pays for its model calls
+  again. It still finishes correctly. Kubernetes and a single machine are not affected.
 
 ### Key lifetimes
 
@@ -789,12 +874,16 @@ The keys another component or a contributor needs. The Reconciler's are in
 | `<file>:config`, `policy:rules`, `llm_prices:models`              | config published to every machine's Redis                       | rewritten on each config publish                   |
 | `prompts:config`, `governance:config`, `governance:spend`         | live prompt and governance state, also edited in the dashboard. `governance:spend` is a copy: the CanyonOS API rebuilds it from the span costs in its database every tick ([CONFIG](CONFIG.md)) | no expiry; a config publish keeps dashboard edits to prompts, and only seeds governance for agents it lacks |
 | `endpoint:address`, `endpoint:webhooks`                           | the routes and webhooks the CanyonOS API serves, written when the Global Controller applies the config. The hash `endpoint:address` has `routes`: each route's `workflow`, `workflow_id`, `agent`, `method` and its argument names from `functions`. `endpoint:webhooks` is a JSON list of every webhook: its workflow, provider, agent, method, secret, `events` and `url`. The API reads both ([Where callers find it](../guides/RUNTIME_CONTRACT.md#where-callers-find-it)) | deleted once teardown has removed every replica |
+| `workflow_group:finishing`                                        | set while the workflow group [finishes](../guides/RUNTIME_CONTRACT.md#finishing-a-workflow-group) its open requests: the CanyonOS API sets it and ends it | deleted when the Global Controller applies a deploy that changed `workflow_group:applied_deploy` |
+| `workflow_group:applied_deploy`                                   | a SHA-256 of the files of the deploy the Global Controller last applied (`workflow_group.yaml`, the `.env` files, each workflow's `code` and `config` fingerprints as the CanyonOS API counts them) and its API key hash. A start that applies the same one is a restart and keeps `workflow_group:finishing`. A deploy that changes nothing never reaches the Global Controller | rewritten when a deploy changes it |
 | `router:urls`                                                     | each workflow's `router:`, which its LLM gateways ask before each model call | rewritten on each config publish |
 | `routing_table:addresses`, `:stateful`, `:replicas`, `:up`        | where each agent's replicas are                                 | kept current by the Reconciler or operator         |
 | `controller:<host>:<port>:status`, `:metrics`, `:draining`        | replica status, heartbeat and counters (`canyonos.agent.results.dropped` among them), drain flag | deleted when the replica is removed; heartbeat every `CANYONOS_POLL_INTERVAL` (5 s) |
+| `replica:<replica_id>:output`                                    | a stream of the replica's stdout and stderr lines not stored yet, at most 5,000. The process the agent's container starts runs the Local Controller as a child and appends each line once a second, and the last ones after the child stops, even on a crash ([Replica output](#replica-output)) | the Global Controller deletes each line once the CanyonOS API's database took it; expires 24 h after its last write |
 | `replica_failures:<agent>`                                        | the agent's last 50 replica failures, newest first, each `{"at", "replica_id", "reason"}` (`at` in epoch seconds): written by a replica that gives up, and by the Reconciler for one that stopped reporting or ran on another machine; the CanyonOS API reports the last hour | expires a day after its last write |
 | `limits:max_input_bytes`, `limits:max_running_seconds`, `limits:max_waiting_seconds` | each workflow's request limits from the `limits:` of its `policy.yaml`, by workflow name, on every machine's Redis | rewritten on each config publish |
-| `future:<future_id>`, `:children`, `:consumers`, `:logs`          | one call's record, the replicas waiting on it, and its logs. A root future in the main Redis also has `taken_by` and `taken_started_at`: the address of the replica that took it and that replica's process start time | deleted at cleanup; expires 24 h after its first write |
+| `future:<future_id>`, `:children`, `:consumers`, `:logs`          | one call's record, the replicas waiting on it, and its logs. A root future in the main Redis also has `taken_by` and `taken_started_at`: the address of the replica that took it and that replica's process start time. In a workflow with `max_reruns`, a child call has them too, in the Redis of the machine that runs it | deleted at cleanup; expires 24 h after its first write |
+| `future:<future_id>:model`                                        | the model responses a call in a workflow with `max_reruns` keeps for a rerun, with its `request_id` and their `bytes` ([Running a call again](#running-a-call-again)) | deleted when the call stores its result, at cleanup, or when Redis is nearly full; expires 24 h after its first write |
 | `request:<request_id>:futures`, `:context`, `:future`, `:waiting` | a request's futures, context, root future and open questions. `:waiting` is in the main Redis. Each entry is `{"future_id", "question", "asked_at", "expires_at", "agent", "address"}`, times in epoch ms. `address` is the asking replica's address, where the answer goes ([Answering a question](#answering-a-question)) | deleted at cleanup; expires 24 h after its first write, renewed while the request is open |
 | `request:<request_id>:max_cost`, `:cost`, `:reserved`, `:switched_to`, `:spend_approved` | the request's budget, in the main machine's Redis, which other machines reach at `CANYONOS_BUDGET_REDIS`: its max cost, LLM cost, the most each of its calls in flight can cost (a hash by call, each `<usd> <expires at>`), the model on_max_cost switched it to, and the answer to going past a pausing spend rule | deleted at cleanup; expires 24 h after its first write; a reservation expires after 15 minutes, and so does `:reserved` after its newest one |
 | `request:cost_gaps:<workflow>`, `:hosts`                          | in the main machine's Redis, the workflow's model calls whose cost was not fully recorded, by reason, and the hosts the proxy did not check ([LLM Gateway](LLM_GATEWAY.md#missing-cost)) | no expiry |

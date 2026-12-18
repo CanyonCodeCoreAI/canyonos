@@ -42,6 +42,9 @@ REVIEWERS_MAX_LENGTH = 100
 MAX_INPUT_BYTES_KEY = "limits:max_input_bytes"
 MAX_RUNNING_SECONDS_KEY = "limits:max_running_seconds"
 MAX_WAITING_SECONDS_KEY = "limits:max_waiting_seconds"
+# How many times a call its replica could not finish runs again on another replica.
+# Not set: such a call fails (REPLICA_REMOVED_ERROR).
+MAX_RERUNS_KEY = "limits:max_reruns"
 DEFAULT_MAX_INPUT_BYTES = 20 * 1024 * 1024
 # The largest `max_input_mb` a workflow may set. A call travels between controllers in one
 # gRPC message, which is capped at grpc_options.MAX_MESSAGE_BYTES (64 MB).
@@ -54,7 +57,10 @@ LIMIT_SETTINGS = {
     "max_input_mb": (MAX_INPUT_BYTES_KEY, 1024 * 1024),
     "max_running_seconds": (MAX_RUNNING_SECONDS_KEY, 1),
     "max_waiting_seconds": (MAX_WAITING_SECONDS_KEY, 1),
+    "max_reruns": (MAX_RERUNS_KEY, 1),
 }
+# The settings that count something, so take whole numbers only.
+WHOLE_NUMBER_LIMITS = ("max_reruns",)
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +83,8 @@ def parse_limits(document, path):
             )
         if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
             raise ValueError(f"{path}: limits.{name} must be a positive number")
+        if name in WHOLE_NUMBER_LIMITS and value != int(value):
+            raise ValueError(f"{path}: limits.{name} must be a whole number")
         if name == "max_input_mb" and value > MAX_INPUT_MB_CEILING:
             raise ValueError(
                 f"{path}: limits.max_input_mb can be at most {MAX_INPUT_MB_CEILING}"

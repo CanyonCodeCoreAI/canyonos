@@ -223,9 +223,9 @@ def _millisecond(entry):
     return round(entry["ObservedTimestamp"] * 1e9) // 1_000_000
 
 
-def _dashboard_bodies_of(deploy, request_id, entries):
-    """The bodies of request `request_id`'s logs the dashboard lists from the time of
-    the first of `entries` to the last. The endpoint returns at most
+def _dashboard_logs_of(deploy, entries):
+    """The logs the dashboard lists from the time of the first of `entries` to the
+    last, whatever they belong to. The endpoint returns at most
     DASHBOARD_LOGS_LIMIT logs and has no cursor, so they are read in back-to-back
     windows of at most DASHBOARD_PAGE_LINES of `entries` each, cut on milliseconds."""
     per_millisecond = Counter(_millisecond(entry) for entry in entries)
@@ -236,7 +236,7 @@ def _dashboard_bodies_of(deploy, request_id, entries):
             lines = 0
         lines += per_millisecond[millisecond]
     cuts.append(max(per_millisecond) + 1)
-    bodies = []
+    listed = []
     for start, end in zip(cuts, cuts[1:]):
         logs = _dashboard_logs(
             deploy,
@@ -244,8 +244,8 @@ def _dashboard_bodies_of(deploy, request_id, entries):
             EPOCH + timedelta(milliseconds=end),
         )
         assert len(logs) < DASHBOARD_LOGS_LIMIT, (start, end, len(logs))
-        bodies += [log["body"] for log in logs if log["trace_id"] == request_id]
-    return bodies
+        listed += logs
+    return listed
 
 
 def _refused_writes(recorder, deploy):
@@ -286,12 +286,20 @@ def test_a_call_keeps_its_newest_lines_and_no_model_call_lines(recorder, logs_de
 
     # Each line kept reaches the dashboard once, and no model call line does.
     def stored():
-        found = _dashboard_bodies_of(logs_deploy, request_id, entries)
-        return found if set(bodies) <= set(found) else None
+        listed = _dashboard_logs_of(logs_deploy, entries)
+        found = [log["body"] for log in listed if log["trace_id"] == request_id]
+        return (listed, found) if set(bodies) <= set(found) else None
 
-    stored_bodies = poll(stored, timeout=DATA_TIMEOUT, what="the chatty call's logs")
+    listed, stored_bodies = poll(
+        stored, timeout=DATA_TIMEOUT, what="the chatty call's logs"
+    )
     counts = Counter(stored_bodies)
     assert not [body for body, n in counts.items() if n > 1], counts.most_common(3)
+    # Once in the whole view, not only among the call's own logs.
+    listed_counts = Counter(log["body"] for log in listed)
+    assert {listed_counts[body] for body in bodies} == {1}, [
+        (body, listed_counts[body]) for body in bodies if listed_counts[body] != 1
+    ][:3]
     assert not [body for body in stored_bodies if body.startswith("HTTP Request")]
 
 

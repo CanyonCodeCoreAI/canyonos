@@ -85,6 +85,7 @@ def request_keys(client, request_id):
                 f"future:{fid}",
                 f"future:{fid}:children",
                 f"future:{fid}:consumers",
+                f"future:{fid}:model",
                 f"future:{fid}:logs",
             )
         ),

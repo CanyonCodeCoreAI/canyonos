@@ -35,9 +35,10 @@ const RESENT_SERVICE = 'otlp-logs-resent';
 const FOREIGN_GROUP_SERVICE = 'otlp-logs-foreign-group';
 const RETENTION_SERVICE = 'otlp-logs-retention';
 
-const TIME_UNIX_NANO = 1_788_000_000_123_456_789n;
+// Now, so the prune the API runs as it starts (telemetry.retention.ts) keeps these logs.
+const TIME_UNIX_NANO = BigInt(Date.now()) * 1_000_000n + 123_456n;
 const TIME_TEXT = String(TIME_UNIX_NANO);
-const OBSERVED_UNIX_NANO = 1_788_000_000_987_654_321n;
+const OBSERVED_UNIX_NANO = TIME_UNIX_NANO + 864_198_765n;
 
 const random_id = (bytes: number) => crypto.getRandomValues(new Uint8Array(bytes));
 const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString('hex');

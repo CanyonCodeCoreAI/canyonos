@@ -229,12 +229,19 @@ export interface PodLogOptions {
   container?: string;
   /** How many lines from the end, or `all`. */
   tail: string;
+  /** The log of the container's run before its last restart, instead of the current one. */
+  previous?: boolean;
 }
 
-function log_path(namespace: string, pod: string, { container, tail }: PodLogOptions): string {
+function log_path(
+  namespace: string,
+  pod: string,
+  { container, tail, previous }: PodLogOptions
+): string {
   const query = new URLSearchParams({
     ...(container ? { container } : {}),
     ...(tail === 'all' ? {} : { tailLines: tail }),
+    ...(previous ? { previous: 'true' } : {}),
   });
   const encoded = query.toString();
   return `/api/v1/namespaces/${namespace}/pods/${pod}/log${encoded ? `?${encoded}` : ''}`;
@@ -258,7 +265,8 @@ export async function follow_pod_log(
   options: PodLogOptions,
   signal: AbortSignal
 ): Promise<ReadableStream<Uint8Array>> {
-  const path = `${log_path(namespace, pod, options)}${options.tail === 'all' && !options.container ? '?' : '&'}follow=true`;
+  const base = log_path(namespace, pod, options);
+  const path = `${base}${base.includes('?') ? '&' : '?'}follow=true`;
   const response = await call('GET', path, { accept: '*/*', timeout_ms: null, signal });
   return response.body ?? new ReadableStream({ start: (controller) => controller.close() });
 }

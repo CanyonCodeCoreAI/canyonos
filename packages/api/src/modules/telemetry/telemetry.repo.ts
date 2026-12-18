@@ -1,10 +1,16 @@
 // SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { sql } from 'drizzle-orm';
+import { desc, sql } from 'drizzle-orm';
 
 import { db } from '@api/db/client';
 
+import {
+  AGENT_NAME_ATTRIBUTE,
+  LOG_SOURCE_ATTRIBUTE,
+  REPLICA_OUTPUT_SOURCE,
+  WORKFLOW_GROUP_ID_ATTRIBUTE,
+} from './telemetry.contract';
 import { rollup_rows } from './telemetry.rollup';
 import { otelLogs, otelMetricRollups, otelMetrics, otelSpans } from './telemetry.schema';
 
@@ -75,4 +81,48 @@ export async function insert_logs(rows: readonly LogRow[]): Promise<void> {
       .values(rows.slice(offset, offset + APPEND_CHUNK_SIZE))
       .onConflictDoNothing({ target: otelLogs.log_id });
   }
+}
+
+/** The stored output of the replicas of agent `name` in the workflow group, or of the one replica
+ * whose ID it is, leaving out the replicas in `skip`: the `replicas` that wrote last within
+ * `since_ms` milliseconds, newest first, each with its last `tail` lines (a number, or every line
+ * for `all`) in the order they were written. */
+export async function replica_output(
+  workflow_group_id: string,
+  name: string,
+  skip: readonly string[],
+  options: { tail: string; replicas: number; since_ms: number }
+): Promise<Map<string, string[]>> {
+  const since = BigInt(Date.now() - options.since_ms) * 1_000_000n;
+  const matching = sql`${otelLogs.time_unix_nano} > ${since}
+    and ${otelLogs.attributes} ->> ${LOG_SOURCE_ATTRIBUTE} = ${REPLICA_OUTPUT_SOURCE}
+    and ${otelLogs.resource_attributes} ->> ${WORKFLOW_GROUP_ID_ATTRIBUTE} = ${workflow_group_id}
+    and (${otelLogs.resource_attributes} ->> ${AGENT_NAME_ATTRIBUTE} = ${name}
+      or ${otelLogs.service_name} = ${name})`;
+  const skipped =
+    skip.length === 0
+      ? sql`true`
+      : sql`${otelLogs.service_name} not in (${sql.join(
+          skip.map((id) => sql`${id}`),
+          sql`, `
+        )})`;
+  const replicas = await db
+    .select({ replica_id: otelLogs.service_name })
+    .from(otelLogs)
+    .where(sql`${matching} and ${skipped}`)
+    .groupBy(otelLogs.service_name)
+    .orderBy(sql`max(${otelLogs.time_unix_nano}) desc`)
+    .limit(options.replicas);
+  const output = new Map<string, string[]>();
+  for (const { replica_id } of replicas) {
+    if (!replica_id) continue;
+    const newest = db
+      .select({ body: otelLogs.body })
+      .from(otelLogs)
+      .where(sql`${matching} and ${otelLogs.service_name} = ${replica_id}`)
+      .orderBy(desc(otelLogs.time_unix_nano), desc(otelLogs.id));
+    const lines = options.tail === 'all' ? await newest : await newest.limit(Number(options.tail));
+    output.set(replica_id, lines.map(({ body }) => body ?? '').reverse());
+  }
+  return output;
 }

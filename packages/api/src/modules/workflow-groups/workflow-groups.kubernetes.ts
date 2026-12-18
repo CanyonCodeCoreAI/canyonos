@@ -158,7 +158,13 @@ type CanyonBuild = KubernetesObject<
   Record<string, unknown>,
   { phase?: string; podName?: string; message?: string }
 >;
-type Pod = KubernetesObject<Record<string, unknown>, { podIP?: string }>;
+/** Between a replica's log before its container restarted and its log since. */
+const RESTART_LINE = '--- the container restarted here ---';
+
+type Pod = KubernetesObject<
+  Record<string, unknown>,
+  { podIP?: string; containerStatuses?: { restartCount?: number }[] }
+>;
 
 /** One deploy of a workflow group to the cluster: where it runs, fixed when it starts (or found
  * again by `restore`), and its progress as the status reports it. */
@@ -1338,7 +1344,7 @@ export const kubernetes_target: WorkflowGroupTarget = {
     const deploy = running_deploy(workflow_group_id, row);
     const { namespace, project } = placed(deploy);
     let agents: CanyonAgent[];
-    let replicas: { replica_id: string; pod: string }[];
+    let replicas: { replica_id: string; pod: string; restarted: boolean }[];
     try {
       agents = await k8s.list<CanyonAgent>(canyon_path(namespace, 'canyonagents'), {
         [LABEL_PROJECT]: project,
@@ -1357,8 +1363,11 @@ export const kubernetes_target: WorkflowGroupTarget = {
         const agent_name = agent_names.get(labels[LABEL_AGENT] ?? '');
         if (!agent_name || !pod.metadata.uid) return [];
         const id = replica_id_of(agent_name, pod.metadata.uid);
+        const restarted = (pod.status?.containerStatuses ?? []).some(
+          ({ restartCount }) => (restartCount ?? 0) > 0
+        );
         return name === agent_name || name === id
-          ? [{ replica_id: id, pod: pod.metadata.name }]
+          ? [{ replica_id: id, pod: pod.metadata.name, restarted }]
           : [];
       });
     } catch (error) {
@@ -1376,9 +1385,17 @@ export const kubernetes_target: WorkflowGroupTarget = {
       );
     }
     const logs = await Promise.all(
-      replicas.map(async ({ replica_id, pod }): Promise<[string, string[]]> => {
+      replicas.map(async ({ replica_id, pod, restarted }): Promise<[string, string[]]> => {
         try {
-          return [replica_id, split_lines(await k8s.pod_log(namespace, pod, { tail }))];
+          const current = split_lines(await k8s.pod_log(namespace, pod, { tail }));
+          if (!restarted) return [replica_id, current];
+          // A container that crashed and restarted in place: the crash is in its last run's log.
+          const previous = await k8s
+            .pod_log(namespace, pod, { tail, previous: true })
+            .then(split_lines, (error) => [
+              `Could not read the log before the restart: ${message_of(error)}`,
+            ]);
+          return [replica_id, [...previous, RESTART_LINE, ...current]];
         } catch (error) {
           return [replica_id, [`Could not read the log: ${message_of(error)}`]];
         }

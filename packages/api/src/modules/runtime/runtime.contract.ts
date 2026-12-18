@@ -41,6 +41,12 @@ export const ANY_REQUEST_WAITING = request_waiting_key('*');
 export const webhook_seen_key = (webhook_path: string, event_id: string): string =>
   `webhook:seen:${webhook_path}:${event_id}`;
 
+/** Set while the workflow group finishes its open requests and takes no new ones: when it was
+ * set, in epoch milliseconds. A newer version of its workflows takes their new calls meanwhile.
+ * The API sets it (PUT /v1/workflow-groups/<id>/finishing); the Global Controller clears it when
+ * it applies a deploy (core's endpoint FINISHING_KEY); no agent may write it. */
+export const FINISHING_KEY = 'workflow_group:finishing';
+
 /** The request id of a key ANY_REQUEST_WAITING matched. */
 export const waiting_request_id = (key: string): string => key.split(':')[1] ?? '';
 

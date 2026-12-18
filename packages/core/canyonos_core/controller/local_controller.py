@@ -13,6 +13,7 @@ import logging
 import os
 import queue
 import random
+import secrets
 import signal
 import sys
 import threading
@@ -110,6 +111,7 @@ try:
         AgentCallError,
         Future,
         convert_result,
+        forget_calls_of,
         notify_result,
         wait_for_result,
     )
@@ -120,6 +122,7 @@ except ImportError:
         AgentCallError,
         Future,
         convert_result,
+        forget_calls_of,
         notify_result,
         wait_for_result,
     )
@@ -358,6 +361,7 @@ class LocalController(object):
             canyonos_context.get_request_id,
             self._enforce_spend_cap_and_max_cost,
             self._free_reservation,
+            get_run=canyonos_context.get_run,
         )
 
         # The server admits calls from here on, so what failing a refused one touches
@@ -1576,13 +1580,39 @@ class LocalController(object):
             waiting["expires_at"] = asked_at + args["timeout_seconds"] * 1000
         return waiting
 
+    def _listed_question(self, request_id, future_id):
+        """The entries of `request_id`'s waiting list for question `future_id`, as
+        listed: more than one when the CanyonOS API put one back after a re-run had
+        already listed it again."""
+        entries = []
+        for raw in self.main_redis.client.lrange(
+            f"request:{request_id}:waiting", 0, -1
+        ):
+            raw = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+            try:
+                if json.loads(raw).get("future_id") == future_id:
+                    entries.append(raw)
+            except (TypeError, ValueError, AttributeError):
+                continue
+        return entries
+
     def _hold_question(
-        self, future_id, request_id, parent, function, args, created_at, consumer
+        self,
+        future_id,
+        request_id,
+        parent,
+        function,
+        args,
+        created_at,
+        consumer,
+        rerun=False,
     ):
         """Keep a question an agent on this replica asks the person. Its record and
         the consumer its answer goes to, `consumer`, are in this replica's Redis. The
         question is listed in the main Redis, where the CanyonOS API reads and answers
-        it."""
+        it. With `rerun`, a call running again after its replica was lost asks a
+        question its earlier run asked: the listed one is taken over, so its answer
+        comes here, and it keeps when it was asked and until when it waits."""
         # The asker's own record, so telemetry ties the answer written here to its request.
         record = {
             "id": future_id,
@@ -1594,6 +1624,18 @@ class LocalController(object):
             "created_at": created_at,
         }
         waiting = self._waiting_question(future_id, args, parent)
+        earlier = self._listed_question(request_id, future_id) if rerun else []
+        if earlier:
+            first = json.loads(earlier[0])
+            waiting["asked_at"] = first.get("asked_at", waiting["asked_at"])
+            if first.get("expires_at") is not None:
+                waiting["expires_at"] = first["expires_at"]
+            logger.info(
+                "Taking over question %s of request %s from %s",
+                future_id,
+                request_id,
+                first.get("address"),
+            )
         # The consumer goes in before the question is listed, so its answer or failure
         # always reaches the asker. A finished request takes no question.
         if (
@@ -1607,16 +1649,20 @@ class LocalController(object):
             is None
         ):
             return
+        waiting_key = f"request:{request_id}:waiting"
+        # One write, so no answer arrives between taking the old entry off and listing
+        # this one. An answer that took the old entry first goes to its address.
         if (
             write_unless_locked(
                 self.main_redis.client,
                 request_id,
-                ("LPUSH", f"request:{request_id}:waiting", json.dumps(waiting)),
+                *(("LREM", waiting_key, 0, raw) for raw in earlier),
+                ("LPUSH", waiting_key, json.dumps(waiting)),
             )
             is None
         ):
             return
-        if human_input.is_budget_question(waiting):
+        if human_input.is_budget_question(waiting) and not earlier:
             event = {
                 "request_id": request_id,
                 "status": "waiting_for_approval",
@@ -1649,6 +1695,70 @@ class LocalController(object):
             ),
             f"record that this replica took future {future_id}",
         )
+
+    def _note_taken(self, future_id, request_id, parent, reruns):
+        """Record on call `future_id`'s record in this machine's Redis that this
+        replica took it, for a child call, and how many times it ran again, `reruns`.
+        A run of its parent after the first follows the call here while this replica
+        runs (_follow_running_call), and a drain that times out leaves it to run again
+        only within its workflow's max_reruns (_may_run_again)."""
+        fields = {}
+        if parent:
+            fields[request_end.TAKEN_BY_FIELD] = self._my_address
+            fields[request_end.TAKEN_STARTED_AT_FIELD] = self._started_at or ""
+        if reruns:
+            fields["reruns"] = int(reruns)
+        if not request_id or not fields:
+            return
+        self._quietly(
+            lambda: write_unless_locked(
+                self.redis.client, request_id, ("HSET", f"future:{future_id}", fields)
+            ),
+            f"record that this replica took future {future_id}",
+        )
+
+    def _follow_running_call(self, data):
+        """Handle a call an earlier run of its parent made, which that run's Local
+        Controller sent to another replica and which is still open. Returns False when
+        it is to be sent: no replica took it yet. True otherwise: it finished meanwhile,
+        or this controller follows it on the replica that took it, as it does the calls
+        it sends, and gets its result as a consumer. When that replica is lost, the
+        next check runs it again within its workflow's max_reruns, or fails it
+        (_fail_calls_to_lost_replicas)."""
+        future_id = data.get("future_id")
+        request_id = data.get("request_id")
+        key = f"future:{future_id}"
+        record = self.redis.hgetall(key)
+        if record.get("result") is not None or str(record.get("failed")) == "1":
+            # Finished meanwhile: its caller reads the outcome.
+            return True
+        address = record.get(request_end.TAKEN_BY_FIELD)
+        if not address:
+            return False
+        if (
+            write_unless_locked(
+                self.redis.client,
+                request_id,
+                ("SADD", f"{key}:consumers", self._my_address),
+            )
+            is None
+        ):
+            return True
+        self._forwarded[future_id] = address
+        self._taken_started_at[future_id] = (
+            record.get(request_end.TAKEN_STARTED_AT_FIELD) or None
+        )
+        logger.info(
+            "Following %s.%s (future=%s), which %s took",
+            data.get("service"),
+            data.get("function"),
+            future_id,
+            address,
+        )
+        # It may have finished before this controller became a consumer.
+        if self.redis.hget(key, "result") is not None:
+            self._fan_out_to_consumers(future_id, request_id, relay=False)
+        return True
 
     def _root_ended(self, future_id, request_id):
         """Finish a request whose root call ended on this replica. On another machine,
@@ -1730,6 +1840,18 @@ class LocalController(object):
             )
             return
 
+        # A call an earlier run of its parent made, sent again by the parent's run after
+        # it (future.Future._reuse): one that still runs on a live replica is followed,
+        # not run twice.
+        if (
+            data.get("rerun")
+            and parent
+            and not data.get("route_to")
+            and agent_name != PERSON_AGENT_NAME
+            and self._follow_running_call(data)
+        ):
+            return
+
         # Honor a route_to pinned by the forwarding controller instead of re-resolving;
         # re-resolving at every hop lets stateless requests ping-pong between replicas.
         route_to = data.get("route_to")
@@ -1795,12 +1917,14 @@ class LocalController(object):
                     args,
                     created_at,
                     origin or self._my_address,
+                    rerun=bool(data.get("rerun")),
                 )
                 return
             # Execute records a root call the CanyonOS API sent here when it takes it
             # (_take_root_call). One another replica passed on is recorded here.
             if not parent and request_id and route_to:
                 self._note_root_taken(future_id, request_id)
+            self._note_taken(future_id, request_id, parent, data.get("reruns"))
             # This request's later calls are bound here, so a drain waits for it to finish.
             if request_id and agent_name in self._stateful:
                 self.servicer.open_requests.add(request_id)
@@ -1817,6 +1941,7 @@ class LocalController(object):
                 created_at,
                 future_refs,
                 context.get("max_cost"),
+                data.get("rerun") or "",
             )
             with self._executor_futures_lock:
                 self._agent_queue.append(
@@ -1974,8 +2099,11 @@ class LocalController(object):
         created_at=None,
         future_args=(),
         max_cost=None,
+        rerun="",
     ):
-        """Execute a request on the local agent and write the result to Redis.
+        """Execute a request on the local agent and write the result to Redis. With
+        `rerun`, the token of this run, the call runs again after its replica was lost,
+        and reuses the calls its earlier run made (future.Future).
 
         A root call, one with no parent, waits on any Futures in the returned value,
         stores a non-dict result as {"value": ...}, and marks the request finished.
@@ -2045,6 +2173,7 @@ class LocalController(object):
         canyonos_context.set_current_agent(agent_name)
         canyonos_context.set_current_metrics_key(self._metrics_key)
         canyonos_context.set_max_cost(max_cost)
+        canyonos_context.set_rerun(rerun)
         agent = self.agents.get(agent_name)
         if agent is None:
             logger.error("No agent loaded, cannot execute %s.%s", agent_name, function)
@@ -2155,6 +2284,9 @@ class LocalController(object):
                     lambda: write_unless_locked(
                         self.redis.client,
                         request_id,
+                        # Its kept model responses served only a run after this one
+                        # (llm_gateway/replay.py): with its result, none will come.
+                        ("DEL", f"future:{future_id}:model"),
                         (
                             "HSET",
                             f"future:{future_id}",
@@ -2220,6 +2352,8 @@ class LocalController(object):
             e.__traceback__ = kept[0] if kept else None
             failure = e
         finally:
+            # Its call numbers matter only while it runs (future.call_id).
+            forget_calls_of(future_id)
             wall_end = time.time_ns()
             wall_duration = max(wall_end / 1e9 - wall_start, 0.0)
             cpu_seconds = max(time.thread_time() - thread_cpu_start, 0.0)
@@ -2594,6 +2728,9 @@ class LocalController(object):
             )
             if why is None:
                 continue
+            call = self.redis.hgetall(f"future:{future_id}")
+            if self._rerun_lost_call(future_id, call, why, address):
+                continue
             # Out of the forwards now, so the next pass does not fail it again.
             self._forwarded.pop(future_id, None)
             self._taken_started_at.pop(future_id, None)
@@ -2621,6 +2758,106 @@ class LocalController(object):
                 logger.error("Could not fail a call: %s", e)
 
         self._failure_sender.submit(run)
+
+    def _rerun_lost_call(self, future_id, call, why, address):
+        """Send `call`, which the replica at `address` took and can no longer finish
+        (`why`), to another replica, when its workflow's `max_reruns` allows one more
+        run. It runs again from the start and reuses the calls its earlier run made
+        (future.Future). Returns whether it was sent again; False leaves it to fail."""
+        agent_name = call.get("service") or ""
+        workflow = agent_name.split(".", 1)[0]
+        max_reruns = governance.workflow_limit(
+            self.redis.client, governance.MAX_RERUNS_KEY, workflow, 0
+        )
+        reruns = int(call.get("reruns") or 0)
+        request_id = call.get("request_id")
+        if (
+            reruns >= max_reruns
+            or not call.get("args")
+            or not request_id
+            # Its state stayed on the lost replica (docs: stateful agents).
+            or agent_name in self._stateful
+        ):
+            return False
+        if not self._replica_up(agent_name, address, future_id):
+            # The next pass tries again, until the request's time limit ends it, as
+            # for a root call (lost_root_calls).
+            logger.info(
+                "No replica of %s is up to run %s again; trying next pass.",
+                agent_name,
+                future_id,
+            )
+            return True
+        if (
+            write_unless_locked(
+                self.redis.client,
+                request_id,
+                ("HINCRBY", f"future:{future_id}", "reruns", 1),
+                (
+                    "HDEL",
+                    f"future:{future_id}",
+                    request_end.TAKEN_BY_FIELD,
+                    request_end.TAKEN_STARTED_AT_FIELD,
+                ),
+            )
+            is None
+        ):
+            return False
+        future_refs = json.loads(call.get("future_refs") or "[]")
+        data = {
+            "future_id": future_id,
+            "request_id": request_id,
+            "parent": call.get("parent") or "",
+            "service": agent_name,
+            "function": call.get("method"),
+            "args": json.loads(call["args"]),
+            "future_args": [
+                ref["path"][0] for ref in future_refs if len(ref["path"]) == 1
+            ],
+            "future_refs": future_refs,
+            "created_at": call.get("created_at"),
+            # A token of its own, so a replica that kept its address takes it again.
+            "rerun": secrets.token_hex(4),
+            # Recorded where it runs, so a drain there knows how many runs it had.
+            "reruns": reruns + 1,
+        }
+        self._forwarded.pop(future_id, None)
+        self._taken_started_at.pop(future_id, None)
+        # Routing picks another replica: the lost one is skipped while it is down.
+        self._down_until[address] = time.monotonic() + REPLICA_DOWN_SECONDS
+        logger.warning(
+            "Running %s.%s (future=%s) again, run %d of %d: %s at %s.",
+            agent_name,
+            call.get("method"),
+            future_id,
+            reruns + 2,
+            max_reruns + 1,
+            why,
+            address,
+        )
+        self.request_queue.put(json.dumps(data))
+        return True
+
+    def _replica_up(self, agent_name, lost_address, future_id):
+        """Whether a replica of `agent_name` can take call `future_id` again: one other
+        than `lost_address`, the replica that was lost, or a new process at that same
+        address, as when a container restarts in place."""
+        self._load_routing()
+        addresses = self._routing.get(agent_name) or []
+        if any(address != lost_address for address in addresses):
+            return True
+        if lost_address not in addresses:
+            return False
+        started_at, observed_at = request_end.heartbeats(
+            self.redis.client, {lost_address}
+        ).get(lost_address, (None, None))
+        stale_before = time.time() - HEARTBEAT_MISSED_LIMIT * self._metrics_interval
+        return (
+            started_at is not None
+            and started_at != self._taken_started_at.get(future_id)
+            and observed_at is not None
+            and observed_at >= stale_before
+        )
 
     def _note_started_at(self, address, started_at):
         """Record the start time of the process at `address`, retiring the channel to
@@ -2713,6 +2950,15 @@ class LocalController(object):
             )
         self._cut_off.update(future_id for future_id, *_ in unfinished)
         for future_id, origin, agent_name, function, request_id in unfinished:
+            if self._may_run_again(future_id, agent_name, request_id):
+                # Its caller, or the Global Controller for a root call, sees this
+                # replica gone and sends it to another one (_rerun_lost_call).
+                logger.warning(
+                    "Leaving %s to run again on another replica: its replica's drain "
+                    "timed out.",
+                    future_id,
+                )
+                continue
             logger.warning("Failing %s: its replica's drain timed out.", future_id)
             self._fail_in_background(
                 self._mark_future_failed,
@@ -2723,6 +2969,24 @@ class LocalController(object):
                 origin,
                 error_name=REPLICA_REMOVED_ERROR,
             )
+
+    def _may_run_again(self, future_id, agent_name, request_id):
+        """Whether call `future_id` may run again on another replica: its workflow's
+        `max_reruns` allows one more run than it has had."""
+        if not request_id or not agent_name or agent_name == PERSON_AGENT_NAME:
+            return False
+        try:
+            max_reruns = governance.workflow_limit(
+                self.redis.client,
+                governance.MAX_RERUNS_KEY,
+                agent_name.split(".", 1)[0],
+                0,
+            )
+            reruns = int(self.redis.hget(f"future:{future_id}", "reruns") or 0)
+        except Exception as e:
+            logger.warning("Could not tell whether %s may run again: %s", future_id, e)
+            return False
+        return reruns < max_reruns
 
     def _forget_executor_future(self, executor_future):
         """When a call on this replica's agent finishes, free its slot, stop waiting on

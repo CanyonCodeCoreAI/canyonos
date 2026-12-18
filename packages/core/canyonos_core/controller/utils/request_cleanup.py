@@ -67,7 +67,9 @@ redis.call('ZREM', KEYS[4], ARGV[4])
 local future_ids = redis.call('SMEMBERS', KEYS[5])
 for _, future_id in ipairs(future_ids) do
     local key = 'future:' .. future_id
-    redis.call('DEL', key, key .. ':children', key .. ':consumers', key .. ':logs')
+    redis.call(
+        'DEL', key, key .. ':children', key .. ':consumers', key .. ':logs', key .. ':model'
+    )
 end
 redis.call('DEL', unpack(KEYS, 5))
 return #future_ids

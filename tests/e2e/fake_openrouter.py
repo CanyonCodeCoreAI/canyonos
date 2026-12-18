@@ -13,7 +13,7 @@ with OpenRouter's `provider` and `usage.cost`.
 
     POST   /api/v1/chat/completions                  one completion
     GET    /api/v1/models/<author>/<slug>/endpoints  the model's providers: price and speed
-    GET    /ledger                                   every call so far: provider, cost, seconds
+    GET    /ledger                                   every call so far: prompt, provider, cost, seconds
     DELETE /ledger                                   forget them
 
 Usage (on its own): python fake_openrouter.py --port 8900 [--providers providers.json]
@@ -279,6 +279,7 @@ class _OpenRouter(BaseHTTPRequestHandler):
             "asked": body.get("provider"),
             "agent": self.headers.get(AGENT_HEADER),
             "function": self.headers.get(FUNCTION_HEADER),
+            "prompt": _prompt(body),
             "input_tokens": input_tokens,
             "output_tokens": output_tokens,
             "cost": usage["cost"],

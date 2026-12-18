@@ -869,7 +869,7 @@ ENV CANYONOS_AGENTS='{json.dumps(files_in_image)}'
 
 EXPOSE {CONTAINER_PORT}
 
-CMD ["python", "local_controller.py", "--port", "{CONTAINER_PORT}"]
+CMD ["python", "canyonos_replica_output.py", "local_controller.py", "--port", "{CONTAINER_PORT}"]
 """
     with open(os.path.join(output_dir, "Dockerfile"), "w") as f:
         f.write(dockerfile)
@@ -902,7 +902,7 @@ fi
 ) 9>"$env.lock"
 if "$env/app/bin/python" -c "import boto3" 2>/dev/null; then uv pip install --python /opt/canyonos-gateway/bin/python {GATEWAY_BEDROCK_REQUIREMENT}; fi
 )
-exec "$env/app/bin/python" local_controller.py --port {CONTAINER_PORT}
+exec "$env/app/bin/python" canyonos_replica_output.py local_controller.py --port {CONTAINER_PORT}
 """
         with open(os.path.join(output_dir, TOY_START_SCRIPT), "w") as f:
             f.write(script)

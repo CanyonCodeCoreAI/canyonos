@@ -19,6 +19,15 @@ ADDRESS_KEY = "endpoint:address"
 # The Global Controller writes every webhook, secret included, here for the API.
 WEBHOOKS_KEY = "endpoint:webhooks"
 
+# Set while the workflow group finishes its open requests and takes no new ones. The
+# CanyonOS API sets it; the Global Controller clears it when it applies a deploy.
+FINISHING_KEY = "workflow_group:finishing"
+
+# The deploy the Global Controller last applied: a digest of the workspace's files and
+# the API key hash. A start that applies the same one is a restart, which keeps
+# FINISHING_KEY.
+APPLIED_DEPLOY_KEY = "workflow_group:applied_deploy"
+
 
 def endpoint_routes(config):
     """Return the `endpoint.routes` of a workflow group's raw config, each with its

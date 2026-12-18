@@ -18,7 +18,8 @@ from canyonos.api import (
 def run_logs(follow=True, tail="200", agent=None):
     """Run `canyonos logs`: print the last `tail` lines of the deploy's Global Controller
     log and, with `follow`, keep streaming it until Ctrl-C or the deploy exits; with
-    `agent`, print that agent's or replica's last `tail` lines instead. Raises
+    `agent`, print that agent's or replica's last `tail` lines instead, and those of its
+    replicas that stopped in the last day, kept after their machine is gone. Raises
     NoDeployError when no deploy runs."""
     state = require_state()
 
@@ -43,10 +44,15 @@ def run_logs(follow=True, tail="200", agent=None):
             ),
             None,
         )
-        replica_logs = deployed_logs(state, agent_id or agent, tail)
+        replica_logs, stopped_logs = deployed_logs(state, agent_id or agent, tail)
         ui.json_result["logs"] = replica_logs
+        ui.json_result["stopped"] = stopped_logs
         if not replica_logs:
             ui.warn(f"{agent} has no running replicas.")
+        # Stopped replicas first, oldest first, so the newest output ends the screen.
+        for replica_id, lines in reversed(stopped_logs.items()):
+            ui.say(f"--- {replica_id} (stopped) ---")
+            print("\n".join(lines))
         for replica_id, lines in replica_logs.items():
             ui.say(f"--- {replica_id} ---")
             print("\n".join(lines))

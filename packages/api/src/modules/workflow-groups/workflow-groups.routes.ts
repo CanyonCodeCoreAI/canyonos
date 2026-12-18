@@ -28,6 +28,7 @@ import {
   controller_log,
   delete_workflow,
   delete_workflow_group,
+  get_finishing,
   get_status,
   get_workflow_graph,
   list_workflow_groups,
@@ -36,6 +37,7 @@ import {
   put_workflow_group,
   register_dashboard,
   rotate_redis_password,
+  set_finishing,
 } from './workflow-groups.service';
 import {
   AgentParams,
@@ -333,7 +335,10 @@ export const workflowGroupsRoutes = new Elysia({ prefix: PREFIX, name: 'workflow
         operationId: 'getAgentLogs',
         summary: 'Get the logs of an agent',
         description:
-          'Returns the last `tail` lines of each running replica of the agent. Set `agent_id` to ' +
+          'Returns the last `tail` lines of each running replica of the agent in `logs`. In ' +
+          '`stopped`, returns the stored last lines of up to 5 replicas that stopped in the last ' +
+          "24 hours, newest first. They are kept after the replica's container and machine are " +
+          "gone, so a crashed replica's last output is there. Set `agent_id` to " +
           'an agent ID for all its replicas, or to a replica ID for one replica. Returns 409 if ' +
           'the deploy is not running. Returns 404 with the list of agents if `agent_id` matches ' +
           'no agent or replica. Returns 503 if the API cannot read Redis.',
@@ -382,6 +387,41 @@ export const workflowGroupsRoutes = new Elysia({ prefix: PREFIX, name: 'workflow
           '`rotation_unsupported` for a workflow group on an external Redis, 409 ' +
           '`rotation_running` while a rotation runs, and 409 `not_running` when the deploy is ' +
           'not running.',
+      },
+    }
+  )
+  .get('/:workflow_group_id/finishing', ({ params }) => get_finishing(params.workflow_group_id), {
+    params: WorkflowGroupParams,
+    response: { 200: 'Finishing', ...refusals, 409: refused },
+    detail: {
+      ...doc,
+      operationId: 'getWorkflowGroupFinishing',
+      summary: 'Get whether a workflow group is finishing',
+      description:
+        'Returns `finishing` true, with `since`, while the workflow group finishes its open ' +
+        'requests and takes no new ones. Returns 409 `not_running` when the API reaches no ' +
+        'Redis of the workflow group.',
+    },
+  })
+  .put(
+    '/:workflow_group_id/finishing',
+    ({ params, body }) => set_finishing(params.workflow_group_id, body.finishing),
+    {
+      params: WorkflowGroupParams,
+      body: 'FinishingBody',
+      response: { 200: 'Finishing', ...refusals, 409: refused },
+      detail: {
+        ...doc,
+        operationId: 'putWorkflowGroupFinishing',
+        summary: 'Start or end finishing a workflow group',
+        description:
+          'With `finishing` true, the workflow group finishes the requests it has and takes no ' +
+          'new ones, while a newer version of its workflows takes them: a call to one of its ' +
+          'workflows returns 409 `requests.finishing`, and a webhook event 503 ' +
+          '`webhooks.finishing`, so the provider sends it again. Status, questions, answers and ' +
+          'logs of its requests keep working. Nothing restarts. With `finishing` false, it takes ' +
+          'new calls again. Returns 409 `not_running` when the API reaches no Redis of the ' +
+          'workflow group.',
       },
     }
   )

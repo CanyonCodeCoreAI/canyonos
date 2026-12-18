@@ -86,7 +86,7 @@ and `<id>` is the start of its `workflow_group_id`.
 ```bash
 canyonos status          # is it running, and where to send requests
 canyonos logs            # follow the Global Controller's logs
-canyonos logs <agent>    # the last lines of one agent's replicas
+canyonos logs <agent>    # the last lines of one agent's replicas, also those that stopped
 canyonos doctor          # check the Global Controller, Redis, agents, endpoint, API and dashboard
 ```
 

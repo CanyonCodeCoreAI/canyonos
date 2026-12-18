@@ -77,13 +77,14 @@ var redisCommands = []string{"+@all", "-@admin", "-@dangerous"}
 
 // redisAgentWriteKeys are the keys an agent may write, and so read: the ones
 // canyonos_core writes from a replica (local_controller.py,
-// local_controller_frontend.py, llm_gateway/), and each agent's replica failures
-// (redis_client.py). They include each request's budget and every replica's status,
-// so the customer's code can change them: see PERMISSIONS[AGENT] in canyonos_core's
-// redis_users.py. `bun run copied-values:check` checks them against AGENT_WRITE_KEYS there.
+// local_controller_frontend.py, llm_gateway/, and each replica's output stream from
+// replica_output.py), and each agent's replica failures (redis_client.py). They
+// include each request's budget and every replica's status, so the customer's code
+// can change them: see PERMISSIONS[AGENT] in canyonos_core's redis_users.py.
+// `bun run copied-values:check` checks them against AGENT_WRITE_KEYS there.
 var redisAgentWriteKeys = []string{
 	"future:*", "request:*", "affinity:*", "execute:*", "telemetry:delivered:*",
-	"controller:*:status", "controller:*:metrics", "replica_failures:*",
+	"controller:*:status", "controller:*:metrics", "replica:*:output", "replica_failures:*",
 }
 
 // redisAgentReadKeys are the keys an agent may only read: routing, a replica's drain

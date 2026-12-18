@@ -14,7 +14,11 @@ import json
 import logging
 import uuid
 
-from canyonos_core.controller.utils import otel_collector, postgres_writer
+from canyonos_core.controller.utils import (
+    otel_collector,
+    postgres_writer,
+    replica_output,
+)
 from canyonos_core.controller.utils.log_entry import (
     ENTRY_FIELD,
     LOGS_BYTES_FIELD,
@@ -329,6 +333,79 @@ class ProcessLogHandler(logging.Handler):
         otel_collector.send_logs(records)
 
 
+# Replica output lines read from one stream at a time, at most.
+MAX_OUTPUT_LINES_PER_READ = 2000
+# The attribute that marks a log row as a replica's output, not a call's log.
+OUTPUT_SOURCE = "replica_output"
+
+
+def _output_record(replica_id, entry_id, raw, workflow_group_id, workflow_ids):
+    """One line of a replica's output stream as an `otel_logs` record; None when it is
+    not one."""
+    try:
+        line = json.loads(raw)
+        observed_at = float(line["t"])
+    except (TypeError, ValueError, KeyError):
+        return None
+    # A replica's ID is `<agent>-<8 hex>`, and an agent is named `<workflow>.<agent>`.
+    agent_name = replica_id.rpartition("-")[0]
+    record = postgres_writer.log_record(
+        {
+            "log_id": f"{replica_id}:{entry_id}",
+            "span_id": None,
+            "trace_id": None,
+            "workflow_group_id": workflow_group_id,
+            "workflow_id": workflow_ids.get(agent_name.partition(".")[0]),
+            "replica_id": replica_id,
+            "observed_at": observed_at,
+            "severity_number": None,
+            "severity_text": None,
+            "body": line.get("b"),
+            "attributes": {
+                "canyonos.log.source": OUTPUT_SOURCE,
+                "log.iostream": line.get("s"),
+            },
+        }
+    )
+    record["resource_attributes"]["canyonos.agent.name"] = agent_name
+    return record
+
+
+def store_replica_output(redis_client, workflow_group_id, workflow_ids):
+    """Move the lines of every replica output stream in this Redis
+    (replica_output.KEY_PATTERN) to the CanyonOS API's database, and forward them to
+    the external destinations. Lines leave Redis only once the database took them; a
+    line stored twice keeps one row (its log_id). Returns how many lines it stored."""
+    stored = 0
+    for key in redis_client.scan_keys(replica_output.KEY_PATTERN):
+        replica_id = replica_output.replica_of(key)
+        entries = redis_client.client.xrange(
+            key, "-", "+", count=MAX_OUTPUT_LINES_PER_READ
+        )
+        if not entries:
+            continue
+        records = []
+        for entry_id, fields in entries:
+            raw = fields.get(replica_output.ENTRY_FIELD.encode()) or fields.get(
+                replica_output.ENTRY_FIELD
+            )
+            record = _output_record(
+                replica_id,
+                _text(entry_id),
+                _text(raw),
+                workflow_group_id,
+                workflow_ids,
+            )
+            if record is not None:
+                records.append(record)
+        if records and not postgres_writer.write_logs(records):
+            return stored
+        redis_client.client.xdel(key, *(entry_id for entry_id, _ in entries))
+        otel_collector.send_logs(records)
+        stored += len(records)
+    return stored
+
+
 def _pull_telemetry(redis_client, finished=None):
     """Scan a machine's Redis for per-execution future rows; each future's identity and
     execution metrics both live at future:{future_id}.
@@ -340,7 +417,8 @@ def _pull_telemetry(redis_client, finished=None):
     rows = []
     present = set()
     for key in redis_client.scan_keys("future:*"):
-        if key.endswith((":children", ":consumers", ":logs")):
+        if key.count(":") != 1:
+            # Not a call's record: its `:children`, `:consumers`, `:logs` or `:model`.
             continue
         future_id = key.split(":")[1]
         # A Redis scan can return the same key twice.

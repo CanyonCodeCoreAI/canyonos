@@ -189,6 +189,24 @@ describe('on Kubernetes the operator lists workflow groups, and the dashboard th
     });
   });
 
+  test('a workflow group the operator does not list is not running: finishing is 409, as on Docker', async () => {
+    const workflow_id = await run_controller('elsewhere');
+    const workflow_group_id = await create_test_workflow_group();
+    await db.insert(workflows).values({ id: workflow_id, name: 'elsewhere', workflow_group_id });
+
+    await listing(crypto.randomUUID(), async () => {
+      const url = `${config.app.apiUrl}/v1/workflow-groups/${workflow_group_id}/finishing`;
+      const headers = { 'content-type': 'application/json', ...bearer(TEST_API_KEY) };
+      for (const response of [
+        await fetch(url, { headers }),
+        await fetch(url, { method: 'PUT', headers, body: JSON.stringify({ finishing: true }) }),
+      ]) {
+        expect(response.status).toBe(409);
+        expect(await response.json()).toMatchObject({ error: 'workflow_groups.not_running' });
+      }
+    });
+  });
+
   test('a listed workflow group whose Redis cannot be read stores nothing, and never itself as a workflow', async () => {
     const workflow_group_id = crypto.randomUUID();
     const dir = mkdtempSync(join(tmpdir(), 'registry-'));

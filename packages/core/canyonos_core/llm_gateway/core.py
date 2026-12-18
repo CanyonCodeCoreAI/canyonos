@@ -19,12 +19,14 @@ from canyonos_core.llm_gateway.hooks import (
     FUNCTION_HEADER,
     FUTURE_ID_HEADER,
     REQUEST_ID_HEADER,
+    RUN_HEADER,
     UPSTREAM_HEADER,
     WORKFLOW_GROUP_HEADER,
     WORKFLOW_HEADER,
     Ctx,
     _guess_model,
 )
+from canyonos_core.llm_gateway.replay import Replay
 from canyonos_core.llm_gateway.routing import (
     HOSTED_AGENTS,
     REPLICA_AGENT,
@@ -44,6 +46,16 @@ log = logging.getLogger("llm_gateway")
 
 # Under boto3's 60s read timeout.
 PAUSE_SECONDS = 55
+
+_replay = None
+
+
+def _replay_for(hooks):
+    """The Replay on the hooks' Redis, made on first use; None without Redis."""
+    global _replay
+    if _replay is None and hooks._redis is not None:
+        _replay = Replay(hooks._redis)
+    return _replay
 
 
 def _wait_while_paused(agent_name) -> Optional[str]:
@@ -94,6 +106,27 @@ def proxy_request(hooks, provider: Provider, subpath, flask_request):
     # Agent code can set this header, so only trust agents this replica runs.
     if agent_name not in HOSTED_AGENTS:
         agent_name = REPLICA_AGENT
+    # A call that may run again keeps its model responses, and a run after the first
+    # gets them back without calling the model (replay.py).
+    future_id = flask_request.headers.get(FUTURE_ID_HEADER)
+    request_id = flask_request.headers.get(REQUEST_ID_HEADER)
+    replay = _replay_for(hooks) if future_id and request_id else None
+    kept_field = None
+    if replay is not None and replay.enabled(agent_name):
+        run = flask_request.headers.get(RUN_HEADER) or ""
+        kept_field = replay.field(future_id, run, body)
+        kept = replay.kept(future_id, kept_field)
+        if kept is not None:
+            status, headers, content = kept
+            reservation = flask_request.headers.get(RESERVATION_HEADER)
+            if reservation:
+                hooks.free(request_id, reservation)
+            log.info(
+                "Answering %s's model call from its earlier run (future=%s)",
+                agent_name,
+                future_id,
+            )
+            return Response(content, status=status, headers=headers)
     # Calls made inside a future already had the spend-cap pause handled in the agent's process.
     paused = (
         None
@@ -177,8 +210,25 @@ def proxy_request(hooks, provider: Provider, subpath, flask_request):
     if stream is not None:
 
         def relay():
+            chunks = [] if kept_field and replay is not None else None
             try:
-                yield from stream
+                for chunk in stream:
+                    if chunks is not None:
+                        chunks.append(chunk)
+                    yield chunk
+                if chunks is not None and replay is not None:
+                    # Only a stream that ended: a cut one is called again on a rerun.
+                    replay.keep(
+                        request_id,
+                        agent_name,
+                        future_id,
+                        kept_field,
+                        pr.status,
+                        pr.headers,
+                        b"".join(
+                            c if isinstance(c, bytes) else c.encode() for c in chunks
+                        ),
+                    )
             finally:
                 hooks.on_response(ctx, pr)
 
@@ -190,4 +240,14 @@ def proxy_request(hooks, provider: Provider, subpath, flask_request):
         )
 
     hooks.on_response(ctx, pr)
+    if kept_field and replay is not None:
+        replay.keep(
+            request_id,
+            agent_name,
+            future_id,
+            kept_field,
+            pr.status,
+            pr.headers,
+            pr.content,
+        )
     return Response(pr.content, status=pr.status, headers=pr.headers)

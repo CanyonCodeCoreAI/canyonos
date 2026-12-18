@@ -348,8 +348,12 @@ canyonos logs <workflow>.MyAgent --no-follow --tail 50
 ran out of memory. Each agent is limited to its `resources.memory` value, 512 MB by
 default. CanyonOS starts a replacement within seconds.
 
-**Solution:** retry the request. If it keeps happening, check whether the container was
-killed for memory:
+**Solution:** retry the request. To see what the replica printed last, run
+`canyonos logs <workflow>.MyAgent --no-follow --tail 50`. It lists each replica that
+stopped in the last 24 hours as `--- <replica ID> (stopped) ---`, with its last lines,
+even after its container and machine are gone.
+
+If it keeps happening, check whether the container was killed for memory:
 
 ```bash
 docker events --since 10m --until 0s --filter event=oom --format '{{.Time}} {{.Actor.Attributes.name}}'

@@ -15,7 +15,7 @@ import type {
   DashboardWorkflows,
   Health,
   RedisPasswordRotation,
-  ReplicaLogs,
+  RunningReplicaLogs,
   WorkflowGroupBodyInput,
   WorkflowGroupStatus,
 } from './workflow-groups.types';
@@ -128,7 +128,7 @@ export interface WorkflowGroupTarget {
     row: WorkflowGroupRow | null,
     name: string,
     tail: string
-  ): Promise<ReplicaLogs>;
+  ): Promise<RunningReplicaLogs>;
   /** Registers the workflow group's workflows with this dashboard, before its deploy starts;
    * `registration` is what the caller sent, which only Docker needs, and `opened` the workflow
    * groups the caller opens, out of which alone a workflow may move. */

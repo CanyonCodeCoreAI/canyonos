@@ -26,7 +26,11 @@ import { core_answer, core_error } from './workflow-groups.core';
 import { unknown_workflow_group } from './workflow-groups.errors';
 import { workflow_groups_repo } from './workflow-groups.repo';
 import { read_runtime_status, request_redis_password_rotation } from './workflow-groups.runtime';
-import { DEPLOY_PHASES, HealthCheckSchema, ReplicaLogsSchema } from './workflow-groups.types';
+import {
+  DEPLOY_PHASES,
+  HealthCheckSchema,
+  RunningReplicaLogsSchema,
+} from './workflow-groups.types';
 import type { WorkflowGroupRow } from './workflow-groups.repo';
 import type { RuntimeStatus } from './workflow-groups.runtime';
 import type {
@@ -399,7 +403,7 @@ export const docker_target: WorkflowGroupTarget = {
     const unreadable = core_error(reply, EXPLAINED_FAILURE_EXIT_CODE);
     if (unreadable !== null)
       throw serviceUnavailable('workflow_groups.replicas_unreadable', unreadable);
-    return core_answer(reply, ReplicaLogsSchema);
+    return core_answer(reply, RunningReplicaLogsSchema);
   },
 
   /** Registers the workflow group's workflows and its Redis with this dashboard, as

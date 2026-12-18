@@ -2,8 +2,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { z } from 'zod';
+import type { RedisClient } from 'bun';
 
-import { AppError, badRequest, notFound, payloadTooLarge } from '@core/errors';
+import {
+  AppError,
+  badRequest,
+  conflict,
+  notFound,
+  payloadTooLarge,
+  serviceUnavailable,
+} from '@core/errors';
 import { is_exact_integer, parse_json_exact } from '@core/json';
 import { LOG_DOMAINS, logger } from '@core/logger';
 
@@ -11,7 +19,7 @@ import { call_refusal } from '../auth/auth.plugin';
 import { with_redis } from '../registry/registry.source';
 import { workflows_repo } from '../workflows/workflows.repo';
 import { workflow_not_found } from '../workflows/workflows.service';
-import { webhook_seen_key } from './runtime.contract';
+import { FINISHING_KEY, webhook_seen_key } from './runtime.contract';
 import { read_endpoint, webhook_path, webhook_url } from './runtime.endpoint';
 import { runtime_repo } from './runtime.repo';
 import {
@@ -37,6 +45,19 @@ const MAX_WEBHOOK_BODY_BYTES = 25 * 1024 * 1024;
 const runtime_logger = logger.child({ domain: LOG_DOMAINS.RUNTIME });
 
 const request_not_found = () => notFound('requests.not_found', 'Request not found');
+
+/** Whether the workflow group whose Redis `redis` is finishes its open requests and takes no new
+ * ones (FINISHING_KEY). */
+async function is_finishing(redis: RedisClient): Promise<boolean> {
+  return (await redis.get(FINISHING_KEY)) !== null;
+}
+
+const finishing_refusal = (workflow_id: string) =>
+  conflict(
+    'requests.finishing',
+    `Workflow ${workflow_id} is finishing its open requests and takes no new ones. ` +
+      'Send the call to its newer version.'
+  );
 
 /** The workflow group of workflow `workflow_id`; 404 for a workflow this API does not know. */
 async function group_of_workflow(workflow_id: string): Promise<string> {
@@ -128,6 +149,7 @@ export async function call_workflow(
   const { args, context } = call_body(await request.text());
   const id = workflow_id.toLowerCase();
   return with_redis(id, async (redis) => {
+    if (await is_finishing(redis)) throw finishing_refusal(id);
     const read = await read_endpoint(redis);
     const route = chosen_route(read.published ? read.record.routes : [], id, query);
     const missing = route.arguments.filter((name) => !(name in args));
@@ -279,8 +301,16 @@ export async function receive_webhook(
     if (!read_or_null(() => provider.verify(delivery, webhook.secret))) {
       throw new AppError(401, 'webhooks.invalid_signature', 'Invalid webhook signature');
     }
+    // A challenge starts no request, so it is answered even while the workflow group finishes.
     const reply = readable(() => provider.challenge(delivery));
     if (reply) return { kind: 'reply', reply };
+    // 503: a provider that retries sends the event again, by then perhaps to the newer version.
+    if (await is_finishing(redis)) {
+      throw serviceUnavailable(
+        'webhooks.finishing',
+        `Workflow ${workflow_id} is finishing its open requests and takes no new events. Retry.`
+      );
+    }
     const event = readable(() => ({
       id: provider.event_id(delivery),
       type: provider.event_type(delivery),

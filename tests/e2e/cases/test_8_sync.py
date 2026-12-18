@@ -24,12 +24,14 @@ from ..harness import (
     canyonos,
     docker,
     docker_name,
+    http,
     manifest,
     poll,
     workflow_config_dir,
     workflow_group_containers,
     workflow_root,
     qualified,
+    submit,
 )
 
 pytestmark = pytest.mark.trait("lifecycle")
@@ -282,3 +284,38 @@ def test_sync_leaves_out_a_change_made_in_the_workflow_folder(recorder, deployed
     )
     assert expected in shown, call.output
     assert agent_status(recorder, deployed, agent)[0] == desired
+
+
+def _finishing_url(deployed) -> str:
+    endpoint = deployed.endpoint
+    return f"{endpoint.url}/v1/workflow-groups/{endpoint.workflow_group_id}/finishing"
+
+
+def _set_finishing(recorder, deployed, finishing: bool):
+    call = http(
+        recorder,
+        "PUT",
+        _finishing_url(deployed),
+        json={"finishing": finishing},
+        headers=deployed.endpoint.headers,
+    )
+    assert call.json()["finishing"] is finishing, call.output
+
+
+def test_sync_ends_finishing(recorder, deployed):
+    """A workflow group left finishing (RUNTIME_CONTRACT.md) takes new calls again
+    once a deploy reaches it: the Global Controller clears the flag at the reload."""
+    _set_finishing(recorder, deployed, True)
+    try:
+        text = _config(deployed).read_text()
+        with _synced(recorder, deployed, {_config(deployed): f"{text}\n# Synced.\n"}):
+            read = http(
+                recorder,
+                "GET",
+                _finishing_url(deployed),
+                headers=deployed.endpoint.headers,
+            )
+            assert read.json()["finishing"] is False, read.output
+            submit(recorder, deployed.endpoint, deployed.query)
+    finally:
+        _set_finishing(recorder, deployed, False)

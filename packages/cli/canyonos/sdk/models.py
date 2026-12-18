@@ -104,6 +104,15 @@ class RedisPasswordRotation(TypedDict, closed=True):
     message: str | None
 
 
+class Finishing(TypedDict, closed=True):
+    finishing: bool
+    since: str | None
+
+
+class FinishingBody(TypedDict, closed=True):
+    finishing: bool
+
+
 class WorkflowGroupStatus(TypedDict, closed=True):
     version: str | None
     name: str
@@ -151,6 +160,7 @@ class Health(TypedDict, closed=True):
 
 class ReplicaLogs(TypedDict, closed=True):
     logs: dict[str, list[str]]
+    stopped: dict[str, list[str]]
 
 
 class Fingerprints(TypedDict, closed=True):

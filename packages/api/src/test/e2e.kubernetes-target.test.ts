@@ -488,6 +488,8 @@ describe('the Kubernetes target', () => {
     expect(replica.status).toBe(200);
     expect(await replica.json()).toEqual({
       logs: { 'HelloAgent-1a2b3c4d': [`${PROJECT}-helloagent-1 serving`] },
+      // No replica of it stopped and left its output.
+      stopped: {},
     });
 
     const log = await v1(`/${RESTORED_ID}/logs/controller?tail=2`, BOB);

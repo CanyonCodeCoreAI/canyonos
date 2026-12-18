@@ -178,7 +178,7 @@ travels. The API sends each call straight to a replica of the route's agent.
 
 | Request                    | Body                                       | Answer                                                                                                                           |
 | -------------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
-| `POST /<workflow_id>`      | A JSON object with every declared argument | `202` with `{"request_id"}`; `403` if [policy](#policy) refuses it; `400` for a bad body; `503` while the workflow group is down |
+| `POST /<workflow_id>`      | A JSON object with every declared argument | `202` with `{"request_id"}`; `403` if [policy](#policy) refuses it; `400` for a bad body; `409` `requests.finishing` while the workflow group is [finishing](#finishing-a-workflow-group); `503` while the workflow group is down |
 | `GET /status/<request_id>` | None                                       | `200` with the status below; `404` for an unknown request                                                                       |
 | `POST <answers>`           | A JSON object with the answer's keys       | `202` once passed on; `409` `requests.not_waiting` when nothing is waiting; `400` for a bad body; `503` when the replica that asked can't be reached |
 | `GET <questions>`          | None                                       | `200` with `{"questions": [...]}`; see [Asking the person](#asking-the-person) |
@@ -222,6 +222,26 @@ method's `functions` entry, not from its signature.
 | `error`          | Failed or refused                           | `error`                                                 |
 | `input_required` | An agent is waiting for the person's answer | `question`; see [Asking the person](#asking-the-person) |
 | `waiting_for_approval` | The request is asking the person whether to go past its max cost or a spend cap | `question`; answered like `input_required` |
+
+### Finishing a workflow group
+
+A newer version of a workflow can take its new calls while the version that runs now
+finishes the requests it has. `PUT /v1/workflow-groups/<workflow_group_id>/finishing` with
+`{"finishing": true}` starts this for the older version's workflow group:
+
+- `POST /<workflow_id>` answers `409` `requests.finishing`. Send the call to the newer version.
+- `POST <webhook>` answers `503` `webhooks.finishing` and keeps nothing of the event. A
+  provider that retries sends it again.
+- Status, questions, answers and logs of the requests it has keep working. Nothing restarts,
+  so calls already running finish, and questions keep waiting for their answers.
+
+`{"finishing": false}` ends it, and so does a deploy that changes the workflow group's files or
+its API key. A restart of the Global Controller keeps it, and a deploy that changes nothing never
+reaches the Global Controller, so it ends nothing. `GET` on the same path returns
+`{"finishing", "since"}`. It takes the caller
+[`/v1/workflow-groups`](AUTHORIZATION.md) takes. A platform that serves both versions behind
+one address sends new calls to the newer one and stops the older one once it has no open
+request.
 
 ### Results
 
@@ -428,6 +448,7 @@ limits:
 | `max_input_mb`        | The largest input a call to the workflow's route or webhook takes, in MB (1,048,576 bytes), counting its JSON arguments and `_context`. At most 50 | 20               |
 | `max_running_seconds` | How long a request may run. Time while a question waits on a person does not count: `input()`, a review gate, or a budget approval           | 3600 (1 hour)    |
 | `max_waiting_seconds` | How long all of a request's waits on a person may add up to. Each question also keeps its own wait limit                                     | 604800 (7 days)  |
+| `max_reruns`          | How many times a call runs again on another replica when its replica stops first. Not set: the call fails                                    | not set (off)    |
 
 - An input over `max_input_mb` is answered `413` with `{"request_id", "error",
   "error_name": "InputTooLarge"}`. The call never runs. Its request id, size, time and
@@ -437,9 +458,40 @@ limits:
   `error_name` `RequestTimedOut` and an error such as `Request ran over 1 hour` or
   `Request waited for an answer for over 7 days`. Its waiting questions are closed, and
   each waiting call raises.
-- Each setting is a positive number. Another key under `limits:` fails the deploy.
+- Each setting is a positive number, and `max_reruns` a whole number. Another key under
+  `limits:` fails the deploy.
 - A request's outcome stays in Redis for an hour after it finishes. After that, and for
   a result over 1 MB, `GET /status/<request_id>` reads it from the dashboard's database.
+
+#### Running a call again
+
+A replica can stop while it runs a call: a crash, a restart after a key change or a
+certificate renewal, a scale-down, or a spot machine taken back (on several EC2
+machines, see the limit below). Without `max_reruns`,
+the call fails with `error_name` `ReplicaRemovedError`. With it, the call is sent to
+another replica of its agent and runs again from the start, up to `max_reruns` times.
+
+- Calls to other agents that the earlier run made return their recorded result. They
+  are not called again.
+- Model calls that the earlier run made return the same response. They are not paid for
+  again. A call keeps at most `max_input_mb` of responses. They are deleted when the call
+  finishes or its request is cleaned up, or when Redis is nearly full.
+- A call the earlier run made that is still running on a replica that is up keeps
+  running there. It is not run a second time.
+- A question the earlier run asked stays listed, with the same id and the same wait
+  limit. The person's answer goes to the new replica.
+- Anything else the code does runs again, such as sending an email or writing to a
+  database. Turn reruns on only when that is safe for the workflow.
+- A run must make the same calls in the same order to reuse them. Code that depends on
+  the time or on random values may make new calls instead.
+- Stateful agents keep state in the replica's memory, which a rerun does not have. Their
+  calls are not run again.
+- On a workflow group with several EC2 machines, a rerun on another machine does not
+  find the earlier run's calls and model responses. It runs them all again and pays for
+  them again. Kubernetes and a single machine are not affected.
+- A promote deploys new code. It does not run open requests again. A platform that
+  promotes with a new workflow group lets the old one [finish](#finishing-a-workflow-group)
+  its requests instead.
 
 ### Governance rules
 

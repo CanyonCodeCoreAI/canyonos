@@ -339,6 +339,30 @@
         "required": ["requested", "state", "message"],
         "additionalProperties": false
       },
+      "Finishing": {
+        "type": "object",
+        "properties": {
+          "finishing": {
+            "type": "boolean"
+          },
+          "since": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": ["finishing", "since"],
+        "additionalProperties": false
+      },
+      "FinishingBody": {
+        "type": "object",
+        "properties": {
+          "finishing": {
+            "type": "boolean"
+          }
+        },
+        "required": ["finishing"],
+        "additionalProperties": false
+      },
       "WorkflowGroupStatus": {
         "type": "object",
         "properties": {
@@ -530,9 +554,18 @@
                 "type": "string"
               }
             }
+          },
+          "stopped": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
           }
         },
-        "required": ["logs"],
+        "required": ["logs", "stopped"],
         "additionalProperties": false
       },
       "Fingerprints": {
@@ -3920,7 +3953,7 @@
         ],
         "operationId": "getAgentLogs",
         "summary": "Get the logs of an agent",
-        "description": "Returns the last `tail` lines of each running replica of the agent. Set `agent_id` to an agent ID for all its replicas, or to a replica ID for one replica. Returns 409 if the deploy is not running. Returns 404 with the list of agents if `agent_id` matches no agent or replica. Returns 503 if the API cannot read Redis.",
+        "description": "Returns the last `tail` lines of each running replica of the agent in `logs`. In `stopped`, returns the stored last lines of up to 5 replicas that stopped in the last 24 hours, newest first. They are kept after the replica's container and machine are gone, so a crashed replica's last output is there. Set `agent_id` to an agent ID for all its replicas, or to a replica ID for one replica. Returns 409 if the deploy is not running. Returns 404 with the list of agents if `agent_id` matches no agent or replica. Returns 503 if the API cannot read Redis.",
         "parameters": [
           {
             "name": "workflow_group_id",
@@ -4277,6 +4310,342 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RedisPasswordRotation"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Response for status 401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Response for status 403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Response for status 404",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Response for status 409",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Response for status 413",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Response for status 422",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Response for status 429",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Response for status 500",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Response for status 502",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Response for status 503",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Response for status 504",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workflow-groups/{workflow_group_id}/finishing": {
+      "get": {
+        "tags": ["WorkflowGroups"],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "kubernetesToken": []
+          }
+        ],
+        "operationId": "getWorkflowGroupFinishing",
+        "summary": "Get whether a workflow group is finishing",
+        "description": "Returns `finishing` true, with `since`, while the workflow group finishes its open requests and takes no new ones. Returns 409 `not_running` when the API reaches no Redis of the workflow group.",
+        "parameters": [
+          {
+            "name": "workflow_group_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Finishing"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Response for status 401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Response for status 403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Response for status 404",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Response for status 409",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Response for status 413",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Response for status 422",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Response for status 429",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Response for status 500",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Response for status 502",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Response for status 503",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Response for status 504",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": ["WorkflowGroups"],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "kubernetesToken": []
+          }
+        ],
+        "operationId": "putWorkflowGroupFinishing",
+        "summary": "Start or end finishing a workflow group",
+        "description": "With `finishing` true, the workflow group finishes the requests it has and takes no new ones, while a newer version of its workflows takes them: a call to one of its workflows returns 409 `requests.finishing`, and a webhook event 503 `webhooks.finishing`, so the provider sends it again. Status, questions, answers and logs of its requests keep working. Nothing restarts. With `finishing` false, it takes new calls again. Returns 409 `not_running` when the API reaches no Redis of the workflow group.",
+        "parameters": [
+          {
+            "name": "workflow_group_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinishingBody"
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/FinishingBody"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/FinishingBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Finishing"
                 }
               }
             }

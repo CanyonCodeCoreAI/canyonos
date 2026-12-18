@@ -47,9 +47,9 @@ ACL_ENV = "CANYONOS_REDIS_ACL"
 _COMMANDS = ("+@all", "-@admin", "-@dangerous")
 # The keys an agent may write, and so read: requests' keys (futures, requests, affinity,
 # executions, delivered telemetry), each replica's status and metrics (the heartbeat
-# check reads other replicas' metrics) and each agent's replica failures.
-# `bun run copied-values:check` checks redisAgentWriteKeys in the operator's
-# redis_acl.go against it.
+# check reads other replicas' metrics) and output (replica_output.py), and each agent's
+# replica failures. `bun run copied-values:check` checks redisAgentWriteKeys in the
+# operator's redis_acl.go against it.
 AGENT_WRITE_KEYS = (
     "future:*",
     "request:*",
@@ -58,6 +58,7 @@ AGENT_WRITE_KEYS = (
     "telemetry:delivered:*",
     "controller:*:status",
     "controller:*:metrics",
+    "replica:*:output",
     "replica_failures:*",
 )
 # The keys an agent may only read: routing, a replica's drain flag, the group's

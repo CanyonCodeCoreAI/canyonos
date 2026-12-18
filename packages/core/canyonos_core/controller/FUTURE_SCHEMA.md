@@ -44,6 +44,16 @@ Fields currently written into `future:{future_id}`, and where:
 | `logs_dropped`              | `log_entry.py` (`append_log_entry`) and `controller/utils/redis_memory.py` -- how many of the oldest entries were trimmed from the call's log stream: by the per-call cap, or by the Global Controller to free memory in Redis; absent when none |
 | `request_ended`             | the Global Controller (`_end_request`, through `WriteResult`) -- on a root call whose request it ended past a time limit; a later outcome of the call does not replace that failure |
 | `input_bytes`               | the CanyonOS API -- on a root call refused because its input was over the workflow's max input size, which then has no `args` |
+| `future_refs`               | `future.py` -- JSON list of where each Future argument sits in `args`, as the call sent it; absent when there are none. The Local Controller sends the call again from it (`_rerun_lost_call`) |
+| `reruns`                    | `local_controller.py` (`_rerun_lost_call`, `_follow_running_call`, `_note_taken`), `lost_root_calls.py` (`rerun`), `future.py` (`_reuse`) -- how many times the call was sent to another replica after its replica was lost, up to its workflow's `max_reruns` |
+| `taken_by`, `taken_started_at` | `local_controller.py` (`_note_taken`) -- on a child call, the address of the replica that took it and that replica's process start time, so a rerun of its parent follows it there while that replica is up. A root call has them in the main Redis (`_note_root_taken`) |
+| `run:<token>`               | `future.py` (`_claim_for_run`) -- set by the run of the parent with that token that reuses this call, so no other call of that run takes it |
+
+The model responses a call keeps for a rerun are in their own hash,
+`future:{future_id}:model` (`llm_gateway/replay.py`): field `model:<digest>:<number>` is
+the `number`th response this run of the call got for a request body with that digest,
+as JSON of `status`, `headers` and base64 `body`. It also holds `request_id` and the
+`bytes` its responses take.
 
 ## The log stream
 

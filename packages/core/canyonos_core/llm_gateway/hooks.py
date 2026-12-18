@@ -48,6 +48,9 @@ REPLICA_AGENT = os.environ.get("CANYONOS_AGENT_NAME")
 FUTURE_ID_HEADER = "x-canyonos-future-id"
 # The request the call belongs to, whose cost the gateway adds the call's cost to.
 REQUEST_ID_HEADER = "x-canyonos-request-id"
+# The token of the call's run when it runs again after its replica was lost, so the
+# gateway counts the model calls of each run apart (replay.py). Absent on a first run.
+RUN_HEADER = "x-canyonos-run"
 # The agent function making the call, so the gateway can pick its prompt.
 FUNCTION_HEADER = "x-canyonos-function"
 # The agent making the call, for its prompts, LLM access and governance rules.

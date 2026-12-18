@@ -24,7 +24,10 @@ and notes the drop in the record:
 3. The oldest log lines of a finished call past LOG_LINES_PER_CALL, once stored, trimmed
    from its log stream `future:<id>:logs`. The others keep their stream ids, and so
    their ids in the dashboard.
-4. Requests past their deadline: nothing here. The Global Controller ends such a
+4. The model responses a call keeps so a run after its replica is lost need not pay
+   for them again (`future:<id>:model`, llm_gateway/replay.py). They are stored nowhere
+   else: a run after the drop calls the model again.
+5. Requests past their deadline: nothing here. The Global Controller ends such a
    request (controller/request_deadlines.py), and its keys leave by the usual cleanup
    or expire 24 hours after their first write (_drop_requests_past_deadline).
 
@@ -44,7 +47,7 @@ logger = logging.getLogger(__name__)
 # The hash the Global Controller writes every poll: `used` and `max` in bytes, `ratio`
 # (absent when Redis has no limit), `observed_at` in epoch seconds, `poll_interval` in
 # seconds, and counters: `refused_calls` (the CanyonOS API adds to it), `dropped_results`,
-# `dropped_inputs`, `dropped_log_lines` and `dropped_bytes`.
+# `dropped_inputs`, `dropped_log_lines`, `dropped_model_responses` and `dropped_bytes`.
 MEMORY_KEY = "redis:memory"
 # The counters in MEMORY_KEY, and their metric names.
 _COUNTER_METRICS = {
@@ -52,6 +55,7 @@ _COUNTER_METRICS = {
     "dropped_results": "canyonos.redis.dropped.results",
     "dropped_inputs": "canyonos.redis.dropped.inputs",
     "dropped_log_lines": "canyonos.redis.dropped.log_lines",
+    "dropped_model_responses": "canyonos.redis.dropped.model_responses",
     "dropped_bytes": "canyonos.redis.dropped.bytes",
 }
 # From this share of the limit the Global Controller drops data.
@@ -94,9 +98,18 @@ end
 if not has_ratio then redis.call('HDEL', KEYS[1], 'ratio') end
 return 1
 """
+# Deletes the kept model responses KEYS[1] unless the request's waiting list KEYS[2]
+# holds a question. Returns the bytes they took, from their `bytes` field.
+_DROP_MODEL_RESPONSES_SCRIPT = """#!lua flags=allow-oom
+if redis.call('LLEN', KEYS[2]) > 0 then return 0 end
+local size = tonumber(redis.call('HGET', KEYS[1], 'bytes') or '0') or 0
+if redis.call('DEL', KEYS[1]) == 0 then return 0 end
+return math.max(size, 1)
+"""
 # Registered once on an unconnected client, as redis_client's script.
 _drop_field = redis.Redis().register_script(_DROP_FIELD_SCRIPT)
 _publish_fields = redis.Redis().register_script(_PUBLISH_SCRIPT)
+_drop_model_responses = redis.Redis().register_script(_DROP_MODEL_RESPONSES_SCRIPT)
 
 
 def _decode(value):
@@ -262,12 +275,14 @@ class RedisMemoryGuard:
             "dropped_results": 0,
             "dropped_inputs": 0,
             "dropped_log_lines": 0,
+            "dropped_model_responses": 0,
             "dropped_bytes": 0,
         }
         steps = (
             ("dropped_results", self._drop_results),
             ("dropped_inputs", self._drop_inputs),
             ("dropped_log_lines", self._drop_log_lines),
+            ("dropped_model_responses", self._drop_model_responses),
             ("dropped_results", self._drop_requests_past_deadline),
         )
         under = False
@@ -296,11 +311,13 @@ class RedisMemoryGuard:
                 logger.warning("Could not count what was freed in Redis: %s", error)
             logger.warning(
                 "Freed memory in Redis on %s: removed %d stored result(s), %d input(s) "
-                "of finished calls and %d log line(s), %d bytes in all.",
+                "of finished calls, %d log line(s) and the kept model responses of %d "
+                "call(s), %d bytes in all.",
                 self.name,
                 dropped["dropped_results"],
                 dropped["dropped_inputs"],
                 dropped["dropped_log_lines"],
+                dropped["dropped_model_responses"],
                 dropped["dropped_bytes"],
             )
         return dropped
@@ -422,8 +439,25 @@ class RedisMemoryGuard:
             except redis.exceptions.WatchError:
                 return 0, 0
 
+    def _drop_model_responses(self):
+        """Step 4: the model responses calls keep for a run after their replica is lost
+        (llm_gateway/replay.py), unless their request waits on a person. Yields (count,
+        bytes) per batch."""
+        for keys in self._scan("future:*:model"):
+            pipe = self._client.pipeline(transaction=False)
+            for key in keys:
+                pipe.hget(key, "request_id")
+            request_ids = [_decode(request_id) for request_id in pipe.execute()]
+            pipe = self._client.pipeline(transaction=False)
+            for key, request_id in zip(keys, request_ids):
+                _drop_model_responses(
+                    keys=[key, _waiting_key(request_id or "")], client=pipe
+                )
+            sizes = [int(size or 0) for size in pipe.execute()]
+            yield sum(1 for size in sizes if size), sum(sizes)
+
     def _drop_requests_past_deadline(self):
-        """Step 4: the keys of requests past their deadline. Nothing to drop: the
+        """Step 5: the keys of requests past their deadline. Nothing to drop: the
         Global Controller ends a request past its deadline (request_deadlines.py),
         which fails its root call and closes its questions. Its keys then leave by the
         usual cleanup, once its telemetry is stored, and every key a request writes

@@ -17,6 +17,7 @@ from canyonos_core.llm_gateway.hooks import (
     FUTURE_ID_HEADER,
     LLM_PATHS,
     REQUEST_ID_HEADER,
+    RUN_HEADER,
 )
 
 log = logging.getLogger(__name__)
@@ -33,6 +34,7 @@ def install(
     get_request_id,
     before_call,
     after_failed_send,
+    get_run=None,
 ):
     """Add the future-id, function, agent and request-id headers, read from the four
     getters, to Bedrock calls when boto3 is installed and to every POST to an
@@ -40,7 +42,9 @@ def install(
     names a model.
     `before_call` runs first on each of those calls, given its headers to add to, its URL
     and its body, and returns why it is refused, or None to send it.
-    `after_failed_send` runs, given its headers, on each of those calls that failed to send."""
+    `after_failed_send` runs, given its headers, on each of those calls that failed to send.
+    `get_run`, when given, reads the token of the call's run, sent in RUN_HEADER on a run
+    after the first."""
 
     def add_header(headers):
         future_id = get_future_id()
@@ -55,6 +59,9 @@ def install(
         request_id = get_request_id()
         if request_id:
             headers[REQUEST_ID_HEADER] = request_id
+        run = get_run() if get_run else ""
+        if run:
+            headers[RUN_HEADER] = run
 
     try:
         import boto3

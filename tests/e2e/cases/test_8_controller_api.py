@@ -37,6 +37,8 @@ ROUTES = {
     (f"{PREFIX}/{{workflow_group_id}}/workflows", "get"),
     (f"{WORKFLOW}/graph", "get"),
     (f"{PREFIX}/{{workflow_group_id}}/dashboard", "put"),
+    (f"{PREFIX}/{{workflow_group_id}}/finishing", "get"),
+    (f"{PREFIX}/{{workflow_group_id}}/finishing", "put"),
     (f"{PREFIX}/{{workflow_group_id}}/redis-password/rotate", "post"),
     (f"{PREFIX}/{{workflow_group_id}}/events", "get"),
     # The dashboard's routes of one workflow.

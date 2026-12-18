@@ -1,0 +1,537 @@
+# SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""A workflow whose policy.yaml sets `limits.max_reruns` keeps a request that waits on a
+person when the replica running it restarts. The Global Controller sends the root call
+to the replica again. The call runs from the start, gets the earlier run's call to
+HelloAgent back without calling it, and takes over its question, which keeps its id and
+times. The person's answer reaches it, and the request finishes. A call the earlier
+run made that still runs on its own replica is followed there, not run a second time.
+A model call the earlier run made is answered from its kept response, so the model is
+called once. When HelloAgent's replica restarts during a call Workflow waits on,
+Workflow's Local Controller sends that call again. Once the reruns are used up, a
+restart fails the request as it would without the setting."""
+
+from dataclasses import dataclass
+from pathlib import Path
+import json
+
+import pytest
+import redis
+import yaml
+
+from .. import fake_openrouter
+from ..conftest import DEPLOY_TIMEOUT
+from ..harness import (
+    Endpoint,
+    answer,
+    canyonos,
+    deployed_endpoint,
+    deployment_group,
+    docker,
+    docker_name,
+    finished,
+    poll,
+    qualified,
+    stage,
+    stop_workflow_group,
+    submit,
+    workflow_dir,
+    workflow_group_containers,
+    workflow_group_redis,
+)
+from ..workflows import load_workflow
+
+QUESTION = "What should the workflow remember?"
+# How long HelloAgent.slow runs: long enough to restart Workflow's replica while it does.
+SLOW_SECONDS = 60
+# What HelloAgent.hello and HelloAgent.slow log once per run, with the name after it.
+HELLO_MARKER = "hello call started for"
+SLOW_MARKER = "slow call started for"
+# What Workflow logs once per run, before it asks the person.
+ASK_MARKER = "asking the person"
+# How long HelloAgent.slow runs for a child call that is sent again: long enough to
+# restart HelloAgent's replica while it does, and short enough to run twice.
+CHILD_SECONDS = 20
+# The text of Workflow's model call; the fake OpenRouter answers it with MODEL_ANSWER.
+MODEL_PROMPT = "REPLAY: say something to keep."
+MODEL_ANSWER = "kept model answer"
+WORKFLOW = f'''\
+import logging
+
+from agents.hello_agent import HelloAgent
+
+logger = logging.getLogger("e2e.rerun")
+logger.setLevel(logging.INFO)
+
+
+class Workflow:
+    def main(self, query: str):
+        if query.startswith("model-"):
+            # A model call through the LLM gateway, then a question: the restart comes
+            # while the call waits, after the model answered.
+            import httpx
+
+            response = httpx.post(
+                "https://openrouter.ai/api/v1/chat/completions",
+                headers={{"Authorization": "Bearer not-a-real-key"}},
+                json={{
+                    "model": "stand-in/any-model",
+                    "messages": [
+                        {{"role": "user", "content": "{MODEL_PROMPT} " + query}}
+                    ],
+                }},
+                timeout=120,
+            )
+            response.raise_for_status()
+            reply = response.json()["choices"][0]["message"]["content"]
+            logger.info("{ASK_MARKER}")
+            answer = input("{QUESTION}")
+            return {{"model": reply, "answer": answer}}
+        if query.startswith("child-"):
+            # Waited on at once: Workflow's replica waits while HelloAgent's restarts.
+            return {{"slow": str(HelloAgent().slow(name=query, seconds={CHILD_SECONDS}))}}
+        if query.startswith("slow-"):
+            # Not waited on until the person answered: it still runs at the restart.
+            slow = HelloAgent().slow(name=query, seconds={SLOW_SECONDS})
+            logger.info("{ASK_MARKER}")
+            answer = input("{QUESTION}")
+            return {{"slow": str(slow), "answer": answer}}
+        greeting = str(HelloAgent().hello(name=query))
+        logger.info("{ASK_MARKER}")
+        answer = input("{QUESTION}")
+        return {{"greeting": greeting, "answer": answer}}
+'''
+HELLO_AGENT = f'''\
+import logging
+import time
+
+logger = logging.getLogger("e2e.rerun")
+logger.setLevel(logging.INFO)
+
+
+class HelloAgent(object):
+    def __init__(self):
+        self.tools = [self.hello, self.slow]
+
+    def hello(self, name: str) -> str:
+        """Greet someone by name."""
+        logger.info("{HELLO_MARKER} %s", name)
+        return f"Hello, {{name}}! I'm the HelloAgent!"
+
+    def slow(self, name: str, seconds: int) -> str:
+        """Greet someone by name after `seconds`."""
+        logger.info("{SLOW_MARKER} %s", name)
+        time.sleep(seconds)
+        return f"Hello, {{name}}! I'm the slow HelloAgent!"
+'''
+POLICY = """\
+rules: []
+limits:
+  max_reruns: 1
+"""
+# HelloAgent.slow, declared after HelloAgent.hello in workflow_config.yaml.
+HELLO_FUNCTION = """\
+      - name: hello
+        arguments:
+          - name: name
+            type: str
+        returns:
+          type: str
+"""
+SLOW_FUNCTION = """\
+      - name: slow
+        arguments:
+          - name: name
+            type: str
+          - name: seconds
+            type: int
+        returns:
+          type: str
+"""
+# Workflow's agent entry, which gets httpx for its model call.
+WORKFLOW_AGENT = """\
+  - name: Workflow
+    entrypoint: agents/workflow.py
+"""
+# Time for a lost replica to be noticed, the call sent again and its question listed.
+RERUN_TIMEOUT = 180
+# What the LLM gateway logs when it answers a model call from a kept response.
+REPLAYED_MARKER = "model call from its earlier run"
+
+
+@dataclass(frozen=True)
+class RerunDeploy:
+    directory: Path
+    endpoint: Endpoint
+    store: redis.Redis
+    group: str
+
+
+@pytest.fixture(scope="module")
+def rerun_deploy(recorder, images, tmp_path_factory):
+    """helloworld, whose Workflow greets, then asks the person, with one rerun allowed."""
+    directory = stage(
+        recorder,
+        load_workflow("helloworld"),
+        tmp_path_factory.mktemp("rerun"),
+        {},
+    )
+    folder = workflow_dir(directory)
+    (folder / "agents" / "workflow.py").write_text(WORKFLOW)
+    (folder / "agents" / "hello_agent.py").write_text(HELLO_AGENT)
+    config = folder / "config" / "workflow_config.yaml"
+    text = config.read_text()
+    assert text.count(HELLO_FUNCTION) == 1, text
+    assert text.count(WORKFLOW_AGENT) == 1, text
+    text = text.replace(HELLO_FUNCTION, HELLO_FUNCTION + SLOW_FUNCTION)
+    text = text.replace(WORKFLOW_AGENT, WORKFLOW_AGENT + "    requirements: [httpx]\n")
+    config.write_text(text)
+    (folder / "config" / "policy.yaml").write_text(POLICY)
+    # helloworld turns logs off; the runs are counted from each call's log stream.
+    group_config = directory / "workflow_group.yaml"
+    settings = yaml.safe_load(group_config.read_text())
+    settings["logs"] = True
+    group_config.write_text(yaml.safe_dump(settings))
+    reply = {"contains": MODEL_PROMPT, "content": MODEL_ANSWER}
+    with fake_openrouter.shared.lock:
+        fake_openrouter.shared.replies.append(reply)
+    try:
+        canyonos(
+            recorder, ["deploy", str(folder)], cwd=directory, timeout=DEPLOY_TIMEOUT
+        )
+        yield RerunDeploy(
+            directory=directory,
+            endpoint=deployed_endpoint(recorder, directory),
+            store=workflow_group_redis(recorder, directory),
+            group=deployment_group(recorder, directory),
+        )
+    finally:
+        with fake_openrouter.shared.lock:
+            fake_openrouter.shared.replies.remove(reply)
+        stop = stop_workflow_group(recorder, directory)
+        assert stop is None or stop.code == 0, stop.output[-2000:]
+
+
+def _waiting(store, request_id):
+    """The request's waiting list, as entries."""
+    return [
+        json.loads(raw) for raw in store.lrange(f"request:{request_id}:waiting", 0, -1)
+    ]
+
+
+def _root_id(store, request_id):
+    return store.get(f"request:{request_id}:future")
+
+
+def _root(store, request_id):
+    return store.hgetall(f"future:{_root_id(store, request_id)}")
+
+
+def _calls_to(store, request_id, agent):
+    """The calls of the request to `agent`, by id."""
+    calls = {}
+    for future_id in store.smembers(f"request:{request_id}:futures"):
+        record = store.hgetall(f"future:{future_id}")
+        if record.get("service") == agent:
+            calls[future_id] = record
+    return calls
+
+
+def _runs(store, future_id, marker):
+    """How many runs of call `future_id` logged `marker`. The call keeps its id in every
+    run, so its log stream holds the lines of each, whichever container ran it, until
+    its request is cleaned up."""
+    return sum(
+        json.loads(fields["e"])["Body"].startswith(marker)
+        for _, fields in store.xrange(f"future:{future_id}:logs")
+    )
+
+
+def _claimed_by_a_rerun(record):
+    """Whether a run of its parent after the first took this earlier run's call."""
+    return any(field.startswith("run:") for field in record)
+
+
+def _one_question(store, request_id, *, taken_before=None):
+    """The request's one waiting question once it is listed. With `taken_before`, the
+    `taken_started_at` of the process that held the root call before its replica was
+    lost: only once a new process took the root call again, whether at the same address
+    or at a new one, and its run reached the question. A question taken over keeps its
+    entry's id and times, so the entry alone does not tell the runs apart."""
+    root_id = _root_id(store, request_id) if taken_before else None
+
+    def listed():
+        entries = _waiting(store, request_id)
+        if len(entries) != 1:
+            return None
+        if taken_before:
+            taken = store.hget(f"future:{root_id}", "taken_started_at")
+            if not taken or taken == taken_before:
+                return None
+            if _runs(store, root_id, ASK_MARKER) < 2:
+                return None
+        return entries[0]
+
+    return poll(listed, timeout=RERUN_TIMEOUT, interval=2, what="one waiting question")
+
+
+def _taken_started_at(store, request_id):
+    """When the process that took the request's root call started."""
+    taken = _root(store, request_id).get("taken_started_at")
+    assert taken, _root(store, request_id)
+    return taken
+
+
+def _container(recorder, deploy, agent):
+    """The container of `agent`'s one replica."""
+    name = docker_name(qualified(workflow_dir(deploy.directory), agent))
+    [container] = [
+        container
+        for container in workflow_group_containers(recorder, deploy.group)
+        if name in container
+    ]
+    return container
+
+
+def _restart_replica(recorder, deploy, agent):
+    """Kill and start again the container of `agent`'s one replica, as a crash or a
+    replaced pod would. Its process is new; the reconciler may also replace the
+    container, and the replica comes back at a new address."""
+    docker(recorder, ["restart", "-t", "0", _container(recorder, deploy, agent)])
+
+
+def _restart_workflow_replica(recorder, deploy):
+    _restart_replica(recorder, deploy, "Workflow")
+
+
+def _model_calls(prompt):
+    """The calls the fake OpenRouter got whose prompt is `prompt`."""
+    with fake_openrouter.shared.lock:
+        return [
+            call for call in fake_openrouter.shared.ledger if call["prompt"] == prompt
+        ]
+
+
+def test_a_restart_keeps_a_waiting_request_when_reruns_are_allowed(
+    recorder, rerun_deploy
+):
+    store, endpoint = rerun_deploy.store, rerun_deploy.endpoint
+    hello = qualified(workflow_dir(rerun_deploy.directory), "HelloAgent")
+    request_id = submit(recorder, endpoint, "World")
+    asked = _one_question(store, request_id)
+    taken_before = _taken_started_at(store, request_id)
+    [(greeted_id, greeted)] = _calls_to(store, request_id, hello).items()
+    assert greeted.get("result") is not None, greeted
+
+    _restart_workflow_replica(recorder, rerun_deploy)
+
+    taken_over = _one_question(store, request_id, taken_before=taken_before)
+    # The same question, asked at the same time: its wait limit did not start over.
+    assert taken_over["future_id"] == asked["future_id"], (asked, taken_over)
+    assert taken_over["asked_at"] == asked["asked_at"], (asked, taken_over)
+    assert taken_over.get("expires_at") == asked.get("expires_at"), (asked, taken_over)
+    # The rerun took the earlier run's call to HelloAgent and got its answer back:
+    # HelloAgent ran once. The rerun already asked, after it had HelloAgent's answer.
+    [(again_id, again)] = _calls_to(store, request_id, hello).items()
+    assert again_id == greeted_id
+    assert _claimed_by_a_rerun(again), again
+    assert again.get("result") == greeted["result"], again
+    assert again.get("taken_started_at") == greeted.get("taken_started_at"), again
+    assert _runs(store, greeted_id, HELLO_MARKER) == 1
+    assert _root(store, request_id).get("reruns") == "1"
+
+    # The rerun's process must hold the question before the answer can reach it.
+    def answered():
+        call = answer(
+            recorder, endpoint, request_id, {"input": "remember this"}, check=False
+        )
+        return call if call.code == 202 else None
+
+    poll(answered, timeout=RERUN_TIMEOUT, interval=3, what="an accepted answer")
+    status = finished(recorder, endpoint, request_id, timeout=120)
+    assert status == {
+        "request_id": request_id,
+        "status": "done",
+        "result": {
+            "greeting": "Hello, World! I'm the HelloAgent!",
+            "answer": "remember this",
+        },
+    }, status
+
+
+def test_a_call_still_running_on_its_replica_is_not_run_again(recorder, rerun_deploy):
+    store, endpoint = rerun_deploy.store, rerun_deploy.endpoint
+    hello = qualified(workflow_dir(rerun_deploy.directory), "HelloAgent")
+    name = "slow-follow"
+    request_id = submit(recorder, endpoint, name)
+    asked = _one_question(store, request_id)
+    taken_before = _taken_started_at(store, request_id)
+    [(slow_id, slow)] = _calls_to(store, request_id, hello).items()
+    assert slow.get("result") is None, slow
+    assert slow.get("taken_by"), slow
+
+    _restart_workflow_replica(recorder, rerun_deploy)
+
+    taken_over = _one_question(store, request_id, taken_before=taken_before)
+    assert taken_over["future_id"] == asked["future_id"], (asked, taken_over)
+    # The rerun took the slow call while it still ran on HelloAgent's replica; had it
+    # finished, this test would prove the reuse of a finished call instead.
+    [(again_id, again)] = _calls_to(store, request_id, hello).items()
+    assert again_id == slow_id
+    assert _claimed_by_a_rerun(again), again
+    assert again.get("result") is None, again
+
+    # It follows the call there: the same call, taken by the same process, finished
+    # there after one run, never run again.
+    def slow_finished():
+        record = store.hgetall(f"future:{slow_id}")
+        return record if record.get("result") is not None else None
+
+    done = poll(
+        slow_finished,
+        timeout=SLOW_SECONDS + RERUN_TIMEOUT,
+        interval=2,
+        what="the slow call to finish",
+    )
+    assert done.get("taken_started_at") == slow.get("taken_started_at"), done
+    assert int(done.get("reruns") or 0) == 0, done
+    assert _runs(store, slow_id, SLOW_MARKER) == 1
+
+    def answered():
+        call = answer(
+            recorder, endpoint, request_id, {"input": "keep going"}, check=False
+        )
+        return call if call.code == 202 else None
+
+    poll(answered, timeout=RERUN_TIMEOUT, interval=3, what="an accepted answer")
+    status = finished(recorder, endpoint, request_id, timeout=RERUN_TIMEOUT)
+    assert status == {
+        "request_id": request_id,
+        "status": "done",
+        "result": {
+            "slow": f"Hello, {name}! I'm the slow HelloAgent!",
+            "answer": "keep going",
+        },
+    }, status
+
+
+def test_a_rerun_gets_its_model_responses_back(recorder, rerun_deploy):
+    store, endpoint = rerun_deploy.store, rerun_deploy.endpoint
+    name = "model-replay"
+    prompt = f"{MODEL_PROMPT} {name}"
+    request_id = submit(recorder, endpoint, name)
+    _one_question(store, request_id)
+    taken_before = _taken_started_at(store, request_id)
+    root_id = _root_id(store, request_id)
+    # The model answered once, and its response is kept for a rerun.
+    assert len(_model_calls(prompt)) == 1, fake_openrouter.shared.ledger
+    kept = store.hgetall(f"future:{root_id}:model")
+    assert [field for field in kept if field.startswith("model:")], kept
+    assert kept.get("request_id") == request_id, kept
+
+    _restart_workflow_replica(recorder, rerun_deploy)
+
+    _one_question(store, request_id, taken_before=taken_before)
+    # The rerun sent the same model call, and the LLM gateway answered it from the kept
+    # response: the model was not called again.
+    replayed = f"{REPLAYED_MARKER} (future={root_id})"
+
+    def answered_from_kept():
+        workflow = _container(recorder, rerun_deploy, "Workflow")
+        logs = docker(recorder, ["logs", workflow])
+        return logs if replayed in logs.output else None
+
+    poll(
+        answered_from_kept,
+        timeout=RERUN_TIMEOUT,
+        interval=2,
+        what="the LLM gateway to answer from the kept response",
+    )
+    assert len(_model_calls(prompt)) == 1, fake_openrouter.shared.ledger
+
+    def answered():
+        call = answer(
+            recorder, endpoint, request_id, {"input": "replayed"}, check=False
+        )
+        return call if call.code == 202 else None
+
+    poll(answered, timeout=RERUN_TIMEOUT, interval=3, what="an accepted answer")
+    status = finished(recorder, endpoint, request_id, timeout=120)
+    assert status == {
+        "request_id": request_id,
+        "status": "done",
+        "result": {"model": MODEL_ANSWER, "answer": "replayed"},
+    }, status
+    assert len(_model_calls(prompt)) == 1, fake_openrouter.shared.ledger
+    # No run comes after the result, so the kept responses are gone.
+    assert not store.exists(f"future:{root_id}:model")
+
+
+def test_a_child_call_whose_replica_restarts_runs_again(recorder, rerun_deploy):
+    store, endpoint = rerun_deploy.store, rerun_deploy.endpoint
+    hello = qualified(workflow_dir(rerun_deploy.directory), "HelloAgent")
+    name = "child-rerun"
+    request_id = submit(recorder, endpoint, name)
+
+    def started():
+        calls = _calls_to(store, request_id, hello)
+        return calls if any(_runs(store, call, SLOW_MARKER) for call in calls) else None
+
+    calls = poll(
+        started, timeout=RERUN_TIMEOUT, interval=2, what="HelloAgent.slow to start"
+    )
+    [(slow_id, slow)] = calls.items()
+    assert slow.get("result") is None, slow
+    assert slow.get("taken_started_at"), slow
+
+    _restart_replica(recorder, rerun_deploy, "HelloAgent")
+
+    # Workflow's Local Controller sends the same call again, once, and a new process
+    # takes it and runs it. The request's records are read before it finishes, since
+    # cleanup removes them.
+    def ran_again():
+        calls = _calls_to(store, request_id, hello)
+        taken = calls.get(slow_id, {}).get("taken_started_at")
+        if not taken or taken == slow["taken_started_at"]:
+            return None
+        return calls if _runs(store, slow_id, SLOW_MARKER) >= 2 else None
+
+    calls = poll(ran_again, timeout=RERUN_TIMEOUT, interval=2, what="a rerun")
+    assert list(calls) == [slow_id], calls
+    assert calls[slow_id].get("reruns") == "1", calls
+    # It ran twice: once on the lost process, once on the new one.
+    assert _runs(store, slow_id, SLOW_MARKER) == 2
+    # Workflow's own call was not run again.
+    assert _root(store, request_id).get("reruns") in (None, "0")
+
+    status = finished(
+        recorder, endpoint, request_id, timeout=CHILD_SECONDS + RERUN_TIMEOUT
+    )
+    assert status == {
+        "request_id": request_id,
+        "status": "done",
+        "result": {"slow": f"Hello, {name}! I'm the slow HelloAgent!"},
+    }, status
+
+
+def test_a_restart_past_max_reruns_fails_the_request(recorder, rerun_deploy):
+    store, endpoint = rerun_deploy.store, rerun_deploy.endpoint
+    request_id = submit(recorder, endpoint, "again")
+    _one_question(store, request_id)
+    taken_before = _taken_started_at(store, request_id)
+    _restart_workflow_replica(recorder, rerun_deploy)
+    _one_question(store, request_id, taken_before=taken_before)
+
+    _restart_workflow_replica(recorder, rerun_deploy)
+
+    status = finished(recorder, endpoint, request_id, timeout=RERUN_TIMEOUT)
+    assert status["status"] == "error", status
+    # Which check sees the replica lost first depends on timing: its new process, or its
+    # absence from the routing table while it restarts.
+    assert status["error"].endswith(
+        (
+            "stopped before it finished: its replica restarted.",
+            "stopped before it finished: its replica is gone (its machine may have stopped).",
+        )
+    ), status

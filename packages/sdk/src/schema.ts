@@ -314,7 +314,7 @@ export interface paths {
     };
     /**
      * Get the logs of an agent
-     * @description Returns the last `tail` lines of each running replica of the agent. Set `agent_id` to an agent ID for all its replicas, or to a replica ID for one replica. Returns 409 if the deploy is not running. Returns 404 with the list of agents if `agent_id` matches no agent or replica. Returns 503 if the API cannot read Redis.
+     * @description Returns the last `tail` lines of each running replica of the agent in `logs`. In `stopped`, returns the stored last lines of up to 5 replicas that stopped in the last 24 hours, newest first. They are kept after the replica's container and machine are gone, so a crashed replica's last output is there. Set `agent_id` to an agent ID for all its replicas, or to a replica ID for one replica. Returns 409 if the deploy is not running. Returns 404 with the list of agents if `agent_id` matches no agent or replica. Returns 503 if the API cannot read Redis.
      */
     get: operations['getAgentLogs'];
     put?: never;
@@ -361,6 +361,30 @@ export interface paths {
      *     Returns 409 `rotation_unsupported` for a workflow group on an external Redis, 409 `rotation_running` while a rotation runs, and 409 `not_running` when the deploy is not running.
      */
     post: operations['rotateRedisPassword'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/workflow-groups/{workflow_group_id}/finishing': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get whether a workflow group is finishing
+     * @description Returns `finishing` true, with `since`, while the workflow group finishes its open requests and takes no new ones. Returns 409 `not_running` when the API reaches no Redis of the workflow group.
+     */
+    get: operations['getWorkflowGroupFinishing'];
+    /**
+     * Start or end finishing a workflow group
+     * @description With `finishing` true, the workflow group finishes the requests it has and takes no new ones, while a newer version of its workflows takes them: a call to one of its workflows returns 409 `requests.finishing`, and a webhook event 503 `webhooks.finishing`, so the provider sends it again. Status, questions, answers and logs of its requests keep working. Nothing restarts. With `finishing` false, it takes new calls again. Returns 409 `not_running` when the API reaches no Redis of the workflow group.
+     */
+    put: operations['putWorkflowGroupFinishing'];
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -1270,6 +1294,13 @@ export interface components {
       state: 'rotating' | 'stalled' | 'rotated' | 'refused' | 'failed';
       message: string | null;
     };
+    Finishing: {
+      finishing: boolean;
+      since: string | null;
+    };
+    FinishingBody: {
+      finishing: boolean;
+    };
     WorkflowGroupStatus: {
       version: string | null;
       name: string;
@@ -1316,6 +1347,9 @@ export interface components {
     };
     ReplicaLogs: {
       logs: {
+        [key: string]: string[];
+      };
+      stopped: {
         [key: string]: string[];
       };
     };
@@ -4038,6 +4072,272 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['RedisPasswordRotation'];
+        };
+      };
+      /** @description Response for status 400 */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 401 */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 403 */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 404 */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 409 */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 413 */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 422 */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 429 */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 500 */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 502 */
+      502: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 503 */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 504 */
+      504: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+    };
+  };
+  getWorkflowGroupFinishing: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        workflow_group_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Response for status 200 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Finishing'];
+        };
+      };
+      /** @description Response for status 400 */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 401 */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 403 */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 404 */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 409 */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 413 */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 422 */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 429 */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 500 */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 502 */
+      502: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 503 */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 504 */
+      504: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+    };
+  };
+  putWorkflowGroupFinishing: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        workflow_group_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['FinishingBody'];
+        'application/x-www-form-urlencoded': components['schemas']['FinishingBody'];
+        'multipart/form-data': components['schemas']['FinishingBody'];
+      };
+    };
+    responses: {
+      /** @description Response for status 200 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Finishing'];
         };
       };
       /** @description Response for status 400 */

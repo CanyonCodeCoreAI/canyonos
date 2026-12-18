@@ -19,6 +19,7 @@ import {
 } from '@api/modules/runtime/runtime.contract';
 import { config } from '@core/env';
 
+import { TEST_DEPLOY_KEY } from './api-key-test.utils';
 import { setupE2ETests } from './e2e.setup';
 import {
   reset_controller,
@@ -692,5 +693,141 @@ describe('POST .../webhooks/<provider>', () => {
     expect(response.status).toBe(200);
     expect(await response.text()).toBe('the-challenge');
     expect(runtime.executed).toEqual([]);
+  });
+});
+
+describe('a finishing workflow group', () => {
+  const finishing_path = (workflow_group_id: string) =>
+    `/v1/workflow-groups/${workflow_group_id}/finishing`;
+  const set_finishing = (workflow_group_id: string, finishing: boolean, key = TEST_DEPLOY_KEY) =>
+    call(finishing_path(workflow_group_id), {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', ...bearer(key) },
+      body: JSON.stringify({ finishing }),
+    });
+
+  test('refuses new calls with 409 and keeps serving the requests it has, until it ends', async () => {
+    const { workflow_id, workflow_group_id } = await running_workflow();
+    const open_request = await submit(workflow_id);
+
+    const started = await set_finishing(workflow_group_id, true);
+    expect(started.status).toBe(200);
+    const first = (await started.json()) as { finishing: boolean; since: string };
+    expect(first).toMatchObject({ finishing: true });
+    expect(Date.parse(first.since)).not.toBeNaN();
+    // Starting again keeps the first time.
+    expect(await (await set_finishing(workflow_group_id, true)).json()).toEqual(first);
+    const read = await call(finishing_path(workflow_group_id), {
+      headers: bearer(TEST_DEPLOY_KEY),
+    });
+    expect(await read.json()).toEqual(first);
+
+    const refused = await post_json(`/${workflow_id}`, { query: 'hi' }, keyed);
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ error_name: 'requests.finishing' });
+    expect(runtime.executed).toHaveLength(1);
+    expect((await status_of(open_request)).status).toBe(200);
+    const questions = await call(
+      `/v1/workflow-groups/${workflow_group_id}/workflows/${workflow_id}/questions`,
+      { headers: keyed }
+    );
+    expect(questions.status).toBe(200);
+
+    const ended = await set_finishing(workflow_group_id, false);
+    expect(await ended.json()).toEqual({ finishing: false, since: null });
+    await submit(workflow_id);
+    expect(runtime.executed).toHaveLength(2);
+  });
+
+  test("takes a group's own key on Docker, not another key", async () => {
+    const other_key = 'another-groups-key';
+    const other = await running_workflow(other_key);
+    const { workflow_group_id } = await running_workflow();
+    const read_finishing = (group_id: string, key: string) =>
+      call(finishing_path(group_id), { headers: bearer(key) });
+
+    expect((await read_finishing(other.workflow_group_id, other_key)).status).toBe(200);
+    expect((await set_finishing(workflow_group_id, true, other_key)).status).toBe(401);
+    expect((await set_finishing(workflow_group_id, true, TEST_API_KEY)).status).toBe(200);
+    expect((await set_finishing(workflow_group_id, true, 'not-a-key')).status).toBe(401);
+  });
+
+  test('answers a webhook event 503 and keeps none of it, so a provider that retries can send it again', async () => {
+    const workflow = await running_workflow();
+    await seed_webhooks([
+      {
+        workflow: 'app',
+        workflow_id: workflow.workflow_id,
+        provider: 'github',
+        agent: 'Alpha',
+        method: 'on_event',
+        events: [],
+        secret: 'github-secret',
+      },
+    ]);
+    await set_finishing(workflow.workflow_group_id, true);
+    const body = JSON.stringify({ action: 'opened' });
+    const deliver = () =>
+      call(
+        `/v1/workflow-groups/${workflow.workflow_group_id}/workflows/${workflow.workflow_id}/webhooks/github`,
+        {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'x-github-event': 'pull_request',
+            'x-github-delivery': 'delivery-1',
+            'x-hub-signature-256': `sha256=${createHmac('sha256', 'github-secret').update(body).digest('hex')}`,
+          },
+          body,
+        }
+      );
+
+    const refused = await deliver();
+    expect(refused.status).toBe(503);
+    expect(await refused.json()).toMatchObject({ error: 'webhooks.finishing' });
+    expect(runtime.executed).toEqual([]);
+
+    // Not remembered as received: once finishing ends, the provider's retry is queued.
+    await set_finishing(workflow.workflow_group_id, false);
+    expect((await deliver()).status).toBe(202);
+  });
+
+  test("still answers a provider's url_verification challenge", async () => {
+    const workflow = await running_workflow();
+    await seed_webhooks([
+      {
+        workflow: 'app',
+        workflow_id: workflow.workflow_id,
+        provider: 'slack',
+        agent: 'Alpha',
+        method: 'on_event',
+        events: [],
+        secret: 'slack-secret',
+      },
+    ]);
+    await set_finishing(workflow.workflow_group_id, true);
+    const body = JSON.stringify({ type: 'url_verification', challenge: 'the-challenge' });
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const signature = createHmac('sha256', 'slack-secret')
+      .update(`v0:${timestamp}:${body}`)
+      .digest('hex');
+
+    const response = await call(
+      `/v1/workflow-groups/${workflow.workflow_group_id}/workflows/${workflow.workflow_id}/webhooks/slack`,
+      {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-slack-request-timestamp': timestamp,
+          'x-slack-signature': `v0=${signature}`,
+        },
+        body,
+      }
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe('the-challenge');
+    expect(runtime.executed).toEqual([]);
+    await set_finishing(workflow.workflow_group_id, false);
   });
 });

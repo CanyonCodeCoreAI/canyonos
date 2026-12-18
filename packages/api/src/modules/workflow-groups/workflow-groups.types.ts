@@ -152,6 +152,15 @@ export const RedisPasswordRotationSchema = z.object({
   message: z.string().nullable(),
 });
 
+/** Whether the workflow group finishes its open requests and takes no new ones, and since when
+ * (ISO 8601), null when it takes new ones. */
+export const FinishingSchema = z.object({
+  finishing: z.boolean(),
+  since: z.string().nullable(),
+});
+
+export const FinishingBody = z.object({ finishing: z.boolean() });
+
 export const DEPLOY_PHASES = ['starting', 'up', 'failed', 'stopped'] as const;
 export const DEPLOY_ERRORS = [
   'deploy_failed',
@@ -199,7 +208,15 @@ export const HealthCheckSchema = z.object({
 
 export const HealthSchema = z.object({ ok: z.boolean(), checks: z.array(HealthCheckSchema) });
 
-export const ReplicaLogsSchema = z.object({ logs: z.record(z.array(z.string())) });
+/** The last lines of each running replica, by replica ID, as a target reads them. */
+export const RunningReplicaLogsSchema = z.object({ logs: z.record(z.array(z.string())) });
+
+/** `logs`, and in `stopped` the stored last lines of the replicas that stopped in the last
+ * STOPPED_REPLICA_HOURS, newest first: a crashed replica's output is there after its container
+ * and its machine are gone. */
+export const ReplicaLogsSchema = RunningReplicaLogsSchema.extend({
+  stopped: z.record(z.array(z.string())),
+});
 
 // Digests over a workflow's uploaded files: `config` over its `config/` files and `.env`, which a
 // reload applies, and `code` over the rest.
@@ -359,6 +376,8 @@ export const WORKFLOW_GROUP_MODELS = {
   AgentStatus: AgentStatusSchema,
   LastApply: LastApplySchema,
   RedisPasswordRotation: RedisPasswordRotationSchema,
+  Finishing: FinishingSchema,
+  FinishingBody,
   WorkflowGroupStatus: WorkflowGroupStatusSchema,
   HealthCheck: HealthCheckSchema,
   Health: HealthSchema,
@@ -395,9 +414,11 @@ export type LastApply = z.infer<typeof LastApplySchema>;
 export type DeployPhase = (typeof DEPLOY_PHASES)[number];
 export type WorkflowGroupStatus = z.infer<typeof WorkflowGroupStatusSchema>;
 export type RedisPasswordRotation = z.infer<typeof RedisPasswordRotationSchema>;
+export type Finishing = z.infer<typeof FinishingSchema>;
 export type HealthCheck = z.infer<typeof HealthCheckSchema>;
 export type Health = z.infer<typeof HealthSchema>;
 export type ReplicaLogs = z.infer<typeof ReplicaLogsSchema>;
+export type RunningReplicaLogs = z.infer<typeof RunningReplicaLogsSchema>;
 export type Fingerprints = z.infer<typeof FingerprintsSchema>;
 export type Workflow = z.infer<typeof WorkflowSchema>;
 export type Workflows = z.infer<typeof WorkflowsSchema>;

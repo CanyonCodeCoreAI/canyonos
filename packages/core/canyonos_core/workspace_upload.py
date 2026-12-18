@@ -12,7 +12,7 @@ import os
 from contextlib import suppress
 
 from canyonos_core.schema import DEPLOYMENT_CONFIG, workflow_names
-from canyonos_core.stub_generator import _SKIPPED_DIRS
+from canyonos_core.stub_generator import _GENERATED_DIRS, _SKIPPED_DIRS
 
 
 def archive_entries(members):
@@ -64,14 +64,18 @@ def fingerprints(digests):
     return {part: digest.hexdigest() for part, digest in parts.items()}
 
 
-def code_fingerprints(workspace):
-    """Each workflow's `code` fingerprint in `workspace`, by workflow."""
-    code = {}
+def workspace_digests(workspace):
+    """Return the SHA-256 of each file a deploy puts in `workspace`, by path:
+    `workflow_group.yaml`, the group's `.env` and each workflow's files. The folders the
+    build writes into a workflow, such as `stubs/`, are left out: a restart rewrites them."""
+    digests = {}
+    for name in (DEPLOYMENT_CONFIG, ".env"):
+        path = os.path.join(workspace, name)
+        if os.path.isfile(path):
+            digests[name] = _file_digest(path)
     for workflow in workflow_names(workspace):
-        digests = {}
-        for directory, dirnames, filenames in os.walk(
-            os.path.join(workspace, workflow)
-        ):
+        workflow_dir = os.path.join(workspace, workflow)
+        for directory, dirnames, filenames in os.walk(workflow_dir):
             # Skipped as archive_digests skips them: no upload changes what is there.
             dirnames[:] = [
                 d
@@ -79,14 +83,32 @@ def code_fingerprints(workspace):
                 if not d.startswith(".")
                 and d not in _SKIPPED_DIRS
                 and not d.endswith(".egg-info")
+                and not (directory == workflow_dir and d in _GENERATED_DIRS)
             ]
             for filename in filenames:
                 path = os.path.join(directory, filename)
-                with open(path, "rb") as f:
-                    digest = hashlib.sha256(f.read()).hexdigest()
-                digests[os.path.relpath(path, workspace)] = digest
-        code[workflow] = fingerprints(digests)["code"]
-    return code
+                digests[os.path.relpath(path, workspace)] = _file_digest(path)
+    return digests
+
+
+def _file_digest(path):
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def code_fingerprints(workspace, digests):
+    """Each workflow's `code` fingerprint in `workspace`, by workflow, from its files'
+    `digests` (workspace_digests)."""
+    return {
+        workflow: fingerprints(
+            {
+                path: digest
+                for path, digest in digests.items()
+                if path.split("/")[0] == workflow
+            }
+        )["code"]
+        for workflow in workflow_names(workspace)
+    }
 
 
 def remove_stale_entries(root, previous, current):

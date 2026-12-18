@@ -505,8 +505,8 @@ export async function answer_question(
   question_id: string | undefined,
   answer: unknown
 ): Promise<void> {
-  const taken = await take_question(redis, request_id, question_id);
-  if (!taken) {
+  const first = await take_question(redis, request_id, question_id);
+  if (!first) {
     throw conflict(
       'requests.not_waiting',
       question_id === undefined
@@ -515,7 +515,8 @@ export async function answer_question(
       { retryable: false }
     );
   }
-  const targets = await asker_targets(redis, workflow_id, taken);
+  let taken: TakenQuestion = first;
+  let targets = await asker_targets(redis, workflow_id, taken);
   if (targets.length === 0) {
     await write_unless_locked(redis, request_id, [
       'RPUSH',
@@ -527,31 +528,44 @@ export async function answer_question(
       'Could not find the replica that asked this question. Try again shortly.'
     );
   }
-  const result = {
-    future_id: taken.future_id,
-    request_id,
-    result: JSON.stringify(answer),
-    finished_at: epoch_ns(),
-  };
-  try {
-    // Each consumer of the question's future gets the answer; one is enough to keep it.
-    const sent = await Promise.allSettled(targets.map((target) => write_result(target, result)));
-    const failure = sent.find((outcome) => outcome.status === 'rejected');
-    if (failure && !sent.some((outcome) => outcome.status === 'fulfilled')) {
-      throw failure.reason;
+  for (let attempt = 0; ; attempt++) {
+    const result = {
+      future_id: taken.future_id,
+      request_id,
+      result: JSON.stringify(answer),
+      finished_at: epoch_ns(),
+    };
+    try {
+      // Each consumer of the question's future gets the answer; one is enough to keep it.
+      const sent = await Promise.allSettled(targets.map((target) => write_result(target, result)));
+      const failure = sent.find((outcome) => outcome.status === 'rejected');
+      if (failure && !sent.some((outcome) => outcome.status === 'fulfilled')) {
+        throw failure.reason;
+      }
+      break;
+    } catch (error) {
+      if (!(error instanceof RuntimeCallFailed)) throw error;
+      // A call running again after its replica was lost may have listed the question
+      // again meanwhile, naming its new replica: the answer goes there instead.
+      const retaken: TakenQuestion | null =
+        attempt === 0 ? await take_question(redis, request_id, taken.future_id) : null;
+      const retargets = retaken ? await asker_targets(redis, workflow_id, retaken) : [];
+      if (retaken && retargets.length > 0) {
+        taken = retaken;
+        targets = retargets;
+        continue;
+      }
+      await write_unless_locked(redis, request_id, [
+        'RPUSH',
+        request_waiting_key(request_id),
+        (retaken ?? taken).raw,
+      ]);
+      throw serviceUnavailable(
+        'runtime.unreachable',
+        `Could not hand the answer to the replica that asked: ${error.message}`,
+        { cause: error }
+      );
     }
-  } catch (error) {
-    if (!(error instanceof RuntimeCallFailed)) throw error;
-    await write_unless_locked(redis, request_id, [
-      'RPUSH',
-      request_waiting_key(request_id),
-      taken.raw,
-    ]);
-    throw serviceUnavailable(
-      'runtime.unreachable',
-      `Could not hand the answer to the replica that asked: ${error.message}`,
-      { cause: error }
-    );
   }
   runtime_logger.info('Answered a question', { request_id, question_id: taken.future_id });
 }

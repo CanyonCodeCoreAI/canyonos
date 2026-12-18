@@ -20,6 +20,13 @@ export function unknown_workflow(workflow_id: string): AppError {
   return notFound('workflow_groups.unknown_workflow', `No workflow has the id ${workflow_id}`);
 }
 
+export function no_redis(workflow_group_id: string): AppError {
+  return conflict(
+    'workflow_groups.not_running',
+    `Workflow group ${workflow_group_id} is not running: this API knows none of its workflows`
+  );
+}
+
 export function graph_unavailable(workflow_id: string): AppError {
   return notFound(
     'workflow_groups.graph_unavailable',

@@ -2,11 +2,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { z } from 'zod';
+import type { RedisClient } from 'bun';
 
 import type { StoredWorkflow } from '@api/db/schema';
-import { badRequest, gatewayTimeout, internalError } from '@core/errors';
-import type { AppError } from '@core/errors';
+import { AppError, badRequest, gatewayTimeout, internalError } from '@core/errors';
 
+import { registry_repo } from '../registry/registry.repo';
+import { with_redis } from '../registry/registry.source';
+import { FINISHING_KEY } from '../runtime/runtime.contract';
+import { replica_output } from '../telemetry/telemetry.repo';
 import {
   applied,
   applying,
@@ -17,6 +21,7 @@ import {
 import { core_answer } from './workflow-groups.core';
 import {
   graph_unavailable,
+  no_redis,
   unknown_workflow,
   unknown_workflow_group,
 } from './workflow-groups.errors';
@@ -31,6 +36,7 @@ import type { ApplyFailure } from './workflow-groups.target';
 import type {
   DashboardRegistration,
   DashboardWorkflows,
+  Finishing,
   Generation,
   Health,
   RedisPasswordRotation,
@@ -302,8 +308,66 @@ export async function rotate_redis_password(
   return target.rotate_redis_password(workflow_group_id, row);
 }
 
+/** How long a stopped replica's stored output is shown, and of how many replicas at most. */
+const STOPPED_REPLICA_HOURS = 24;
+const STOPPED_REPLICAS_SHOWN = 5;
+
+/** The answer for FINISHING_KEY's value, `since` in epoch milliseconds or null when unset. */
+function finishing_of(since: string | null): Finishing {
+  const ms = since === null ? NaN : Number(since);
+  return Number.isFinite(ms)
+    ? { finishing: true, since: new Date(ms).toISOString() }
+    : { finishing: since !== null, since: null };
+}
+
+/** Runs `operation` against the workflow group's Redis, reached as a call to one of its workflows
+ * reaches it, so the call routes read what this writes; null when it has no workflow, or no
+ * running one in the cluster. */
+async function with_calls_redis<T>(
+  workflow_group_id: string,
+  operation: (redis: RedisClient) => Promise<T>
+): Promise<T | null> {
+  const [first] = await registry_repo.workflows_of_group(workflow_group_id);
+  if (!first) return null;
+  try {
+    return await with_redis(first.workflow_id, operation);
+  } catch (error) {
+    if (error instanceof AppError && error.code === 'registry.workflow_not_running') return null;
+    throw error;
+  }
+}
+
+/** Whether the workflow group finishes its open requests and takes no new ones; 409
+ * `not_running` while this API reaches no Redis of it. */
+export async function get_finishing(workflow_group_id: string): Promise<Finishing> {
+  const read = await with_calls_redis(workflow_group_id, async (redis) => ({
+    value: await redis.get(FINISHING_KEY),
+  }));
+  if (read === null) throw no_redis(workflow_group_id);
+  return finishing_of(read.value);
+}
+
+/** Starts (`finishing`) or ends finishing: while it lasts, the workflow group refuses new calls
+ * (409 `requests.finishing`) and webhook events (503 `webhooks.finishing`), and still serves its
+ * open requests' status, questions, answers and logs. Starting again keeps the first time. */
+export async function set_finishing(
+  workflow_group_id: string,
+  finishing: boolean
+): Promise<Finishing> {
+  const written = await with_calls_redis(workflow_group_id, async (redis) => {
+    if (!finishing) {
+      await redis.del(FINISHING_KEY);
+      return { value: null };
+    }
+    await redis.send('SET', [FINISHING_KEY, String(Date.now()), 'NX']);
+    return { value: await redis.get(FINISHING_KEY) };
+  });
+  if (written === null) throw no_redis(workflow_group_id);
+  return finishing_of(written.value);
+}
+
 /** The last `tail` lines of each running replica of the agent whose ID is `agent_id`, or of the
- * one replica whose ID it is. */
+ * one replica whose ID it is, and the stored last lines of its replicas that stopped. */
 export async function agent_logs(
   workflow_group_id: string,
   agent_id: string,
@@ -311,8 +375,14 @@ export async function agent_logs(
 ): Promise<ReplicaLogs> {
   const row = await workflow_groups_repo.find(workflow_group_id);
   const { agents } = await target.report(workflow_group_id, row);
-  const agent = agents?.find((listed) => listed.agent_id === agent_id);
-  return target.agent_logs(workflow_group_id, row, agent?.name ?? agent_id, tail);
+  const name = agents?.find((listed) => listed.agent_id === agent_id)?.name ?? agent_id;
+  const { logs } = await target.agent_logs(workflow_group_id, row, name, tail);
+  const stopped = await replica_output(workflow_group_id, name, Object.keys(logs), {
+    tail,
+    replicas: STOPPED_REPLICAS_SHOWN,
+    since_ms: STOPPED_REPLICA_HOURS * 3_600_000,
+  });
+  return { logs, stopped: Object.fromEntries(stopped) };
 }
 
 /** Registers the workflow group's workflows, which this dashboard then reads, and returns them.

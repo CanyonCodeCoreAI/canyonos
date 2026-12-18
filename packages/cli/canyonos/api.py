@@ -654,13 +654,16 @@ def controller_log(state, tail="all", follow=False):
 
 def deployed_logs(state, agent_id, tail):
     """Return the last `tail` lines of each running replica of the agent whose ID is
-    `agent_id`, or of the one replica whose ID it is, keyed by replica ID; raise ApiError
-    when the API can't say, naming the agents when it is neither."""
+    `agent_id`, or of the one replica whose ID it is, and the stored last lines of its
+    replicas that stopped, each keyed by replica ID; raise ApiError when the API can't
+    say, naming the agents when it is neither. An API from before stored output gives no
+    stopped replicas."""
     query = urllib.parse.urlencode({"tail": tail})
-    return _request(
+    answer = _request(
         state,
         "GET",
         _group_path(state, f"/logs/agents/{_quoted(agent_id)}?{query}"),
         "Read logs",
         timeout=LOGS_REQUEST_TIMEOUT_SECONDS,
-    )["logs"]
+    )
+    return answer["logs"], answer.get("stopped") or {}

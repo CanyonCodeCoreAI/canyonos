@@ -29,6 +29,8 @@ import {
   workflowSpans,
 } from '../metrics/metrics.sql';
 import {
+  LOG_SOURCE_ATTRIBUTE,
+  REPLICA_OUTPUT_SOURCE,
   RESOURCE_WORKFLOW_ATTRIBUTE,
   WORKFLOW_GROUP_ID_ATTRIBUTE,
 } from '../telemetry/telemetry.contract';
@@ -214,8 +216,11 @@ const LOG_REPLICA = sql.raw(`coalesce(
   'unknown'
 )`);
 
+// A replica's output repeats the lines its calls log, so only the agent logs route's `stopped`
+// lists it (telemetry.repo.ts replica_output).
 const log_scope = (workflow_id: string, range: TimeRange): SQL => sql`
   ${withinRange('l.time_unix_nano', range)}
+  and (l.attributes ->> ${LOG_SOURCE_ATTRIBUTE}) is distinct from ${REPLICA_OUTPUT_SOURCE}
   and (
     (l.resource_attributes ->> ${RESOURCE_WORKFLOW_ATTRIBUTE}) = ${workflow_id}
     or l.trace_id in (select trace_id from workflow_traces)

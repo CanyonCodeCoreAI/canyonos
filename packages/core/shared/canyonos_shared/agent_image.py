@@ -19,6 +19,7 @@ FLAT_SOURCES = {
     "redis_client.py": ("controller", "utils", "redis_client.py"),
     "canyonos_internal_tls.py": ("controller", "utils", "internal_tls.py"),
     "canyonos_replica_identity.py": ("controller", "utils", "replica_identity.py"),
+    "canyonos_replica_output.py": ("controller", "utils", "replica_output.py"),
     "canyonos_request_end.py": ("controller", "utils", "request_end.py"),
     "grpc_options.py": ("controller", "utils", "grpc_options.py"),
     "log_entry.py": ("controller", "utils", "log_entry.py"),

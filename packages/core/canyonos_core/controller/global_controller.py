@@ -7,6 +7,7 @@ Collector beside it, and tracks controller health in Redis."""
 # Daemon process that maintains a routing table in Redis for multiple local controllers.
 # Periodically polls Redis to check controller health and updates the routing table.
 
+import hashlib
 import json
 import logging
 import os
@@ -19,6 +20,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from functools import cached_property
 
+import grpc
 import redis
 import yaml
 from redis.exceptions import AuthenticationError
@@ -35,6 +37,8 @@ from canyonos_core.controller.lost_root_calls import LostRootCalls
 from canyonos_core.controller.orchestrator import Orchestrator, orchestrator_for
 from canyonos_core.endpoint import (
     ADDRESS_KEY,
+    APPLIED_DEPLOY_KEY,
+    FINISHING_KEY,
     WEBHOOKS_KEY,
     endpoint_record,
 )
@@ -46,7 +50,10 @@ from canyonos_core.controller.utils import (
     otel_writer,
     pricing_refresh,
 )
-from canyonos_core.controller.utils.otel_writer import send_telemetry
+from canyonos_core.controller.utils.otel_writer import (
+    send_telemetry,
+    store_replica_output,
+)
 from canyonos_core.controller.utils.container_log import dump_container_log
 from canyonos_core.controller.utils.container_names import (
     DOCKER_PROJECT_ENV,
@@ -65,7 +72,11 @@ from canyonos_core.reconciler.replicas import (
     start_local_metrics_collector,
 )
 from canyonos_core.controller.utils.config_specs import write_config_specs
-from canyonos_core.workspace_upload import code_fingerprints
+from canyonos_core.workspace_upload import (
+    code_fingerprints,
+    fingerprints,
+    workspace_digests,
+)
 from canyonos_core.controller.utils.config_env import (
     expand_env_value,
     read_dotenv,
@@ -122,6 +133,8 @@ TELEMETRY_WAIT_SECONDS = 600
 END_REQUEST_TIMEOUT_SECONDS = 10
 # How many of those failures are sent at once, off the cleanup loop.
 QUESTION_NOTE_WORKERS = 8
+# Tries of a root call sent again to a replica that answers ABORTED (_send_call).
+SEND_CALL_TRIES = 3
 # How long a replica judged lost (lost_root_calls) gets no failure of a question.
 LOST_ADDRESS_SECONDS = 600
 
@@ -432,7 +445,8 @@ class GlobalController(ControllerContext):
         identity, and the routes and webhooks the CanyonOS API serves, read from the
         validated `manifest`."""
         # In the spec, so the reconciler never sees a new code version with an old config.
-        code = code_fingerprints(self.workspace)
+        digests = workspace_digests(self.workspace)
+        code = code_fingerprints(self.workspace, digests)
         for agent_spec in self.agent_specs:
             agent_spec["code_version"] = code.get(agent_spec.get("workflow"), "")
         write_config_specs(self.agent_specs, self.redis)
@@ -447,6 +461,16 @@ class GlobalController(ControllerContext):
             json.dumps([asdict(webhook) for webhook in manifest.endpoint.webhooks]),
         )
         self.redis.replace_hash(ADDRESS_KEY, endpoint_record(manifest))
+        # A deploy takes new calls again: a flag left by an older deploy would refuse them
+        # all. A restart applies the deploy it last applied and keeps the flag.
+        applied_deploy = hashlib.sha256(
+            json.dumps(
+                [fingerprints(digests), api_key_hash_from_env(os.environ)]
+            ).encode()
+        ).hexdigest()
+        if self.redis.get(APPLIED_DEPLOY_KEY) != applied_deploy:
+            self.redis.delete(FINISHING_KEY)
+            self.redis.set(APPLIED_DEPLOY_KEY, applied_deploy)
 
     def _read_config_folder(self):
         """Parse every workflow's config files into what the workflow group publishes:
@@ -1404,6 +1428,19 @@ class GlobalController(ControllerContext):
                 logger.warning(
                     "Failed to store telemetry for host %s (non-fatal): %s", host, e
                 )
+            # Kept apart, so a failure in one does not hold up the other.
+            try:
+                store_replica_output(
+                    hosts[host],
+                    self.config.get("workflow_group_id"),
+                    self._workflow_ids(),
+                )
+            except Exception as e:
+                logger.warning(
+                    "Failed to store replica output for host %s (non-fatal): %s",
+                    host,
+                    e,
+                )
 
         with ThreadPoolExecutor(max_workers=len(hosts)) as executor:
             list(executor.map(send, hosts))
@@ -1704,6 +1741,26 @@ class GlobalController(ControllerContext):
     #  Cleanup                                                            #
     # ------------------------------------------------------------------ #
 
+    def _send_call(self, address, payload):
+        """Send a call, `payload` as JSON, to the replica at `address` (Execute), and
+        return its reply as JSON. ABORTED means the replica could not record that it
+        took the call, so it may have: the same send goes to the same replica again,
+        and runs there at most once (root_taken_key)."""
+        for attempt in range(SEND_CALL_TRIES):
+            try:
+                reply = self._get_lc_stub(address).Execute(
+                    local_controller_pb2.JsonResponse(response=payload), timeout=30
+                )
+                return reply.response
+            except grpc.RpcError as e:
+                if (
+                    not isinstance(e, grpc.Call)
+                    or e.code() != grpc.StatusCode.ABORTED
+                    or attempt == SEND_CALL_TRIES - 1
+                ):
+                    raise
+                time.sleep(1)
+
     def _get_lc_stub(self, address):
         """Get or create a cached gRPC stub for a local controller address."""
         with self._lc_stubs_lock:
@@ -1788,7 +1845,12 @@ class GlobalController(ControllerContext):
                 taken = None
             try:
                 lost_root_calls.check(
-                    self.redis, clients, self.poll_interval, self._end_request, taken
+                    self.redis,
+                    clients,
+                    self.poll_interval,
+                    self._end_request,
+                    taken,
+                    send=self._send_call,
                 )
             except Exception as e:
                 logger.warning("Root call check encountered an error: %s", e)

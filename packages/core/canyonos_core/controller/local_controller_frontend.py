@@ -318,7 +318,11 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
             return False
         if not future_id:
             return False
-        key = f"execute:{self.my_address}:{future_id}:accepted"
+        # A call sent again after its replica was lost carries a token of its own
+        # (`rerun`): a replica that kept its address takes it again.
+        rerun = json.loads(payload).get("rerun")
+        attempt = f"{future_id}:{rerun}" if rerun else future_id
+        key = f"execute:{self.my_address}:{attempt}:accepted"
         try:
             if not take:
                 return bool(self._dedup_redis.client.exists(key))
