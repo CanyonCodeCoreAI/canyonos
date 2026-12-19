@@ -10,6 +10,8 @@ directory. Runs locally, no container involved.
 import importlib.resources
 import os
 
+from canyonos_shared.agent_image import DEFAULT_IMAGE_PYTHON_VERSION
+
 from canyonos import ui
 from canyonos.constants import DEPLOYMENT_CONFIG
 
@@ -30,6 +32,8 @@ def template_files():
             # newline="": each file's own line endings, the same on every OS.
             with open(source, encoding="utf-8", newline="") as f:
                 yield relative.removesuffix(PYTHON_TEMPLATE_SUFFIX), f.read()
+    # Keeps the workflow on the Python it was made on when CanyonOS's default moves.
+    yield ".python-version", f"{DEFAULT_IMAGE_PYTHON_VERSION}\n"
 
 
 def deployment_template():

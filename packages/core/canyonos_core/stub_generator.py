@@ -20,6 +20,7 @@ import shutil
 import subprocess
 from functools import partial
 from packaging.requirements import InvalidRequirement, Requirement
+from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
 import canyonos_shared
@@ -28,7 +29,7 @@ from canyonos_core.reconciler import providers
 from canyonos_core.reconciler.providers.shared_utils.llm_gateway_env import (
     _llm_gateway_env_vars,
 )
-from canyonos_shared.agent_image import FLAT_SOURCES
+from canyonos_shared.agent_image import DEFAULT_IMAGE_PYTHON_VERSION, FLAT_SOURCES
 
 # Lowest versions the image's own code runs on; an app asking for older fails the install.
 BASE_AGENT_REQUIREMENTS = [
@@ -61,11 +62,10 @@ UV_VERSION = "0.13.8"
 UV_IMAGE = f"ghcr.io/astral-sh/uv:{UV_VERSION}@sha256:5cc1805e2426484abca4ad46ea783bab281fdb225fd82d8ce6d66a81254bac85"
 
 # The Pythons agent images run, oldest first: a .python-version picks one, and a
-# workflow without one gets the newest. The `python` matrix of
+# workflow without one gets DEFAULT_IMAGE_PYTHON_VERSION. The `python` matrix of
 # .github/workflows/agent-base.yml builds a base image for each, and that of e2e.yml tests
 # each; `bun run copied-values:check` checks both against this list.
 IMAGE_PYTHON_VERSIONS = ("3.10", "3.11", "3.12", "3.13", "3.14", "3.15")
-DEFAULT_IMAGE_PYTHON_VERSION = IMAGE_PYTHON_VERSIONS[-1]
 
 # A toy bundle's start script, and where it keeps uv and its packages: a volume every bundle shares.
 TOY_START_SCRIPT = "canyonos_toy_start.sh"
@@ -713,22 +713,44 @@ def too_new_requirements(requirements):
     return too_new
 
 
+def _forced_conflict_errors(forced_ranges):
+    """A sed script that turns each line where `uv pip check` reports a package needing
+    a version of a forced one outside the range the install allows it into an `error:`
+    line naming both, for example
+    `error: grpcio-status needs protobuf<6, but CanyonOS installs protobuf>=6.31.1,<7.`"""
+    return ";".join(
+        rf"s/^The package `\([^`]*\)` requires `\({canonicalize_name(Requirement(forced).name)}[^a-z0-9._-][^`]*\)`, but `[^`]*` is installed$"
+        rf"/error: \1 needs \2, but CanyonOS installs {forced}./p"
+        for forced in forced_ranges
+    )
+
+
 def _app_install_command(overrides, requirements, target):
-    """The shell command that installs the agent's packages with uv's `target` flag, capped at the versions CanyonOS has tested."""
+    """The shell command that installs the agent's packages with uv's `target` flag, capped at the versions CanyonOS has tested.
+    It fails when an installed package needs a version of a forced package outside the range the install allows it."""
     forced = " ".join(f"'{override}'" for override in overrides)
     asked_newer = {
         Requirement(requirement).name.lower()
         for requirement, _ in too_new_requirements(requirements)
     }
-    caps = " ".join(
-        f"'{name}<{major + 1}'"
+    caps = {
+        name: f"<{major + 1}"
         for name, major in TESTED_MAJOR_VERSIONS.items()
         if name not in asked_newer
-    )
+    }
+    # The override hides other packages' bounds from uv, but the tested cap still holds.
+    forced_ranges = [
+        f"{override},{caps[name]}"
+        if (name := Requirement(override).name) in caps
+        else override
+        for override in overrides
+    ]
+    tested = " ".join(f"'{name}{cap}'" for name, cap in caps.items())
     return f"""printf '%s\\n' {forced} > /tmp/overrides.txt \\
- && printf '%s\\n' {caps} > /tmp/tested.txt \\
+ && printf '%s\\n' {tested} > /tmp/tested.txt \\
  && uv pip install {target} -r requirements.txt --overrides /tmp/overrides.txt -c /tmp/tested.txt \\
- && (uv pip check {target} || echo "NOTE: CanyonOS forces {forced}; an incompatibility above naming one of those is a bound it could not share with the app.")"""
+ && {{ uv pip check {target} > /tmp/check.txt 2>&1; cat /tmp/check.txt; }} \\
+ && ! sed -n '{_forced_conflict_errors(forced_ranges)}' /tmp/check.txt | grep ."""
 
 
 def _dockerfile_install_steps(overrides, requirements):
@@ -740,7 +762,7 @@ RUN --mount=type=cache,target=/root/.cache/uv --mount=from={UV_IMAGE},source=/uv
 
 
 def workflow_python_version(workflow_dir):
-    """The `3.<minor>` a workflow's agents run on: its `.python-version`'s, else the newest."""
+    """The `3.<minor>` a workflow's agents run on: its `.python-version`'s, else the default."""
     python_version = DEFAULT_IMAGE_PYTHON_VERSION
     # Named from the workflow group folder the build runs in, as the user sees it.
     python_version_file = os.path.relpath(os.path.join(workflow_dir, ".python-version"))
@@ -771,7 +793,7 @@ def _agent_base_hash():
 
 
 def agent_base_image(workflow_dir):
-    """The agent base image a workflow's agents run on: its `.python-version`'s Python, else the newest."""
+    """The agent base image a workflow's agents run on: its `.python-version`'s Python, else the default."""
     return f"{AGENT_BASE_IMAGE}:py{workflow_python_version(workflow_dir)}-{_agent_base_hash()}"
 
 

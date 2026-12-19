@@ -26,10 +26,15 @@ has no single root that serves both.
 
 ## Python version
 
-Agent images run Python 3.15 by default. For an earlier one, add a
-`.python-version` file with that version, such as `3.12`, to the workflow root.
-`uv init` writes one. CanyonOS tests 3.10 to 3.15. A patch version is ignored:
-`3.12.4` runs on the same 3.12 as `3.12`.
+Agent images run Python 3.13 by default, the newest most packages publish wheels
+for. For another one, add a `.python-version` file with that version, such as `3.12`,
+to the workflow root. `uv init` and `canyonos new-app` write one. CanyonOS tests 3.10
+to 3.15. A patch version is ignored: `3.12.4` runs on the same 3.12 as `3.12`.
+
+The image has no compilers, so a package with no wheel for the agents' Python fails
+the build. It does have the shared libraries `opencv-python` and `psycopg` load:
+libGL, X11, GLib and libpq. libGL comes without Mesa's drivers, so a package that
+draws with OpenGL finds none.
 
 ## What gets installed
 
@@ -40,10 +45,13 @@ lists the base packages, the version caps and the floors the build enforces.
 - No image runs `pip install -e .` or reads `pyproject.toml` or your app's
   `requirements.txt`. A `pyproject.toml` in the copy is a plain file and puts nothing
   on `sys.path`.
-- After the install, the build runs `uv pip check` and prints a note when packages
-  conflict. The build doesn't fail on it.
 - The generated `*_pb2.py` modules check the `protobuf` floor when imported, so the
   build forces that floor even past a requirement that asks for less.
+- After the install, the build runs `uv pip check` and prints what conflicts. It fails
+  when a package needs a `protobuf` outside the range the build installs, the forced
+  floor up to the cap, and names that package, the version it needs and the range. Ask
+  for a release of the package that allows the range. If it needs protobuf 7, list
+  `protobuf>=7` yourself instead: that lifts the cap and only warns.
 - The LLM Gateway runs from its own Python 3.12 environment in the image, so its pins
   never meet yours. It gets `boto3` only when your code can import it.
 

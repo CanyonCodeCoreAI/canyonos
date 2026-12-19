@@ -13,7 +13,7 @@ the result is real. Without a request ID it checks against the one `main` saw.
 
 import os
 
-from canyonos_core.stub_generator import DEFAULT_IMAGE_PYTHON_VERSION
+from canyonos_shared.agent_image import DEFAULT_IMAGE_PYTHON_VERSION
 
 CALLERS = (
     "main",

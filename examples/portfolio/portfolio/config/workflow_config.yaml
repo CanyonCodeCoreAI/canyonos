@@ -35,10 +35,7 @@ agents:
       memory: 256
       gpu: 0
     entrypoint: agents/price_agent.py
-    requirements:
-      - yfinance
-      # lxml 6.2.1 ships no Python 3.15 wheels, the agents' default; drop once a release has them.
-      - lxml<6.2.1
+    requirements: [yfinance]
     functions:
       - name: get_history
         arguments:

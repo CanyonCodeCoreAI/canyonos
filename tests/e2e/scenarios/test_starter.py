@@ -9,10 +9,12 @@ writes none in the folder it deploys from. With no `.env`, neither its agent nor
 its endpoint gets a `DATABASE_URL`: CanyonOS gives agents no database. Deployed with
 `--no-api-key` and no CANYONOS_API_KEY, it warns that it is open, publishes an
 empty key hash, prints its curl without an Authorization header, answers without a
-key, and `canyonos list` marks it `(unauthenticated)`. A deploy that cannot come up
-names the reason: an agent whose replica cannot launch, a config
-file that is not valid YAML, with its line, or a `.python-version` outside 3.10
-to 3.15 or not saved as UTF-8."""
+key, and `canyonos list` marks it `(unauthenticated)`. Its agent can import
+opencv-python, psycopg2-binary and psycopg, whose wheels load shared libraries the
+slim image lacks. A deploy that cannot come up names the reason: an agent whose
+replica cannot launch, a config file that is not valid YAML, with its line, a
+`.python-version` outside 3.10 to 3.15 or not saved as UTF-8, or a package that needs
+a protobuf CanyonOS does not install."""
 
 import re
 
@@ -79,6 +81,15 @@ def _test(recorder, directory, keyed=True):
 
 def _manifest(directory):
     return workflow_dir(directory) / "config" / "workflow_config.yaml"
+
+
+def _add_to_my_agent(directory, line):
+    """Add `line`, a key of MyAgent's entry, to the starter's workflow config."""
+    config = _manifest(directory)
+    text = config.read_text()
+    entrypoint = "    entrypoint: agents/my_agent.py\n"
+    assert entrypoint in text, text
+    config.write_text(text.replace(entrypoint, f"{entrypoint}    {line}\n"))
 
 
 def test_new_app_deploys_and_answers(recorder, starter):
@@ -164,14 +175,45 @@ def test_new_app_agent_gets_no_database_url(recorder, starter):
         assert urls == [], f"{replica}'s DATABASE_URL: {urls}"
 
 
-def test_unlaunchable_replica_names_its_agent(recorder, starter):
-    config = _manifest(starter)
-    text = config.read_text()
-    entrypoint = "    entrypoint: agents/my_agent.py\n"
-    assert entrypoint in text, text
-    config.write_text(
-        text.replace(entrypoint, f"{entrypoint}    resources: {{cpu: 999}}\n")
+def test_agent_imports_packages_that_load_system_libraries(recorder, starter):
+    """opencv-python loads libGL and GLib, and psycopg loads libpq, at import."""
+    _add_to_my_agent(starter, "requirements: [opencv-python, psycopg2-binary, psycopg]")
+    agent = workflow_dir(starter) / "agents" / "my_agent.py"
+    agent.write_text(
+        "import cv2\nimport psycopg\nimport psycopg2\n\n" + agent.read_text()
     )
+    _deploy(recorder, starter)
+    call = _test(recorder, starter)
+    assert call.code == 0, call.output
+    result = call.json()["results"][0]["result"]
+    assert result == {"answer": "MyAgent got: hello"}, call.stdout
+
+
+@pytest.mark.parametrize(
+    ("requirement", "needs"),
+    [
+        ("grpcio-status==1.71.0", "protobuf>=5.26.1,<6.0.dev0"),
+        ("grpcio-health-checking==1.86.1", "protobuf>=7.35.1,<8.0.0"),
+    ],
+)
+def test_a_package_needing_another_protobuf_names_it(
+    recorder, starter, requirement, needs
+):
+    """grpcio-status 1.71 needs a protobuf below the floor CanyonOS forces, and
+    grpcio-health-checking 1.86.1 one above the cap it installs below."""
+    _add_to_my_agent(starter, f"requirements: [{requirement}]")
+    call = _deploy(recorder, starter, check=False)
+    assert call.code != 0, call.output
+    package = requirement.split("==")[0]
+    expected = (
+        f"✗ Root Cause: error: {package} needs {needs}, "
+        "but CanyonOS installs protobuf>=6.31.1,<7."
+    )
+    assert expected in call.output.splitlines(), call.output
+
+
+def test_unlaunchable_replica_names_its_agent(recorder, starter):
+    _add_to_my_agent(starter, "resources: {cpu: 999}")
     call = _deploy(recorder, starter, check=False)
     assert call.code != 0, call.output
     agent = qualified(workflow_dir(starter), "MyAgent")

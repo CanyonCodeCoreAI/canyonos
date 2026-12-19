@@ -2,11 +2,13 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """`canyonos new-app` through the installed command: the starter workflow it writes,
-with no workflow_group.yaml, and the folder it refuses."""
+with no workflow_group.yaml and a .python-version naming the default Python, and the
+folder it refuses."""
 
 from __future__ import annotations
 
 from canyonos_core.schema import check_workflow
+from canyonos_shared.agent_image import DEFAULT_IMAGE_PYTHON_VERSION
 
 from canyonos.new_app import template_files
 
@@ -29,6 +31,8 @@ def test_new_app_writes_a_starter_that_passes_the_manifest_schema(cli_case: CliC
     assert "Deploy it with `canyonos deploy .`" in result.stdout
     assert written_files(cli_case) == sorted(path for path, _ in template_files())
     assert "workflow_group.yaml" not in written_files(cli_case)
+    python_version = (cli_case.cwd / ".python-version").read_text(encoding="utf-8")
+    assert python_version == f"{DEFAULT_IMAGE_PYTHON_VERSION}\n"
     workflow, violations = check_workflow(str(cli_case.cwd))
     assert workflow is not None and violations == (), violations
 

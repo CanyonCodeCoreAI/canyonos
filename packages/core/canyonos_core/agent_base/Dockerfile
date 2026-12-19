@@ -6,6 +6,20 @@
 ARG PYTHON_VERSION
 FROM python:${PYTHON_VERSION}-slim
 
+# Shared libraries that common wheels load at import and slim leaves out: libGL, X11 and
+# GLib for opencv-python, libpq for psycopg. No compilers, so a package with no wheel for
+# this Python still fails to install.
+# libGL is glvnd's alone, unpacked with each package's copyright file from libglvnd0, libgl1
+# and libglx0 rather than installed: installed, libglx0 pulls in Mesa's drivers and LLVM,
+# about 275 MB that only an OpenGL context loads, and that needs a display agents don't have.
+# dpkg doesn't list the unpacked files, so a later apt-get install libgl1 still works.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libglib2.0-0 libpq5 libx11-6 \
+ && cd /tmp && apt-get download libglvnd0 libgl1 libglx0 \
+ && for deb in *.deb; do dpkg-deb --fsys-tarfile "$deb" | tar -x -C / ./usr/lib "./usr/share/doc/${deb%%_*}/copyright" || exit 1; done \
+ && ldconfig \
+ && rm -rf /tmp/*.deb /var/lib/apt/lists/*
+
 # Under /opt, not /root, so an agent run as another user (Kubernetes' restricted profile, OpenShift) can start the gateway.
 ENV UV_COMPILE_BYTECODE=1 UV_PYTHON_INSTALL_DIR=/opt/canyonos-python
 

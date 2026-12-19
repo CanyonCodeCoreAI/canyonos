@@ -28,7 +28,8 @@ my-workflow/
 │   ├── prompts.yaml
 │   └── scaling.yaml
 ├── .env.example
-└── .gitignore
+├── .gitignore
+└── .python-version
 ```
 
 | File                          | What it's for                                     | Step                                            |

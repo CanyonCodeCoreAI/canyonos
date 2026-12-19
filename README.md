@@ -34,7 +34,7 @@ Maintained by [Canyon Code](https://canyoncode.ai/).
 
 ## Requirements
 - Python 3.10+
-- Agents run on Python 3.15 by default. For an earlier one (3.10 or later), add a `.python-version` file with that version, such as `3.12`, to your workflow folder.
+- Agents run on Python 3.13 by default. For another one (3.10 to 3.15), add a `.python-version` file with that version, such as `3.12`, to your workflow folder. `canyonos new-app` writes one.
 - _Optional_: A coding agent of your choice to convert an existing workflow
 
 ## Our Principles

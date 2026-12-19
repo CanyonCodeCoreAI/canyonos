@@ -4,7 +4,8 @@
 """The core modules every agent image carries, copied flat into its root beside the
 agent's own files. `stub_generator.py` copies them; `lazy_values.py`, itself one of
 them, tells them from the workflow's code; `canyonos validate` refuses a workflow file
-that one would replace."""
+that one would replace. Also the Python an agent image runs by default, which
+`stub_generator.py` builds on and `canyonos new-app` writes."""
 
 # Each file's name in the image root, and its path under canyonos_core. The canyonos_
 # prefix keeps a generic name off the app's own files.
@@ -33,3 +34,9 @@ FLAT_SOURCES = {
 FLAT_FILES = frozenset(FLAT_SOURCES)
 # The flat files a replica runs: the output wrapper, which runs the Local Controller.
 REPLICA_COMMAND = ("canyonos_replica_output.py", "local_controller.py")
+
+# The Python agents run on when their workflow has no .python-version, one of
+# stub_generator.IMAGE_PYTHON_VERSIONS, and what `canyonos new-app` writes in one: the
+# newest most packages publish wheels for, since a package with none fails the build
+# for want of a compiler.
+DEFAULT_IMAGE_PYTHON_VERSION = "3.13"
