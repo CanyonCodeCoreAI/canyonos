@@ -1,13 +1,35 @@
 {
   "about": [
     "What every orchestrator owes a replica and the Global Controller, on every target: the env a replica starts with, its ID, its record and the keys around it in the workflow group's Redis.",
-    "On Docker and EC2 the reconciler provides it (reconciler/replicas.py, replica_provisioner.py, routing.py); on Kubernetes the operator (internal/builders, internal/redisstate). Neither side reads this file: tests/e2e/replica_contract.py checks a running workflow group against it on both targets, and the operator's envtest suites check what the operator writes.",
+    "On Docker and EC2 the reconciler provides it (reconciler/replicas.py, replica_provisioner.py, routing.py); on Kubernetes the operator (internal/builders, internal/redisstate). Neither side reads this file: tests/e2e/replica_contract.py checks a running workflow group against it on both targets, and the operator's envtest suites check what the operator writes. Both also check their side's replica ID function (core's controller/utils/replica_identity.replica_id, the operator's redisstate.ReplicaID) against `replica_id.examples`, so changing how one builds an ID without the other fails a check.",
     "Each kind of replica lists the env both targets give it (`both`), the env its image carries (`image`, from the build both targets share), what either gives only when the workflow group's Redis needs it (`optional`), and what one target alone gives (`docker`, `kubernetes`, `venv`): those are known differences, which `known_differences` explains. Any other CANYONOS_* or LLM gateway variable fails the check. A record lists the fields every record has (`both`), those only one target writes (`docker`, `kubernetes`, `venv`), and those a target writes only in some states (`sometimes`); any other field fails the check."
   ],
   "replica_id": {
     "format": "<agent>-<the first 8 hex digits of the replica's UID>",
     "pattern": "^.+-[0-9a-f]{8}$",
-    "built_from": ["CANYONOS_REPLICA_AGENT", "CANYONOS_REPLICA_UID"]
+    "built_from": ["CANYONOS_REPLICA_AGENT", "CANYONOS_REPLICA_UID"],
+    "examples": [
+      {
+        "agent": "HelloAgent",
+        "uid": "3f2a9c1e-7b4d-4e8a-9c2f-1d3e5a7b9c0d",
+        "replica_id": "HelloAgent-3f2a9c1e"
+      },
+      {
+        "agent": "Alpha",
+        "uid": "1A2B3C4D-5E6F-4A7B-8C9D-0E1F2A3B4C5D",
+        "replica_id": "Alpha-1a2b3c4d"
+      },
+      {
+        "agent": "Alpha",
+        "uid": "1a2b-3c4d-5e6f-4a7b-8c9d0e1f2a3b",
+        "replica_id": "Alpha-1a2b3c4d"
+      },
+      {
+        "agent": "web-agent",
+        "uid": "0e1f2a3b4c5d4e6f8a7b9c0d1e2f3a4b",
+        "replica_id": "web-agent-0e1f2a3b"
+      }
+    ]
   },
   "env": {
     "agent": {

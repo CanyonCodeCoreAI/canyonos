@@ -4,7 +4,9 @@
 """A running workflow group checked against the replica contract,
 packages/core/canyonos_core/controller/replica_contract.json, the same way on every
 target: each replica's record and the keys around it in the workflow group's Redis, the
-env the replica runs with, and the ID the calls it ran carry.
+env the replica runs with, and the ID the calls it ran carry. It also checks core's
+replica_id against the contract's example IDs, which the operator's envtest suites
+check its redisstate.ReplicaID against.
 
 cases/test_8_replica_contract.py runs it on Docker and venv. On Kubernetes,
 scripts/kind/e2e.sh runs this file, which reads each pod's env with `kubectl exec`:
@@ -60,8 +62,9 @@ def problems(
     ignored: Callable[[str], bool] = lambda name: False,
 ) -> Iterator[str]:
     """One line for each way the workflow group in `redis_client` breaks the contract on
-    `target`. `env_of` reads a replica's env; `ignored` names env the platform adds
-    that no orchestrator sets, such as Kubernetes' service links."""
+    `target`, and for each of the contract's example IDs that core's replica_id does not
+    build. `env_of` reads a replica's env; `ignored` names env the platform adds that no
+    orchestrator sets, such as Kubernetes' service links."""
     terms = contract()
     keys = terms["keys"]
     others = [name for name in TARGETS if name != target]
@@ -73,6 +76,11 @@ def problems(
             records[key.removeprefix("agent_instance:")] = record
     if not records:
         yield "no replica has a finished record"
+    for example in terms["replica_id"]["examples"]:
+        agent, uid, wanted = example["agent"], example["uid"], example["replica_id"]
+        built = replica_id(agent, uid)
+        if built != wanted:
+            yield f"replica_id makes {built} of {agent} and {uid}, not {wanted}"
 
     for name, record in records.items():
         agent = record.get("agent_name", "")

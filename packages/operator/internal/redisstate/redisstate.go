@@ -48,7 +48,9 @@ type Replica struct {
 // ReplicaID is a replica's ID, as core names it: its agent and the first 8 hex digits
 // of its UID, here its pod's (HelloAgent-3f2a9c1e). The pod builds the same ID from the
 // CANYONOS_REPLICA_AGENT and CANYONOS_REPLICA_UID it is given (core's
-// controller/utils/replica_identity.py), so a replaced pod gets a new one.
+// controller/utils/replica_identity.py), so a replaced pod gets a new one. Core's
+// replica contract gives example IDs that both are checked against
+// (replica_id.examples), so change them with either.
 func ReplicaID(agentName, uid string) string {
 	hex := strings.ToLower(strings.ReplaceAll(uid, "-", ""))
 	return agentName + "-" + hex[:min(8, len(hex))]

@@ -288,6 +288,7 @@ var _ = Describe("CanyonAgent controller", func() {
 		Expect(record).To(HaveKeyWithValue("replica_uid", string(first.UID)))
 		Expect(record["replica_id"]).To(MatchRegexp(`^HelloAgent-[0-9a-f]{8}$`))
 		expectRecordKeepsContract(record)
+		expectReplicaIDKeepsContract()
 		Expect(rdb.Get(ctx, redisstate.DesiredReplicasKey(agentName)).Val()).To(Equal("2"))
 		Expect(rdb.HGet(ctx, redisstate.StatefulKey, agentName).Val()).To(Equal("true"))
 

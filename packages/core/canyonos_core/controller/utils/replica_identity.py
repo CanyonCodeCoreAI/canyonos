@@ -8,7 +8,8 @@ replica: the reconciler draws a UUID, and on Kubernetes the operator hands each 
 pod UID. The replica and the record of it both build the ID from those two with
 `replica_id`, so they always name it the same, and a replacement never takes the ID of
 the replica it replaces. The operator builds it the same way in Go
-(`internal/redisstate.ReplicaID`).
+(`internal/redisstate.ReplicaID`); the replica contract's `replica_id.examples`
+(replica_contract.json) are checked against both, so change them with either.
 
 Stdlib only: agent images import it flat, as `canyonos_replica_identity`.
 """

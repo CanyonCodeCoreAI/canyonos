@@ -13,6 +13,8 @@ import (
 
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
+
+	"github.com/CanyonCodeCoreAI/canyonos-internal/packages/operator/internal/redisstate"
 )
 
 // replicaContract is core's replica contract
@@ -25,6 +27,12 @@ type replicaContract struct {
 	}
 	LLMGatewayEnv map[string]string `json:"llm_gateway_env"`
 	Record        struct{ Both, Docker, Kubernetes []string }
+	ReplicaID     struct {
+		Examples []struct {
+			Agent, UID string
+			ReplicaID  string `json:"replica_id"`
+		}
+	} `json:"replica_id"`
 }
 
 func loadReplicaContract() replicaContract {
@@ -82,4 +90,16 @@ func expectRecordKeepsContract(record map[string]string) {
 		fields = append(fields, field)
 	}
 	Expect(fields).To(ConsistOf(append(append([]string{}, contract.Record.Both...), contract.Record.Kubernetes...)))
+}
+
+// expectReplicaIDKeepsContract checks redisstate.ReplicaID builds each ID the contract
+// gives as an example. tests/e2e/replica_contract.py checks core's replica_id against
+// the same examples, so the operator and core name a replica alike.
+func expectReplicaIDKeepsContract() {
+	examples := loadReplicaContract().ReplicaID.Examples
+	Expect(examples).NotTo(BeEmpty(), "the contract gives no replica ID examples")
+	for _, example := range examples {
+		Expect(redisstate.ReplicaID(example.Agent, example.UID)).To(Equal(example.ReplicaID),
+			"the ID of a replica of %s with UID %s", example.Agent, example.UID)
+	}
 }
