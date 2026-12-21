@@ -7,9 +7,12 @@ site_description: The One Platform for Scaling your Multi-Agent Apps
 repo_url: https://github.com/CanyonCodeCoreAI/canyonos
 edit_uri: blob/main/docs/
 docs_dir: docs
+# The desktop app page is left out until CanyonOS Desktop is released; remove it here and
+# uncomment its nav entry then.
 exclude_docs: |
   /README.md
   /overrides/
+  /guides/DESKTOP_APP.md
 theme:
   name: readthedocs
   # Adds the description and preview image to every page (overrides/main.html).
@@ -31,7 +34,7 @@ nav:
   - Getting started:
       - Installation: INSTALLATION.md
       - MCP server: guides/MCP.md
-      - Desktop app: guides/DESKTOP_APP.md
+      # - Desktop app: guides/DESKTOP_APP.md
       - How it works: HOW_IT_WORKS.md
       - What CanyonOS offers: guides/COMPARISONS.md
       - All guides: guides/README.md

@@ -1,8 +1,11 @@
 # MCP server
 
 The CanyonOS MCP server lets an AI tool, such as Claude Code, Codex or Cursor, deploy and
+operate your workflows: on this computer and on your own machines.
+<!-- Until the CanyonOS platform is released:
 operate your workflows: on this computer, on your own machines, and on CanyonOS Stage and
 Production.
+-->
 
 ## Requirements
 
@@ -44,11 +47,13 @@ An AI tool that takes a command instead starts the server through npx:
 }
 ```
 
+<!-- Until the CanyonOS platform and desktop app are released:
 ## Stage and Production
 
 Deploying to CanyonOS Stage or Production needs a CanyonOS account. Ask your AI tool to sign
 in to CanyonOS, and it opens the sign-in page in your browser. The sign-in is shared with
 the `canyonos` CLI and the [desktop app](DESKTOP_APP.md).
+-->
 
 ## Upgrade
 

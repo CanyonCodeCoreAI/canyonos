@@ -101,8 +101,11 @@ framework, see [Convert an existing workflow](guides/CONVERT_WORKFLOW.md). For a
 first run with a ready-made workflow, run `canyonos quickstart`; its first workflow,
 Hello World, needs no key.
 
+To use CanyonOS from Claude Code, Codex or Cursor, install the [MCP server](guides/MCP.md).
+<!-- Until CanyonOS Desktop is released:
 To use CanyonOS from Claude Code, Codex or Cursor, install the [MCP server](guides/MCP.md),
 or the [desktop app](guides/DESKTOP_APP.md), which connects your AI tools for you.
+-->
 
 ## Upgrade
 

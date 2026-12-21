@@ -4,7 +4,9 @@
 
 - [Installation](../INSTALLATION.md): install the CLI and check your machine.
 - [MCP server](MCP.md): deploy and operate workflows from Claude Code, Codex or Cursor.
+<!-- Until CanyonOS Desktop is released:
 - [Desktop app](DESKTOP_APP.md): sign in and connect your AI tools from one app.
+-->
 - [How it works](../HOW_IT_WORKS.md): what runs where when you deploy.
 - [What CanyonOS offers](COMPARISONS.md): what CanyonOS covers, and what it works with.
 
