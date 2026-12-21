@@ -26,7 +26,7 @@ from canyonos.api import (
     delete_workflow_group,
     docker_api_headers,
     is_running,
-    put_dashboard,
+    put_registration,
     workflow_group_status,
 )
 from canyonos.auth import API_KEY_HASH_ENV, hash_api_key
@@ -37,7 +37,7 @@ from canyonos.constants import (
     local_redis_port,
     read_config,
 )
-from canyonos.dashboard_stack import (
+from canyonos.stack import (
     PhaseFailure,
     _endpoint_healthy,
     _stack_secrets,
@@ -220,7 +220,7 @@ def ensure_ready():
 
 def bring_up(key, banner):
     """Start this machine's CanyonOS API, write the env the API starts the Global
-    Controller with, and register the workflow group with the dashboard. A running
+    Controller with, and register the workflow group with the API. A running
     Global Controller is stopped first when its env changes."""
     api = state()
     env_path = (
@@ -256,18 +256,18 @@ def bring_up(key, banner):
         }
         make_private_dir(env_path.parent)
         write_private_file(env_path, json.dumps(controller_env))
-    registered = put_dashboard(
+    registered = put_registration(
         api,
         {
             "workflows": deployment.workflow_names_by_id(),
             "redis_host": deployment.redis_container_name(),
             "redis_port": int(controller_env[REDIS_PORT_ENV]),
             "redis_password": controller_env[PASSWORD_ENV],
-            "redis_tls": internal_ca.client_certificate("dashboard"),
+            "redis_tls": internal_ca.client_certificate("api"),
         },
     )
     names = ", ".join(workflow["name"] for workflow in registered["workflows"])
-    ui.ok(f"Registered {names} with the dashboard")
+    ui.ok(f"Registered {names} with the CanyonOS API")
 
 
 def reachable_url(url, state):

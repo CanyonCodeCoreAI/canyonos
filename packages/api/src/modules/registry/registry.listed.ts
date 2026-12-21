@@ -8,9 +8,9 @@ import { LOG_DOMAINS, logger } from '@core/logger';
 
 import { RedisClientTlsSchema } from './registry.types';
 
-// On Kubernetes one dashboard serves every workflow group, each with its own Redis. The
+// On Kubernetes one API serves every workflow group, each with its own Redis. The
 // CanyonOS operator lists them, one entry per CanyonProject, with how to reach and sign in to
-// each Redis, in a Secret the dashboard mounts as a file (CANYONOS_PROJECTS_FILE); nothing posts
+// each Redis, in a Secret the API mounts as a file (CANYONOS_PROJECTS_FILE); nothing posts
 // registrations. The workflows of each come from its Redis (registry.service.ts). On Docker
 // there is no file and nothing here changes.
 

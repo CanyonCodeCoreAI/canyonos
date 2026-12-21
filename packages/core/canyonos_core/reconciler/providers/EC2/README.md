@@ -13,7 +13,7 @@
 ## AWS-side setup
 
 - **Security group** (everything is inbound, same permissions needed for outbound unless you allow all outbound traffic)
-  - The endpoint and dashboard run on the host, not on a launched machine. Their ports are by default 8080 and 8081, and are referred as such below
+  - The CanyonOS API and the dashboard run on the host, not on a launched machine. Their ports are by default 8080 and 8081, and are referred as such below
   - On the machines' security group, ports 50051–50150, 6379, and 22 need to be accessible by the security group itself; replicas sharing a machine publish on 50051, 50052 and up, on the machine's private IP only. The host must run inside the same VPC, since it reaches every machine over its private IP.
     - 50051–50150 and 6379 must be accessible over custom TCP.
     - 22 must be accessible over ssh.

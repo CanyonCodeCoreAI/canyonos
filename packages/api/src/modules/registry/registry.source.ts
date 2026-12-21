@@ -25,16 +25,16 @@ import type { ListedWorkflowGroup } from './registry.listed';
 import type { WorkflowGroupRegistration } from './registry.repo';
 import type { RedisClientTls, RegisteredWorkflow } from './registry.types';
 
-// Where the dashboard learns which workflow groups run and how to reach each one's Redis. On
+// Where the API learns which workflow groups run and how to reach each one's Redis. On
 // Docker, `canyonos deploy` registers each workflow group (registry.service.ts) before its Global
-// Controller starts, and a dashboard started next to one controller registers that one's
+// Controller starts, and an API started next to one controller registers that one's
 // workflows itself (bootstrap_registry). On Kubernetes the operator lists the workflow groups
-// (registry.listed.ts) and the dashboard stores the workflows each group's Redis names. Each is a
+// (registry.listed.ts) and the API stores the workflows each group's Redis names. Each is a
 // RegistrySource; registry_source() picks one. A workflow stays in its workflow group: each of
 // these moves one into another workflow group only out of one it may take from, so a workflow
 // group's key never reads another's history (registry.repo.ts).
 
-/** How often the operator's list (Kubernetes) is brought into the dashboard. */
+/** How often the operator's list (Kubernetes) is brought into the API. */
 const SYNC_MS = 10_000;
 
 const registry_logger = logger.child({ domain: LOG_DOMAINS.DB });
@@ -81,7 +81,7 @@ export async function save_controller_workflows(
 }
 
 /** The row of the workflow group the configured controller runs, with the key hash it published
- * (`auth:api_key_hash`, "" for none), so the dashboard lists its workflows and its key signs in;
+ * (`auth:api_key_hash`, "" for none), so the API lists its workflows and its key signs in;
  * nothing while the controller has not published its hash yet, or published one that is no
  * sha256, which the next start reads again. */
 async function adopt_controller_workflow_group(
@@ -101,10 +101,10 @@ async function adopt_controller_workflow_group(
 }
 
 /** Registers the workflows of a controller on the configured Redis (CANYONOS_REDIS_HOST and
- * CANYONOS_REDIS_PORT), for a dashboard run beside one that no `canyonos deploy` registers, as
+ * CANYONOS_REDIS_PORT), for an API run beside one that no `canyonos deploy` registers, as
  * self-host does, and its workflow group with the API key hash it published. Docker deploys
  * register themselves (register_workflow_group), so no controller there, or none that published
- * its identity, is the usual case and only logged at debug; the dashboard starts either way. */
+ * its identity, is the usual case and only logged at debug; the API starts either way. */
 async function bootstrap_registry(): Promise<void> {
   const redis: RegisteredRedis = {
     redis_host: config.canyonos.redisHost,
@@ -135,7 +135,7 @@ async function bootstrap_registry(): Promise<void> {
   }
 }
 
-// On Kubernetes nothing posts registrations: the dashboard stores the workflows each listed
+// On Kubernetes nothing posts registrations: the API stores the workflows each listed
 // workflow group's Global Controller publishes in its Redis (`controller:identity` `workflows`),
 // by workflow id, with their workflow group, so each workflow's routes reach the
 // group's Redis through it.
@@ -144,7 +144,7 @@ async function bootstrap_registry(): Promise<void> {
 const stored = new Map<string, string>();
 
 /** Stores each workflow the listed workflow group's Redis names, and removes the row an older
- * dashboard stored for the group itself. A workflow another listed workflow group holds stays
+ * API stored for the group itself. A workflow another listed workflow group holds stays
  * its own, and is logged: a Redis may name any id, and the one that runs it had it first; one a
  * workflow group the operator no longer lists held moves in. */
 async function sync_listed_group(entry: ListedWorkflowGroup, listed: Set<string>): Promise<void> {
@@ -203,7 +203,7 @@ export function forget_synced_workflows(): void {
   stored.clear();
 }
 
-/** Where the dashboard learns which workflow groups run and how to reach each one's Redis. */
+/** Where the API learns which workflow groups run and how to reach each one's Redis. */
 export interface RegistrySource {
   /** At API start: brings the registry up to date with the source; a loop to stop, or null. */
   start(): Promise<{ stop(): void } | null>;

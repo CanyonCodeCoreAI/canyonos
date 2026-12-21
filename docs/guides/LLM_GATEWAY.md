@@ -2,10 +2,10 @@
 
 Every model call an agent makes goes through the LLM Gateway inside the agent's
 container. With no setup, every agent can call every model, and the gateway records each
-call's tokens and cost on its request for the [dashboard](DASHBOARD.md). That record
-needs calls sent with httpx, as the OpenAI and Anthropic SDKs do, or boto3; see
-[Code that bypasses the gateway](#code-that-bypasses-the-gateway). How the gateway
-is built is in [LLM Gateway architecture](../architecture/LLM_GATEWAY.md).
+call's tokens and cost on its request, which the [dashboard](DASHBOARD.md) shows. That
+record needs calls sent with httpx, as the OpenAI and Anthropic SDKs do, or boto3; see
+[Code that bypasses the gateway](#code-that-bypasses-the-gateway). How the gateway is
+built is in [LLM Gateway architecture](../architecture/LLM_GATEWAY.md).
 
 **Estimated time:** a few minutes. Allowing or capping a model is one entry in
 `llms.yaml` and one `canyonos sync`; see

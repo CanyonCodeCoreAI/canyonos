@@ -58,7 +58,7 @@ API_KEY = "quickstart-e2e-key-7f3a"
 NEXT_API_KEY = "quickstart-e2e-key-9c1d"
 OPEN_WARNING = (
     "This workflow group has no API key: anyone who reaches the CanyonOS API can call "
-    "its workflows and its dashboard routes. Set one with --api-key <key>."
+    "its workflows and read or change them. Set one with --api-key <key>."
 )
 
 

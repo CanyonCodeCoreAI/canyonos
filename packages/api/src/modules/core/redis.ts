@@ -108,7 +108,7 @@ async function connect_failure(error: unknown, target: RedisTarget): Promise<App
   if (!(error instanceof ConnectTimedOut) && (await refuses_sign_in(target))) {
     return badGateway(
       'registry.redis_auth_failed',
-      "This workflow group's Redis refused the password the dashboard holds for it. Deploy it again with `canyonos deploy` from its folder to register its current password.",
+      "This workflow group's Redis refused the password the CanyonOS API holds for it. Deploy it again with `canyonos deploy` from its folder to register its current password.",
       { cause: error }
     );
   }

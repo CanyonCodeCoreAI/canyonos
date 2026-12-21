@@ -294,7 +294,7 @@ export interface paths {
     };
     /**
      * Stream request events
-     * @description Server-Sent Events, one per event the endpoint publishes while the caller listens: today a request waiting for approval, as `{request_id, status: "waiting_for_approval", question}` with `question` shaped like an entry of `GET /status/<request_id>`'s `questions`. Nothing is replayed; read `/status` on connecting. 409 while the dashboard knows no Redis of the deploy.
+     * @description Server-Sent Events, one per event the endpoint publishes while the caller listens: today a request waiting for approval, as `{request_id, status: "waiting_for_approval", question}` with `question` shaped like an entry of `GET /status/<request_id>`'s `questions`. Nothing is replayed; read `/status` on connecting. 409 while the API knows no Redis of the deploy.
      */
     get: operations['getWorkflowGroupEvents'];
     put?: never;
@@ -391,6 +391,30 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/v1/workflow-groups/{workflow_group_id}/registration': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Register workflows with the CanyonOS API
+     * @description Stores the name of each workflow, by `workflow_id`, with the Redis connection of the workflow group. The connection includes the container name, port and password. It also includes a client certificate when Redis accepts only TLS. `canyonos deploy` calls this route after it creates the Global Controller container and before it starts it. The API does not connect to Redis during this call. The status route and the workflow routes use the connection once the deploy runs.
+     *
+     *     Returns the workflows with the names the API knows them by. A workflow that is already registered keeps its name. To move a workflow from another workflow group, the caller must also open that group with its key, the deploy key, or because it has no key. Otherwise the API returns 409 `registry.workflow_taken`.
+     *
+     *     On Docker, the body is required. A request without a body returns 422 `workflow_groups.registration_required`. Returns 404 if the workflow group has no container or upload. On Kubernetes, the registry of the operator already lists the workflow group. The API ignores the body and returns the workflows it knows for the group.
+     */
+    put: operations['putWorkflowGroupRegistration'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/v1/workflow-groups/{workflow_group_id}/dashboard': {
     parameters: {
       query?: never;
@@ -400,12 +424,15 @@ export interface paths {
     };
     get?: never;
     /**
-     * Register workflows with the dashboard
-     * @description Stores the name of each workflow, by `workflow_id`, with the Redis connection of the workflow group. The connection includes the container name, port and password. It also includes a client certificate when Redis accepts only TLS. `canyonos deploy` calls this route after it creates the Global Controller container and before it starts it. The API does not connect to Redis during this call. The status route and the dashboard use the connection once the deploy runs.
+     * Register workflows with the CanyonOS API (deprecated)
+     * @deprecated
+     * @description Deprecated, and removed in v0.2.6: call `PUT /v1/workflow-groups/{workflow_group_id}/registration`, which answers the same.
      *
-     *     Returns the workflows with their dashboard names. A workflow that is already registered keeps its name. To move a workflow from another workflow group, the caller must also open that group with its key, the deploy key, or because it has no key. Otherwise the API returns 409 `registry.workflow_taken`.
+     *     Stores the name of each workflow, by `workflow_id`, with the Redis connection of the workflow group. The connection includes the container name, port and password. It also includes a client certificate when Redis accepts only TLS. `canyonos deploy` calls this route after it creates the Global Controller container and before it starts it. The API does not connect to Redis during this call. The status route and the workflow routes use the connection once the deploy runs.
      *
-     *     On Docker, the body is required. A request without a body returns 422 `workflow_groups.registration_required`. Returns 404 if the workflow group has no container or upload. On Kubernetes, the registry of the operator already lists the workflow group. The API ignores the body and returns the workflows the dashboard knows for the group.
+     *     Returns the workflows with the names the API knows them by. A workflow that is already registered keeps its name. To move a workflow from another workflow group, the caller must also open that group with its key, the deploy key, or because it has no key. Otherwise the API returns 409 `registry.workflow_taken`.
+     *
+     *     On Docker, the body is required. A request without a body returns 422 `workflow_groups.registration_required`. Returns 404 if the workflow group has no container or upload. On Kubernetes, the registry of the operator already lists the workflow group. The API ignores the body and returns the workflows it knows for the group.
      */
     put: operations['putWorkflowGroupDashboard'];
     post?: never;
@@ -1421,7 +1448,7 @@ export interface components {
       cert: string;
       key: string;
     };
-    DashboardRegistration: {
+    WorkflowGroupRegistration: {
       workflows: {
         [key: string]: string;
       };
@@ -1432,12 +1459,12 @@ export interface components {
       redis_password: string;
       redis_tls: components['schemas']['RedisClientTls'] | null;
     };
-    DashboardWorkflow: {
+    RegisteredWorkflow: {
       workflow_id: string;
       name: string;
     };
-    DashboardWorkflows: {
-      workflows: components['schemas']['DashboardWorkflow'][];
+    RegisteredWorkflows: {
+      workflows: components['schemas']['RegisteredWorkflow'][];
     };
     WorkflowGroupError: {
       /** @enum {string} */
@@ -4450,6 +4477,142 @@ export interface operations {
       };
     };
   };
+  putWorkflowGroupRegistration: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        workflow_group_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['WorkflowGroupRegistration'];
+        'application/x-www-form-urlencoded': components['schemas']['WorkflowGroupRegistration'];
+        'multipart/form-data': components['schemas']['WorkflowGroupRegistration'];
+      };
+    };
+    responses: {
+      /** @description Response for status 200 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RegisteredWorkflows'];
+        };
+      };
+      /** @description Response for status 400 */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 401 */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 403 */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 404 */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 409 */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 413 */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 422 */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 429 */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 500 */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 502 */
+      502: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 503 */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      /** @description Response for status 504 */
+      504: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+    };
+  };
   putWorkflowGroupDashboard: {
     parameters: {
       query?: never;
@@ -4461,9 +4624,9 @@ export interface operations {
     };
     requestBody: {
       content: {
-        'application/json': components['schemas']['DashboardRegistration'];
-        'application/x-www-form-urlencoded': components['schemas']['DashboardRegistration'];
-        'multipart/form-data': components['schemas']['DashboardRegistration'];
+        'application/json': components['schemas']['WorkflowGroupRegistration'];
+        'application/x-www-form-urlencoded': components['schemas']['WorkflowGroupRegistration'];
+        'multipart/form-data': components['schemas']['WorkflowGroupRegistration'];
       };
     };
     responses: {
@@ -4473,7 +4636,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['DashboardWorkflows'];
+          'application/json': components['schemas']['RegisteredWorkflows'];
         };
       };
       /** @description Response for status 400 */

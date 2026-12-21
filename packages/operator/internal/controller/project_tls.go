@@ -28,7 +28,7 @@ type projectTLS struct {
 }
 
 // reconcileTLS keeps the project's CA and the certificates of its Redis, global
-// controller and outside clients (the operator and the dashboard), each in a
+// controller and outside clients (the operator and the CanyonOS API), each in a
 // Secret of its own (builders/tls.go). Nothing for a project on an external Redis.
 func (r *CanyonProjectReconciler) reconcileTLS(
 	ctx context.Context, project *canyonosv1alpha1.CanyonProject,

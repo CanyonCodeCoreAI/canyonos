@@ -204,7 +204,7 @@ def _running_state():
         return None
     if "api_url" not in state:
         # Imported here: serve imports the stack, which this module has no need of.
-        from canyonos.dashboard_stack import api_https
+        from canyonos.stack import api_https
         from canyonos.serve import ensure_api
 
         ensure_api(api_https())

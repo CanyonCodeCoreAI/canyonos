@@ -241,7 +241,7 @@ class RedisClientTls(TypedDict, closed=True):
     key: str
 
 
-class DashboardRegistration(TypedDict, closed=True):
+class WorkflowGroupRegistration(TypedDict, closed=True):
     workflows: dict[str, str]
     redis_host: str
     redis_port: int
@@ -250,13 +250,13 @@ class DashboardRegistration(TypedDict, closed=True):
     redis_tls: RedisClientTls | None
 
 
-class DashboardWorkflow(TypedDict, closed=True):
+class RegisteredWorkflow(TypedDict, closed=True):
     workflow_id: str
     name: str
 
 
-class DashboardWorkflows(TypedDict, closed=True):
-    workflows: list[DashboardWorkflow]
+class RegisteredWorkflows(TypedDict, closed=True):
+    workflows: list[RegisteredWorkflow]
 
 
 class Detail(TypedDict, closed=True):

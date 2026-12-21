@@ -58,10 +58,10 @@ type CanyonProjectReconciler struct {
 	// caches them, which would mean listing and watching every Secret it can see.
 	APIReader         client.Reader
 	OperatorNamespace string
-	// DashboardNamespace is the cluster dashboard's, empty for none: its API may read
+	// APINamespace is the cluster CanyonOS API's, empty for none: the API may read
 	// each project's Redis, and each global controller sends it telemetry.
-	DashboardNamespace string
-	RedisImage         string
+	APINamespace string
+	RedisImage   string
 	// ControllerImage is the canyonos-core image matching this operator's release.
 	ControllerImage string
 	// RedisFor opens a project's Redis, where its agents' replicas and routing are written.
@@ -257,7 +257,7 @@ func (r *CanyonProjectReconciler) reconcileGC(
 		return partState{}, err
 	}
 
-	want := builders.GCDeployment(project, r.controllerImage(project), r.DashboardNamespace)
+	want := builders.GCDeployment(project, r.controllerImage(project), r.APINamespace)
 	builders.StampRedisLogin(&want.Spec.Template, login)
 	builders.StampTLS(&want.Spec.Template, certificate)
 	builders.StampAPIKey(&want.Spec.Template, builders.SecretVersion(key))
@@ -463,7 +463,7 @@ func (r *CanyonProjectReconciler) reconcileRedis(
 	}
 
 	if err := r.ensurePolicy(ctx, project,
-		builders.RedisNetworkPolicy(project, r.OperatorNamespace, r.DashboardNamespace)); err != nil {
+		builders.RedisNetworkPolicy(project, r.OperatorNamespace, r.APINamespace)); err != nil {
 		return nil, false, err
 	}
 
@@ -488,7 +488,7 @@ func (r *CanyonProjectReconciler) reconcilePodsPolicy(
 	ctx context.Context, project *canyonosv1alpha1.CanyonProject,
 ) error {
 	return r.ensurePolicy(ctx, project,
-		builders.PodsNetworkPolicy(project, r.OperatorNamespace, r.DashboardNamespace))
+		builders.PodsNetworkPolicy(project, r.OperatorNamespace, r.APINamespace))
 }
 
 // ensureRedisSecret returns the project's Redis Secret, creating it with a new random

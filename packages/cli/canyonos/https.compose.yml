@@ -16,7 +16,7 @@ services:
   # when Caddy stops, the API and its port keep running, and Caddy restarts alone.
   https:
     image: ${CANYONOS_API_IMAGE}
-    container_name: canyonos-dashboard-https
+    container_name: canyonos-https
     restart: unless-stopped
     # You, as the CLI wrote in the stack's `.env`, so `canyonos clean --all` can remove
     # what Caddy writes in the folder below.

@@ -38,7 +38,7 @@ SCHEMA_ERROR = rf"CANYON-SCHEMA {ECHO}/config/workflow_config\.yaml:1"
 STOPPED = "Fix the workflow errors"
 OPEN_WARNING = (
     "This workflow group has no API key: anyone who reaches the CanyonOS API can call "
-    "its workflows and its dashboard routes. Set one with --api-key <key>."
+    "its workflows and read or change them. Set one with --api-key <key>."
 )
 
 
@@ -47,7 +47,7 @@ def _stop_what_the_deploy_started(cli_case: CliCase) -> Iterator[None]:
     """A deploy brings up this machine's CanyonOS API, which outlives the case's home;
     stop it and what it runs, so the next case finds no API but its own."""
     yield
-    if (cli_case.home / ".canyonos" / "dashboard" / ".env").exists():
+    if (cli_case.home / ".canyonos" / "stack" / ".env").exists():
         cli_case.run_cli(["stop", "--all"], timeout=300, env=runtime_environment())
 
 

@@ -57,7 +57,7 @@ REDIS_KEYS = frozenset(
 NO_ENDPOINT_EXPOSURE = (
     "is no longer used: each workflow is called through the CanyonOS API at "
     "`/<workflow_id>`; expose the API with the operator chart's "
-    "`dashboard.api.ingress` -- remove it"
+    "`api.ingress` -- remove it"
 )
 
 # What the workflow group's own objects are named after, as an agent's objects are

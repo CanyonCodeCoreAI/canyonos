@@ -5,7 +5,7 @@
  * Publishes to the Redis at `CANYONOS_REDIS_HOST`:`CANYONOS_REDIS_PORT` what the Global
  * Controller of a self-hosted workflow group publishes to its own: its identity, one workflow,
  * and its API key's sha256. `playwright.config.ts` runs it before the first API starts, which
- * then finds that workflow group and its key as a dashboard beside a controller does.
+ * then finds that workflow group and its key as a CanyonOS API beside a controller does.
  */
 
 import { RedisClient } from 'bun';

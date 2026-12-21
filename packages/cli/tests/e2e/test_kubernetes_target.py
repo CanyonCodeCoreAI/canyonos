@@ -69,7 +69,7 @@ elif args[:2] == ["config", "current-context"]:
     print("kind-e2e")
 elif "port-forward" in args and os.path.exists(os.path.join(here, "no-api")):
     # A cluster without CanyonOS: the API's namespace isn't there.
-    print('Error from server (NotFound): namespaces "canyonos-dashboard" not found',
+    print('Error from server (NotFound): namespaces "canyonos" not found',
           file=sys.stderr)
     sys.exit(1)
 elif "port-forward" in args:
@@ -121,8 +121,14 @@ elif "port-forward" in args:
     server = ThreadingHTTPServer(("127.0.0.1", int(local)), Api)
     print(f"Forwarding from 127.0.0.1:{local} -> {remote}", flush=True)
     server.serve_forever()
-elif args[:2] == ["get", "svc/canyonos-dashboard-web"]:
-    print("canyonos-dashboard-web   ClusterIP   10.0.0.9   <none>   8080/TCP")
+elif args[:1] == ["get"] and args[1].startswith("svc/"):
+    # The Services its chart installed, as [namespace, name] in services.json.
+    name, namespace = args[1][4:], args[args.index("-n") + 1]
+    if [namespace, name] not in json.load(open(os.path.join(here, "services.json"))):
+        print(f'Error from server (NotFound): services "{name}" not found',
+              file=sys.stderr)
+        sys.exit(1)
+    print(f"{name}   ClusterIP   10.0.0.9   <none>   8080/TCP")
 else:
     print(f"error: the stand-in kubectl does not know {args}", file=sys.stderr)
     sys.exit(1)
@@ -133,14 +139,26 @@ def _said(result: subprocess.CompletedProcess[str]) -> str:
     return " ".join((result.stdout + result.stderr).split())
 
 
+# The Services the chart installs, as [namespace, name]: this release's, and an older
+# chart's (up to 0.2.4), which the CLI still finds until v0.2.6.
+CHART_SERVICES = [["canyonos", "canyonos-api"], ["canyonos", "canyonos-dashboard"]]
+OLDER_CHART_SERVICES = [
+    ["canyonos-dashboard", "canyonos-dashboard-api"],
+    ["canyonos-dashboard", "canyonos-dashboard-web"],
+]
+
+
 def _kubernetes_group(
-    case: CliCase, answers: dict, user: dict | None = None
+    case: CliCase,
+    answers: dict,
+    user: dict | None = None,
+    services: list[list[str]] = CHART_SERVICES,
 ) -> tuple[dict[str, str], Path]:
     """Write a `target: kubernetes` workflow group in the case's folder and the
     stand-in `kubectl` and `docker`, the API answering `answers` (by method, a status
     and a JSON body) and the kubeconfig's user signing in as `user` (a token by
-    default); return the environment that puts them on PATH and the folder the
-    stand-in records into."""
+    default) and the cluster holding the chart's `services`; return the environment
+    that puts them on PATH and the folder the stand-in records into."""
     (case.cwd / "workflow_group.yaml").write_text(
         f"workflow_group_id: {WORKFLOW_GROUP_ID}\n"
         "target: kubernetes\n"
@@ -159,6 +177,7 @@ def _kubernetes_group(
     records = case.root / "kubectl"
     records.mkdir()
     (records / "answers.json").write_text(json.dumps(answers))
+    (records / "services.json").write_text(json.dumps(services))
     if user is not None:
         (records / "user.json").write_text(json.dumps(user))
     environment = {
@@ -193,24 +212,21 @@ def close_forwards(cli_case: CliCase):
         time.sleep(0.2)
 
 
-def _assert_forwarded_to_the_dashboard_api(records: Path) -> None:
+def _assert_forwarded_to_the_api(
+    records: Path, namespace: str = "canyonos", service: str = "svc/canyonos-api"
+) -> None:
     forwards = _port_forwards(records)
     assert forwards, _lines(records / "kubectl.jsonl")
     args = forwards[0]
     assert args[:2] == ["--context", "kind-e2e"], args
-    assert args[2:6] == [
-        "port-forward",
-        "-n",
-        "canyonos-dashboard",
-        "svc/canyonos-dashboard-api",
-    ], args
+    assert args[2:6] == ["port-forward", "-n", namespace, service], args
     local, remote = args[6].split(":")
     assert remote == "8080", args
     # 8080 first; the next free one when something here holds it.
     assert int(local) >= 8080, args
 
 
-def test_status_reaches_the_cluster_api_through_the_dashboard_api_forward(
+def test_status_reaches_the_cluster_api_through_the_api_forward(
     cli_case: CliCase, close_forwards
 ):
     environment, records = _kubernetes_group(
@@ -237,7 +253,7 @@ def test_status_reaches_the_cluster_api_through_the_dashboard_api_forward(
         report
     )
     assert report["errors"] == [], report
-    _assert_forwarded_to_the_dashboard_api(records)
+    _assert_forwarded_to_the_api(records)
     assert _lines(records / "requests.jsonl") == [
         {
             "method": "GET",
@@ -258,6 +274,31 @@ UNKNOWN_GROUP = {
 }
 
 
+def test_a_cluster_on_an_older_chart_is_reached_by_its_old_names(
+    cli_case: CliCase, close_forwards
+):
+    """A cluster whose chart is up to 0.2.4 runs the API as canyonos-dashboard-api and
+    the dashboard as canyonos-dashboard-web, in canyonos-dashboard: the CLI still
+    forwards to them (until v0.2.6)."""
+    environment, records = _kubernetes_group(
+        cli_case, UNKNOWN_GROUP, services=OLDER_CHART_SERVICES
+    )
+
+    result = cli_case.run_cli(["status", "--json"], env=environment, timeout=60)
+
+    assert result.returncode == 3, _said(result)
+    _assert_forwarded_to_the_api(
+        records, "canyonos-dashboard", "svc/canyonos-dashboard-api"
+    )
+    opened = cli_case.run_cli(["dashboard"], env=environment, timeout=60)
+    assert opened.returncode == 0, _said(opened)
+    assert any(
+        args[2:6]
+        == ["port-forward", "-n", "canyonos-dashboard", "svc/canyonos-dashboard-web"]
+        for args in _port_forwards(records)
+    ), _lines(records / "kubectl.jsonl")
+
+
 def test_a_token_file_signs_in_with_the_token_in_it(cli_case: CliCase, close_forwards):
     # A pod's ServiceAccount, as a platform deploying from inside the cluster signs in.
     token_file = cli_case.root / "serviceaccount-token"
@@ -269,7 +310,7 @@ def test_a_token_file_signs_in_with_the_token_in_it(cli_case: CliCase, close_for
     result = cli_case.run_cli(["status", "--json"], env=environment, timeout=60)
 
     assert result.returncode == 3, _said(result)
-    _assert_forwarded_to_the_dashboard_api(records)
+    _assert_forwarded_to_the_api(records)
     assert [r["authorization"] for r in _lines(records / "requests.jsonl")] == [
         "Bearer e2e-file-token"
     ]
@@ -287,8 +328,8 @@ def test_dashboard_forwards_the_clusters_and_status_reports_it(
 
     assert opened.returncode == 0, _said(opened)
     [url] = [w for w in opened.stdout.split() if w.startswith("http://127.0.0.1:")]
-    assert any("svc/canyonos-dashboard-web" in a for a in _port_forwards(records)), (
-        _lines(records / "kubectl.jsonl")
+    assert any("svc/canyonos-dashboard" in a for a in _port_forwards(records)), _lines(
+        records / "kubectl.jsonl"
     )
     status = cli_case.run_cli(["status", "--json"], env=environment, timeout=60)
     assert json.loads(status.stdout)["dashboard_url"] == url.split("/login")[0], (
@@ -456,7 +497,7 @@ def test_an_older_chart_api_names_the_chart_upgrade(
     (error,) = json.loads(result.stdout)["errors"]
     assert UPGRADE in error, error
     assert body["message"] in error, error
-    _assert_forwarded_to_the_dashboard_api(records)
+    _assert_forwarded_to_the_api(records)
 
 
 def test_stop_deletes_the_workflow_group_and_closes_the_forward(cli_case: CliCase):
@@ -468,7 +509,7 @@ def test_stop_deletes_the_workflow_group_and_closes_the_forward(cli_case: CliCas
 
     assert result.returncode == 0, _said(result)
     assert "Stopped" in _said(result), _said(result)
-    _assert_forwarded_to_the_dashboard_api(records)
+    _assert_forwarded_to_the_api(records)
     assert _lines(records / "requests.jsonl") == [
         {
             "method": "DELETE",
@@ -723,7 +764,7 @@ def test_a_deploy_that_is_up_waits_for_its_endpoint(cli_case: CliCase, close_for
             "could not be reached"
         ],
     }
-    in_cluster = "http://canyonos-dashboard-api.canyonos-dashboard.svc:8080"
+    in_cluster = "http://canyonos-api.canyonos.svc:8080"
     endpoint = {
         "routes": [
             {
@@ -768,7 +809,7 @@ def test_a_deploy_that_is_up_waits_for_its_endpoint(cli_case: CliCase, close_for
     assert len(reads) >= 3, reads
     forwarded = [args[-2:] for args in _port_forwards(records)]
     assert forwarded and all(
-        service == "svc/canyonos-dashboard-api" and ports.endswith(":8080")
+        service == "svc/canyonos-api" and ports.endswith(":8080")
         for service, ports in forwarded
     ), forwarded
     api = json.loads(
@@ -787,7 +828,7 @@ def test_test_polls_through_a_503_and_stops_at_an_http_error(
     answers while its database is not ready, and stops at once at an HTTP error answer
     other than a 502, 503 or 504, such as a 401, naming it, rather than polling on
     until its timeout. Each read sends the workflow group's key."""
-    in_cluster = "http://canyonos-dashboard-api.canyonos-dashboard.svc:8080"
+    in_cluster = "http://canyonos-api.canyonos.svc:8080"
     endpoint = {
         "routes": [
             {
@@ -926,7 +967,7 @@ def test_deploy_registers_the_workflow_group_with_its_router_once_listed(
         {
             "workflow_group_id": WORKFLOW_GROUP_ID,
             "api_key": "e2e-key",
-            "api_url": "http://canyonos-dashboard-api.canyonos-dashboard.svc:8080",
+            "api_url": "http://canyonos-api.canyonos.svc:8080",
         },
     ), _said(result)
     assert any(request["method"] == "PUT" for request in sent), sent

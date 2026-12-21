@@ -49,7 +49,7 @@ export const workflowsRoutes = new Elysia({ prefix: '/v1/workflows', name: 'work
     },
   });
 
-// Prefix-less: composed into workflow-groups.routes, with a workflow's other dashboard routes.
+// Prefix-less: composed into workflow-groups.routes, with a workflow's other routes.
 export const workflowHistoryRoutes = new Elysia({ name: 'workflows.history.routes' })
   .use(databasePlugin)
   .resolve(resolve_group_workflow_access)

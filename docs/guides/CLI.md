@@ -65,7 +65,7 @@ terminals. Otherwise it fails or lists the choices, as each command below says.
 | `config`    | View or edit `workflow_group.yaml`; `sync` applies the changes                         |
 | `sync`      | Apply changes you made by hand in the record's `config/` to the running workflow group |
 | `remove`    | Remove one workflow from the workflow group; its other workflows keep running          |
-| `serve`     | Start the local dashboard on its own                                                   |
+| `serve`     | Start the local CanyonOS API, its database and the dashboard on their own              |
 | `dashboard` | Open the running dashboard, signed in with the workflow group's key                    |
 
 - `deploy <folder>...` deploys the workflow folders it names as one workflow group: the
@@ -101,7 +101,7 @@ terminals. Otherwise it fails or lists the choices, as each command below says.
   `This workflow group now uses an API key for secure connections.`; later deploys of it
   reuse it. Other workflow groups keep their own keys. `--no-api-key` deletes it and
   runs the workflow group open. Without a key, `deploy` warns that anyone who reaches
-  the CanyonOS API can call its workflows and its dashboard routes. `serve` takes no
+  the CanyonOS API can call its workflows and read or change them. `serve` takes no
   key. See [API key](AUTHORIZATION.md).
 - `test` sends the workflow group's API key with each request.
 - `deploy -y` deploys the resources the config sets, without the resource picker.
@@ -338,7 +338,8 @@ canyonos stop --all                 # every workflow group on this machine
   list them: tick the ones you want with space, then press enter. Without a terminal
   they list them and act on none, so pass the names. `stop` lists only the deployed
   ones.
-- `stop` also stops the dashboard, keeping its history, when no other workflow group runs.
+- `stop` also stops the CanyonOS API, its database and the dashboard, keeping the
+  database's data, when no other workflow group runs.
 - `clean` removes the workflow group's record, `~/.canyonos/workflows/<workflow
 group>/`, its `workflow_group.yaml` and each workflow's `config/`
   among them, and the skills `convert` installed in its workflow folders, keeping their
@@ -349,8 +350,8 @@ group>/`, its `workflow_group.yaml` and each workflow's `config/`
 - `stop --all` stops every workflow group on this machine, even one whose workflow
   folders are deleted.
 - `clean --all` removes everything CanyonOS put on this machine, for before you
-  uninstall: every workflow group, the dashboard and its data, CanyonOS's images and
-  `~/.canyonos`, the keys included. It asks first; `-y` skips the question.
+  uninstall: every workflow group, the CanyonOS API, its database and data, the
+  dashboard, CanyonOS's images and `~/.canyonos`, the keys included. It asks first; `-y` skips the question.
 - `--all` and workflow group names act on this machine's Docker only. On Kubernetes,
   `stop` and `clean` act on this folder's workflow in the cluster; see
   [Kubernetes workflow group](KUBERNETES.md).

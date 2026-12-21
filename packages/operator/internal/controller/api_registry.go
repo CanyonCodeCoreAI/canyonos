@@ -34,24 +34,24 @@ import (
 )
 
 const (
-	// DashboardProjectsSecret lists the projects for the cluster's dashboard, which
+	// APIProjectsSecret lists the projects for the cluster's CanyonOS API, which
 	// mounts it as a file (CANYONOS_PROJECTS_FILE).
-	DashboardProjectsSecret = "canyonos-dashboard-projects"
-	// DashboardProjectsKey is the file in it.
-	DashboardProjectsKey = "projects.json"
+	APIProjectsSecret = "canyonos-api-projects"
+	// APIProjectsKey is the file in it.
+	APIProjectsKey = "projects.json"
 )
 
-// DashboardRegistryReconciler keeps the dashboard's list of projects: one Secret in
-// the dashboard's namespace naming each project whose Redis is ready, with how to
-// reach it and sign in. The dashboard then needs no permission on any project's
+// APIRegistryReconciler keeps the CanyonOS API's list of projects: one Secret in
+// the API's namespace naming each project whose Redis is ready, with how to
+// reach it and sign in. The API then needs no permission on any project's
 // Secrets; the operator already reads each Redis password by name.
-type DashboardRegistryReconciler struct {
+type APIRegistryReconciler struct {
 	client.Client
 	// APIReader reads the list's Secret straight from the API server: Secrets are never cached.
 	APIReader client.Reader
 	// Redis reads each project's Redis login, as its pods use it.
 	Redis *ProjectRedis
-	// Namespace is the dashboard's.
+	// Namespace is the API's.
 	Namespace string
 }
 
@@ -66,7 +66,7 @@ type registeredRedis struct {
 }
 
 // registeredTLS is the project's CA certificate and the client certificate and key the
-// dashboard presents to its Redis (builders.ClientTLSName), as PEM.
+// API presents to its Redis (builders.ClientTLSName), as PEM.
 type registeredTLS struct {
 	CA   string `json:"ca"`
 	Cert string `json:"cert"`
@@ -80,10 +80,10 @@ type registeredProject struct {
 }
 
 // Its permissions: get and create on Secrets come with the operator's ClusterRole;
-// update on this one Secret, by name, from the chart's Role in the dashboard's namespace.
+// update on this one Secret, by name, from the chart's Role in the API's namespace.
 
 // Reconcile writes the list of every project the operator runs.
-func (r *DashboardRegistryReconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.Result, error) {
+func (r *APIRegistryReconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.Result, error) {
 	projects := &canyonosv1alpha1.CanyonProjectList{}
 	if err := r.List(ctx, projects); err != nil {
 		return ctrl.Result{}, err
@@ -101,7 +101,7 @@ func (r *DashboardRegistryReconciler) Reconcile(ctx context.Context, _ ctrl.Requ
 		entry, err := r.entry(ctx, project)
 		if err != nil {
 			// One project's missing Secret must not drop every other project.
-			logf.FromContext(ctx).Info("Not listing a project for the dashboard yet",
+			logf.FromContext(ctx).Info("Not listing a project for the CanyonOS API yet",
 				"project", client.ObjectKeyFromObject(project), "reason", err.Error())
 			continue
 		}
@@ -115,15 +115,15 @@ func (r *DashboardRegistryReconciler) Reconcile(ctx context.Context, _ ctrl.Requ
 	return result, r.write(ctx, content)
 }
 
-// listable is a project the dashboard can reach: its Redis is ready and it is not
+// listable is a project the API can reach: its Redis is ready and it is not
 // being deleted.
 func listable(project *canyonosv1alpha1.CanyonProject) bool {
 	return project.DeletionTimestamp == nil &&
 		meta.IsStatusConditionTrue(project.Status.Conditions, ConditionRedisReady)
 }
 
-// entry is one project as the dashboard reaches its Redis.
-func (r *DashboardRegistryReconciler) entry(
+// entry is one project as the API reaches its Redis.
+func (r *APIRegistryReconciler) entry(
 	ctx context.Context, project *canyonosv1alpha1.CanyonProject,
 ) (registeredProject, error) {
 	options, certificate, err := r.Redis.options(ctx, project, builders.RedisUserDashboard)
@@ -153,9 +153,9 @@ func (r *DashboardRegistryReconciler) entry(
 	}, nil
 }
 
-// write creates or replaces the dashboard's Secret, only when its content changes.
-func (r *DashboardRegistryReconciler) write(ctx context.Context, content []byte) error {
-	key := client.ObjectKey{Namespace: r.Namespace, Name: DashboardProjectsSecret}
+// write creates or replaces the API's Secret, only when its content changes.
+func (r *APIRegistryReconciler) write(ctx context.Context, content []byte) error {
+	key := client.ObjectKey{Namespace: r.Namespace, Name: APIProjectsSecret}
 	secret := &corev1.Secret{}
 	err := r.APIReader.Get(ctx, key, secret)
 	if apierrors.IsNotFound(err) {
@@ -164,17 +164,17 @@ func (r *DashboardRegistryReconciler) write(ctx context.Context, content []byte)
 				Name: key.Name, Namespace: key.Namespace,
 				Labels: map[string]string{builders.LabelManagedBy: builders.ManagedBy, builders.LabelPartOf: "canyonos"},
 			},
-			Data: map[string][]byte{DashboardProjectsKey: content},
+			Data: map[string][]byte{APIProjectsKey: content},
 		}
 		return client.IgnoreAlreadyExists(r.Create(ctx, secret))
 	}
 	if err != nil {
 		return err
 	}
-	if string(secret.Data[DashboardProjectsKey]) == string(content) {
+	if string(secret.Data[APIProjectsKey]) == string(content) {
 		return nil
 	}
-	secret.Data = map[string][]byte{DashboardProjectsKey: content}
+	secret.Data = map[string][]byte{APIProjectsKey: content}
 	return r.Update(ctx, secret)
 }
 
@@ -222,8 +222,8 @@ func passwordRotated(e event.TypedUpdateEvent[client.Object]) bool {
 // SetupWithManager lists the projects once on start, then again whenever one is added,
 // removed, or changes what the list says about it, and when a project's Redis password
 // rotates.
-func (r *DashboardRegistryReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	one := reconcile.Request{NamespacedName: types.NamespacedName{Namespace: r.Namespace, Name: DashboardProjectsSecret}}
+func (r *APIRegistryReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	one := reconcile.Request{NamespacedName: types.NamespacedName{Namespace: r.Namespace, Name: APIProjectsSecret}}
 	toList := handler.EnqueueRequestsFromMapFunc(
 		func(context.Context, client.Object) []reconcile.Request { return []reconcile.Request{one} })
 	onStart := source.Func(func(_ context.Context, queue workqueue.TypedRateLimitingInterface[reconcile.Request]) error {
@@ -231,7 +231,7 @@ func (r *DashboardRegistryReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		return nil
 	})
 	return ctrl.NewControllerManagedBy(mgr).
-		Named("dashboardregistry").
+		Named("apiregistry").
 		WatchesRawSource(onStart).
 		Watches(&canyonosv1alpha1.CanyonProject{}, toList,
 			builder.WithPredicates(predicate.Funcs{UpdateFunc: listChanged})).

@@ -381,7 +381,7 @@ describe('the Kubernetes target', () => {
     expect((await v1(`/${encoded}`, BOB)).status).toBe(200);
   });
 
-  test("a workflow's dashboard routes take the key its workflow group's CanyonProject holds", async () => {
+  test("a workflow's routes take the key its workflow group's CanyonProject holds", async () => {
     const scaling = (headers: Record<string, string>) =>
       fetch(
         `${kubernetes_api!.url}/v1/workflow-groups/${RESTORED_ID}/workflows/${WORKFLOW_ID}/scaling`,
@@ -400,7 +400,7 @@ describe('the Kubernetes target', () => {
   });
 
   // request.url reads `\` as `/` but the router does not: each reaches a workflow group's route,
-  // not the dashboard's, which would take the workflow group's key.
+  // not a GROUP_KEY_PATH route, which would take the workflow group's key.
   const group = `/v1/workflow-groups/${RESTORED_ID}`;
   const backslash_targets = [
     ['GET', `${group}\\workflows\\${WORKFLOW_ID}\\requests`],
@@ -497,9 +497,13 @@ describe('the Kubernetes target', () => {
     expect(await log.text()).toBe('global-controller: polling every 2s\nall agents up\n');
 
     // No body: the operator's registry, not the caller, says which workflows the group has.
-    const dashboard = await v1(`/${RESTORED_ID}/dashboard`, ALICE, { method: 'PUT' });
-    expect(dashboard.status).toBe(200);
-    expect(await dashboard.json()).toEqual({ workflows: [] });
+    const registration = await v1(`/${RESTORED_ID}/registration`, ALICE, { method: 'PUT' });
+    expect(registration.status).toBe(200);
+    expect(await registration.json()).toEqual({ workflows: [] });
+    // The old path, until v0.2.6.
+    const old_path = await v1(`/${RESTORED_ID}/dashboard`, ALICE, { method: 'PUT' });
+    expect(old_path.status).toBe(200);
+    expect(await old_path.json()).toEqual({ workflows: [] });
   });
 
   test('refuses a change in a namespace where the caller may only read', async () => {

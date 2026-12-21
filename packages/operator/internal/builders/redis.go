@@ -289,16 +289,16 @@ func RedisService(p *canyonosv1alpha1.CanyonProject) *corev1.Service {
 }
 
 // RedisNetworkPolicy admits only the project's own pods, the operator, and the
-// cluster dashboard's API (when there is one) to its Redis.
+// cluster's CanyonOS API (when there is one) to its Redis.
 func RedisNetworkPolicy(
-	p *canyonosv1alpha1.CanyonProject, operatorNamespace, dashboardNamespace string,
+	p *canyonosv1alpha1.CanyonProject, operatorNamespace, apiNamespace string,
 ) *networkingv1.NetworkPolicy {
 	peers := []networkingv1.NetworkPolicyPeer{
 		{PodSelector: &metav1.LabelSelector{MatchLabels: map[string]string{LabelProject: p.Name}}},
 		namespacePeer(operatorNamespace),
 	}
-	if dashboardNamespace != "" {
-		peers = append(peers, dashboardAPIPeer(dashboardNamespace))
+	if apiNamespace != "" {
+		peers = append(peers, apiPeer(apiNamespace))
 	}
 	return &networkingv1.NetworkPolicy{
 		ObjectMeta: metav1.ObjectMeta{

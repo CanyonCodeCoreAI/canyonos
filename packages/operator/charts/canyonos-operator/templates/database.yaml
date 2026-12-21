@@ -1,0 +1,118 @@
+# SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# The CanyonOS API's database: a Postgres of the cluster owner's (database.url), kept in a
+# Secret the API reads as DATABASE_URL, or else the chart's own, whose data stays on its
+# PersistentVolumeClaim (data-canyonos-db-0) when it or the chart is deleted.
+{{- $settings := include "canyonos.settings" . | fromYaml }}
+{{- $ns := $settings.api.namespace }}
+{{- $database := $settings.database }}
+{{- if $database.url }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: canyonos-api-database
+  namespace: {{ $ns }}
+  labels:
+    {{- include "canyonos.labels" . | nindent 4 }}
+data:
+  url: {{ $database.url | b64enc }}
+{{- else }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: canyonos-db
+  namespace: {{ $ns }}
+  labels:
+    {{- include "canyonos.labels" . | nindent 4 }}
+spec:
+  selector: {app.kubernetes.io/name: canyonos-db}
+  ports: [{name: postgres, port: 5432, targetPort: 5432}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: canyonos-db
+  namespace: {{ $ns }}
+  labels:
+    {{- include "canyonos.labels" . | nindent 4 }}
+spec:
+  serviceName: canyonos-db
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: canyonos-db}
+  persistentVolumeClaimRetentionPolicy: {whenDeleted: Retain, whenScaled: Retain}
+  template:
+    metadata:
+      labels:
+        {{- include "canyonos.podLabels" (list . (dict "app.kubernetes.io/name" "canyonos-db" "app.kubernetes.io/part-of" "canyonos")) | trim | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        {{- if eq (include "canyonos.fixedUsers" .) "true" }}
+        runAsUser: 70     # postgres in the alpine image
+        runAsGroup: 70
+        fsGroup: 70
+        {{- end }}
+        seccompProfile: {type: RuntimeDefault}
+      {{- with include "canyonos.podExtras" (list . $settings.api) | trim }}
+      {{- . | nindent 6 }}
+      {{- end }}
+      containers:
+        - name: postgres
+          image: {{ $database.image }}
+          env:
+            - {name: POSTGRES_USER, value: canyonos}
+            - {name: POSTGRES_DB, value: canyonos}
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: {{ $settings.api.existingSecret | default "canyonos-api" }}, key: db-password}}
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+          ports: [{name: postgres, containerPort: 5432}]
+          readinessProbe:
+            exec: {command: [pg_isready, -U, canyonos, -d, canyonos]}
+            periodSeconds: 5
+          livenessProbe:
+            exec: {command: [pg_isready, -U, canyonos, -d, canyonos]}
+            periodSeconds: 20
+            failureThreshold: 6
+          resources:
+            {{- toYaml $database.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql/data}
+            - {name: run, mountPath: /var/run/postgresql}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: run, emptyDir: {}}
+        - {name: tmp, emptyDir: {}}
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with $database.storageClassName }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources: {requests: {storage: {{ $database.storage }}}}
+---
+# Postgres takes connections from the API only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: canyonos-db
+  namespace: {{ $ns }}
+  labels:
+    {{- include "canyonos.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: canyonos-db}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: canyonos-api}
+      ports: [{port: 5432}]
+{{- end }}

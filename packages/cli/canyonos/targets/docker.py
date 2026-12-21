@@ -1,15 +1,15 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""The Docker target: the workflow group, the CanyonOS API that runs it and the
-dashboard run in Docker on this machine, so the CLI reaches them directly and starts
+"""The Docker target: the workflow group, the CanyonOS API that runs it, its database
+and the dashboard run in Docker on this machine, so the CLI reaches them directly and starts
 what is not running. See `canyonos.targets` for what each name answers."""
 
 import threading
 
 import yaml
 
-from canyonos import dashboard_stack, deployment, env, internal_ca, ui
+from canyonos import stack, deployment, env, internal_ca, ui
 from canyonos.constants import dashboard_port, deployment_config_path, https_setting
 from canyonos.errors import CommandError
 from canyonos_shared.ec2 import ASSIGN_PROVIDER, POOL_PROVIDER
@@ -47,21 +47,21 @@ def ensure_ready():
 
 def bring_up(key, banner):
     """Start the CanyonOS API here, create the Global Controller, and register the
-    workflow group with the dashboard, before the upload starts it."""
+    workflow group with the API, before the upload starts it."""
     from canyonos.auth import gc_env
     from canyonos.init import load_state, run_init
-    from canyonos.serve import ensure_api, register_with_dashboard
+    from canyonos.serve import ensure_api, register_with_api
 
     # First: replacing an old Global Controller and running the new one go through it.
-    https = dashboard_stack.https_on(https_setting(deployment_config_path()))
+    https = stack.https_on(https_setting(deployment_config_path()))
     started_api = ensure_api(https)
     try:
         run_init(banner=banner, auth_env=gc_env(key), auth_disabled=key is None)
     except (Exception, KeyboardInterrupt):
         _stop_the_stack_it_started(started_api)
         raise
-    # Before the upload, so the dashboard knows the Global Controller's Redis in time.
-    register_with_dashboard(load_state(), required=True)
+    # Before the upload, so the API knows the Global Controller's Redis in time.
+    register_with_api(load_state(), required=True)
 
 
 def router_api_url():
@@ -75,7 +75,7 @@ def _stop_the_stack_it_started(started_api):
     """Stop the local stack after a deploy that never created its Global Controller,
     when `started_api`, this deploy started it, and no other workflow group needs it."""
     if started_api and not deployment.other_global_controllers_running(None):
-        dashboard_stack.stop_dashboard()
+        stack.stop_stack()
 
 
 def reachable_url(url, state):
@@ -84,16 +84,16 @@ def reachable_url(url, state):
 
 
 def dashboard_running():
-    return dashboard_stack.running_web_port() is not None
+    return stack.running_web_port() is not None
 
 
 def start_dashboard_in_background():
     """Start the dashboard in the background while `deploy` waits."""
     # A daemon, so a failed deploy exits without waiting.
     threading.Thread(
-        target=dashboard_stack.run_dashboard,
+        target=stack.run_stack,
         args=(None, dashboard_port(deployment_config_path())),
-        kwargs={"https": dashboard_stack.api_https()},
+        kwargs={"https": stack.api_https()},
         daemon=True,
     ).start()
 
@@ -129,12 +129,12 @@ def serve():
 
 
 def open_dashboard():
-    port = dashboard_stack.running_web_port()
+    port = stack.running_web_port()
     if port is None:
         return None
-    api_port = dashboard_stack.running_api_port()
+    api_port = stack.running_api_port()
     return (
-        dashboard_stack.dashboard_url(port),
+        stack.dashboard_url(port),
         f"http://127.0.0.1:{api_port}" if api_port else None,
     )
 
@@ -142,20 +142,20 @@ def open_dashboard():
 def start_dashboard():
     """Its web app starts unless it runs already, in front of the API the deploy brought
     up and registered the workflow group with."""
-    from canyonos.serve import _warn_if_dashboard_port_ignored, serve_dashboard
+    from canyonos.serve import _warn_if_dashboard_port_ignored, serve_stack
 
     # Waits out a background start, so a half-started dashboard is not taken as up.
-    with ui.status("Starting the dashboard..."), dashboard_stack._dashboard_lock():
-        port = dashboard_stack.running_web_port()
+    with ui.status("Starting the dashboard..."), stack.stack_lock():
+        port = stack.running_web_port()
     if port is not None:
         _warn_if_dashboard_port_ignored()
-        return dashboard_stack.dashboard_url(port)
-    return serve_dashboard(https=dashboard_stack.api_https()).url
+        return stack.dashboard_url(port)
+    return serve_stack(https=stack.api_https()).url
 
 
 def dashboard_url():
-    port = dashboard_stack.running_web_port()
-    return dashboard_stack.dashboard_url(port) if port else None
+    port = stack.running_web_port()
+    return stack.dashboard_url(port) if port else None
 
 
 def upload_warnings(config_text):

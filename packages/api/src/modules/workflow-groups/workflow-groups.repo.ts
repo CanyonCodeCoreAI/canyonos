@@ -239,7 +239,7 @@ export const workflow_groups_repo = {
   },
 
   /** The row of the workflow group whose Global Controller runs on the configured Redis, as a
-   * dashboard run beside one finds it at start (self-host): made when there is none, with the
+   * API run beside one finds it at start (self-host): made when there is none, with the
    * key hash that controller published, which it keeps up to date. */
   async adopt(id: string, api_key_hash: string | null): Promise<void> {
     await db

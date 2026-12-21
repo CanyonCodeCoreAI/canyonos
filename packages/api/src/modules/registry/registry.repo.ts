@@ -263,7 +263,7 @@ export const registry_repo = {
     });
   },
 
-  /** Removes the row an older dashboard stored for a listed workflow group as if it were a
+  /** Removes the row an older API stored for a listed workflow group as if it were a
    * workflow: its id is the workflow_group_id, and it has no workflow group of its own. */
   async remove_group_row(workflow_group_id: string): Promise<void> {
     await db

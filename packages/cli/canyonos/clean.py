@@ -18,7 +18,7 @@ from canyonos.stop import (
     ensure_api_for_stop,
     remove_images,
     stop_all,
-    stop_unused_dashboard,
+    stop_unused_stack,
     stopper,
 )
 
@@ -144,7 +144,7 @@ def run_clean(all_deployments=False, yes=False, refs=()):
         ensure_api_for_stop()
     stop = stopper(choice)
     cleaned = [_clean_deployment(target, stop) for target in choice.deployments]
-    if deployed and not stop_unused_dashboard(deployed):
+    if deployed and not stop_unused_stack(deployed):
         cleaned.append(False)
     if not all(cleaned):
         ui.fail("Clean incomplete; see the warnings above.")

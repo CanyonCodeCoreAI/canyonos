@@ -200,7 +200,7 @@ async function store_new_yaml_prompts(
 
 /**
  * A redeployed controller publishes prompts.yaml's versions to prompts:config, so the versions
- * made live in the dashboard are lost there. This stores the prompts new to prompts.yaml and
+ * made live through the API are lost there. This stores the prompts new to prompts.yaml and
  * republishes the workflow's stored live versions whenever its part of prompts:config differs
  * from them; a registered-workflows job, run on the workflow group's Redis each tick.
  */

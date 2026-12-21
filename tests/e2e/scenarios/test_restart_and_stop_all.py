@@ -3,12 +3,12 @@
 
 """A Docker restart, `canyonos stop --all` and `canyonos serve`. helloworld deploys
 from two folders, `kept` and `gone`, one after the other, and each answers and sends
-its traces to the dashboard. Only each workflow's machine-metrics collector and Global
-Controller and the dashboard's containers have a restart policy, the controller's only
-for a crash, so stopping every container but the dashboard and the collectors, and
-restarting the dashboard, stands in for a Docker restart: `canyonos serve` then lists
+its traces to the CanyonOS API. Only each workflow's machine-metrics collector and Global
+Controller and the stack's containers have a restart policy, the controller's only
+for a crash, so stopping every container but the stack and the collectors, and
+restarting the stack, stands in for a Docker restart: `canyonos serve` then lists
 both workflows with their traces. With `gone`'s folder deleted, `canyonos stop --all`
-removes both workflow groups and stops the dashboard, and `kept`'s next deploy gets
+removes both workflow groups and stops the stack, and `kept`'s next deploy gets
 Redis 6379 and the CanyonOS API 8080 with no port warning. The cases are steps on one fleet:
 once one fails, the rest are skipped."""
 
@@ -23,8 +23,8 @@ from ..harness import (
     Api,
     api_url,
     canyonos,
-    dashboard_containers,
-    dashboard_key,
+    stack_containers,
+    session_api_key,
     deployed_endpoint,
     deployed_workflow_id,
     deployment_group,
@@ -42,7 +42,7 @@ from ..workflows import load_workflow
 pytestmark = pytest.mark.steps
 
 COPIES = ("kept", "gone")
-DASHBOARD_GROUP = "canyonos-dashboard"
+STACK_GROUP = "canyonos-stack"
 DEPLOY_TIMEOUT = 1800
 TRACE_TIMEOUT = 60
 
@@ -50,7 +50,7 @@ TRACE_TIMEOUT = 60
 @dataclass
 class Fleet:
     """Each copy's folder, the folder above both, and each copy's Docker group and
-    dashboard id once it is deployed."""
+    CanyonOS API id once it is deployed."""
 
     dirs: dict[str, Path]
     parent: Path
@@ -61,16 +61,16 @@ class Fleet:
 @pytest.fixture(scope="module")
 def fleet(request, recorder, images, tmp_path_factory) -> Fleet:
     """helloworld staged under `kept/` and `gone/`, after `canyonos serve`, as for the
-    `deployed` fixture: the dashboard API reads the hash of the session's API key
-    only when it starts, and a deploy leaves a running dashboard as it is. Every workflow group on the
-    machine is stopped afterwards and the dashboard removed, whether the steps passed
+    `deployed` fixture: the CanyonOS API reads the hash of the session's API key
+    only when it starts, and a deploy leaves a running stack as it is. Every workflow group on the
+    machine is stopped afterwards and the stack removed, whether the steps passed
     or not."""
     parent = tmp_path_factory.mktemp("restart")
     # Finalizers run last-added first, so this runs after `stop --all`.
     request.addfinalizer(
         lambda: docker(
             recorder,
-            ["compose", "-p", DASHBOARD_GROUP, "down", "--remove-orphans"],
+            ["compose", "-p", STACK_GROUP, "down", "--remove-orphans"],
             check=False,
         )
     )
@@ -99,7 +99,7 @@ def test_two_workflow_groups_deploy_one_after_the_other_and_answer(recorder, fle
         _deploy(recorder, fleet.dirs[copy])
         fleet.groups[copy] = deployment_group(recorder, fleet.dirs[copy])
         greets(recorder, fleet.dirs[copy], copy)
-    api = Api(recorder, api_url(recorder), dashboard_key(recorder))
+    api = Api(recorder, api_url(recorder), session_api_key(recorder))
     for copy in COPIES:
         workflow_id = deployed_workflow_id(api, fleet.dirs[copy])
         fleet.ids[copy] = workflow_id
@@ -107,7 +107,7 @@ def test_two_workflow_groups_deploy_one_after_the_other_and_answer(recorder, fle
             lambda: traces(api, fleet.dirs[copy], workflow_id),
             timeout=TRACE_TIMEOUT,
             interval=2,
-            what=f"{copy}'s traces on the dashboard",
+            what=f"{copy}'s traces on the CanyonOS API",
         )
 
 
@@ -120,7 +120,7 @@ def test_after_docker_stops_everything_serve_lists_both_with_their_history(
             for group in fleet.groups.values()
             for name in workflow_group_containers(recorder, group)
         ),
-        *dashboard_containers(recorder),
+        *stack_containers(recorder),
     ]
     inspected = docker(
         recorder,
@@ -130,20 +130,20 @@ def test_after_docker_stops_everything_serve_lists_both_with_their_history(
     collectors = {f"{group}-metrics-localhost" for group in fleet.groups.values()}
     redis = {f"{group}-redis-localhost" for group in fleet.groups.values()}
     controllers = {f"{group}-global-controller" for group in fleet.groups.values()}
-    dashboard = set(dashboard_containers(recorder))
+    stack = set(stack_containers(recorder))
     restarted = {name: policy for name, policy in policies.items() if policy != "no"}
     expected = {
-        **dict.fromkeys(collectors | redis | dashboard, "unless-stopped"),
+        **dict.fromkeys(collectors | redis | stack, "unless-stopped"),
         **dict.fromkeys(controllers, "on-failure"),
     }
     assert restarted == expected, policies
     # What Docker would not start again; Redis, with its data volume, comes back.
-    docker(recorder, ["stop", *(set(containers) - collectors - redis - dashboard)])
-    docker(recorder, ["restart", *dashboard])
+    docker(recorder, ["stop", *(set(containers) - collectors - redis - stack)])
+    docker(recorder, ["restart", *stack])
 
     canyonos(recorder, ["serve"], cwd=fleet.dirs["kept"])
 
-    api = Api(recorder, api_url(recorder), dashboard_key(recorder))
+    api = Api(recorder, api_url(recorder), session_api_key(recorder))
     listed = {workflow["id"] for workflow in api.get("/v1/workflows").json()}
     assert set(fleet.ids.values()) <= listed, listed
     for copy in COPIES:
@@ -160,7 +160,7 @@ def test_stop_all_tears_down_a_workflow_group_whose_folder_is_gone(recorder, fle
     for group in fleet.groups.values():
         left = workflow_group_containers(recorder, group, every=True)
         assert not left, left
-    assert not dashboard_containers(recorder), dashboard_containers(recorder)
+    assert not stack_containers(recorder), stack_containers(recorder)
 
 
 def test_the_next_deploy_gets_the_default_ports(recorder, fleet):

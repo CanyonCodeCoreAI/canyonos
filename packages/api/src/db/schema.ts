@@ -108,7 +108,7 @@ export const workflowGroups = pgTable('workflow_groups', {
 });
 
 // One row per stored version of an agent function's system prompt. The first versions come from
-// the workflow's prompts.yaml; dashboard saves add the rest. `live` marks the version agents are sent.
+// the workflow's prompts.yaml; saves through the API add the rest. `live` marks the version agents are sent.
 export const systemPrompts = pgTable(
   'system_prompts',
   {

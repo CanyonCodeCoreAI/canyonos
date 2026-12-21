@@ -19,7 +19,7 @@ import type { RedisClientTls } from './registry.types';
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['127.0.0.1', 'localhost', '::1']);
 
 /** The host the api reaches a workflow's Redis on. An api running on the host itself (its
- * configured Redis on loopback, as with `bun run dashboard:dev`) cannot resolve the container
+ * configured Redis on loopback, as with `bun run dev:stack`) cannot resolve the container
  * name a workflow stored, so it reaches the workflow's published port on loopback instead. */
 export function reachable_redis_host(stored_host: string | null): string {
   const configured = config.canyonos.redisHost;

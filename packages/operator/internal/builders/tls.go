@@ -28,7 +28,7 @@ import (
 
 // A project's internal traffic is mutual TLS, as a workflow group's is on Docker: its
 // Redis takes only TLS with a client certificate its CA signed, gRPC between replicas
-// is mutual TLS, and the dashboard reaches its Redis with a certificate of its own. The
+// is mutual TLS, and the CanyonOS API reaches its Redis with a certificate of its own. The
 // operator keeps the project's CA in a Secret only it reads, and signs a certificate
 // for each part into a Secret of its own, which that part's pods read through their
 // environment (or Redis, as files). A project on a customer's external Redis keeps its
@@ -88,8 +88,8 @@ func GCTLSName(p string) string { return ObjectName(p, gcTLSSuffix) }
 func EndpointTLSName(p string) string { return ObjectName(p, endpointTLSSuffix) }
 
 // ClientTLSName is the certificate of project p's clients from outside it: the
-// operator, which writes replicas and routing to its Redis, and the cluster dashboard's
-// API, which reads it and calls its agents (the operator lists it for the dashboard).
+// operator, which writes replicas and routing to its Redis, and the cluster's CanyonOS
+// API, which reads it and calls its agents (the operator lists it for the API).
 func ClientTLSName(p string) string { return ObjectName(p, clientTLSSuffix) }
 
 // ClientTLSNames name the outside clients' certificate; no one dials them.

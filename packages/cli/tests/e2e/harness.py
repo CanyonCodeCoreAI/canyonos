@@ -459,10 +459,10 @@ STARTER = "helloworld"
 # because it is a CI runner's cold Docker, not the 15s a warm machine takes.
 DEPLOY_TIMEOUT = 600
 CLEAN_TIMEOUT = 300
-# The dashboard's CanyonOS API, as `dashboard.compose.yml` names it.
-API_CONTAINER = "canyonos-dashboard-api"
-# What a deploy shows once the dashboard stored the workflow group.
-REGISTERED = re.compile(rf"Registered {STARTER}-[0-9a-f]{{8}} with the dashboard")
+# The CanyonOS API's container, as `stack.compose.yml` names it.
+API_CONTAINER = "canyonos-api"
+# What a deploy shows once the CanyonOS API stored the workflow group.
+REGISTERED = re.compile(rf"Registered {STARTER}-[0-9a-f]{{8}} with the CanyonOS API")
 # The endpoint address out of `canyonos deploy`'s own summary. The port is picked
 # at deploy time, so it is read back rather than assumed.
 ENDPOINT = re.compile(r"http://[\d.]+:\d+/[0-9a-f-]{36}")
@@ -499,7 +499,7 @@ def _real_docker_config() -> tuple[str, str]:
 
 def _docker_is_usable(docker: Mapping[str, str]) -> bool:
     """Whether this machine can run the deploy at all: a daemon to reach, and the
-    `compose` plugin the dashboard's teardown needs."""
+    `compose` plugin the stack's teardown needs."""
     if shutil.which("docker") is None:
         return False
     try:
@@ -601,8 +601,8 @@ def deploy_starter(
 ) -> tuple[str, str]:
     """Deploy the workflow from the folder `folder` that holds it and the
     `workflow_group.yaml` its workflow group starts from, as the quickstart types it,
-    naming its workflow, without the dashboard, which is shared across every
-    workflow group on the machine (`tests/e2e/scenarios/test_shared_dashboard.py` is where
+    naming its workflow, without the CanyonOS stack, which is shared across every
+    workflow group on the machine (`tests/e2e/scenarios/test_shared_stack.py` is where
     it belongs), with `env` or the runtime's environment; return the endpoint it
     published and what it showed."""
     output = run_ok(

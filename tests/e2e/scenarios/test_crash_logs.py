@@ -19,7 +19,7 @@ from ..harness import (
     Endpoint,
     api_url,
     canyonos,
-    dashboard_key,
+    session_api_key,
     deployed_endpoint,
     poll,
     qualified,
@@ -84,7 +84,7 @@ def crash_deploy(recorder, images, tmp_path_factory):
             directory=directory,
             endpoint=deployed_endpoint(recorder, directory),
             store=workflow_group_redis(recorder, directory),
-            api=Api(recorder, api_url(recorder), dashboard_key(recorder)),
+            api=Api(recorder, api_url(recorder), session_api_key(recorder)),
             workflow_group_id=workflow_group_id(directory),
             agent=qualified(folder, "Workflow"),
         )

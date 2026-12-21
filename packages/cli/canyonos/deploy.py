@@ -3,7 +3,7 @@
 
 """
 Logic for `canyonos deploy`: bring up the CanyonOS API, create the Global Controller
-container, register the workflow group with the dashboard, and upload the workflow
+container, register the workflow group with the API, and upload the workflow
 group to its /workspace volume through the API (via `canyonos sync`), which then
 starts the container to build and deploy it. The
 container's `canyonos deploy` handles both the build (stubs, protos, Docker images)
@@ -85,8 +85,8 @@ def _save_id(config_path, key):
 
 def save_deployment_config(config_path):
     """Give the workflow group a `workflow_group.yaml` when it has none, the starter's, which
-    sends telemetry to the local dashboard, and give it its `workflow_group_id`, the
-    dashboard's id for the workflow group."""
+    sends telemetry to the local CanyonOS API, and give it its `workflow_group_id`, the
+    API's id for the workflow group."""
     if not os.path.isfile(config_path):
         with open(config_path, "w", encoding="utf-8") as f:
             f.write(deployment_template())
@@ -104,7 +104,7 @@ def is_workflow_id(value) -> bool:
 
 def require_deployment_id(config_path):
     """Raise when the workflow group's `workflow_group_id` is set but is not a lowercase,
-    hyphenated UUID, the form `save_deployment_config` writes, since the dashboard and
+    hyphenated UUID, the form `save_deployment_config` writes, since the CanyonOS API and
     the Kubernetes resource names take it as written."""
     config = read_config(config_path)
     if isinstance(config, dict) and "deployment_id" in config:

@@ -36,12 +36,14 @@ ROUTES = {
     (f"{PREFIX}/{{workflow_group_id}}/health", "get"),
     (f"{PREFIX}/{{workflow_group_id}}/workflows", "get"),
     (f"{WORKFLOW}/graph", "get"),
+    (f"{PREFIX}/{{workflow_group_id}}/registration", "put"),
+    # The registration route's old path, kept until v0.2.6.
     (f"{PREFIX}/{{workflow_group_id}}/dashboard", "put"),
     (f"{PREFIX}/{{workflow_group_id}}/finishing", "get"),
     (f"{PREFIX}/{{workflow_group_id}}/finishing", "put"),
     (f"{PREFIX}/{{workflow_group_id}}/redis-password/rotate", "post"),
     (f"{PREFIX}/{{workflow_group_id}}/events", "get"),
-    # The dashboard's routes of one workflow.
+    # The routes of one workflow that take its workflow group's key.
     (f"{WORKFLOW}/requests", "get"),
     (f"{WORKFLOW}/requests/{{request_id}}", "get"),
     (f"{WORKFLOW}/requests/{{request_id}}/answers", "post"),

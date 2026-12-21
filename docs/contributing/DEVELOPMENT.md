@@ -1,7 +1,7 @@
 # Development
 
-How to run CanyonOS from a checkout: the CLI, Core and dashboard, on Docker, an EC2
-machine or a local Kubernetes cluster. The checks and tests are in
+How to run CanyonOS from a checkout: the CLI, Core, the CanyonOS API and the dashboard,
+on Docker, an EC2 machine or a local Kubernetes cluster. The checks and tests are in
 [Testing](TESTING.md), and the repository layout in
 [How to contribute](README.md#repository-layout).
 
@@ -37,8 +37,8 @@ The dev shell:
 - opens a shell with `cli-dev` for this checkout and `canyonos` for the installed
   release, if present. `exit` leaves it.
 
-Run `bun run canyonos:dev` again after changing Core or the dashboard (API, UI, web), so
-the images match the code.
+Run `bun run canyonos:dev` again after changing Core, the CanyonOS API or the dashboard
+(UI, web), so the images match the code.
 
 The commands are the same as in a released CLI. What differs is where the CLI runs from
 and what it deploys:
@@ -48,7 +48,7 @@ and what it deploys:
 | How it runs | `cli-dev` in the dev shell, or `uv run canyonos` in the workspace  | `canyonos`                                              |
 | Environment | `development`, from `packages/cli/.env` (gitignored)               | `production`, with no `.env`                            |
 | Core image  | `canyonos-core:dev`, built locally                                 | `ghcr.io/canyoncodecoreai/canyonos-core:<version>`      |
-| Dashboard   | `canyonos-api:dev` and `canyonos-web:dev`, built locally           | `ghcr.io/canyoncodecoreai/canyonos-{api,web}:<version>` |
+| API and web | `canyonos-api:dev` and `canyonos-web:dev`, built locally           | `ghcr.io/canyoncodecoreai/canyonos-{api,web}:<version>` |
 | Skill       | `skills/converting-to-canyonos` in this checkout                   | Fetched from the GitHub tag `v<version>`                |
 
 ## Run the CLI from a checkout
@@ -116,40 +116,40 @@ docker build -f packages/web/Dockerfile --target canyonos --build-arg VITE_API_U
   bumped but not released yet points at images that don't exist, so use `local` while
   developing.
 
-## Run the dashboard with hot reload
+## Run the API and the dashboard with hot reload
 
-To change the API or web code without rebuilding images, run the dashboard on the host.
+To change the API or web code without rebuilding images, run them on the host.
 In the dev shell:
 
 ```bash
 cli-dev deploy helloworld --serve false   # the workflow, without the dashboard's web app
-PORT=3000 bun run dashboard:dev           # Postgres, the API on :3000, Vite on :5173
+PORT=3000 bun run dev:stack               # Postgres, the API on :3000, Vite on :5173
 ```
 
 The deploy's own CanyonOS API holds `8080`, the API's default port, so `PORT` moves the
 host's API to `3000`. Vite follows `PORT`.
 
 API and web edits reload while it runs. Core edits need `bun run canyonos:dev` and a
-redeploy. To check the dashboard as users run it, deploy with the dashboard's images
+redeploy. To check the API and the dashboard as users run them, deploy with their images
 instead.
 
 **Send the workflow's telemetry to the host.** By default the Global Controller writes
-it to the dashboard image's database, `canyonos-dashboard-db`, which isn't
+it to the local stack's database, `canyonos-db`, which isn't
 running. Set the workflow group's
 [`otel.destinations`](../guides/WORKFLOW_CONFIG.md#oteldestinations) to
 `http://host.docker.internal:3000`.
 
 **Register the workflow group.** At start, the API registers only the
 workflows on the default Redis, which has no password. The deploy registered its
-workflow group with the dashboard image's API, whose database is not this one. To
+workflow group with the local stack's API, whose database is not this one. To
 register it here too, from the workflow group's record, `~/.canyonos/workflows/<workflow group>/`, send
 it the registration the deploy sent: each workflow by its `workflow_id`, the workflow
 group's Redis and its password, and a client certificate its CA signs when that Redis
 takes only TLS:
 
 ```bash
-uv run --project /path/to/checkout python -c 'import json; from canyonos.dashboard_registration import _registration; from canyonos.init import load_state; print(json.dumps(_registration(load_state())))' > registration.json
-curl -X PUT "http://localhost:3000/v1/workflow-groups/$(sed -n 's/^workflow_group_id: //p' workflow_group.yaml)/dashboard" \
+uv run --project /path/to/checkout python -c 'import json; from canyonos.registration import _registration; from canyonos.init import load_state; print(json.dumps(_registration(load_state())))' > registration.json
+curl -X PUT "http://localhost:3000/v1/workflow-groups/$(sed -n 's/^workflow_group_id: //p' workflow_group.yaml)/registration" \
   -H 'Content-Type: application/json' -d @registration.json
 ```
 
@@ -159,7 +159,7 @@ from on that call: `-H "Authorization: Bearer <deploy key>"`.
 The API stores the password encrypted, with a fixed development key unless
 `REDIS_PASSWORD_ENCRYPTION_KEY` is set.
 
-**Sign in.** `bun run dashboard:dev` seeds an open demo workflow group, so the dashboard
+**Sign in.** `bun run dev:stack` seeds an open demo workflow group, so the dashboard
 opens directly. To check a key instead, set the SHA-256 the seeded workflow group gets
 before you start it, with `SEED_DEV_DATA=true`, then sign in with the key:
 
@@ -174,7 +174,7 @@ Good to know:
 - It uses the ports `3000` (API, from `PORT`), `5173` (web) and `5432` (Postgres), next
   to the deploy's CanyonOS API on `8080` and Redis on `6379`. Free them, or change
   them, first.
-- `scripts/dashboard-dev.ts` sets the local defaults: no deploy worker, no API
+- `scripts/dev-stack.ts` sets the local defaults: no deploy worker, no API
   key, and `127.0.0.1:6379` as the default Redis, the one read at start and for
   workflows that never registered. A variable in your shell wins over them, and they win over
   `packages/api/.env` and `packages/web/.env`.
@@ -251,8 +251,9 @@ Kubernetes deploys don't support multi-folder workflow groups yet.
    OpenShift does.
 3. CanyonOS, through `scripts/kind/operator.sh`: the three images from this checkout
    and the operator's image, pushed to that registry, then the chart with the in-cluster
-   builder, the CanyonOS API and the dashboard. `up.sh` builds the images first if they
-   are missing. Each workflow group's dashboard routes take that workflow group's own API key.
+   builder, the CanyonOS API, its database and the dashboard. `up.sh` builds the images
+   first if they are missing. Each workflow group's routes on the API take that workflow
+   group's own API key.
 
 It's safe to re-run. The API server's Pod Security file is kept in `~/.canyonos/kind`,
 so switching branches never stops the cluster from starting.

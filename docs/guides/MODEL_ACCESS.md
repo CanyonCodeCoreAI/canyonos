@@ -3,8 +3,9 @@
 CanyonOS model access lets a workflow call models through CanyonOS's model gateway, an
 OpenAI-compatible API at `https://app.canyonos.ai/gateway/v1`, with a CanyonOS model key
 instead of a provider account and key of your own. Every call's tokens and cost are
-recorded on its request for the [dashboard](DASHBOARD.md), and the model gateway records
-the usage under the workflow group, workflow, agent, function and request it came from.
+recorded on its request, which the [dashboard](DASHBOARD.md) shows, and the model
+gateway records the usage under the workflow group, workflow, agent, function and
+request it came from.
 
 **Estimated time:** a few minutes. On the CanyonOS platform, naming `CANYONOS_MODEL_KEY`
 in `.env.example` is enough. Anywhere else, it is one model key and three lines in

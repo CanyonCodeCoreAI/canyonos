@@ -8,10 +8,8 @@ import { db } from '@api/db/client';
 import { workflowGroups, workflows } from '@api/db/schema';
 import { join_controller_networks } from '@api/modules/registry/registry.network';
 import { registry_repo } from '@api/modules/registry/registry.repo';
-import type {
-  DashboardRegistration,
-  WorkflowGroupStatus,
-} from '@api/modules/workflow-groups/workflow-groups.types';
+import type { WorkflowGroupRegistration } from '@api/modules/registry/registry.types';
+import type { WorkflowGroupStatus } from '@api/modules/workflow-groups/workflow-groups.types';
 import * as docker_engine from '@core/docker';
 import { config } from '@core/env';
 
@@ -587,9 +585,9 @@ describe('the workflow groups API drives the Global Controller container', () =>
       status: 401,
       error: 'auth.invalid_key',
     });
-    // As `canyonos deploy` did before the Global Controller started: the dashboard knows the
+    // As `canyonos deploy` did before the Global Controller started: the API knows the
     // workflow, whose history the stop then leaves behind the key.
-    const registered = await group().dashboard.put(
+    const registered = await group().registration.put(
       {
         workflows: { [helloworld_id]: 'helloworld' },
         redis_host: `${project}-redis-localhost`,
@@ -692,7 +690,7 @@ describe('the workflow groups API drives the Global Controller container', () =>
   );
 });
 
-describe('canyonos deploy registers the workflow group with the dashboard, and the status reads its Redis', () => {
+describe('canyonos deploy registers the workflow group with the API, and the status reads its Redis', () => {
   beforeEach(reset_controller);
 
   const CLOSED_PORT = 1;
@@ -700,8 +698,8 @@ describe('canyonos deploy registers the workflow group with the dashboard, and t
 
   const registration = (
     names: Record<string, string>,
-    redis: Partial<DashboardRegistration> = {}
-  ): DashboardRegistration => ({
+    redis: Partial<WorkflowGroupRegistration> = {}
+  ): WorkflowGroupRegistration => ({
     workflows: names,
     redis_host: `canyonos-${name}-redis-localhost`,
     redis_port: config.canyonos.redisPort,
@@ -711,8 +709,8 @@ describe('canyonos deploy registers the workflow group with the dashboard, and t
     ...redis,
   });
 
-  const register = (group_id: string, body: DashboardRegistration) =>
-    api.v1['workflow-groups'][group_id]!.dashboard.put(body, { headers: authorized });
+  const register = (group_id: string, body: WorkflowGroupRegistration) =>
+    api.v1['workflow-groups'][group_id]!.registration.put(body, { headers: authorized });
 
   async function read_workflow(workflow_id: string) {
     const [row] = await db.select().from(workflows).where(eq(workflows.id, workflow_id)).limit(1);
@@ -760,10 +758,10 @@ describe('canyonos deploy registers the workflow group with the dashboard, and t
       expect(refusal(res)).toMatchObject({ status: 422, error: 'validation_error' });
     }
     // Optional for Kubernetes only: on Docker the body is the only source of the workflows.
-    const bodiless = await fetch(`${config.app.apiUrl}/v1/workflow-groups/${group_id}/dashboard`, {
-      method: 'PUT',
-      headers: authorized,
-    });
+    const bodiless = await fetch(
+      `${config.app.apiUrl}/v1/workflow-groups/${group_id}/registration`,
+      { method: 'PUT', headers: authorized }
+    );
     expect(bodiless.status).toBe(422);
     expect(await bodiless.json()).toMatchObject({ error: 'workflow_groups.registration_required' });
     const unknown = await register(crypto.randomUUID(), registration({ [workflow_id]: 'app' }));
@@ -829,6 +827,70 @@ describe('canyonos deploy registers the workflow group with the dashboard, and t
     });
   }, 60_000);
 
+  // The registration's old path, which the CLI of v0.2.4 and older calls, until v0.2.6.
+  test('the deprecated /dashboard path registers and refuses as /registration does', async () => {
+    const group_id = crypto.randomUUID();
+    await create_stopped_controller(group_id);
+    const alpha = crypto.randomUUID();
+    const beta = crypto.randomUUID();
+    const old_path = (body: WorkflowGroupRegistration) =>
+      api.v1['workflow-groups'][group_id]!.dashboard.put(body, { headers: authorized });
+
+    const first = await old_path(
+      registration({ [alpha]: 'alpha' }, { redis_port: CLOSED_PORT, redis_password: 's3cret' })
+    );
+    expect(first.error).toBeNull();
+    expect(first.data).toEqual({ workflows: [{ workflow_id: alpha, name: 'alpha' }] });
+    expect(await read_workflow(alpha)).toMatchObject({
+      workflow_group_id: group_id,
+      redis_port: CLOSED_PORT,
+    });
+    expect(await registry_repo.find_redis(alpha)).toMatchObject({ redis_password: 's3cret' });
+
+    const body = registration({ [beta]: 'beta', [alpha]: 'renamed' });
+    const by_new_path = await register(group_id, body);
+    const by_old_path = await old_path(body);
+    expect(by_new_path.error).toBeNull();
+    expect(by_old_path.error).toBeNull();
+    expect(by_old_path.data).toEqual(by_new_path.data!);
+    expect(by_new_path.data).toEqual({
+      workflows: [
+        { workflow_id: alpha, name: 'alpha' },
+        { workflow_id: beta, name: 'beta' },
+      ],
+    });
+
+    for (const path of ['registration', 'dashboard']) {
+      const bodiless = await fetch(`${config.app.apiUrl}/v1/workflow-groups/${group_id}/${path}`, {
+        method: 'PUT',
+        headers: authorized,
+      });
+      expect(bodiless.status).toBe(422);
+      expect(await bodiless.json()).toMatchObject({
+        error: 'workflow_groups.registration_required',
+      });
+    }
+    const unknown = await api.v1['workflow-groups'][crypto.randomUUID()]!.dashboard.put(
+      registration({ [crypto.randomUUID()]: 'app' }),
+      { headers: authorized }
+    );
+    expect(refusal(unknown)).toMatchObject({
+      status: 404,
+      error: 'workflow_groups.unknown_workflow_group',
+    });
+
+    const spec = (await (await fetch(`${config.app.apiUrl}/docs/json`)).json()) as {
+      paths: Record<string, { put?: { operationId?: string; deprecated?: boolean } }>;
+    };
+    expect(spec.paths['/v1/workflow-groups/{workflow_group_id}/dashboard']?.put).toMatchObject({
+      operationId: 'putWorkflowGroupDashboard',
+      deprecated: true,
+    });
+    const registration_route = spec.paths['/v1/workflow-groups/{workflow_group_id}/registration'];
+    expect(registration_route?.put?.operationId).toBe('putWorkflowGroupRegistration');
+    expect(registration_route?.put?.deprecated).toBeUndefined();
+  }, 60_000);
+
   test('the status reads the endpoint, agents and machine errors from the registered Redis once the controller publishes there', async () => {
     const group_id = crypto.randomUUID();
     await create_up_controller(group_id);
@@ -840,7 +902,7 @@ describe('canyonos deploy registers the workflow group with the dashboard, and t
       endpoint: null,
       agents: null,
       machine_errors: null,
-      errors: ['Not registered with the dashboard; run canyonos deploy again'],
+      errors: ['Not registered with the CanyonOS API; run canyonos deploy again'],
     });
 
     expect((await register(group_id, registration({ [workflow_id]: 'app' }))).error).toBeNull();
@@ -1008,7 +1070,7 @@ describe('canyonos deploy registers the workflow group with the dashboard, and t
 });
 
 describe("the API's container joins the network of a workflow group's Global Controller container", () => {
-  // In the dashboard's compose file the API runs in a container that reads each group's Redis
+  // In the CLI's stack.compose.yml the API runs in a container that reads each group's Redis
   // by name; here the API runs on the host, so a container stands in for it.
   test('it joins the networks it is not on, keeps its own gateway, resolves the names there, and joining again changes nothing', async () => {
     const group_id = crypto.randomUUID();

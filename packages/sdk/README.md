@@ -2,11 +2,12 @@
 
 A typed TypeScript client for the CanyonOS REST API (`/v1`).
 
-On Docker the API is the dashboard's, on `http://127.0.0.1:3000` unless that port was
-taken. A request about a workflow sends its workflow group's API key, the one in
+On Docker the CanyonOS API runs in the `canyonos-api` container that `canyonos deploy`
+starts, on `http://127.0.0.1:8080` unless that port was taken. A request about a workflow
+sends its workflow group's API key, the one in
 `~/.canyonos/workflows/<workflow group>/api_key`, when it has one; the
 `/v1/workflow-groups` routes the CLI deploys through take this machine's deploy key,
-`~/.canyonos/dashboard/deploy_key`, or the workflow group's key.
+`~/.canyonos/stack/deploy_key`, or the workflow group's key.
 
 ```sh
 npm install @canyoncode/canyonos-sdk
@@ -15,7 +16,7 @@ npm install @canyoncode/canyonos-sdk
 ```ts
 import { createClient } from '@canyoncode/canyonos-sdk';
 
-const api = createClient('http://127.0.0.1:3000', { Authorization: 'Bearer <api key>' });
+const api = createClient('http://127.0.0.1:8080', { Authorization: 'Bearer <api key>' });
 const { data, error } = await api.GET('/v1/workflow-groups/{workflow_group_id}', {
   params: { path: { workflow_group_id: '<workflow_group_id>' } },
 });

@@ -33,7 +33,7 @@ Each person needs this access to the cluster:
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Installs the operator | Cluster admin: the chart installs CRDs, cluster roles and namespaces                                                                             |
 | Deploys a workflow    | The edit role in the workflow's namespace. For `canyonos deploy` to create the namespace, also permission to create namespaces; else ask for one |
-| Opens the dashboard   | Permission to port-forward to `svc/canyonos-dashboard-web` in the `canyonos-dashboard` namespace, and a workflow group's API key                 |
+| Opens the dashboard   | Permission to port-forward to `svc/canyonos-dashboard` in the `canyonos` namespace, and a workflow group's API key                               |
 
 Every signed-in user may port-forward to the CanyonOS API, as `canyonos deploy` does; the
 API then checks with Kubernetes what each one may do. See
@@ -101,11 +101,11 @@ helm install canyonos oci://ghcr.io/canyoncodecoreai/charts/canyonos-operator \
 `<version>` is the CLI's, as `canyonos --version` prints it.
 
 The chart always installs the [CanyonOS API](#the-canyonos-api) too. Unless
-`databaseUrl` names a Postgres of yours, it runs the API's Postgres on a 1Gi
+`database.url` names a Postgres of yours, it runs the API's Postgres on a 1Gi
 PersistentVolumeClaim, so the cluster needs a default StorageClass, or set
-`dashboard.storageClassName`. The API takes no API key: each workflow group's dashboard
-routes take the key its deploy set (see [Dashboard](#dashboard)). The
-in-cluster image builder and the [dashboard](#dashboard)'s web front end come with it.
+`database.storageClassName`. The API takes no chart-wide API key: each workflow group's
+routes take the key its deploy set (see [Dashboard](#dashboard)). The in-cluster image
+builder and the optional [dashboard](#dashboard) come with it.
 Add any of the [operator settings](#operator-settings) below.
 
 Where your cluster's policy forbids privileged namespaces or pods (Pod Security enforced
@@ -133,7 +133,7 @@ Set these with `--set` on `helm install`:
 | `builder.enabled`                  | `true`                            | Installs the in-cluster image builder (rootless BuildKit in `canyonos-build`). Every deploy builds with it. Turn it off only where policy forbids its privileged namespace.                                                                                                                                                 |
 | `builder.registryAliases`          | `{}`                              | A registry the builder reaches by another name than the nodes pull it by. kind: `{"localhost:5001": "kind-registry:5000"}`.                                                                                                                                                                                                 |
 | `builder.insecureRegistries`       | `[]`                              | Registries the builder may push to over plain HTTP. Use it for a local kind registry only.                                                                                                                                                                                                                                  |
-| `dashboard.enabled`                | `true`                            | The dashboard's web front end, for every workflow on the cluster. The CanyonOS API is installed either way. See [Dashboard](#dashboard).                                                                                                                                                                                    |
+| `dashboard.enabled`                | `true`                            | The dashboard, an optional web app for every workflow on the cluster. The CanyonOS API is installed either way. See [Dashboard](#dashboard).                                                                                                                                                                               |
 | `watchNamespaces`                  | `[]`                              | Empty: workflows may run in any namespace, and the operator has cluster-wide permissions. A list: only those namespaces, with the operator's permissions granted in them alone.                                                                                                                                             |
 | `userRoles.enabled`                | `true`                            | Whoever may administer, edit or view a namespace may do the same with its CanyonProjects, CanyonAgents and CanyonBuilds. This is what makes a namespace's edit role enough to deploy.                                                                                                                                       |
 | `imageRegistry`                    | `ghcr.io/canyoncodecoreai`        | Where CanyonOS's own images come from. Each image setting left empty is `<imageRegistry>/canyonos-<name>:<version>`. Point it at a registry mirror that holds them under the same names.                                                                                                                                    |
@@ -144,9 +144,10 @@ Set these with `--set` on `helm install`:
 | `metrics.enabled`                  | `true`                            | Serves the operator's Prometheus metrics on `8443` over HTTPS. Callers need the `canyonos-metrics-reader` role.                                                                                                                                                                                                             |
 | `openshift`                        | detected                          | Whether the cluster is OpenShift. Unset, the chart checks for OpenShift's `security.openshift.io` API. Set it when the chart is rendered without the cluster's API versions (`helm template` without `--api-versions`). See [OpenShift](#openshift).                                                                        |
 | `fixedUsers`                       | `false` on OpenShift, else `true` | Runs every CanyonOS pod (workflows, builds, the CanyonOS API and dashboard) as the user IDs its image expects. `false` leaves them to the platform, which only OpenShift does: elsewhere the core and Redis images would start as root, which the pods refuse. Replaces `dashboard.fixedUsers`, whose `false` still counts. |
-| `databaseUrl`                      | none                              | The CanyonOS API's database: the URL of a Postgres of yours, `postgresql://user:password@host:5432/dbname`, which the chart keeps in a Secret and the API reads as `DATABASE_URL`. Set, the chart runs no Postgres: no pod, Service or disk. Unset, it runs one; see [Dashboard settings](#dashboard-settings).             |
+| `database.url`                     | none                              | The CanyonOS API's database: the URL of a Postgres of yours, `postgresql://user:password@host:5432/dbname`, which the chart keeps in a Secret and the API reads as `DATABASE_URL`. Set, the chart runs no Postgres: no pod, Service or disk. Unset, it runs one; see [CanyonOS API settings](#canyonos-api-settings).      |
 
-The CanyonOS API's and the dashboard's own settings are under [Dashboard settings](#dashboard-settings).
+The CanyonOS API's, its database's and the dashboard's own settings are under
+[CanyonOS API settings](#canyonos-api-settings).
 
 ### Permissions and Pod Security
 
@@ -164,7 +165,7 @@ What CanyonOS asks of your cluster:
 - The CanyonOS API acts for each caller only as far as Kubernetes lets that caller: it
   checks the caller's kubectl token (a TokenReview), then asks whether they may `get`
   (to read) or `update` (to change) CanyonProjects in the workflow's namespace (a
-  SubjectAccessReview). Its own ServiceAccount, `canyonos-api` in `canyonos-dashboard`,
+  SubjectAccessReview). Its own ServiceAccount, `canyonos-api` in `canyonos`,
   has the ClusterRole `canyonos-api`: it may create and patch Secrets (each workflow's
   `.env`), delete labeled Secrets and ConfigMaps, read pods and their logs, manage
   CanyonBuilds, and list, patch and delete CanyonProjects and list CanyonAgents. The
@@ -172,11 +173,11 @@ What CanyonOS asks of your cluster:
 - That ClusterRole is cluster-wide even with `watchNamespaces`: the API finds every
   workflow's CanyonProject after a restart, and deploys into any namespace its caller
   may change.
-- Every signed-in user may port-forward into `canyonos-dashboard` (the Role
-  `canyonos-dashboard-api-forward`, bound to `system:authenticated`), because the CLI
-  reaches the API that way. A port-forward can't be limited to one pod, so it reaches
-  the web front end and Postgres too: Postgres still needs its password, and the API's
-  dashboard routes each workflow group's own key.
+- Every signed-in user may port-forward into `canyonos` (the Role
+  `canyonos-api-forward`, bound to `system:authenticated`), because the CLI reaches the
+  API that way. A port-forward can't be limited to one pod, so it reaches the dashboard
+  and Postgres too: Postgres still needs its password, and the API's routes each
+  workflow group's own key.
 - The API's pod gets its Kubernetes token in its `api` container only, not in `core`.
 
 ## Point a workflow at the cluster
@@ -272,11 +273,11 @@ Every workflow on the cluster is called through the cluster's CanyonOS API, at
 
 | From                | Where the workflow is                                                                                                                                     |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| This machine        | `http://127.0.0.1:8080/<workflow_id>`, through the port-forward to `svc/canyonos-dashboard-api` the CLI holds, or the next free port when `8080` is taken |
-| Outside the cluster | `https://<host>/<workflow_id>`, once the admin turns on `dashboard.api.ingress` (see [Dashboard settings](#dashboard-settings))                           |
+| This machine        | `http://127.0.0.1:8080/<workflow_id>`, through the port-forward to `svc/canyonos-api` the CLI holds, or the next free port when `8080` is taken           |
+| Outside the cluster | `https://<host>/<workflow_id>`, once the admin turns on `api.ingress` (see [CanyonOS API settings](#canyonos-api-settings))                               |
 
-Without the Ingress, the API's NetworkPolicy admits only the dashboard's web front end
-and each Global Controller; a port-forward is not subject to it. With the Ingress, it
+Without the Ingress, the API's NetworkPolicy admits only the dashboard and each Global
+Controller; a port-forward is not subject to it. With the Ingress, it
 admits requests from anywhere, and each workflow still takes only its workflow group's
 key.
 
@@ -296,8 +297,8 @@ The commands take the same options as on Docker, with these differences:
 - `canyonos sync`, and changes saved in `canyonos config`, don't reach the cluster. Run
   `canyonos deploy` again after any change.
 - `deploy --api-key` and `--no-api-key` set the workflow group's key: for its workflows
-  and its dashboard routes on the cluster's CanyonOS API. The API reads each
-  CanyonProject's `spec.auth.apiKeyHash` back when it starts.
+  and its routes that read and change them on the cluster's CanyonOS API. The API reads
+  each CanyonProject's `spec.auth.apiKeyHash` back when it starts.
 
 ## Configuration
 
@@ -335,10 +336,10 @@ Each agent's `resources` become its pods' limits: `cpu` cores, `memory` in MB, a
 as `nvidia.com/gpu`. Each pod requests 100m of CPU and all of its memory.
 
 An `endpoint:` block in `kubernetes:` is refused: workflows are called through the
-CanyonOS API, which the admin exposes with `dashboard.api.ingress`.
+CanyonOS API, which the admin exposes with `api.ingress`.
 
 On Kubernetes, `provider` and the `ec2-pool:` and `ec2-assign:` sections have no effect.
-An `otel` destination on the local dashboard or on `host.docker.internal` is skipped.
+An `otel` destination on the local CanyonOS API or on `host.docker.internal` is skipped.
 Every other
 key is described in [Workflow config](WORKFLOW_CONFIG.md).
 
@@ -362,10 +363,11 @@ Starting points for alerts:
 
 ## The CanyonOS API
 
-Every install has one CanyonOS API, in the `canyonos-dashboard` namespace, and every
-`canyonos` command for a workflow on the cluster goes through it, from a port-forward to
-`svc/canyonos-dashboard-api`. It is also the [dashboard](#dashboard)'s backend. Its pod,
-`canyonos-dashboard-api`, under the `restricted` Pod Security profile, runs:
+Every install has one CanyonOS API, in the `canyonos` namespace, and every `canyonos`
+command for a workflow on the cluster goes through it, from a port-forward to
+`svc/canyonos-api`. The [dashboard](#dashboard) is one of its clients, as your own app
+or script can be. Its pod, `canyonos-api`, under the `restricted` Pod Security profile,
+runs:
 
 - `api`, the API itself, from the `canyonos-api` image;
 - `core`, from the `canyonos-core` image (`controllerImage`): the `canyonos_core.cli`
@@ -373,24 +375,72 @@ Every install has one CanyonOS API, in the `canyonos-dashboard` namespace, and e
   packing the workflow group for its build. It has no Kubernetes token and no port.
 
 They share the folder `/workspace`, where the uploaded workflow groups are kept while
-the pod runs (`dashboard.workspaceSize`, 4Gi). The CanyonOS API's database keeps each
-workflow group's record: the chart's Postgres, on a 1Gi PersistentVolumeClaim, or
-yours with `databaseUrl`. When the pod is replaced, the API finds the
-workflows running on the cluster again from their CanyonProjects and keeps them running;
-the next `canyonos deploy` of each uploads its files again.
+the pod runs (`api.workspaceSize`, 4Gi). The CanyonOS API's database keeps each
+workflow group's record and its telemetry: the chart's Postgres, `canyonos-db`, on a 1Gi
+PersistentVolumeClaim, `data-canyonos-db-0`, or yours with `database.url`. When the pod
+is replaced, the API finds the workflows running on the cluster again from their
+CanyonProjects and keeps them running; the next `canyonos deploy` of each uploads its
+files again.
+
+- **How it reaches workflows:** the operator lists every workflow whose Redis is ready,
+  with how to reach it, in the Secret `canyonos-api-projects`, so the API needs no
+  access to any workflow's Secrets. Each workflow's Redis admits the API's pod and
+  nothing else from that namespace, and each Global Controller sends its telemetry to
+  the API.
 
 To read its logs:
 
 ```bash
-kubectl -n canyonos-dashboard logs deploy/canyonos-dashboard-api -c api    # or -c core
+kubectl -n canyonos logs deploy/canyonos-api -c api    # or -c core
 ```
+
+### CanyonOS API settings
+
+| Setting                                                      | Default                                          | What it does                                                                                                                                                                                                                                                                         |
+| ------------------------------------------------------------ | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `api.namespace`                                              | `canyonos`                                       | The namespace of the CanyonOS API, its database and the dashboard. Kept on uninstall, with the database's disk.                                                                                                                                                                      |
+| `api.image`, `dashboard.image`                               | this release's `canyonos-api` and `canyonos-web` | The CanyonOS API's and the dashboard's images, for a mirror. The API's `core` container runs `controllerImage`.                                                                                                                                                                      |
+| `api.existingSecret`                                         | none                                             | Your own Secret with `db-password` and a `redis-password-key` of 32 characters or more. Without it, the chart makes `canyonos-api` on install and keeps it. Set it when the chart is rendered without the cluster (`helm template`, Argo CD), which can't keep a generated password. |
+| `api.workspaceSize`                                          | `4Gi`                                            | The CanyonOS API's `/workspace`, which holds every uploaded workflow group while its pod runs.                                                                                                                                                                                       |
+| `api.metricsRawRetentionDays`                                | `3`                                              | Days to keep raw five-second metric ticks, which ranges of 30 minutes or less read.                                                                                                                                                                                                  |
+| `api.metricsRollupRetentionDays`                             | `120`                                            | Days to keep five-minute rollups, which longer ranges read.                                                                                                                                                                                                                          |
+| `api.ingress.enabled`                                        | `false`                                          | An Ingress for the CanyonOS API, so callers outside the cluster reach each workflow at `/<workflow_id>` on its host. Off, the API is reached inside the cluster and by port-forward only. On OpenShift, the router serves it as a Route.                                             |
+| `api.ingress.host`                                           | none                                             | The host callers use, which the cluster's DNS and ingress controller serve. Required when the Ingress is on.                                                                                                                                                                         |
+| `api.ingress.className`                                      | the cluster's default                            | The Ingress's ingress class.                                                                                                                                                                                                                                                         |
+| `api.ingress.tls`                                            | `false`                                          | Serve the host over HTTPS with the ingress controller's own certificate: the Ingress gets one empty `tls` entry, which OpenShift's router makes an edge Route. Use it only with a controller whose default certificate callers trust.                                                |
+| `api.ingress.tlsSecretName`                                  | none                                             | A Secret in `canyonos` with the host's certificate. The host is then served over HTTPS.                                                                                                                                                                                              |
+| `api.ingress.annotations`                                    | `{}`                                             | Annotations for the ingress controller in use. On OpenShift, `haproxy.router.openshift.io/timeout` allows calls longer than the router's 30 seconds.                                                                                                                                 |
+| `database.image`                                             | `postgres:16-alpine`                             | The database's image.                                                                                                                                                                                                                                                                |
+| `database.storage`                                           | `1Gi`                                            | The database's disk, a PersistentVolumeClaim made unless `database.url` is set.                                                                                                                                                                                                      |
+| `database.storageClassName`                                  | the cluster's default                            | The storage class of that disk.                                                                                                                                                                                                                                                      |
+| `api.resources`, `database.resources`, `dashboard.resources` | see `values.yaml`                                | The CPU and memory of each. `values.yaml` also has each one's pull policy, node placement and priority under `api`.                                                                                                                                                                  |
+
+### Settings renamed in 0.2.5
+
+Up to 0.2.4 these settings were under `dashboard`. The chart reads the old keys until
+v0.2.6, where the new key holds its default, and `helm upgrade` lists each old key you
+set.
+
+| Up to 0.2.4                                                                                  | From 0.2.5                                                        |
+| -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| `dashboard.namespace`, `dashboard.createNamespace`                                           | `api.namespace`, `api.createNamespace`                            |
+| `dashboard.apiImage`, `dashboard.pullPolicy`                                                 | `api.image`, `api.pullPolicy`                                     |
+| `dashboard.existingSecret`, `dashboard.workspaceSize`                                        | `api.existingSecret`, `api.workspaceSize`                         |
+| `dashboard.metricsRawRetentionDays`, `dashboard.metricsRollupRetentionDays`                  | `api.metricsRawRetentionDays`, `api.metricsRollupRetentionDays`   |
+| `dashboard.resources.api`, `dashboard.resources.core`                                        | `api.resources.api`, `api.resources.core`                         |
+| `dashboard.api.ingress.*`                                                                    | `api.ingress.*`                                                   |
+| `dashboard.nodeSelector`, `tolerations`, `affinity`, `imagePullSecrets`, `priorityClassName` | `api.nodeSelector` and the others under `api`                     |
+| `databaseUrl`                                                                                | `database.url`                                                    |
+| `dashboard.dbImage`, `dashboard.storage`, `dashboard.storageClassName`                       | `database.image`, `database.storage`, `database.storageClassName` |
+| `dashboard.resources.db`                                                                     | `database.resources`                                              |
+| `dashboard.webImage`, `dashboard.resources.web`                                              | `dashboard.image`, `dashboard.resources`                          |
 
 ## Dashboard
 
-One dashboard serves every workflow on the cluster. Its web front end is installed with
-the operator unless you pass `--set dashboard.enabled=false`; `canyonos cluster up`
-installs it too. It runs in the `canyonos-dashboard` namespace, on the
-[CanyonOS API](#the-canyonos-api), under the `restricted` Pod Security profile.
+One dashboard serves every workflow on the cluster. It is an optional web app on the
+[CanyonOS API](#the-canyonos-api), installed with the operator unless you pass
+`--set dashboard.enabled=false`; `canyonos cluster up` installs it too. It runs in the
+`canyonos` namespace, under the `restricted` Pod Security profile.
 
 ```bash
 canyonos serve    # http://127.0.0.1:8081, until canyonos stop
@@ -401,9 +451,9 @@ canyonos serve    # http://127.0.0.1:8081, until canyonos stop
   is a port-forward held open in the background, like the CanyonOS API's, on `8081` or
   the next free port; a `dashboard_port` you set is never moved. `canyonos stop` closes
   it with the last workflow forwarded from this machine.
-- **Who can open it:** someone allowed to port-forward to `svc/canyonos-dashboard-web`
-  in `canyonos-dashboard`, with a workflow group's API key; the web front end is never
-  exposed outside the cluster. As the local dashboard does, it asks for the key (see
+- **Who can open it:** someone allowed to port-forward to `svc/canyonos-dashboard` in
+  `canyonos`, with a workflow group's API key; the dashboard is never exposed outside
+  the cluster. As the local dashboard does, it asks for the key (see
   [API key](AUTHORIZATION.md#send-the-key)).
 - **Which key it takes:** each workflow group's own, the one its `canyonos deploy
 --api-key` set, whose sha256 its CanyonProject holds in `spec.auth.apiKeyHash`. A
@@ -411,31 +461,6 @@ canyonos serve    # http://127.0.0.1:8081, until canyonos stop
   another workflow group's. A redeploy with a new key holds from the next request; the
   API is not restarted. A CanyonProject made by hand in another namespace with a
   running workflow group's id sets no key: the API keeps the older one's.
-
-- **How it reaches workflows:** the operator lists every workflow whose Redis is ready,
-  with how to reach it, in the Secret `canyonos-dashboard-projects`, so the dashboard
-  needs no access to any workflow's Secrets. Each workflow's Redis admits the
-  dashboard's API pod and nothing else from that namespace, and each Global Controller
-  sends its telemetry to the dashboard.
-
-### Dashboard settings
-
-| Setting                                | Default                                          | What it does                                                                                                                                                                                                                                                              |
-| -------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `dashboard.apiImage`, `webImage`       | this release's `canyonos-api` and `canyonos-web` | The CanyonOS API's and the web front end's images, for a mirror. The API's `core` container runs `controllerImage`.                                                                                                                                                       |
-| `dashboard.dbImage`                    | `postgres:16-alpine`                             | The database's image.                                                                                                                                                                                                                                                     |
-| `dashboard.storage`                    | `1Gi`                                            | The database's disk, a PersistentVolumeClaim made unless `databaseUrl` is set.                                                                                                                                                                                            |
-| `dashboard.storageClassName`           | the cluster's default                            | The storage class of that disk.                                                                                                                                                                                                                                           |
-| `dashboard.existingSecret`             | none                                             | Your own Secret with `db-password` and a `redis-password-key` of 32 characters or more. Without it, the chart makes one on install and keeps it. Set it when the chart is rendered without the cluster (`helm template`, Argo CD), which can't keep a generated password. |
-| `dashboard.workspaceSize`              | `4Gi`                                            | The CanyonOS API's `/workspace`, which holds every uploaded workflow group while its pod runs.                                                                                                                                                                            |
-| `dashboard.metricsRawRetentionDays`    | `3`                                              | Days to keep raw five-second metric ticks, which ranges of 30 minutes or less read.                                                                                                                                                                                       |
-| `dashboard.metricsRollupRetentionDays` | `120`                                            | Days to keep five-minute rollups, which longer ranges read.                                                                                                                                                                                                               |
-| `dashboard.api.ingress.enabled`        | `false`                                          | An Ingress for the CanyonOS API, so callers outside the cluster reach each workflow at `/<workflow_id>` on its host. Off, the API is reached inside the cluster and by port-forward only. On OpenShift, the router serves it as a Route.                                  |
-| `dashboard.api.ingress.host`           | none                                             | The host callers use, which the cluster's DNS and ingress controller serve. Required when the Ingress is on.                                                                                                                                                              |
-| `dashboard.api.ingress.className`      | the cluster's default                            | The Ingress's ingress class.                                                                                                                                                                                                                                              |
-| `dashboard.api.ingress.tls`            | `false`                                          | Serve the host over HTTPS with the ingress controller's own certificate: the Ingress gets one empty `tls` entry, which OpenShift's router makes an edge Route. Use it only with a controller whose default certificate callers trust.                                     |
-| `dashboard.api.ingress.tlsSecretName`  | none                                             | A Secret in `canyonos-dashboard` with the host's certificate. The host is then served over HTTPS.                                                                                                                                                                         |
-| `dashboard.api.ingress.annotations`    | `{}`                                             | Annotations for the ingress controller in use. On OpenShift, `haproxy.router.openshift.io/timeout` allows calls longer than the router's 30 seconds.                                                                                                                      |
 
 ## Stop and clean up
 
@@ -447,7 +472,7 @@ canyonos serve    # http://127.0.0.1:8081, until canyonos stop
 
 - **Order:** `stop` takes the endpoint down first, so no new request arrives, then each
   agent, taken out of routing before its pods stop, and Redis and the Global Controller
-  last; see [Operator](../architecture/OPERATOR.md#dashboard-deletion-and-install). It
+  last; see [Operator](../architecture/OPERATOR.md#the-canyonos-api-deletion-and-install). It
   closes the port-forwards even when the cluster can't be reached. A workflow on your
   own Redis leaves none of CanyonOS's keys in it.
 - **The namespace:** `clean` never deletes it, since it may hold more than the
@@ -470,10 +495,11 @@ helm upgrade canyonos oci://ghcr.io/canyoncodecoreai/charts/canyonos-operator \
 ```
 
 `--reuse-values` keeps every setting from the install. An image left to the chart
-follows the new release; one you set by hand (`image.digest`, `controllerImage`, the
-dashboard's) stays as it was, so pass its new value with `--set`. A
+follows the new release; one you set by hand (`image.digest`, `controllerImage`,
+`api.image`, `dashboard.image`) stays as it was, so pass its new value with `--set`. A
 `dashboard.apiKeyHash` an older install set is no longer read: each workflow group's
-dashboard routes take its own key.
+routes take its own key. An upgrade from 0.2.4 also moves the CanyonOS API; see
+[Upgrading from 0.2.4](#upgrading-from-024).
 
 The build pushes each agent's image as `canyonos-<group>-<workflow>.<agent>` in
 `registry`, each run of `.`, `_` and `-` written as one `.`, and none at the end.
@@ -483,8 +509,8 @@ new repositories, and every agent restarts on its new image name. Where a reposi
 must exist before a push, as on ECR, create the new ones first. Two agents whose images
 would get one name, such as `x` and `_x`, are refused at deploy.
 
-`--reuse-values` also keeps the builder and the dashboard's web front end as the install
-had them. An install from 0.2.x, where both were off unless set, keeps them off: to turn
+`--reuse-values` also keeps the builder and the dashboard as the install had them. An
+install from 0.2.x, where both were off unless set, keeps them off: to turn
 them on, add `--set builder.enabled=true --set dashboard.enabled=true`. A `helm upgrade`
 without `--reuse-values` takes the new defaults instead, and turns both on, the builder's
 privileged `canyonos-build` namespace included.
@@ -492,7 +518,7 @@ privileged `canyonos-build` namespace included.
 An upgrade from a release without internal TLS on Kubernetes turns it on for every
 running workflow group (see [Internal TLS](../architecture/CONTROLLER.md#on-kubernetes)).
 Redis takes only TLS from the moment it restarts, and the CanyonOS API reaches it again
-once its mounted copy of `canyonos-dashboard-projects` has the client certificate, so
+once its mounted copy of `canyonos-api-projects` has the client certificate, so
 requests fail for about a minute. Don't roll the operator back past this release: the
 older operator keeps the TLS-only `redis.conf` but doesn't mount Redis's certificate,
 so Redis can't start.
@@ -516,6 +542,167 @@ stays until you delete it.
 
 Never delete a CRD: Kubernetes then deletes every resource of that kind in the cluster.
 Deleting the CanyonProject CRD takes down every workflow on it.
+
+## Upgrading from 0.2.4
+
+0.2.5 gives the CanyonOS API, its database and the dashboard names of their own, in a
+new namespace:
+
+| Up to 0.2.4                                                                         | From 0.2.5                                       |
+| ----------------------------------------------------------------------------------- | ------------------------------------------------ |
+| Namespace `canyonos-dashboard`                                                      | `canyonos`                                       |
+| Deployment and Service `canyonos-dashboard-api`                                     | `canyonos-api`                                   |
+| StatefulSet and Service `canyonos-dashboard-db`, PVC `data-canyonos-dashboard-db-0` | `canyonos-db`, PVC `data-canyonos-db-0`          |
+| Secret `canyonos-dashboard`                                                         | `canyonos-api`                                   |
+| Secret `canyonos-dashboard-projects`                                                | `canyonos-api-projects`                          |
+| Deployment and Service `canyonos-dashboard-web`                                     | `canyonos-dashboard`                             |
+| Operator flag `--dashboard-namespace`                                               | `--api-namespace`, the old one read until v0.2.6 |
+
+The chart's settings moved too; see [Settings renamed in 0.2.5](#settings-renamed-in-025).
+
+The upgrade:
+
+- keeps the namespace `canyonos-dashboard` (`helm.sh/resource-policy: keep`), with the
+  old database's disk `data-canyonos-dashboard-db-0` and the Secrets
+  `canyonos-dashboard` and `canyonos-dashboard-projects`;
+- deletes the old database's StatefulSet and Service, so no old Postgres runs after it,
+  and the old API and dashboard with their Roles, NetworkPolicies and Ingress;
+- makes the Secret `canyonos-api` with the old Secret's `db-password` and
+  `redis-password-key`, so the Redis passwords the API stored stay readable;
+- starts the API on a new, empty database. The data stays on the old disk until you
+  move it, with the steps below.
+
+With `database.url`, a Postgres of yours, nothing moves: the API keeps using it and
+`redis-password-key` carries over. Run step 4 alone.
+
+`helm template` and Argo CD can't read the cluster, so they can't keep the old namespace
+or carry the Secret over. Before you sync 0.2.5, keep the namespace, copy the Secret
+into `canyonos`, and set `api.existingSecret=canyonos-api`:
+
+```bash
+kubectl annotate namespace canyonos-dashboard helm.sh/resource-policy=keep \
+  argocd.argoproj.io/sync-options=Prune=false
+kubectl create namespace canyonos
+kubectl -n canyonos create secret generic canyonos-api \
+  --from-literal=db-password="$(kubectl -n canyonos-dashboard get secret canyonos-dashboard -o jsonpath='{.data.db-password}' | base64 -d)" \
+  --from-literal=redis-password-key="$(kubectl -n canyonos-dashboard get secret canyonos-dashboard -o jsonpath='{.data.redis-password-key}' | base64 -d)"
+```
+
+### Move the data
+
+You run these steps, as a cluster admin, with a terminal in a folder where the files
+they write can stay. From step 1 to step 8 the API is down: workflows can't be called,
+and telemetry sent meanwhile is not stored. `<operator namespace>` is the namespace the
+operator is installed in, such as `canyonos-system`.
+
+**1. Stop the old API,** so nothing writes to the old database:
+
+```bash
+kubectl -n canyonos-dashboard scale deploy/canyonos-dashboard-api --replicas=0
+```
+
+**2. Count the rows** of every table in the old database:
+
+```bash
+COUNTS="SELECT table_schema||'.'||table_name, (xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM %I.%I', table_schema, table_name), false, true, '')))[1]::text FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema NOT IN ('pg_catalog', 'information_schema') ORDER BY 1"
+kubectl -n canyonos-dashboard exec canyonos-dashboard-db-0 -- \
+  psql -U canyonos -d canyonos -Atc "$COUNTS" > counts-before.txt
+```
+
+**3. Dump the old database.** Keep this file until the move is checked:
+
+```bash
+kubectl -n canyonos-dashboard exec canyonos-dashboard-db-0 -- \
+  pg_dump -U canyonos -d canyonos -Fc > canyonos-0.2.4.dump
+```
+
+**4. Upgrade the chart.** `--reset-then-reuse-values` keeps the settings you set and
+takes 0.2.5's defaults for the rest, so the API moves to `canyonos`; it also turns on the
+builder and the dashboard where an earlier install left them off by default (see
+[Upgrading the operator](#upgrading-the-operator)). Then check that the new Secret holds
+the old keys: both lines must say `same`.
+
+```bash
+helm upgrade canyonos oci://ghcr.io/canyoncodecoreai/charts/canyonos-operator \
+  --version 0.2.5 --namespace <operator namespace> --reset-then-reuse-values
+for key in db-password redis-password-key; do
+  [ "$(kubectl -n canyonos get secret canyonos-api -o jsonpath="{.data.${key}}")" = \
+    "$(kubectl -n canyonos-dashboard get secret canyonos-dashboard -o jsonpath="{.data.${key}}")" ] \
+    && echo "${key}: same" || echo "${key}: DIFFERENT"
+done
+```
+
+**5. Stop the new API,** and wait for the new database:
+
+```bash
+kubectl -n canyonos scale deploy/canyonos-api --replicas=0
+kubectl -n canyonos wait --for=condition=Ready pod/canyonos-db-0 --timeout=5m
+```
+
+**6. Replace the new, empty database** with the dump:
+
+```bash
+kubectl -n canyonos exec canyonos-db-0 -- psql -U canyonos -d postgres \
+  -c 'DROP DATABASE canyonos WITH (FORCE)' -c 'CREATE DATABASE canyonos OWNER canyonos'
+kubectl -n canyonos exec -i canyonos-db-0 -- \
+  pg_restore -U canyonos -d canyonos --no-owner < canyonos-0.2.4.dump
+```
+
+**7. Count again.** `diff` prints nothing when every table has the same rows:
+
+```bash
+kubectl -n canyonos exec canyonos-db-0 -- \
+  psql -U canyonos -d canyonos -Atc "$COUNTS" > counts-after.txt
+diff counts-before.txt counts-after.txt
+```
+
+**8. Start the API,** then check that `canyonos status` in a workflow's folder, or the
+dashboard, shows your workflow groups and their history:
+
+```bash
+kubectl -n canyonos scale deploy/canyonos-api --replicas=1
+kubectl -n canyonos rollout status deploy/canyonos-api
+```
+
+**9. Only then delete the old namespace,** with the old disk and Secrets in it:
+
+```bash
+kubectl delete namespace canyonos-dashboard
+```
+
+With `--reuse-values` instead, or a `dashboard.namespace` you set, the API stays in
+`canyonos-dashboard`, under its new names, on a new disk `data-canyonos-db-0` beside the
+old one. Run the same steps with `-n canyonos-dashboard` where they say `-n canyonos`.
+Never delete that namespace in step 9: the API runs there. Delete only what the old
+release left:
+
+```bash
+kubectl -n canyonos-dashboard delete pvc/data-canyonos-dashboard-db-0 \
+  secret/canyonos-dashboard secret/canyonos-dashboard-projects
+```
+
+In that case the Secret check in step 4 compares `canyonos-api` and `canyonos-dashboard`,
+both in `canyonos-dashboard`.
+
+### If you upgraded before dumping
+
+The old Postgres no longer runs, but its disk is kept. Dump it from a pod of its own on
+that disk, with the old database's image and user, then delete the pod. On OpenShift,
+leave out `runAsUser`, `runAsGroup` and `fsGroup`.
+
+```bash
+kubectl -n canyonos-dashboard run old-db --image=postgres:16-alpine --restart=Never \
+  --overrides='{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":70,"runAsGroup":70,"fsGroup":70,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"old-db","image":"postgres:16-alpine","env":[{"name":"PGDATA","value":"/var/lib/postgresql/data/pgdata"},{"name":"POSTGRES_PASSWORD","value":"unused"}],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}},"volumeMounts":[{"name":"data","mountPath":"/var/lib/postgresql/data"}]}],"volumes":[{"name":"data","persistentVolumeClaim":{"claimName":"data-canyonos-dashboard-db-0"}}]}}'
+kubectl -n canyonos-dashboard wait --for=condition=Ready pod/old-db --timeout=5m
+kubectl -n canyonos-dashboard exec old-db -- pg_isready -U canyonos   # until it accepts connections
+kubectl -n canyonos-dashboard exec old-db -- \
+  psql -U canyonos -d canyonos -Atc "$COUNTS" > counts-before.txt
+kubectl -n canyonos-dashboard exec old-db -- \
+  pg_dump -U canyonos -d canyonos -Fc > canyonos-0.2.4.dump
+kubectl -n canyonos-dashboard delete pod old-db
+```
+
+Then go on from step 5.
 
 ## Redis users and passwords
 
@@ -619,14 +806,13 @@ To call workflows from outside the cluster, the admin exposes the CanyonOS API o
 with these chart values (`helm upgrade ... --reuse-values -f values.yaml`):
 
 ```yaml
-dashboard:
-  api:
-    ingress:
-      enabled: true
-      host: canyonos.apps.<cluster domain>
-      tls: true
-      annotations:
-        haproxy.router.openshift.io/timeout: 5m
+api:
+  ingress:
+    enabled: true
+    host: canyonos.apps.<cluster domain>
+    tls: true
+    annotations:
+      haproxy.router.openshift.io/timeout: 5m
 ```
 
 The router serves the API's Ingress as a Route under the cluster's apps domain, over
@@ -640,10 +826,10 @@ has credentials for the built-in registry itself.
 - A replica that stops, on a scale-down, an update or `canyonos stop`, leaves routing,
   then finishes the calls it holds. It has 180 seconds from when it starts stopping; a
   call still running after that fails.
-- The dashboard's namespace holds the `dashboard` user's Redis password for every
-  workflow, in `canyonos-dashboard-projects`. That user reads and writes every key.
+- The CanyonOS API's namespace holds the `dashboard` user's Redis password for every
+  workflow, in `canyonos-api-projects`. That user reads and writes every key.
   Let only cluster admins read Secrets there.
-- The builder admits any pod labeled as a CanyonOS build, and the dashboard's API takes
+- The builder admits any pod labeled as a CanyonOS build, and the CanyonOS API takes
   telemetry from any pod labeled as a workflow's Global Controller. Labels are not proof
   of identity.
 - The CLI can't write a workflow's Kubernetes objects to a file for GitOps: the
@@ -666,5 +852,5 @@ cluster.
 | An agent fails the deploy at once                        | The operator can never start it as configured, or its image cannot be pulled or its container keeps crashing. The error gives the operator's reason.                                                                                          |
 | "Not ready after 10 minutes"                             | Look at `kubectl -n <namespace> get pods` and `kubectl -n <namespace> describe canyonagents`.                                                                                                                                                 |
 | The operator itself misbehaves                           | Read its logs: `kubectl -n canyonos-system logs deploy/canyonos-controller-manager`.                                                                                                                                                          |
-| `canyonos-dashboard-db-0` stays `Pending`                | Its PersistentVolumeClaim has no StorageClass to bind to: set `dashboard.storageClassName`, or give the cluster a default one.                                                                                                                |
-| A deploy fails inside the CanyonOS API                   | Read both of its containers' logs: `kubectl -n canyonos-dashboard logs deploy/canyonos-dashboard-api -c api`, then `-c core`.                                                                                                                 |
+| `canyonos-db-0` stays `Pending`                          | Its PersistentVolumeClaim has no StorageClass to bind to: set `database.storageClassName`, or give the cluster a default one.                                                                                                                 |
+| A deploy fails inside the CanyonOS API                   | Read both of its containers' logs: `kubectl -n canyonos logs deploy/canyonos-api -c api`, then `-c core`.                                                                                                                                     |

@@ -321,7 +321,7 @@ describe('workflow prompts', () => {
     });
   });
 
-  test('the tick republishes the version made live in the dashboard after a redeploy', async () => {
+  test('the tick republishes the version made live through the API after a redeploy', async () => {
     const { workflow_id } = await running_workflow();
     const older = 'app-intent-parse-00000002-v2';
     const prompt = group_workflow(workflow_id).prompts['app.intent.parse']!;

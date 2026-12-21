@@ -7,7 +7,7 @@ Logic for `canyonos stop`: tear down the deploys of the workflow groups it is gi
 folder still exists.
 The CanyonOS API stops a workflow group's Global Controller, so on Docker it comes up
 first. Its containers, /workspace and Redis volumes and network go; its images and `.canyon` stay
-for a fast redeploy, and the shared dashboard is stopped with its history kept once no
+for a fast redeploy, and the shared stack is stopped with its history kept once no
 other workflow group's Global Controller runs. `canyonos deploy` and `canyonos clean`
 reuse it.
 """
@@ -30,13 +30,14 @@ from canyonos.docker_cmd import (
     cleanup_docker,
     run_docker,
 )
-from canyonos.dashboard_stack import (
+from canyonos.stack import (
     COMPOSE_PROJECT,
+    LEGACY_COMPOSE_PROJECT,
     api_https,
     leave_deployment_network,
     running_web_port,
-    stop_dashboard,
-    teardown_dashboard,
+    stop_stack,
+    teardown_stack,
 )
 from canyonos.init import docker_env, load_state
 from canyonos.routers import tell_routers
@@ -94,7 +95,7 @@ def stop_deployment(state, name=None):
     """Stop workflow group `name`, by default this folder's: unregister it from its
     routers, have the CanyonOS API stop its Global Controller, then remove the
     container, its network and volume; when its deploy was not running, remove every
-    container, volume and network labelled with the workflow group. The dashboard is left. Returns what it couldn't remove; the
+    container, volume and network labelled with the workflow group. The stack is left. Returns what it couldn't remove; the
     state file stays whenever something is left, so the stop can be retried. When the
     API can't be asked, nothing is removed.
 
@@ -330,10 +331,10 @@ def _remove_deployment_resources(deployments, env=None):
             for line in listed
             if len(line.split()) == 2
             and line.split()[1] in groups
-            and line.split()[1] != COMPOSE_PROJECT
+            and line.split()[1] not in {COMPOSE_PROJECT, LEGACY_COMPOSE_PROJECT}
         ]
         if kind == "networks":
-            # The dashboard's api and db keep their place on each workflow group's
+            # The stack's api and db keep their place on each workflow group's
             # network, and a stopped api would not start again on one that is gone.
             for network in names:
                 leave_deployment_network(network)
@@ -449,7 +450,7 @@ def remove_images(references):
 
 
 def _remove_home():
-    """Delete `~/.canyonos`: every workflow group's records, the dashboard's, and the usage
+    """Delete `~/.canyonos`: every workflow group's records, the stack's, and the usage
     settings; returns what it couldn't."""
     home = os.path.dirname(deployment.deployments_dir())
     try:
@@ -462,17 +463,18 @@ def _remove_home():
 
 
 def confirm_clean_all():
-    """Ask before `clean --all` deletes images, the dashboard's data and `~/.canyonos`;
+    """Ask before `clean --all` deletes images, the CanyonOS database and `~/.canyonos`;
     True only on a yes."""
     if not is_interactive():
         ui.fail(
-            "`clean --all` deletes every CanyonOS image, the dashboard's data and "
+            "`clean --all` deletes every CanyonOS image, the CanyonOS database and "
             "~/.canyonos, with every workflow group's API key, so it asks first. Add --yes to "
             "run it without a terminal."
         )
         return False
     ui.say(
-        "This removes every CanyonOS workflow group, the dashboard and its data, "
+        "This removes every CanyonOS workflow group, the CanyonOS API, its database and "
+        "the dashboard, "
         "CanyonOS's images and ~/.canyonos, which holds every workflow group's records, "
         "their API keys, this machine's deploy key and your usage settings."
     )
@@ -484,18 +486,18 @@ def confirm_clean_all():
 
 
 def _stop_stack(remove_everything):
-    """Stop the dashboard's stack, keeping its history, or with `remove_everything`
-    remove it and its data; returns what it couldn't."""
+    """Stop the stack, keeping its database, or with `remove_everything` remove it and
+    its data; returns what it couldn't."""
     if remove_everything:
-        return [] if teardown_dashboard() else ["Removing the dashboard stack failed"]
-    return [] if stop_dashboard() else ["Stopping the dashboard failed"]
+        return [] if teardown_stack() else ["Removing the CanyonOS stack failed"]
+    return [] if stop_stack() else ["Stopping the CanyonOS stack failed"]
 
 
 def stop_all(remove_everything=False):
     """`canyonos stop --all`: tear down every CanyonOS workflow group on this machine, from
-    any folder, each unregistered from its routers first, and stop the dashboard, keeping
-    its history. With `remove_everything`, for `canyonos clean --all`, also remove the
-    dashboard and its data, CanyonOS's images and `~/.canyonos`, leaving only the CLI to
+    any folder, each unregistered from its routers first, and stop the stack, keeping
+    its database. With `remove_everything`, for `canyonos clean --all`, also remove the
+    stack and its data, CanyonOS's images and `~/.canyonos`, leaving only the CLI to
     uninstall. The CanyonOS API stops each Global Controller, so the stack goes last,
     and stays when one could not be stopped. Returns True when everything was
     removed."""
@@ -558,7 +560,9 @@ def stop_all(remove_everything=False):
             "`uv tool uninstall canyonos`."
         )
     else:
-        ui.ok("Every CanyonOS workflow group is torn down and the dashboard stopped")
+        ui.ok(
+            "Every CanyonOS workflow group is torn down and the CanyonOS stack stopped"
+        )
     leftovers = _unlabelled_leftovers()
     if leftovers:
         ui.hint(
@@ -569,31 +573,31 @@ def stop_all(remove_everything=False):
     return not failures
 
 
-def stop_unused_dashboard(deployments):
-    """Stop the dashboard unless a Global Controller still runs on the Docker engine of
+def stop_unused_stack(deployments):
+    """Stop the stack unless a Global Controller still runs on the Docker engine of
     one of `deployments`, which were just stopped; False when stopping it failed."""
-    with ui.status("Stopping the dashboard..."):
-        dashboard_kept = any(
+    with ui.status("Stopping the CanyonOS stack..."):
+        stack_kept = any(
             deployment.other_global_controllers_running(None, docker_env(p.state))
             for p in deployments
         )
-        if not dashboard_kept and not stop_dashboard():
-            ui.fail("Stopping the dashboard failed")
+        if not stack_kept and not stop_stack():
+            ui.fail("Stopping the CanyonOS stack failed")
             return False
-    if dashboard_kept and running_web_port() is not None:
+    if stack_kept and running_web_port() is not None:
         ui.hint(
-            "The dashboard was left running because another CanyonOS workflow group is "
-            "still deployed."
+            "The CanyonOS API and dashboard were left running because another CanyonOS "
+            "workflow group is still deployed."
         )
     return True
 
 
 def stop_deployments(choice):
-    """Stop each workflow group of `choice` as `stopper` says, then stop the dashboard
+    """Stop each workflow group of `choice` as `stopper` says, then stop the stack
     if no other workflow group runs. Returns True when nothing of them is left running."""
     stop = stopper(choice)
     stopped = [not stop(p.state, p.name) for p in choice.deployments]
-    return stop_unused_dashboard(choice.deployments) and all(stopped)
+    return stop_unused_stack(choice.deployments) and all(stopped)
 
 
 def run_stop(all_deployments=False, refs=(), from_folder=False):

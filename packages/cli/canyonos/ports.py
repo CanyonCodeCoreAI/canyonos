@@ -8,7 +8,7 @@ or refused when it is taken: what reads it back would otherwise look for it wher
 isn't. Any other port starts at the one it had last time, or its default, and moves to
 the next one that is free on every interface (`port_utils.is_port_free`) and claimed by
 nothing else of CanyonOS here: another workflow group's Redis (its state.json), a
-running port-forward (its record), or the dashboard and the CanyonOS API.
+running port-forward (its record), or the CanyonOS API and the dashboard.
 
 A command picks its ports and writes them down under `held()`, so two commands at
 the same moment never pick the same one.
@@ -23,7 +23,7 @@ from canyonos.errors import CommandError
 from canyonos.os_support import file_lock
 from canyonos_shared.port_utils import find_free_port
 
-DASHBOARD = "the dashboard"
+STACK = "the CanyonOS stack"
 
 
 @contextlib.contextmanager
@@ -37,14 +37,14 @@ def held():
         yield
 
 
-def claimed(dashboard_port=None, picking_dashboard=False):
+def claimed(dashboard_port=None, picking_stack=False):
     """The ports CanyonOS holds here or has picked to, each with what holds it: the
-    dashboard's are the running one's, else the ones it starts on next
-    (`dashboard_stack.service_ports`, with `dashboard_port`, the config's). When
-    `picking_dashboard`, the dashboard's own ports are being picked, so only the ones
+    stack's (the CanyonOS API and the dashboard) are the running one's, else the ones
+    it starts on next (`stack.service_ports`, with `dashboard_port`, the config's).
+    When `picking_stack`, the stack's own ports are being picked, so only the ones
     its running services publish hold: a port it merely picked to is its to take."""
     # Imported here: both pick their own ports through this module.
-    from canyonos.dashboard_stack import (
+    from canyonos.stack import (
         running_api_port,
         running_web_port,
         service_ports,
@@ -62,11 +62,11 @@ def claimed(dashboard_port=None, picking_dashboard=False):
                     claims[state["redis_port"]] = f"workflow group {name}"
     for name in running_forwards():
         claims[forward_port(name)] = f"the port-forward {name}"
-    if picking_dashboard:
+    if picking_stack:
         published = (running_web_port(), running_api_port())
-        claims.update({port: DASHBOARD for port in published if port})
+        claims.update({port: STACK for port in published if port})
     else:
-        claims.update(dict.fromkeys(service_ports(dashboard_port).values(), DASHBOARD))
+        claims.update(dict.fromkeys(service_ports(dashboard_port).values(), STACK))
     return claims
 
 
@@ -80,6 +80,6 @@ def pick(preferred, what, claims):
         # port_utils stays byte for byte core's copy, so it can't raise CommandError.
         raise CommandError(str(error)) from None
     if port != preferred and what:
-        why = "is the dashboard's" if claims.get(preferred) == DASHBOARD else "is taken"
+        why = f"is {STACK}'s" if claims.get(preferred) == STACK else "is taken"
         ui.warn(f"Port {preferred} {why}, so {what} is on {port}.")
     return port

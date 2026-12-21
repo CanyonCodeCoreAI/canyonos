@@ -9,7 +9,7 @@ import { bearer, create_test_workflow, TEST_API_KEY } from './workflow-test.util
 
 setupE2ETests();
 
-// The range contract every dashboard read shares. The per-module files cover what each endpoint
+// The range contract every workflow read shares. The per-module files cover what each endpoint
 // returns; this one covers what they must agree on.
 
 const NANOS_PER_MS = 1_000_000n;

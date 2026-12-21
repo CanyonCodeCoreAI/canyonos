@@ -3,7 +3,7 @@
 
 """Every governance decision: which calls to an agent are refused, which wait for a
 person's review, and which model its LLM calls switch to, from `policy.yaml`'s rules
-and the dashboard-edited `governance:config`.
+and the `governance:config` edited through the CanyonOS API.
 
 Replica images import this file flat, beside `local_controller.py`, so it imports
 nothing from `canyonos_core`; what it shares comes from `canyonos_shared`, which they
@@ -158,7 +158,7 @@ class Rules:
 
 
 def _since(value, path):
-    """`value` in the UTC form the dashboard API stores and validates:
+    """`value` in the UTC form the CanyonOS API stores and validates:
     `2026-10-20T00:00:00.000Z`."""
     if isinstance(value, datetime):
         instant = value
@@ -279,7 +279,7 @@ def _review_rule(review, path):
 
 def parse(config):
     """Validate a governance document and return its `agents`, with every `since` in
-    the dashboard API's UTC form. Raises ValueError naming the offending path."""
+    the CanyonOS API's UTC form. Raises ValueError naming the offending path."""
     if not isinstance(config, dict):
         raise ValueError("governance.yaml: must be a mapping with an `agents:` mapping")
     agents = config.get("agents")
@@ -331,7 +331,7 @@ def _spend(raw):
 
 
 def _agents(raw, previous):
-    """The stored per-agent rules; unreadable ones keep `previous`'s, so a bad dashboard
+    """The stored per-agent rules; unreadable ones keep `previous`'s, so a bad API
     write never drops the policy rules loaded beside them."""
     try:
         return parse(json.loads(raw)) if raw else {}
@@ -386,7 +386,7 @@ def _policy_allows(policy, agent, context):
 
 def tripped_rule(rules, agent):
     """The spend rule with the highest threshold `agent`'s spend has passed, or None;
-    it alone decides, as the dashboard shows it."""
+    it alone decides, as the CanyonOS API reports it."""
     spend = rules.agents.get(agent, {}).get("spend")
     if not spend:
         return None

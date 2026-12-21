@@ -47,7 +47,7 @@ SYNC_EXCLUDES = (
     "build",
     "packages/cli/.env",
 )
-# The machine's CLI uses the shipped images; the dashboard's web app and the skill
+# The machine's CLI uses the shipped images; the dashboard and the skill
 # fall back to the ones this version pins, since only those two images are shipped.
 REMOTE_ENV = f"""CANYONOS_ENV={env.DEVELOPMENT}
 CANYONOS_CORE_IMAGE={env.LOCAL}

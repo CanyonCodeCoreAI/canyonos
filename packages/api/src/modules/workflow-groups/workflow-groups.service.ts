@@ -31,15 +31,15 @@ import { workflow_groups_repo } from './workflow-groups.repo';
 import { target } from './workflow-groups.target';
 import { WorkflowGraphSchema } from './workflow-groups.types';
 import type { OpenedWorkflowGroups } from '../auth/auth.plugin';
+import type { WorkflowGroupRegistration } from '../registry/registry.types';
 import type { CoreReply } from './workflow-groups.core';
 import type { ApplyFailure } from './workflow-groups.target';
 import type {
-  DashboardRegistration,
-  DashboardWorkflows,
   Finishing,
   Generation,
   Health,
   RedisPasswordRotation,
+  RegisteredWorkflows,
   ReplicaLogs,
   Uploaded,
   Workflow,
@@ -385,14 +385,14 @@ export async function agent_logs(
   return { logs, stopped: Object.fromEntries(stopped) };
 }
 
-/** Registers the workflow group's workflows, which this dashboard then reads, and returns them.
+/** Registers the workflow group's workflows, which this API then reads, and returns them.
  * A workflow of another workflow group moves in only when the caller opens that one too
  * (`opened`): 409 `registry.workflow_taken` otherwise. */
-export async function register_dashboard(
+export async function register_workflows(
   workflow_group_id: string,
-  registration: DashboardRegistration | undefined,
+  registration: WorkflowGroupRegistration | undefined,
   opened: OpenedWorkflowGroups
-): Promise<DashboardWorkflows> {
+): Promise<RegisteredWorkflows> {
   const row = await workflow_groups_repo.find(workflow_group_id);
-  return target.register_dashboard(workflow_group_id, row, registration, opened);
+  return target.register_workflows(workflow_group_id, row, registration, opened);
 }

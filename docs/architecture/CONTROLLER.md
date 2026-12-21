@@ -21,7 +21,7 @@ Neither one starts or removes replicas. That is the orchestrator's job: the
 canyonos CLI
   │ HTTP /v1/workflow-groups, on the API's port (8080)
   ▼
-CanyonOS API (canyonos-dashboard-api)
+CanyonOS API (canyonos-api)
   │ Docker Engine API, through the host's socket
   ▼
 ┌─ Global Controller container ──────────────────┐
@@ -121,7 +121,7 @@ The operator makes and keeps each project's CA, so no CA reaches a pod or your m
    changes.
 5. `<project>-canyonos-tls-client` is the certificate of the project's clients from
    outside it: the operator, which writes replicas and routing to Redis, and the
-   CanyonOS API, which gets it with the project's entry in `canyonos-dashboard-projects`.
+   CanyonOS API, which gets it with the project's entry in `canyonos-api-projects`.
 
 An operator upgrade turns it on for running projects: it adds the TLS settings to the
 `redis.conf` in the Secret `<project>-canyonos-redis`, keeping the password, and Redis
@@ -330,8 +330,7 @@ then. On Kubernetes, the new operator restarts Redis once to give it the limit.
 
 On Docker, the CLI never talks to the Global Controller's container. It creates the
 container with `docker create`, publishing no port, and talks to the CanyonOS API: the
-dashboard's Bun API (`packages/api`), which runs in `canyonos-dashboard-api` with the
-host's Docker socket. `deploy`, `sync`, `stop` and `clean` start the API first, with the
+Bun API in `packages/api`, which runs in `canyonos-api` with the host's Docker socket. `deploy`, `sync`, `stop` and `clean` start the API first, with the
 CanyonOS API's database, when it is down or runs another key or image (`ensure_api` in
 `packages/cli/canyonos/serve.py`); a command that only reads starts it only when it is
 down (`start_api_if_down`). The CLI uploads the workflow group to
@@ -359,7 +358,7 @@ so the API sends SIGHUP from inside the container instead.
 
 The API reads the deploy's endpoint, each agent's replicas and the machine errors from
 the workflow group's Redis itself (`workflow-groups.runtime.ts`). `canyonos deploy`
-registers that Redis with it (`PUT /v1/workflow-groups/<workflow_group_id>/dashboard`)
+registers that Redis with it (`PUT /v1/workflow-groups/<workflow_group_id>/registration`)
 right after it creates the container, before the upload starts it; a deploy whose
 registration fails stops there, since the API could not read its status.
 
@@ -378,9 +377,9 @@ group's own API key, or no key while that workflow group has none. Only the depl
 creates a workflow group. A missing or wrong key gets `401`. They send no CORS headers, and the dashboard's web port
 answers them `404`. An upload over 512 MiB gets `413`.
 
-The exception is what the dashboard and its callers read and set of one workflow: its
-`requests`, `futures`, `questions`, `metrics`, `monitoring`, `prompts`, `scaling`,
-`governance`, `budget`, `history` and `sample-data` routes, under
+The exception is what the dashboard and the API's other clients read and set of one
+workflow: its `requests`, `futures`, `questions`, `metrics`, `monitoring`, `prompts`,
+`scaling`, `governance`, `budget`, `history` and `sample-data` routes, under
 `/v1/workflow-groups/<workflow_group_id>/workflows/<workflow_id>/`. These take that
 workflow group's API key, on Kubernetes too, never the deploy key, and send CORS
 headers. All but `futures` and `questions` also pass the dashboard's web port
@@ -391,12 +390,12 @@ answer on the API's own port only. So does a workflow's webhook route, which che
 the provider's signature instead; see [Webhooks](../guides/WORKFLOW_CONFIG.md#webhooks).
 
 On Kubernetes, the CLI reaches the same routes through a `kubectl port-forward` to the
-same API, which the operator's chart runs as `canyonos-dashboard-api` with
+same API, which the operator's chart runs as `canyonos-api` with
 `CANYONOS_TARGET=kubernetes`. There it checks the caller's kubeconfig token with
 Kubernetes instead of the deploy key, creates a CanyonBuild instead of a container, and
 runs the commands it needs from Core in its pod's `core` container, from the core image,
 which takes them from a queue in the folder both share. See
-[Operator](OPERATOR.md#dashboard-deletion-and-install).
+[Operator](OPERATOR.md#the-canyonos-api-deletion-and-install).
 
 Startup on Docker and EC2:
 
@@ -871,9 +870,9 @@ The keys another component or a contributor needs. The Reconciler's are in
 | ----------------------------------------------------------------- | --------------------------------------------------------------- | -------------------------------------------------- |
 | `agent:<name>:spec`, `agents:active`                              | agent specs, published by the Global Controller                 | rewritten on each config publish                   |
 | `agent:<name>:desired_replicas`, `agent_instance:<replica_id>`    | the orchestrator contract above                                 | no expiry                                          |
-| `agents:stopped`                                                  | agents stopped in the dashboard, which the Global Controller holds at 0 replicas | no expiry; a reload drops removed agents |
+| `agents:stopped`                                                  | agents stopped through the API, as the dashboard does, which the Global Controller holds at 0 replicas | no expiry; a reload drops removed agents |
 | `<file>:config`, `policy:rules`, `llm_prices:models`              | config published to every machine's Redis                       | rewritten on each config publish                   |
-| `prompts:config`, `governance:config`, `governance:spend`         | live prompt and governance state, also edited in the dashboard. `governance:spend` is a copy: the CanyonOS API rebuilds it from the span costs in its database every tick ([CONFIG](CONFIG.md)) | no expiry; a config publish keeps dashboard edits to prompts, and only seeds governance for agents it lacks |
+| `prompts:config`, `governance:config`, `governance:spend`         | live prompt and governance state, also edited through the API. `governance:spend` is a copy: the CanyonOS API rebuilds it from the span costs in its database every tick ([CONFIG](CONFIG.md)) | no expiry; a config publish keeps API edits to prompts, and only seeds governance for agents it lacks |
 | `endpoint:address`, `endpoint:webhooks`                           | the routes and webhooks the CanyonOS API serves, written when the Global Controller applies the config. The hash `endpoint:address` has `routes`: each route's `workflow`, `workflow_id`, `agent`, `method` and its argument names from `functions`. `endpoint:webhooks` is a JSON list of every webhook: its workflow, provider, agent, method, secret, `events` and `url`. The API reads both ([Where callers find it](../guides/RUNTIME_CONTRACT.md#where-callers-find-it)) | deleted once teardown has removed every replica |
 | `workflow_group:finishing`                                        | set while the workflow group [finishes](../guides/RUNTIME_CONTRACT.md#finishing-a-workflow-group) its open requests: the CanyonOS API sets it and ends it | deleted when the Global Controller applies a deploy that changed `workflow_group:applied_deploy` |
 | `workflow_group:applied_deploy`                                   | a SHA-256 of the files of the deploy the Global Controller last applied (`workflow_group.yaml`, the `.env` files, each workflow's `code` and `config` fingerprints as the CanyonOS API counts them) and its API key hash. A start that applies the same one is a restart and keeps `workflow_group:finishing`. A deploy that changes nothing never reaches the Global Controller | rewritten when a deploy changes it |

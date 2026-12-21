@@ -4,7 +4,7 @@
 # What the operator may do: the rules `make manifests` generates from its code into
 # files/role.yaml.
 {{- /* One operator per cluster: it runs projects in any number of namespaces
-(watchNamespaces), and the CRDs, the builder, the dashboard and the user roles are the
+(watchNamespaces), and the CRDs, the builder, the CanyonOS API and the user roles are the
 cluster's. So an install other than the one this role belongs to stops here, saying
 so, before Helm applies anything. lookup finds nothing when the chart is rendered
 without a cluster (helm template), which is not checked. */}}
@@ -115,7 +115,7 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: canyonos-api
-    namespace: {{ .Values.dashboard.namespace }}
+    namespace: {{ include "canyonos.apiNamespace" . }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role

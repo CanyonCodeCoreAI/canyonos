@@ -82,7 +82,7 @@ out and everything the build writes on top.
 `workflow_group.yaml` in the workflow group's record.
 
 Every later deploy reuses the record's `workflow_group_id`, so the workflow group stays
-one workflow group on the dashboard and keeps its Docker names. `canyonos clean` deletes
+one workflow group on the CanyonOS API and keeps its Docker names. `canyonos clean` deletes
 the record, each workflow's `config/` included; the next deploy then starts a new workflow group, unless the
 `workflow_group.yaml` it starts from has a `workflow_group_id`.
 

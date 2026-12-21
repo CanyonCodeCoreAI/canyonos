@@ -20,7 +20,7 @@ before moves to its own names are in
 - `api/v1alpha1/`: the CRD types (`canyonos.canyoncode.ai/v1alpha1`): CanyonProject,
   CanyonAgent and CanyonBuild. Core renders the first two in Python.
 - `cmd/`: the manager and its flags.
-- `internal/controller/`: the reconcilers, and the dashboard's list of projects.
+- `internal/controller/`: the reconcilers, and the CanyonOS API's list of projects.
 - `internal/builders/`: the Kubernetes objects each resource becomes, as pure functions.
 - `internal/redisstate/`: the Redis records and routing table the operator writes.
   Their format, and the env each pod gets, follow core's replica contract

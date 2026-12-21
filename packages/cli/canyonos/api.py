@@ -7,7 +7,7 @@ request sent to a workflow is read at (`await_request` polls it for `test` and
 `quickstart`), so the commands that deploy, stop, read or call a workflow group don't
 each restate the same routes, payloads and failure modes.
 
-On Docker the API is the local stack's (`dashboard_stack`), on 127.0.0.1 at its host
+On Docker the API is the local stack's (`stack`), on 127.0.0.1 at its host
 port, and every call sends this machine's deploy key, which opens every workflow
 group's routes here and is the only key that creates one; the API runs each workflow
 group's Global Controller container through Docker. Another target's API is elsewhere,
@@ -35,7 +35,7 @@ CLEAN_REQUEST_TIMEOUT_SECONDS = 270
 # Longer than one log read on a replica's machine, which may take up to 180s over SSH.
 LOGS_REQUEST_TIMEOUT_SECONDS = 200
 # The API stores a registration without reaching the workflow group's Redis.
-DASHBOARD_REQUEST_TIMEOUT_SECONDS = 10
+REGISTRATION_TIMEOUT_SECONDS = 10
 # How long a just-started API may take to connect to and migrate its database, which
 # it does after it starts listening.
 READY_TIMEOUT_SECONDS = 60
@@ -107,7 +107,7 @@ def docker_api_url():
     global _docker_url
     if _docker_url is None:
         # Imported here: the stack's module reads ports this one has no need of.
-        from canyonos.dashboard_stack import running_api_port, service_ports
+        from canyonos.stack import running_api_port, service_ports
 
         _docker_url = f"http://127.0.0.1:{running_api_port() or service_ports()['api']}"
     return _docker_url
@@ -128,7 +128,7 @@ def _api_elsewhere(state):
 def docker_api_headers():
     """The headers every call to this machine's CanyonOS API sends: its deploy key."""
     # Imported here: the stack's module reads ports this one has no need of.
-    from canyonos.dashboard_stack import deploy_key
+    from canyonos.stack import deploy_key
 
     return bearer_header(deploy_key())
 
@@ -456,18 +456,18 @@ def put_workflow(state, workflow_id, archive):
     )
 
 
-def put_dashboard(state, registration):
-    """Register the workflow group with the dashboard: `registration` names each of its
-    workflows by workflow_id and the Redis its Global Controller uses, which the
-    dashboard reads them from. Returns the dashboard's `{workflow_id, name}` of each
-    workflow under `workflows`. Raises ApiError on failure."""
+def put_registration(state, registration):
+    """Register the workflow group with the CanyonOS API: `registration` names each of
+    its workflows by workflow_id and the Redis its Global Controller uses, which the API
+    reads them from. Returns the API's `{workflow_id, name}` of each workflow under
+    `workflows`. Raises ApiError on failure."""
     return _request(
         state,
         "PUT",
-        _group_path(state, "/dashboard"),
-        "Dashboard registration",
+        _group_path(state, "/registration"),
+        "Registration",
         registration,
-        timeout=DASHBOARD_REQUEST_TIMEOUT_SECONDS,
+        timeout=REGISTRATION_TIMEOUT_SECONDS,
     )
 
 

@@ -1404,9 +1404,9 @@ export const kubernetes_target: WorkflowGroupTarget = {
     return { logs: Object.fromEntries(logs) };
   },
 
-  /** The operator's registry already makes the dashboard know the workflow group's workflows:
+  /** The operator's registry already makes this API know the workflow group's workflows:
    * nothing to register, only the workflows it knows; a registration sent is not used. */
-  async register_dashboard(workflow_group_id, row) {
+  async register_workflows(workflow_group_id, row) {
     located(workflow_group_id, row);
     return { workflows: await registry_repo.workflows_of_group(workflow_group_id) };
   },

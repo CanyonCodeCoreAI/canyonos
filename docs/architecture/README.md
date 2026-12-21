@@ -7,7 +7,7 @@ Inside, four jobs keep that running:
 1. Builds an image per agent of every workflow in a workflow group, from each workflow's workflow config.
 2. Keeps the desired number of replicas of each agent running.
 3. Carries calls between agents, and model calls, through every replica.
-4. Records each request and sends its telemetry to the dashboard or any OpenTelemetry receiver.
+4. Records each request and sends its telemetry to the CanyonOS API's database or any OpenTelemetry receiver.
 
 This page is for contributors. For the user's view, see [How it works](../HOW_IT_WORKS.md).
 
@@ -21,7 +21,9 @@ flowchart LR
     caller(["Caller"]) -->|"HTTP"| api["CanyonOS API"]
     api -->|"gRPC"| rep
     rep -->|"telemetry"| gc
-    gc -->|"telemetry"| dash(["Dashboard"])
+    gc -->|"telemetry"| db[("Database")]
+    api --> db
+    dash(["Dashboard (optional)"]) -->|"HTTP"| api
 ```
 
 One workflow group runs one Global Controller for all its workflows. Every part shares state through the workflow group's Redis: the config, the replica records, the routing table and each call's result.
@@ -29,7 +31,7 @@ One workflow group runs one Global Controller for all its workflows. Every part 
 | Component | What it does | Code |
 | --- | --- | --- |
 | [CLI](CLI.md) | The `canyonos` command, a thin client of the CanyonOS API | `packages/cli/` |
-| [CanyonOS API](CONTROLLER.md#request-lifecycle) | Takes each workflow group's uploads and runs them: on Docker it starts, reloads and stops the Global Controller container; on Kubernetes it creates the CanyonBuild and reads the CanyonProject. Serves every workflow's calls, status, answers and webhooks, on `8080`. Also the dashboard's backend | `packages/api/` |
+| [CanyonOS API](CONTROLLER.md#request-lifecycle) | Takes each workflow group's uploads and runs them: on Docker it starts, reloads and stops the Global Controller container; on Kubernetes it creates the CanyonBuild and reads the CanyonProject. Serves every workflow's calls, status, answers and webhooks, on `8080`, and every read and change of a workflow, for the dashboard or any other client | `packages/api/` |
 | [Global Controller](CONTROLLER.md#global-controller) | Publishes the config, polls the replicas, cleans up requests | `packages/core/canyonos_core/controller/`, `cli.py`, `deploy_runner.py` |
 | [Local Controller](CONTROLLER.md#local-controller) | Serves one replica over gRPC and routes its calls | `packages/core/canyonos_core/controller/` |
 | [LLM Gateway](LLM_GATEWAY.md) | Carries each replica's model calls: prompts, limits, tokens | `packages/core/canyonos_core/llm_gateway/` |
@@ -37,7 +39,8 @@ One workflow group runs one Global Controller for all its workflows. Every part 
 | [Operator](OPERATOR.md) | Kubernetes: runs a workflow group's Redis, Global Controller and agents | `packages/operator/` (Go), `packages/core/canyonos_core/kubernetes/` |
 | [OTel Collector](OTEL_COLLECTOR.md) | Sends traces, metrics and logs to the OTel receivers in `otel.destinations` | `packages/core/canyonos_core/controller/utils/otel_collector.py` |
 | [Machine metrics poller](MACHINE_METRICS_POLLER.md) | Samples one machine's CPU, memory, GPU, disk and network | `packages/core/canyonos_core/machine_metrics_poller/` |
-| [Dashboard](../guides/DASHBOARD.md) | Shows requests, traces, prompts and spend | `packages/api/`, `packages/web/` |
+| [Database](../guides/DASHBOARD.md#use-your-own-postgres) | The CanyonOS API's Postgres: workflow groups, requests, traces, logs and metrics. The chart's or the local stack's own, or yours | `packages/api/src/db/` |
+| [Dashboard](../guides/DASHBOARD.md) | Optional web app on the CanyonOS API: shows requests, traces, prompts and spend | `packages/web/` |
 | Redis | Shared state: config, replica records, routing, futures. On Docker and EC2, each workflow group has one per machine (`canyonos-<workflow group>-redis-<host>`). On Kubernetes, one per workflow group. See [Redis keys](CONTROLLER.md#redis-keys) | `controller/utils/redis_client.py` |
 
 ## How a deploy flows

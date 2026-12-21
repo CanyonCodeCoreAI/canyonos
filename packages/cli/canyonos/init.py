@@ -21,12 +21,12 @@ import time
 from pyfiglet import figlet_format
 
 from canyonos import (
-    dashboard_stack,
     deployment,
     env,
     internal_ca,
     ports,
     redis_login,
+    stack,
     ui,
 )
 from canyonos.constants import (
@@ -290,7 +290,7 @@ def _create_workspace_volume():
 def _api_database_env():
     """The Global Controller's DATABASE_URL: the CanyonOS API's database, or empty when
     no API runs."""
-    return {DATABASE_URL_ENV: dashboard_stack.running_api_database_url() or ""}
+    return {DATABASE_URL_ENV: stack.running_api_database_url() or ""}
 
 
 def _create_container(image=GC_IMAGE, redis_port=DEFAULT_REDIS_PORT, auth_env=()):
@@ -531,7 +531,7 @@ def _inspect_container(state):
 def controller_redis(state):
     """The Redis the Global Controller container `state` records was created for: the
     workflow group's Redis container and its port, as `docker create` handed them to
-    it, and the dashboard's login to it, which the dashboard registers. Raises
+    it, and the CanyonOS API's login to it, which the CanyonOS API registers. Raises
     RuntimeError when Docker can't say."""
     container = _inspect_container(state) or {}
     variables = dict(

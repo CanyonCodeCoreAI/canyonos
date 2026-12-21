@@ -22,23 +22,23 @@ import (
 	"github.com/CanyonCodeCoreAI/canyonos-internal/packages/operator/internal/builders"
 )
 
-var _ = Describe("Dashboard registry", func() {
+var _ = Describe("API registry", func() {
 	const (
-		dashboard = "registry-dashboard"
-		readyID   = "00000000-0000-4000-8000-000000000001"
-		pendingID = "00000000-0000-4000-8000-000000000002"
-		lockedID  = "00000000-0000-4000-8000-000000000003"
+		apiNamespace = "registry-api"
+		readyID      = "00000000-0000-4000-8000-000000000001"
+		pendingID    = "00000000-0000-4000-8000-000000000002"
+		lockedID     = "00000000-0000-4000-8000-000000000003"
 	)
-	registry := &DashboardRegistryReconciler{}
-	// clientTLS is the certificate each namespace's project lists for the dashboard.
+	registry := &APIRegistryReconciler{}
+	// clientTLS is the certificate each namespace's project lists for the CanyonOS API.
 	clientTLS := map[string]any{}
 
 	listed := func() []registeredProject {
 		secret := &corev1.Secret{}
-		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: dashboard, Name: DashboardProjectsSecret}, secret)).
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: apiNamespace, Name: APIProjectsSecret}, secret)).
 			To(Succeed())
 		var content struct{ Projects []registeredProject }
-		Expect(json.Unmarshal(secret.Data[DashboardProjectsKey], &content)).To(Succeed())
+		Expect(json.Unmarshal(secret.Data[APIProjectsKey], &content)).To(Succeed())
 		// Other specs leave projects of their own on the same API server.
 		var ours []registeredProject
 		for _, project := range content.Projects {
@@ -67,7 +67,7 @@ var _ = Describe("Dashboard registry", func() {
 				},
 			})).To(Succeed())
 			// The client certificate the project's controller signs for the operator and
-			// the dashboard.
+			// the CanyonOS API.
 			caCert, caKey, err := builders.NewCA("test", time.Now())
 			Expect(err).NotTo(HaveOccurred())
 			cert, key, err := builders.SignLeaf(caCert, caKey, builders.ClientTLSNames(p), time.Now())
@@ -80,22 +80,22 @@ var _ = Describe("Dashboard registry", func() {
 	}
 
 	It("lists each project whose Redis is ready, with how to reach and sign in to it", func() {
-		registry.Client, registry.APIReader, registry.Namespace = k8sClient, k8sClient, dashboard
+		registry.Client, registry.APIReader, registry.Namespace = k8sClient, k8sClient, apiNamespace
 		registry.Redis = &ProjectRedis{Reader: k8sClient}
-		Expect(k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: dashboard}})).To(Succeed())
+		Expect(k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: apiNamespace}})).To(Succeed())
 		ready := project("registry-a", readyID, true, true)
 		project("registry-b", pendingID, false, true)
 
 		result, err := registry.Reconcile(ctx, reconcile.Request{})
 		Expect(err).NotTo(HaveOccurred())
-		// Listed again on a timer: an external Redis's new password reaches the dashboard.
+		// Listed again on a timer: an external Redis's new password reaches the CanyonOS API.
 		Expect(result.RequeueAfter).To(Equal(resyncPeriod))
 
 		Expect(listed()).To(ConsistOf(registeredProject{
 			ProjectID: readyID, Name: testProjectName,
 			Redis: registeredRedis{
 				Host: "acme-canyonos-redis.registry-a.svc", Port: 6379, Username: "dashboard", Password: "s3cret",
-				// The operator's Redis takes only mutual TLS: the dashboard gets the
+				// The operator's Redis takes only mutual TLS: the API gets the
 				// project's CA and the client certificate.
 				TLS: clientTLS["registry-a"],
 			},

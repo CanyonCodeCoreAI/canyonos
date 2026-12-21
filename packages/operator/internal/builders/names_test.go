@@ -171,7 +171,7 @@ func TestTwoProjectsShareNoNameOrPod(t *testing.T) {
 
 func TestPodsPolicySelectsEveryPodOfTheProject(t *testing.T) {
 	p := testProject("shop")
-	policy := PodsNetworkPolicy(p, "canyonos-system", "canyonos-dashboard")
+	policy := PodsNetworkPolicy(p, "canyonos-system", "canyonos")
 	selector, err := metav1.LabelSelectorAsSelector(&policy.Spec.PodSelector)
 	if err != nil {
 		t.Fatal(err)
@@ -184,7 +184,7 @@ func TestPodsPolicySelectsEveryPodOfTheProject(t *testing.T) {
 		}
 	}
 	if got := len(policy.Spec.Ingress[0].From); got != 3 {
-		t.Errorf("admits %d peers, want the project, the operator and the dashboard's API", got)
+		t.Errorf("admits %d peers, want the project, the operator and the CanyonOS API", got)
 	}
 }
 

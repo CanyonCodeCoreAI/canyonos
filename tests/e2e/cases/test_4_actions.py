@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Actions that change the running deploy. A scaling policy through the dashboard
+"""Actions that change the running deploy. A scaling policy through the CanyonOS API
 API adds replicas the controller starts, the new replicas take calls, and a second
 policy at the starting count drains them away again. `docker stop` on a replica in
 the middle of a call drains it as the reconciler would: the call finishes, the
@@ -53,7 +53,7 @@ def _agents(deployed):
 
 
 def _policy(deployed):
-    """The workflow's scaling policy as the dashboard reports it: its `status`, and
+    """The workflow's scaling policy as the CanyonOS API reports it: its `status`, and
     its `policy` once applied."""
     path = (
         f"/v1/workflow-groups/{deployed.workflow_group_id}"

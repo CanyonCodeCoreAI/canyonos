@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """Nothing a workflow group records is lost silently. A request that finishes while the
-dashboard's database is out stays in Redis and is stored once the database is back. The
+CanyonOS API's database is out stays in Redis and is stored once the database is back. The
 governed spend Redis holds is a copy, rebuilt by the CanyonOS API when Redis loses it.
 
-The database is cut off from this workflow group's network only, so the dashboard API
+The database is cut off from this workflow group's network only, so the CanyonOS API
 and other workflow groups keep it. After test_9_crash, before test_9_teardown."""
 
 import json
@@ -17,7 +17,7 @@ from ..harness import docker, finished, poll, spans_of, submit, workflow_group_r
 
 pytestmark = pytest.mark.trait("lifecycle")
 
-DATABASE = "canyonos-dashboard-db"
+DATABASE = "canyonos-db"
 # Several Global Controller cycles (5 s each) with the database out.
 OUT_SECONDS = 30
 # The Global Controller leaves a database that did not answer alone for 30 s.
@@ -86,7 +86,7 @@ def test_a_request_finished_while_the_database_is_out_is_stored_once_it_is_back(
 
 
 def test_governance_spend_comes_back_after_redis_loses_it(recorder, deployed):
-    """The spend lives in the dashboard's database as span costs. Redis losing
+    """The spend lives in the CanyonOS API's database as span costs. Redis losing
     governance:spend, as after a lost disk, is repaired on the API's next tick."""
     store = workflow_group_redis(recorder, deployed.dir)
     before = poll(

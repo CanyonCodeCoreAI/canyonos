@@ -34,15 +34,15 @@ import type {
 
 // The running deploy's endpoint, agents, machine errors and Redis password rotation, read from
 // the workflow group's Redis as the Global Controller and the reconciler keep them there,
-// through the Redis `canyonos deploy` registered with this dashboard
-// (PUT /v1/workflow-groups/:id/dashboard); and a rotation asked for there.
+// through the Redis `canyonos deploy` registered with this API
+// (PUT /v1/workflow-groups/:id/registration); and a rotation asked for there.
 
 export type RuntimeStatus = Pick<
   DeployReport,
   'endpoint' | 'agents' | 'machine_errors' | 'redis_password_rotation' | 'errors'
 >;
 
-const NOT_REGISTERED = 'Not registered with the dashboard; run canyonos deploy again';
+const NOT_REGISTERED = 'Not registered with the CanyonOS API; run canyonos deploy again';
 const NOT_PUBLISHED = 'The Global Controller has not published to its Redis yet';
 const ENDPOINT_UNREADABLE = 'The endpoint the Global Controller published in Redis is unreadable';
 
@@ -248,7 +248,7 @@ export async function read_runtime_status(workflow_group_id: string): Promise<Ru
 }
 
 /** Each event the workflow group's endpoint publishes on REQUEST_EVENTS_CHANNEL, as one
- * Server-Sent Event, until the caller goes; 409 while the dashboard knows no Redis of it. */
+ * Server-Sent Event, until the caller goes; 409 while the API knows no Redis of it. */
 export async function request_events(
   workflow_group_id: string,
   signal: AbortSignal

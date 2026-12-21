@@ -4,10 +4,10 @@
 """Standard port-selection and conflict-detection helpers.
 
 One rule for the whole codebase:
-  - Internal service ports (the Global Controller, and the dashboard and Redis
-    when the config sets no `dashboard_port` or `redis.port`) hop to the next
-    port that is free and that the rest of CanyonOS on this machine doesn't
-    claim: the CLI picks them that way (cli/canyonos/ports.py). All but Redis
+  - Internal service ports (the Global Controller, the CanyonOS API, and the
+    dashboard and Redis when the config sets no `dashboard_port` or `redis.port`)
+    hop to the next port that is free and that the rest of CanyonOS on this
+    machine doesn't claim: the CLI picks them that way (cli/canyonos/ports.py). All but Redis
     also hop when Docker refuses the port, so only a port Docker holds is chosen.
   - A user-declared port -- `dashboard_port` and `redis.port` from
     workflow_group.yaml -- fails fast, because it is read back statically

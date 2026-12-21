@@ -30,7 +30,7 @@ ONLY_THIS_GROUP = (
 REMOVED = "Removed this workflow group's API key."
 OPEN_WARNING = (
     "This workflow group has no API key: anyone who reaches the CanyonOS API can call "
-    "its workflows and its dashboard routes. Set one with --api-key <key>."
+    "its workflows and read or change them. Set one with --api-key <key>."
 )
 ADOPTED = "Each workflow group now has its own API key"
 

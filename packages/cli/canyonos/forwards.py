@@ -137,11 +137,11 @@ def open_forward(
             os.remove(path)
     # The record is the forward's claim, so it is written under the ports lock.
     with ports.held():
-        # A shared forward stands in for the dashboard or its API, so the ports Docker's
-        # would take but doesn't hold aren't held against it. Free on every interface, not only 127.0.0.1: on macOS a port
-        # Docker publishes on 0.0.0.0 still binds on 127.0.0.1, and the forward would
-        # shadow it there.
-        claims = ports.claimed(dashboard_port, picking_dashboard=shared)
+        # A shared forward stands in for the dashboard or the CanyonOS API, so the ports
+        # Docker's stack would take but doesn't hold aren't held against it. Free on
+        # every interface, not only 127.0.0.1: on macOS a port Docker publishes on
+        # 0.0.0.0 still binds on 127.0.0.1, and the forward would shadow it there.
+        claims = ports.claimed(dashboard_port, picking_stack=shared)
         if fixed and (port in claims or not is_port_free(port)):
             raise CommandError(
                 f"port {port} is taken; a port the config sets is not moved"

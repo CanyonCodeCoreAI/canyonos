@@ -406,16 +406,16 @@ export const docker_target: WorkflowGroupTarget = {
     return core_answer(reply, RunningReplicaLogsSchema);
   },
 
-  /** Registers the workflow group's workflows and its Redis with this dashboard, as
+  /** Registers the workflow group's workflows and its Redis with this API, as
    * `canyonos deploy` creates its Global Controller container and before that starts: nothing
    * connects to the Redis here, the status reads it once the deploy runs. This API's container
    * joins the container's networks now, so that read finds the Redis by name. 422 without it:
    * the body is optional only for Kubernetes. */
-  async register_dashboard(workflow_group_id, row, registration, opened) {
+  async register_workflows(workflow_group_id, row, registration, opened) {
     if (registration === undefined) {
       throw unprocessable(
         'workflow_groups.registration_required',
-        "Send the workflow group's workflows and its Redis: on Docker the dashboard has no " +
+        "Send the workflow group's workflows and its Redis: on Docker the API has no " +
           'other way to know them'
       );
     }

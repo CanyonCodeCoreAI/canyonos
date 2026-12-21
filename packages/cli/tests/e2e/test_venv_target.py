@@ -63,7 +63,7 @@ class Api(BaseHTTPRequestHandler):
         else:
             with open(os.path.join(here, "requests.jsonl"), "a") as log:
                 log.write(json.dumps(request) + "\\n")
-            if self.path.endswith("/dashboard"):
+            if self.path.endswith("/registration"):
                 body = {
                     "workflows": [
                         {"workflow_id": workflow_id, "name": name}
@@ -174,7 +174,7 @@ def _registrations(records: Path) -> list[dict]:
     return [
         request["body"]
         for request in _lines(records / "requests.jsonl")
-        if request["path"].endswith("/dashboard")
+        if request["path"].endswith("/registration")
     ]
 
 
@@ -216,7 +216,7 @@ def test_a_deploy_hands_the_controller_its_env(cli_case: CliCase, stop_api):
     [workflow] = yaml.safe_load((record / "workflow_group.yaml").read_text())[
         "workflows"
     ]
-    assert f"Registered {workflow} with the dashboard" in said, said
+    assert f"Registered {workflow} with the CanyonOS API" in said, said
 
 
 def test_a_redeploy_keeps_the_controller_env(cli_case: CliCase, stop_api):

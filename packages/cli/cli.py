@@ -87,7 +87,7 @@ def add_api_key_options(command):
         metavar="KEY",
         help="Set this workflow group's API key, any string you choose, replacing the "
         "one its record keeps (~/.canyonos/workflows/<workflow group>/api_key): its "
-        "endpoint and its dashboard routes then need `Authorization: Bearer <key>`. "
+        "endpoint and its routes on the CanyonOS API then need `Authorization: Bearer <key>`. "
         "Other workflow groups keep their own keys, and later deploys of this one "
         "reuse it. Default: the recorded key, else none, and anyone who reaches them "
         "is answered",
@@ -452,7 +452,8 @@ def _run_command(settings_at_start):
         "--all",
         action="store_true",
         help="Remove everything CanyonOS put on this machine before uninstalling the "
-        "CLI: every workflow group, the dashboard and its data, CanyonOS's images and "
+        "CLI: every workflow group, the CanyonOS API, its database and the dashboard, "
+        "CanyonOS's images and "
         "~/.canyonos",
     )
     clean.add_argument(

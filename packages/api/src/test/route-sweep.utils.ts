@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { app } from '@api/app';
-import { API_KEY_PATHS, DASHBOARD_PATH, TELEMETRY_PATH } from '@api/modules/auth/auth.plugin';
+import { API_KEY_PATHS, GROUP_KEY_PATH, TELEMETRY_PATH } from '@api/modules/auth/auth.plugin';
 import { WORKFLOW_GROUPS_PATH } from '@api/modules/workflow-groups/workflow-groups.caller';
 
 /** `METHOD path` as Elysia lists the route. */
 export type RouteName = `${string} /${string}`;
 
-/** Which key a route takes on Docker: its workflow group's (`group_key`, a dashboard route under
- * one); the key of the workflow group of the workflow or request it names (`call_key`, a
+/** Which key a route takes on Docker: its workflow group's (`group_key`, a GROUP_KEY_PATH route
+ * under one); the key of the workflow group of the workflow or request it names (`call_key`, a
  * workflow call at the root); the key of any workflow group (`workflows_key`, a route with no
  * workflow group in its path, which answers with what the key opens); the deploy key or its
  * workflow group's (`deploy_key`, the other /v1/workflow-groups routes); or none. `unguarded` is
@@ -56,7 +56,7 @@ export interface SweptRoute {
 function kind_of(route: RouteName, path: string): RouteKind {
   if (OPEN_ROUTES.includes(route)) return 'open';
   if (CALL_ROUTES.includes(route)) return 'call_key';
-  if (DASHBOARD_PATH.test(path)) return 'group_key';
+  if (GROUP_KEY_PATH.test(path)) return 'group_key';
   if (TELEMETRY_PATH.test(path)) return 'unguarded';
   if (under(path, WORKFLOW_GROUPS_PATH)) return 'deploy_key';
   if (API_KEY_PATHS.some((prefix) => under(path, prefix))) return 'workflows_key';

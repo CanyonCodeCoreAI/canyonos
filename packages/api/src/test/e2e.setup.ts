@@ -12,7 +12,7 @@ import { createApi, until_ready } from './test.utils';
 
 export let api: ReturnType<typeof edenTreaty<CanyonosApi>>;
 
-/** The dashboard's routes of workflow `workflow_id` under its workflow group, which
+/** The routes of workflow `workflow_id` under its workflow group, which
  * `create_test_workflow` gives the workflow's own id. */
 export const group_workflow = (
   workflow_id: string,

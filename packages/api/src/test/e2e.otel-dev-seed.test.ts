@@ -288,7 +288,7 @@ describe('otel dev seed', () => {
   });
 
   // Two day-long demo seeds can outlast the default five-second timeout on a loaded machine.
-  test('the monitoring demo seed fills the rollups the dashboard reads, and a rerun replaces them', async () => {
+  test('the monitoring demo seed fills the rollups the API reads, and a rerun replaces them', async () => {
     const token = TEST_API_KEY;
     const { workflow_id } = await create_test_workflow({ name: 'Monitoring Demo' });
     await seedMonitoringDemo(workflow_id);

@@ -11,5 +11,5 @@ ROUTING_STATEFUL_KEY = "routing_table:stateful"
 ROUTING_REPLICAS_KEY = "routing_table:replicas"
 AGENTS_SET_KEY = "routing_table:agents"
 # The agents with a replica up: routed, reporting `healthy`, with a fresh heartbeat.
-# Governance and the dashboard read it; an agent missing from it counts as down.
+# Governance and the CanyonOS API read it; an agent missing from it counts as down.
 ROUTING_UP_KEY = "routing_table:up"

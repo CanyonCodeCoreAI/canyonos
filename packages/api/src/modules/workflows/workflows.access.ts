@@ -5,7 +5,7 @@ import { workflows_repo } from './workflows.repo';
 import { workflow_not_found } from './workflows.service';
 
 /**
- * Shared `resolve` for every dashboard route under a workflow group's workflow (requests,
+ * Shared `resolve` for every route under a workflow group's workflow (requests,
  * metrics, monitoring and the rest): 404 unless the workflow exists and runs in that workflow
  * group. `apiKeyGuard` has checked that workflow group's key before the request got here, so a
  * key that does not open it is 401 whatever workflow it names.

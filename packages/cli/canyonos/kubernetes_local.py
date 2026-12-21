@@ -232,8 +232,8 @@ def _require_tools(engine=KIND):
     cpus, memory = (int(n) for n in info.stdout.split())
     if cpus < MIN_CPUS or memory // 2**20 < MIN_MEMORY_MIB:
         ui.warn(
-            f"Docker has {cpus} CPUs and {memory // 2**30} GB: CanyonOS with its builder "
-            "and dashboard wants at least 4 CPUs and 8 GB (Docker Desktop: Settings > "
+            f"Docker has {cpus} CPUs and {memory // 2**30} GB: CanyonOS with its builder, "
+            "API and dashboard wants at least 4 CPUs and 8 GB (Docker Desktop: Settings > "
             "Resources), or deploys may wait for room."
         )
 
@@ -564,8 +564,8 @@ def _internal_kubeconfig(engine, name):
 
 def _install_canyonos(engine, name, version):
     """This release's chart, its CRDs with it, and Helm waiting until the operator, the
-    builder and the dashboard are ready. --take-ownership: a cluster made by a CLI up to
-    0.2.x has the CRDs already, outside the Helm release."""
+    builder, the CanyonOS API and the dashboard are ready. --take-ownership: a cluster
+    made by a CLI up to 0.2.x has the CRDs already, outside the Helm release."""
     with tempfile.TemporaryDirectory() as tmp:
         kubeconfig = Path(tmp) / "config"
         kubeconfig.write_text(_internal_kubeconfig(engine, name), encoding="utf-8")
@@ -625,7 +625,7 @@ def run_cluster_up(workers=None, engine=KIND):
     ):
         _install_networking(engine, name)
     with ui.status(
-        f"Installing CanyonOS {version} (the operator, builder and dashboard)..."
+        f"Installing CanyonOS {version} (the operator, builder, API and dashboard)..."
     ):
         _install_canyonos(engine, name, env.PROD_CHART_VERSION)
     ui.json_result["cluster"] = {

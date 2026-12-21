@@ -27,10 +27,10 @@
 - [EC2](EC2.md): agents on EC2 machines, with `provider: ec2-pool` or `ec2-assign`.
 - [Kubernetes](KUBERNETES.md): the whole workflow on a Kubernetes cluster, run by the
   CanyonOS operator.
-- [Dashboard](DASHBOARD.md): how to open the local dashboard, find a run, and read each
-  page.
-- [API key](AUTHORIZATION.md): each workflow group's own key, which its requests and
-  the dashboard take, and how to set, send and replace it.
+- [Dashboard](DASHBOARD.md): the optional web app on the CanyonOS API: how to open it,
+  find a run, and read each page; and the API's database.
+- [API key](AUTHORIZATION.md): each workflow group's own key, which the CanyonOS API
+  takes on its requests, and how to set, send and replace it.
 
 ## Reference
 

@@ -46,7 +46,7 @@ func init() {
 
 func main() {
 	var metricsAddr, metricsCertPath, metricsCertName, metricsCertKey string
-	var probeAddr, controllerImage, redisImage, watchNamespaces, builderAddress, dashboardNamespace string
+	var probeAddr, controllerImage, redisImage, watchNamespaces, builderAddress, apiNamespace string
 	var canyonosVersion string
 	registryAliases := aliasFlag{}
 	var enableLeaderElection, secureMetrics, enableHTTP2, fixedUsers bool
@@ -75,9 +75,12 @@ func main() {
 		"The cluster's BuildKit for in-cluster builds (tcp://buildkitd.canyonos-build.svc:1234); empty for none.")
 	flag.Var(registryAliases, "registry-alias",
 		"pull=push: a registry the builder reaches by another name than nodes pull it by (repeatable).")
-	flag.StringVar(&dashboardNamespace, "dashboard-namespace", "",
-		"Namespace of the cluster's CanyonOS dashboard, which lists every project and takes its telemetry; "+
+	flag.StringVar(&apiNamespace, "api-namespace", "",
+		"Namespace of the cluster's CanyonOS API, which lists every project and takes its telemetry; "+
 			"empty for none.")
+	var legacyAPINamespace string
+	// Old name, read too until v0.2.6: --api-namespace wins when both are given.
+	flag.StringVar(&legacyAPINamespace, "dashboard-namespace", "", "Deprecated: --api-namespace.")
 	flag.StringVar(&watchNamespaces, "watch-namespaces", "",
 		"Comma-separated namespaces to run projects in, for an install granted only those; empty for all.")
 	flag.BoolVar(&fixedUsers, "fixed-users", true,
@@ -91,6 +94,9 @@ func main() {
 			"the cloud's notice before it takes a machine back (e.g. 90 on AWS, which gives 120).")
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
+	if apiNamespace == "" {
+		apiNamespace = legacyAPINamespace
+	}
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
 
@@ -155,17 +161,17 @@ func main() {
 	// One client per project's Redis, shared by the controllers.
 	projectRedis := &controller.ProjectRedis{Reader: mgr.GetAPIReader()}
 	if err := (&controller.CanyonProjectReconciler{
-		Client:             mgr.GetClient(),
-		Scheme:             mgr.GetScheme(),
-		APIReader:          mgr.GetAPIReader(),
-		OperatorNamespace:  operatorNamespace(),
-		DashboardNamespace: dashboardNamespace,
-		RedisImage:         redisImage,
-		ControllerImage:    controllerImage,
-		RedisFor:           projectRedis.For,
-		RedisLogin:         projectRedis.Login,
-		RedisAdmin:         projectRedis,
-		PlatformUsers:      !fixedUsers,
+		Client:            mgr.GetClient(),
+		Scheme:            mgr.GetScheme(),
+		APIReader:         mgr.GetAPIReader(),
+		OperatorNamespace: operatorNamespace(),
+		APINamespace:      apiNamespace,
+		RedisImage:        redisImage,
+		ControllerImage:   controllerImage,
+		RedisFor:          projectRedis.For,
+		RedisLogin:        projectRedis.Login,
+		RedisAdmin:        projectRedis,
+		PlatformUsers:     !fixedUsers,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "canyonproject")
 		os.Exit(1)
@@ -194,14 +200,14 @@ func main() {
 		setupLog.Error(err, "Failed to create controller", "controller", "canyonbuild")
 		os.Exit(1)
 	}
-	if dashboardNamespace != "" {
-		if err := (&controller.DashboardRegistryReconciler{
+	if apiNamespace != "" {
+		if err := (&controller.APIRegistryReconciler{
 			Client:    mgr.GetClient(),
 			APIReader: mgr.GetAPIReader(),
 			Redis:     projectRedis,
-			Namespace: dashboardNamespace,
+			Namespace: apiNamespace,
 		}).SetupWithManager(mgr); err != nil {
-			setupLog.Error(err, "Failed to create controller", "controller", "dashboardregistry")
+			setupLog.Error(err, "Failed to create controller", "controller", "apiregistry")
 			os.Exit(1)
 		}
 	}

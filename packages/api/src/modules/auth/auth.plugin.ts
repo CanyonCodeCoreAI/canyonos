@@ -18,7 +18,7 @@ import { workflow_not_found } from '../workflows/workflows.service';
 // Each workflow group has its own API key: `workflow_groups.api_key_hash`, its sha256, set by its
 // deploy; a workflow group whose hash is null is open. Every check reads the hash from the
 // database as the request arrives, so a changed key holds from the next request on. One rule
-// decides every check (`opens`): the dashboard routes of a workflow (apiKeyGuard, here), the
+// decides every check (`opens`): the routes of a workflow (apiKeyGuard, here), the
 // routes with no workflow group in their path, which answer with what the key opens
 // (`opened_by_key`), and the /v1/workflow-groups routes on Docker, which the machine's deploy key
 // opens too (workflow-groups.caller.ts).
@@ -29,10 +29,10 @@ export const API_KEY_PATHS = ['/v1/workflows', '/v1/resources', '/v1/auth/check'
 
 const AUTH_CHECK_PATH = '/v1/auth/check';
 
-/** What the dashboard reads and sets of one workflow, under its workflow group: these take that
+/** What a client reads and sets of one workflow, under its workflow group: these take that
  * workflow group's key on Kubernetes too, where the other /v1/workflow-groups routes take the
  * caller's Kubernetes login. */
-export const DASHBOARD_PATH =
+export const GROUP_KEY_PATH =
   /^\/v1\/workflow-groups\/[^/]+\/workflows\/[^/]+\/(?:requests|futures|questions|metrics|monitoring|prompts|scaling|governance|budget|history|sample-data)(?:\/|$)/;
 
 /** Where a Global Controller sends its workflow group's telemetry, which takes no key. */
@@ -80,7 +80,7 @@ export function routed_workflow_group_id(request: Request): string | null {
   return id && WORKFLOW_GROUP_ID.test(id) ? id.toLowerCase() : null;
 }
 
-/** The workflow id of the dashboard route that answers `request`, as the router reads it. */
+/** The workflow id of the GROUP_KEY_PATH route that answers `request`, as the router reads it. */
 const routed_workflow_id = (request: Request): string => routed_params(request).workflow_id ?? '';
 
 const BEARER = /^bearer\s+(.+)$/i;
@@ -182,12 +182,12 @@ export function hook_refusal(set: Guarded['set'], error: unknown) {
   throw error;
 }
 
-/** Why a dashboard route of a workflow group refuses `request`, or null: the workflow group is
+/** Why a GROUP_KEY_PATH route of a workflow group refuses `request`, or null: the workflow group is
  * open, or the key its own. A workflow group with no row, or no id this API could record, is
  * nobody's. 401 only to a key that opens no workflow group; one that opens another, or a caller
  * who needs none, gets 404 `workflows.not_found`, as for a workflow that is not there, so the
- * dashboard keeps its session and learns nothing of what other workflow groups run. */
-async function dashboard_refusal(request: Request): Promise<AppError | null> {
+ * client keeps its session and learns nothing of what other workflow groups run. */
+async function group_key_refusal(request: Request): Promise<AppError | null> {
   require_database();
   const key_hash = sent_key_hash(request);
   const workflow_group_id = routed_workflow_group_id(request);
@@ -198,13 +198,13 @@ async function dashboard_refusal(request: Request): Promise<AppError | null> {
   return key_refusal(key_hash, group_key(workflow_group_id));
 }
 
-/** Checks the key of a dashboard route under a workflow group as the request arrives, before
+/** Checks the key of a GROUP_KEY_PATH route as the request arrives, before
  * its body, params or query are read or checked, so a request without the key learns nothing
  * about what it sent. 503 `database.unavailable` until the database is ready. */
 export async function requireApiKey({ request, set }: Guarded) {
-  if (!is_routed_to(request, DASHBOARD_PATH)) return;
+  if (!is_routed_to(request, GROUP_KEY_PATH)) return;
   try {
-    const refusal = await dashboard_refusal(request);
+    const refusal = await group_key_refusal(request);
     return refusal ? early_refusal(set, refusal) : undefined;
   } catch (error) {
     return hook_refusal(set, error);
@@ -242,6 +242,6 @@ export async function api_key_required(): Promise<boolean> {
   return groups.some(({ api_key_hash }) => api_key_hash !== null);
 }
 
-/** Checks the key of every dashboard route. Mount it after the CORS plugin, so a preflight is
+/** Checks the key of every GROUP_KEY_PATH route. Mount it after the CORS plugin, so a preflight is
  * answered without a key and a 401 carries the CORS headers a browser needs to read it. */
 export const apiKeyGuard = new Elysia({ name: 'auth.api-key' }).onRequest(requireApiKey);

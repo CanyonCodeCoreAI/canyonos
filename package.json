@@ -29,7 +29,7 @@
     "docker:rm": "docker compose --env-file .docker/.env -f .docker/docker-compose.yml down --volumes",
     "docker:logs": "docker compose --env-file .docker/.env -f .docker/docker-compose.yml logs -f",
     "canyonos:dev": "bun run ./scripts/canyonos-dev.ts",
-    "dashboard:dev": "bun run ./scripts/dashboard-dev.ts",
+    "dev:stack": "bun run ./scripts/dev-stack.ts",
     "api:test:e2e": "bun run --filter @canyonos/api test:e2e",
     "cli:test:e2e": "turbo run test:e2e --filter=canyonos",
     "ui:test:e2e": "bun run --filter web test:e2e",

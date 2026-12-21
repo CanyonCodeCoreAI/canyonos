@@ -161,7 +161,7 @@ export const workflowCallRoutes = new Elysia({ name: 'runtime.call-routes' })
 
 /** The questions a workflow's calls ask, their answers, and its webhooks, under its workflow
  * group. Prefix-less: composed into workflow-groups.routes. The answers and questions take the
- * workflow group's key (DASHBOARD_PATH); a webhook takes none, its provider's signature checked
+ * workflow group's key (GROUP_KEY_PATH); a webhook takes none, its provider's signature checked
  * instead (WEBHOOK_PATH). */
 export const runtimeRoutes = new Elysia({ name: 'runtime.routes' })
   .use(databasePlugin)

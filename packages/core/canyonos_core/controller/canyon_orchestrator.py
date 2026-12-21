@@ -25,7 +25,7 @@ class CanyonOrchestrator:
     """Docker and EC2: the Global Controller starts the replicas' Redis and collectors,
     and its reconciler process keeps each agent at its desired count."""
 
-    # The Global Controller writes the dashboard's database itself, so a finished
+    # The Global Controller writes the CanyonOS API's database itself, so a finished
     # request can be cleaned up when the collector is out (_clean_undelivered).
     telemetry_only_through_collector = False
 

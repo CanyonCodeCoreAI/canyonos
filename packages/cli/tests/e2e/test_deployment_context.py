@@ -35,7 +35,7 @@ DASHBOARD_PORT = 8095
 # Characters a URL fragment has to escape, so the link proves the key is encoded.
 API_KEY = "e2e key/with+chars&=#%"
 FAKE_DOCKER = f"""#!/bin/sh
-if [ "$1 $2 $3" = "container inspect canyonos-dashboard-web" ]; then
+if [ "$1 $2 $3" = "container inspect canyonos-dashboard" ]; then
   echo '[{{"NetworkSettings": {{"Ports": {{"8080/tcp": [{{"HostIp": "127.0.0.1", "HostPort": "{DASHBOARD_PORT}"}}]}}}}}}]'
   exit 0
 fi
@@ -56,7 +56,7 @@ def _closed_port() -> int:
 def _api_down(case: CliCase) -> str:
     """Put the CanyonOS API of `case` on a port nothing answers on, as the CLI finds
     it when no API runs, and return its URL."""
-    ports = case.home / ".canyonos" / "dashboard" / "ports.json"
+    ports = case.home / ".canyonos" / "stack" / "ports.json"
     if not ports.exists():
         ports.parent.mkdir(parents=True, exist_ok=True)
         ports.write_text(json.dumps({"api": _closed_port()}))

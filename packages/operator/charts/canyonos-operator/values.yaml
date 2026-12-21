@@ -14,13 +14,13 @@ image:
   pullPolicy: IfNotPresent
 # Logins for a private registry or mirror, e.g. [{name: my-registry-login}]. A pod only
 # reads Secrets in its own namespace, so create each one in the release's namespace, and
-# in the builder's and the dashboard's when they use it (their own lists below fall back
-# to this one).
+# in the builder's and the CanyonOS API's when they use it (their own lists below fall
+# back to this one).
 imagePullSecrets: []
 
-# Labels added to every pod this chart runs (the operator, builder and dashboard; not
-# the projects' pods), e.g. {team: platform} for a policy that requires one. They never
-# replace the chart's own labels, which select its pods.
+# Labels added to every pod this chart runs (the operator, builder, API, Postgres and
+# dashboard; not the projects' pods), e.g. {team: platform} for a policy that requires
+# one. They never replace the chart's own labels, which select its pods.
 podLabels: {}
 # The PriorityClass of every pod this chart runs; empty: the cluster's default.
 priorityClassName: ""
@@ -41,7 +41,7 @@ redisImage: ""
 # (fixedUsers).
 openshift: null
 
-# Run CanyonOS's pods (projects, builds, the dashboard) as the user IDs their images
+# Run CanyonOS's pods (projects, builds, the API) as the user IDs their images
 # expect. Unset: yes, except on OpenShift, which assigns each namespace its own range of
 # user IDs. false only where the platform assigns them: the core and Redis images would
 # otherwise start as root, which the pods refuse. It replaces dashboard.fixedUsers, whose
@@ -85,37 +85,26 @@ podAnnotations: {}
 metrics:
   enabled: true
 
-# The CanyonOS API's database, a Postgres of yours: its URL
-# (postgresql://user:password@host:5432/dbname), which the chart keeps in a Secret and the
-# API reads as DATABASE_URL. Set, the chart runs no Postgres: no pod, Service or disk.
-# Empty: the chart runs one, under dashboard (dbImage, storage, storageClassName).
-databaseUrl: ""
-
-# The CanyonOS API, which `canyonos deploy` runs every project through, with its Postgres,
-# in its own namespace; and, with enabled, the cluster's dashboard (the web front end on
-# that API), one for every project. The operator lists the projects for it, and the API
-# alone may reach each project's Redis. Opened with a port-forward, which every signed-in
-# user may open to the API; nothing is exposed outside the cluster. Postgres keeps its data
-# on a PersistentVolumeClaim, so the cluster needs a default StorageClass or
-# storageClassName.
-dashboard:
-  # The web front end only: the API and Postgres are always installed.
-  enabled: true
-  namespace: canyonos-dashboard
+# The CanyonOS API, which `canyonos deploy` runs every project through and every client
+# reads (the dashboard below, a UI or bot of yours), in its own namespace. The operator
+# lists the projects for it, and the API alone may reach each project's Redis. Opened with
+# a port-forward, which every signed-in user may open to it, or at api.ingress.host.
+# Up to 0.2.4 these were under dashboard: the old keys are still read until 0.2.6 (when a
+# key here holds its default), and NOTES.txt names each one set.
+api:
+  # Up to 0.2.4: canyonos-dashboard. An upgrade keeps that namespace, with the old
+  # Postgres disk and Secret, until you move their data and delete it.
+  namespace: canyonos
   createNamespace: true
-  # The canyonos-api and canyonos-web images; empty: this release's. The API's core
-  # container runs controllerImage.
-  apiImage: ""
-  webImage: ""
-  dbImage: postgres:16-alpine
+  # The canyonos-api image; empty: this release's. Its core container runs
+  # controllerImage.
+  image: ""
   pullPolicy: IfNotPresent
-  storage: 1Gi
-  storageClassName: ""
   # A Secret of your own with db-password and redis-password-key (at least 32
-  # characters); empty: the chart makes one on install. Set it when the chart is
+  # characters); empty: the chart makes canyonos-api on install. Set it when the chart is
   # rendered without the cluster (helm template, Argo CD), which cannot keep a generated
-  # password. There is no chart-wide API key: each workflow group's dashboard routes
-  # answer only its own key, the one `canyonos deploy --api-key` set on its project.
+  # password. There is no chart-wide API key: each workflow group's routes answer only
+  # its own key, the one `canyonos deploy --api-key` set on its project.
   existingSecret: ""
   # The API's working space: every workflow group's uploaded workflows, while it runs.
   workspaceSize: 4Gi
@@ -126,47 +115,64 @@ dashboard:
   # Days of logs below WARN, and of WARN and above. OTel export is the long-term store.
   logsRetentionDays: 7
   logsWarningRetentionDays: 30
-  # Postgres's, the API's (its api and core containers) and the web front end's CPU and
-  # memory.
+  # The CPU and memory of its api and core containers. Uploads of up to 512 MiB go to
+  # /workspace as they arrive, not to memory.
   resources:
-    db:
-      requests: {cpu: 50m, memory: 128Mi}
-      limits: {memory: 512Mi}
-    # Uploads of up to 512 MiB go to /workspace as they arrive, not to memory.
     api:
       requests: {cpu: 50m, memory: 256Mi}
       limits: {memory: 1Gi}
     core:
       requests: {cpu: 50m, memory: 128Mi}
       limits: {memory: 1Gi}
-    web:
-      requests: {cpu: 10m, memory: 32Mi}
-      limits: {memory: 128Mi}
-  api:
-    # An Ingress for the CanyonOS API, so callers outside the cluster reach each
-    # workflow at https://<host>/<workflow_id>. Through the cluster's own ingress
-    # controller (on OpenShift its router serves it as a Route). Off: the API is
-    # reachable inside the cluster, and by port-forward, only.
-    ingress:
-      enabled: false
-      # The host callers use, which the cluster's DNS and ingress controller serve.
-      host: ""
-      # The IngressClass; empty: the cluster's default.
-      className: ""
-      # Served over https with the ingress controller's own certificate (OpenShift's
-      # router, as an edge Route).
-      tls: false
-      # A Secret in dashboard.namespace with the host's certificate: served over https.
-      tlsSecretName: ""
-      # For the ingress controller in use, e.g. route.openshift.io/termination.
-      annotations: {}
-  # Where its three pods run, and with which registry logins and priority; empty:
-  # imagePullSecrets and priorityClassName above.
+  # An Ingress for the CanyonOS API, so callers outside the cluster reach each workflow
+  # at https://<host>/<workflow_id>. Through the cluster's own ingress controller (on
+  # OpenShift its router serves it as a Route). Off: the API is reachable inside the
+  # cluster, and by port-forward, only.
+  ingress:
+    enabled: false
+    # The host callers use, which the cluster's DNS and ingress controller serve.
+    host: ""
+    # The IngressClass; empty: the cluster's default.
+    className: ""
+    # Served over https with the ingress controller's own certificate (OpenShift's
+    # router, as an edge Route).
+    tls: false
+    # A Secret in api.namespace with the host's certificate: served over https.
+    tlsSecretName: ""
+    # For the ingress controller in use, e.g. route.openshift.io/termination.
+    annotations: {}
+  # Where the API, its Postgres and the dashboard run, and with which registry logins and
+  # priority; empty: imagePullSecrets and priorityClassName above.
   nodeSelector: {}
   tolerations: []
   affinity: {}
   imagePullSecrets: []
   priorityClassName: ""
+
+# The CanyonOS API's database.
+database:
+  # A Postgres of yours: its URL (postgresql://user:password@host:5432/dbname), which the
+  # chart keeps in a Secret and the API reads as DATABASE_URL. Set, the chart runs no
+  # Postgres: no pod, Service or disk. Empty: the chart runs one, canyonos-db, which keeps
+  # its data on a PersistentVolumeClaim, so the cluster needs a default StorageClass or
+  # storageClassName.
+  url: ""
+  image: postgres:16-alpine
+  storage: 1Gi
+  storageClassName: ""
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 512Mi}
+
+# The dashboard: a web app on the CanyonOS API, one for every project. Optional, as any
+# other client of the API is.
+dashboard:
+  enabled: true
+  # The canyonos-web image; empty: this release's.
+  image: ""
+  resources:
+    requests: {cpu: 10m, memory: 32Mi}
+    limits: {memory: 128Mi}
 
 # The in-cluster image builder (BuildKit, rootless) that `canyonos deploy --target
 # kubernetes` builds every project's images with. Its namespace gets the one Pod Security

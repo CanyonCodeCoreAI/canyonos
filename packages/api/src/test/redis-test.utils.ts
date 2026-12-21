@@ -348,7 +348,7 @@ export async function seed_up_agents(agents: readonly string[]): Promise<void> {
   await with_test_redis((redis) => redis.sadd(UP_AGENTS_KEY, ...agents));
 }
 
-/** Marks agents stopped, the way the dashboard's stop does. */
+/** Marks agents stopped, the way a stop through the API does. */
 export async function seed_stopped_agents(agents: readonly string[]): Promise<void> {
   await with_test_redis((redis) => redis.sadd(STOPPED_AGENTS_KEY, ...agents));
 }

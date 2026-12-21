@@ -1,14 +1,14 @@
 # API
 
-The dashboard's backend. It takes in the traces a running workflow sends, stores them in
-Postgres, and serves them and each workflow's metrics to the dashboard. Built with Bun,
-Elysia, and Drizzle.
+The CanyonOS API: the one HTTP door to CanyonOS. It takes in the traces a running workflow
+sends, stores them in Postgres, and serves them and each workflow's metrics to any client: the
+`canyonos` CLI, the optional web dashboard, or your own. Built with Bun, Elysia, and Drizzle.
 
 On Docker it also serves `/v1/workflow-groups` (`src/modules/workflow-groups/`), the routes the
 CLI deploys through: it keeps each workflow group's upload in the `workflow_groups` table and
 runs its Global Controller container through the Docker socket in `DOCKER_SOCKET` (default
 `/var/run/docker.sock`; empty, every `/v1/workflow-groups` route answers 503). With `CANYONOS_API_CONTAINER` set
-to its own container's name (`canyonos serve` sets it), it connects that container to a workflow
+to its own container's name (the CLI's `stack.compose.yml` sets `canyonos-api`), it connects that container to a workflow
 group's Docker network, without taking its default gateway, before it reads that group's Redis.
 Every route and its shapes are
 at `/docs`, and the OpenAPI spec at `/docs/json`; `bun run sdk:generate` writes it to
@@ -18,7 +18,7 @@ On Kubernetes (`CANYONOS_TARGET=kubernetes`, as the operator's chart runs it) th
 run each workflow group on the cluster instead: a CanyonBuild, then its CanyonProject, through
 the Kubernetes API with the pod's service account. There the `/v1/workflow-groups` routes take
 the caller's Kubernetes token instead of a key and check it with a TokenReview and a
-SubjectAccessReview; a workflow's dashboard routes still take its workflow group's key, and a workflow
+SubjectAccessReview; the routes of a workflow still take its workflow group's key, and a workflow
 group's telemetry routes take no key. Core's commands run in the pod's `core` container, which takes them from a
 queue in the `/workspace` folder both containers share. See
 [Kubernetes](../../docs/guides/KUBERNETES.md#the-canyonos-api).
@@ -38,7 +38,7 @@ takes the deploy key only, and with `CANYONOS_DEPLOY_KEY_HASH` unset or empty it
 exception is `POST /v1/workflow-groups/<workflow_group_id>/traces`, `/metrics` and `/logs`, where
 the Global Controller sends the group's telemetry: they take no key. `GET /v1/auth/status`
 reports whether any workflow group needs a key, and `GET /v1/auth/check` answers 200 to a key
-that opens one. A dashboard started beside a Global Controller (self-host) finds that
+that opens one. An API started beside a Global Controller (self-host) finds that
 controller's workflow group and its key in the controller's Redis as it starts. See
 [Authorization](../../docs/guides/AUTHORIZATION.md).
 
@@ -58,14 +58,14 @@ say) exits 1 so Docker or Kubernetes starts the API again. A database lost later
 answers 400. SIGTERM closes every connection, stops the background loops and the database, and
 exits 0.
 
-The dashboard reads each workflow from its workflow group's Redis (`src/modules/registry/`, the
+The API reads each workflow from its workflow group's Redis (`src/modules/registry/`, the
 keys in `registry.contract.ts`). On Docker `canyonos deploy` registers the workflow group with
-`PUT /v1/workflow-groups/<workflow_group_id>/dashboard` as it creates the Global Controller
-container, and the deploy fails if the API can't store it; on Kubernetes the operator lists the
+`PUT /v1/workflow-groups/<workflow_group_id>/registration` (its old path `/dashboard`
+answers the same until v0.2.6) as it creates the Global Controller container, and the deploy fails if the API can't store it; on Kubernetes the operator lists the
 workflow groups. When it starts and then every `WORKFLOWS_TICK_INTERVAL_MS` milliseconds (default
 `60000`) the API visits the Redis of each
 running workflow: it publishes the governed agents' spend and republishes the prompt versions
-made live in the dashboard. A route on a workflow whose Redis it can't use answers a `registry.*`
+made live through the API. A route on a workflow whose Redis it can't use answers a `registry.*`
 error, such as `registry.workflow_not_running`, `registry.controller_unreachable` or
 `registry.redis_auth_failed`.
 

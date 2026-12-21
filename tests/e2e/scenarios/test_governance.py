@@ -184,7 +184,7 @@ def _runner_statuses(store) -> list:
 
 
 def _stop_runner(governed: Governed) -> None:
-    """Stop TestRunnerAgent, as the dashboard's stop does, and wait until the
+    """Stop TestRunnerAgent, as a stop through the CanyonOS API does, and wait until the
     reconciler removed its replica and counts it down, then until every Local
     Controller has re-read the rules."""
     store = governed.store

@@ -6,7 +6,7 @@ services:
   db:
     image: postgres:16-alpine
     # Fixed names: a deployment's containers reach the api and db by them.
-    container_name: canyonos-dashboard-db
+    container_name: canyonos-db
     # Started only when DATABASE_URL names no Postgres of yours: the CLI then starts this
     # profile and points DATABASE_URL here.
     profiles: [db]
@@ -22,10 +22,13 @@ services:
       retries: 20
       start_period: 30s
       start_interval: 500ms
+    # A named volume, so the data outlives the container: `canyonos clean --all` removes it.
+    volumes:
+      - db-data:/var/lib/postgresql/data
 
   api:
     image: ${CANYONOS_API_IMAGE}
-    container_name: canyonos-dashboard-api
+    container_name: canyonos-api
     restart: unless-stopped
     # Bun as PID 1 ignores SIGTERM, so without an init `docker compose stop` waits 10s to kill it.
     init: true
@@ -61,7 +64,7 @@ services:
       DOCKER_SOCKET: /var/run/docker.sock
       # This container's name, as container_name above: the API connects it to each
       # workflow group's network before it reads that group's Redis by name.
-      CANYONOS_API_CONTAINER: canyonos-dashboard-api
+      CANYONOS_API_CONTAINER: canyonos-api
       LOG_LEVEL: info
       # Taken from the shell `canyonos deploy` or `canyonos serve` runs in, since the
       # CLI has no setting for how long the API keeps metrics; unset, the API defaults.
@@ -76,7 +79,7 @@ services:
       - host.docker.internal:host-gateway
   web:
     image: ${CANYONOS_WEB_IMAGE}
-    container_name: canyonos-dashboard-web
+    container_name: canyonos-dashboard
     restart: unless-stopped
     healthcheck:
       start_period: 30s
@@ -89,3 +92,7 @@ services:
     # one is set.
     ports:
       - "${CANYONOS_WEB_PORT}:8080"
+
+volumes:
+  db-data:
+    name: canyonos-db-data

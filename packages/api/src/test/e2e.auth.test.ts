@@ -88,26 +88,26 @@ function read_every_sub_resource(
 ) {
   const read = { $headers: headers };
   const workflow = client.v1.workflows[workflow_id]!;
-  const dashboard = client.v1['workflow-groups'][workflow_id]!.workflows[workflow_id]!;
+  const workflow_routes = client.v1['workflow-groups'][workflow_id]!.workflows[workflow_id]!;
   return Promise.all([
     workflow.get(read),
-    dashboard.requests.get({ ...read, $query: { ...RANGE, limit: 20, offset: 0 } }),
-    dashboard.futures.get({ ...read, $query: { finished_after: 0 } }),
-    dashboard.metrics.kpis.get({ ...read, $query: RANGE }),
-    dashboard.monitoring.series.get({ ...read, $query: RANGE }),
-    dashboard.monitoring.logs.get({
+    workflow_routes.requests.get({ ...read, $query: { ...RANGE, limit: 20, offset: 0 } }),
+    workflow_routes.futures.get({ ...read, $query: { finished_after: 0 } }),
+    workflow_routes.metrics.kpis.get({ ...read, $query: RANGE }),
+    workflow_routes.monitoring.series.get({ ...read, $query: RANGE }),
+    workflow_routes.monitoring.logs.get({
       ...read,
       $query: { ...RANGE, limit: 200, errors_only: false },
     }),
-    dashboard.monitoring.traces.get({ ...read, $query: { ...RANGE, limit: 200 } }),
-    dashboard.monitoring.resources.get({ ...read, $query: RANGE }),
-    dashboard.monitoring.replicas.get(read),
-    dashboard.monitoring.endpoint.get(read),
-    dashboard.prompts.get(read),
-    dashboard.prompts['app.greet']!.get(read),
-    dashboard.scaling.get(read),
-    dashboard.scaling.agents.get(read),
-    dashboard.governance.get(read),
+    workflow_routes.monitoring.traces.get({ ...read, $query: { ...RANGE, limit: 200 } }),
+    workflow_routes.monitoring.resources.get({ ...read, $query: RANGE }),
+    workflow_routes.monitoring.replicas.get(read),
+    workflow_routes.monitoring.endpoint.get(read),
+    workflow_routes.prompts.get(read),
+    workflow_routes.prompts['app.greet']!.get(read),
+    workflow_routes.scaling.get(read),
+    workflow_routes.scaling.agents.get(read),
+    workflow_routes.governance.get(read),
     client.v1.resources.overview.get({ ...read, $query: RANGE }),
   ]);
 }
@@ -152,13 +152,13 @@ describe('a workflow group takes its own API key', () => {
     const { workflow_id } = await create_test_workflow({ name: 'Wrong Key' });
 
     const res = await api.v1.workflows.get({ $headers: bearer(WRONG_KEY) });
-    const dashboard = await group_workflow(workflow_id).scaling.get({
+    const scaling = await group_workflow(workflow_id).scaling.get({
       $headers: bearer(WRONG_KEY),
     });
 
     expect(refusal(res)).toMatchObject({ status: 401, error: 'auth.invalid_key' });
-    expect(refusal(dashboard)).toMatchObject({ status: 401, error: 'auth.invalid_key' });
-    expect(refusal(dashboard).message).toContain(`workflow group ${workflow_id}`);
+    expect(refusal(scaling)).toMatchObject({ status: 401, error: 'auth.invalid_key' });
+    expect(refusal(scaling).message).toContain(`workflow group ${workflow_id}`);
   });
 
   test('a refusal says to send a bearer, and a pass does not', async () => {
@@ -235,19 +235,20 @@ describe('a workflow group takes its own API key', () => {
     const workflow_id = await running_workflow('Key Writes');
     const headers = bearer(TEST_API_KEY);
     const wrong = bearer(WRONG_KEY);
-    const dashboard = group_workflow(workflow_id);
-    const greeter = dashboard.governance.agents[Bun.randomUUIDv5('app.Greeter', workflow_id)]!;
+    const workflow_routes = group_workflow(workflow_id);
+    const greeter =
+      workflow_routes.governance.agents[Bun.randomUUIDv5('app.Greeter', workflow_id)]!;
 
     const refused = await Promise.all([
-      dashboard.scaling.put(POLICY, { headers: wrong }),
-      dashboard.scaling.delete(undefined, { headers: wrong }),
-      dashboard.history.delete(undefined, { headers: wrong }),
-      dashboard['sample-data'].post({ workflow: 'helloworld' }, { headers: wrong }),
-      dashboard.prompts['app.greet']!.versions.post(
+      workflow_routes.scaling.put(POLICY, { headers: wrong }),
+      workflow_routes.scaling.delete(undefined, { headers: wrong }),
+      workflow_routes.history.delete(undefined, { headers: wrong }),
+      workflow_routes['sample-data'].post({ workflow: 'helloworld' }, { headers: wrong }),
+      workflow_routes.prompts['app.greet']!.versions.post(
         { content: 'Say goodbye.' },
         { headers: wrong }
       ),
-      dashboard.prompts['app.greet']!.live.put(
+      workflow_routes.prompts['app.greet']!.live.put(
         { version: 'greet-00000001-v1' },
         { headers: wrong }
       ),
@@ -257,15 +258,15 @@ describe('a workflow group takes its own API key', () => {
     for (const res of refused) {
       expect(refusal(res)).toMatchObject({ status: 401, error: 'auth.invalid_key' });
     }
-    expect((await dashboard.scaling.get({ $headers: headers })).data).toEqual({
+    expect((await workflow_routes.scaling.get({ $headers: headers })).data).toEqual({
       workflows: { app: { status: 'none' } },
     });
 
-    expect((await dashboard.scaling.put(POLICY, { headers })).error).toBeNull();
-    expect((await dashboard.scaling.get({ $headers: headers })).data).toEqual({
+    expect((await workflow_routes.scaling.put(POLICY, { headers })).error).toBeNull();
+    expect((await workflow_routes.scaling.get({ $headers: headers })).data).toEqual({
       workflows: { app: { status: 'applied', policy: POLICY } },
     });
-    expect((await dashboard.scaling.delete(undefined, { headers })).error).toBeNull();
+    expect((await workflow_routes.scaling.delete(undefined, { headers })).error).toBeNull();
   });
 
   test('/v1/auth/check answers ok to a workflow group key and 401 to anything else', async () => {
@@ -470,7 +471,7 @@ describe('two workflow groups, each with its own key', () => {
     ungrouped = row!.id;
   });
 
-  test("KA reaches every dashboard route of A, and B's are 404 to it before it reads the request: KA is a good key, B's workflows are not its own", async () => {
+  test("KA reaches every route of A's workflows, and B's are 404 to it before it reads the request: KA is a good key, B's workflows are not its own", async () => {
     const routes = routes_of('group_key');
 
     expect(unauthorized_of(await sweep(url(), reads(routes), bearer(KA), of(a)))).toEqual([]);
@@ -531,7 +532,7 @@ describe('two workflow groups, each with its own key', () => {
     redis_tls: null,
   });
   const register = (workflow_group_id: string, headers: Record<string, string>, body: unknown) =>
-    fetch_api(`${WORKFLOW_GROUPS_PATH}/${workflow_group_id}/dashboard`, {
+    fetch_api(`${WORKFLOW_GROUPS_PATH}/${workflow_group_id}/registration`, {
       method: 'PUT',
       headers: { 'content-type': 'application/json', ...headers },
       body: JSON.stringify(body),
@@ -816,7 +817,7 @@ describe('a path with a dot segment', () => {
   });
 });
 
-describe('a dashboard path with a backslash', () => {
+describe('a workflow route with a backslash', () => {
   // request.url reads `\` as `/` but the router does not: each reaches a workflow group's route.
   const group = `/v1/workflow-groups/${UNKNOWN_WORKFLOW_ID}`;
   const targets = [
@@ -824,7 +825,7 @@ describe('a dashboard path with a backslash', () => {
     ['DELETE', `${group}/workflows/${UNKNOWN_WORKFLOW_ID}\\requests`],
   ] as const;
 
-  // Both guards answer auth.missing_key; only the dashboard's, after the CORS plugin, adds CORS.
+  // Both guards answer auth.missing_key; only apiKeyGuard, after the CORS plugin, adds CORS.
   for (const [method, target] of targets) {
     test(`${method} ${target} takes the deploy key, with no CORS answer`, async () => {
       const { status, headers, body } = await raw_request(method, target, {

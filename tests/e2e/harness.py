@@ -37,8 +37,8 @@ from canyonos_core.reconciler.replicas import PROCESSES_DIR
 from . import fake_bedrock, fake_openrouter
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DASHBOARD_API = "canyonos-dashboard-api"
-DASHBOARD_WEB = "canyonos-dashboard-web"
+API_CONTAINER = "canyonos-api"
+DASHBOARD_WEB = "canyonos-dashboard"
 OUTPUT_LIMIT = 20_000
 KILL_GRACE = 10
 TERMINAL_SIZE = (40, 120)
@@ -166,7 +166,7 @@ def cli_env(
     CANYONOS_*_IMAGE variable is kept; any other is `local`, the `:dev` tag
     `build_images` makes.
 
-    HOME stays the caller's: the CLI keeps its state, the dashboard's settings and
+    HOME stays the caller's: the CLI keeps its state, the stack's settings and
     the usage outbox under `~/.canyonos` with no other setting for it, and a
     different HOME would also hide Docker's own config and uv's cache. The API key is
     the exception: CANYONOS_API_KEY wins over the key a workflow group's record keeps
@@ -406,7 +406,7 @@ def spans_of(recorder: Recorder, request_id: str) -> list[dict]:
     )
     call = docker(
         recorder,
-        ["exec", "canyonos-dashboard-db", "psql", "-U", "canyonos", "-d", "canyonos"]
+        ["exec", "canyonos-db", "psql", "-U", "canyonos", "-d", "canyonos"]
         + ["-tA", "-c", query],
         check=False,
     )
@@ -474,7 +474,7 @@ def poll(predicate, *, timeout: float, interval: float = 5, what: str):
 
 
 class Api:
-    """The dashboard API, sent `api_key` on every request; with no key, when the API
+    """The CanyonOS API, sent `api_key` on every request; with no key, when the API
     needs none, nothing is sent."""
 
     def __init__(self, recorder: Recorder, base_url: str, api_key: str | None):
@@ -512,7 +512,7 @@ class Api:
 
 def traces(api: Api, workspace: Path, workflow_id: str) -> list[dict]:
     """The traces from the last hour of workflow `workflow_id` in the workflow group
-    folder `workspace`, as the dashboard API lists them."""
+    folder `workspace`, as the CanyonOS API lists them."""
     now = datetime.now(timezone.utc)
     window = urlencode(
         {
@@ -534,13 +534,13 @@ def api_url(recorder: Recorder) -> str:
     port = (
         _json.loads((VENV_DIR / "api.json").read_text())["port"]
         if recorder.target == "venv"
-        else _published_port(recorder, DASHBOARD_API, "8080/tcp")
+        else _published_port(recorder, API_CONTAINER, "8080/tcp")
     )
     return f"http://127.0.0.1:{port}"
 
 
-def dashboard_key(recorder: Recorder) -> str | None:
-    """The session's API key when the dashboard API reports it needs one
+def session_api_key(recorder: Recorder) -> str | None:
+    """The session's API key when the CanyonOS API reports it needs one
     (`/v1/auth/status`); None when it needs none, since every route then answers
     without one."""
     status = http(recorder, "GET", f"{api_url(recorder)}/v1/auth/status").json()
@@ -583,7 +583,7 @@ def workflow_root(workspace: Path) -> Path:
 
 def workflow_dir(deployment: Path) -> Path:
     """The workflow folder `stage` put in the workflow group folder `deployment`: the
-    folder of the same name inside it, so the workflow and the dashboard share it."""
+    folder of the same name inside it, so the workflow and the CanyonOS API share it."""
     return deployment / deployment.name
 
 
@@ -656,7 +656,7 @@ def stage(recorder: Recorder, workflow, parent: Path, secrets: dict[str, str]) -
     """Copy `workflow` into `parent/<name>/<name>` and return `parent/<name>`, the
     workflow group folder to run `canyonos` from, whose `workflow_group.yaml` the
     first deploy copies into the workflow group's record and whose name the record is
-    named after, as the dashboard names the workflow group, and note it on `recorder`
+    named after, as the CanyonOS API names the workflow group, and note it on `recorder`
     for the traces. In order: its source from
     this repo, without any `.car`, `.canyon` or `.env` at any depth, or cloned whole
     at its pinned commit, with the `workflow_group.yaml` of the workflow group folder a
@@ -886,16 +886,16 @@ def stop_workflow_group(
 
 
 def deployed_workflow_id(api: Api, workspace: Path) -> str:
-    """The dashboard id of the workflow in the workflow group folder `workspace`: the
+    """The CanyonOS API id of the workflow in the workflow group folder `workspace`: the
     `workflow_id` `canyonos deploy` saved for it in its record's `workflow_group.yaml`,
-    which the dashboard registers it under. Fail unless the dashboard lists it by its
+    which the API registers it under. Fail unless the API lists it by its
     name."""
     name = workflow_name(workflow_dir(workspace))
     workflow_id = group_settings(workspace)["workflows"][name]["workflow_id"]
     workflows = api.get("/v1/workflows").json()
     names = {workflow["id"]: workflow["name"] for workflow in workflows}
     assert names.get(workflow_id) == name, (
-        f"the dashboard does not list {workflow_id} as {name}: {workflows}"
+        f"the CanyonOS API does not list {workflow_id} as {name}: {workflows}"
     )
     return workflow_id
 
@@ -1179,10 +1179,10 @@ def workflow_group_containers(
     return dict(line.split("\t") for line in listing.splitlines() if "\t" in line)
 
 
-def dashboard_containers(recorder: Recorder, *, every=False) -> list[str]:
-    """The running containers of the shared dashboard, the `canyonos-dashboard`
+def stack_containers(recorder: Recorder, *, every=False) -> list[str]:
+    """The running containers of the shared stack, the `canyonos-stack`
     compose project, sorted; stopped ones too when `every` is set."""
-    label = "label=com.docker.compose.project=canyonos-dashboard"
+    label = "label=com.docker.compose.project=canyonos-stack"
     args = ["ps", *(["-a"] if every else []), "--filter", label]
     return sorted(docker(recorder, [*args, "--format", "{{.Names}}"]).output.split())
 

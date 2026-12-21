@@ -5,7 +5,7 @@
 is one entry in the call's log stream, the stream keeps the newest 1,000 entries and
 512 KB, and the HTTP client's line per model call is left out. The Global Controller
 stores each line in the dashboard once, while the call still runs, also the lines it
-read while the dashboard's database was down."""
+read while the CanyonOS API's database was down."""
 
 from collections import Counter
 from contextlib import contextmanager
@@ -27,7 +27,7 @@ from ..harness import (
     Endpoint,
     api_url,
     canyonos,
-    dashboard_key,
+    session_api_key,
     docker,
     deployed_endpoint,
     deployed_workflow_id,
@@ -54,9 +54,9 @@ BIG_LINE_CHARACTERS = 10_000
 # A call that logs a line every half second for this long spans several polls.
 SLOW_LINES = 30
 # A call that logs a line every half second for 2 minutes: longer than an outage of the
-# dashboard's database plus postgres_writer.RETRY_SECONDS (30 s) after it.
+# CanyonOS API's database plus postgres_writer.RETRY_SECONDS (30 s) after it.
 LONG_LINES = 240
-DATABASE_CONTAINER = "canyonos-dashboard-db"
+DATABASE_CONTAINER = "canyonos-db"
 DATABASE_DOWN_SECONDS = 15
 # postgres_writer's warning when a write finds the database not answering.
 DATABASE_REFUSED_WARNING = "The CanyonOS API's database is not answering"
@@ -135,7 +135,7 @@ def logs_deploy(recorder, images, tmp_path_factory):
         canyonos(
             recorder, ["deploy", str(folder)], cwd=directory, timeout=DEPLOY_TIMEOUT
         )
-        api = Api(recorder, api_url(recorder), dashboard_key(recorder))
+        api = Api(recorder, api_url(recorder), session_api_key(recorder))
         yield LogsDeploy(
             directory=directory,
             endpoint=deployed_endpoint(recorder, directory),
@@ -384,7 +384,7 @@ def test_lines_read_while_the_database_is_down_still_reach_the_dashboard(
         ),
         timeout=60,
         interval=1,
-        what="the dashboard's database to answer",
+        what="the CanyonOS API's database to answer",
     )
     assert _refused_writes(recorder, logs_deploy) > refused_before, (
         "the Global Controller logged no write refused while the database was down"

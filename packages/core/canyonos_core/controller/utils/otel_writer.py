@@ -5,7 +5,7 @@
 forwards it to the collector for the external destinations.
 
 Runs inside the Global Controller. ``send_telemetry`` stores what each poll reads, so the
-dashboard is live. ``deliver_completed_requests`` stores a request once more when it
+CanyonOS API's data is live. ``deliver_completed_requests`` stores a request once more when it
 completes and forwards it then, so an external destination gets each request once.
 """
 
@@ -294,7 +294,7 @@ def _log_params(
 class ProcessLogHandler(logging.Handler):
     """Collects every INFO-and-above record of this process as log rows under one source.
 
-    For the Global Controller, which runs no futures: its logs reach the dashboard under
+    For the Global Controller, which runs no futures: its logs reach the CanyonOS API under
     `source_name` instead of a future's `logs` field. Taking WARNING and above here cannot
     double-record a failure, since `build_failure_entry` only ever writes to futures.
     """
@@ -468,7 +468,7 @@ def _hourly_costs(redis_client, replica_ids):
 
 
 def _records(rows, redis_client, workflow_group_id, workflow_ids, log_cursors=None):
-    """The span and log records of these future rows, in the shape of the dashboard's
+    """The span and log records of these future rows, in the shape of the CanyonOS API's
     tables, and the log cursors past the logs read (_stream_entries): a span for each
     finished future, and every log, or with `log_cursors` only the logs not read before.
     Each gets its agent's workflow_id from `workflow_ids`, by workflow name, and its

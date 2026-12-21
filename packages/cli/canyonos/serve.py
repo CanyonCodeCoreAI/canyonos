@@ -19,29 +19,29 @@ from canyonos.auth import hash_api_key
 from canyonos.constants import dashboard_port, deployment_config_path
 from canyonos.docker_cmd import DOCKER_QUICK_TIMEOUT, run_docker
 from canyonos.init import docker_env, load_state
-from .dashboard_registration import RegistrationError, register_workflows
-from .dashboard_stack import (
+from .registration import RegistrationError, register_workflows
+from .stack import (
     API_SERVICES,
     STACK_SERVICES,
     PhaseFailure,
     ServeResult,
-    _dashboard_lock,
+    stack_lock,
     api_https,
-    dashboard_deploy_key_hash,
+    api_deploy_key_hash,
     deploy_key,
     https_on,
-    run_dashboard,
+    run_stack,
     running_api_image,
     running_api_port,
     running_web_port,
 )
 
 
-def register_with_dashboard(state: dict, *, required: bool = False) -> None:
-    """Register the workflow group `state` records with the dashboard, whether or not
+def register_with_api(state: dict, *, required: bool = False) -> None:
+    """Register the workflow group `state` records with the CanyonOS API, whether or not
     its Global Controller runs yet, and say so in the terminal. `canyonos deploy` needs
     it (`required`): the status, `canyonos curl` and the dashboard read the workflow
-    group's Redis through it, so a failure raises RuntimeError. Otherwise, as for
+    group's Redis through the API, so a failure raises RuntimeError. Otherwise, as for
     `canyonos serve`'s registration again, a failure only warns.
 
     Temporary: revisit with the workflow-key design in CAN-521 (the api should not hold
@@ -52,19 +52,19 @@ def register_with_dashboard(state: dict, *, required: bool = False) -> None:
     except RegistrationError as e:
         if required:
             raise RuntimeError(
-                f"Could not register this workflow group with the dashboard: {e}. "
-                "Its status and `canyonos curl` read it through the dashboard; fix "
+                f"Could not register this workflow group with the CanyonOS API: {e}. "
+                "Its status and `canyonos curl` read it through the API; fix "
                 "that and run `canyonos deploy` again."
             ) from None
-        ui.warn(f"The dashboard won't show this workflow group: {e}")
+        ui.warn(f"The CanyonOS API won't show this workflow group: {e}")
         ui.hint("Run `canyonos serve` to try again.")
         return
     names = ", ".join(workflow["name"] for workflow in registered)
-    ui.ok(f"Registered {names} with the dashboard")
+    ui.ok(f"Registered {names} with the CanyonOS API")
 
 
 def _register_running_workflows() -> None:
-    """Register this folder's workflow group with the dashboard again when its deploy
+    """Register this folder's workflow group with the CanyonOS API again when its deploy
     runs, for `canyonos serve`, whose new API container must join its network again.
     A folder with no readable deploy state or no running deploy has nothing to
     register, so it is skipped without a word."""
@@ -75,10 +75,10 @@ def _register_running_workflows() -> None:
     try:
         running = is_running(workflow_group_status(state))
     except ApiError as e:
-        ui.warn(f"The dashboard won't show this workflow group: {e}")
+        ui.warn(f"The CanyonOS API won't show this workflow group: {e}")
         return
     if running:
-        register_with_dashboard(state)
+        register_with_api(state)
 
 
 def _warn_if_dashboard_port_ignored() -> None:
@@ -93,7 +93,7 @@ def _warn_if_dashboard_port_ignored() -> None:
         )
 
 
-def serve_dashboard(
+def serve_stack(
     *,
     https: bool,
     report_failure: bool = True,
@@ -121,7 +121,7 @@ def serve_dashboard(
             trace.append((phase, message))
             spinner.update(message)
 
-        result = run_dashboard(
+        result = run_stack(
             report, configured_port, renewed, services=services, https=https
         )
     # It may have moved to another port.
@@ -162,7 +162,7 @@ def _api_is_current(https: bool) -> bool:
     image this CLI uses and serves HTTPS when `https`, and only then. A workflow group's
     own key never makes it stale: the API reads those from its database."""
     return (
-        dashboard_deploy_key_hash() == hash_api_key(deploy_key())
+        api_deploy_key_hash() == hash_api_key(deploy_key())
         and running_api_image() == _image_id(env.api_image)
         and api_https() == https
     )
@@ -171,7 +171,7 @@ def _api_is_current(https: bool) -> bool:
 def _start_api(renewed: tuple[str, ...], https: bool) -> None:
     """Bring up the database and the CanyonOS API, `renewed` in new containers and
     serving HTTPS when `https`; raise RuntimeError when they can't start."""
-    result = serve_dashboard(
+    result = serve_stack(
         report_failure=False, renewed=renewed, services=API_SERVICES, https=https
     )
     if not result.ok:
@@ -189,7 +189,7 @@ def ensure_api(https: bool) -> bool:
     whether the API was down; raises RuntimeError when it can't start or answers no
     `/v1`."""
     try:
-        with _dashboard_lock():
+        with stack_lock():
             api_up = running_api_port() is not None
             current = api_up and _api_is_current(https)
     except PhaseFailure as failure:
@@ -229,7 +229,7 @@ def start_api_if_down(state: dict) -> None:
     using it. One that won't start only warns: the request that follows says it can't
     reach it."""
     try:
-        with _dashboard_lock():
+        with stack_lock():
             if running_api_port() is not None or not _controller_exists(state):
                 return
     except PhaseFailure:
@@ -241,10 +241,10 @@ def start_api_if_down(state: dict) -> None:
 
 
 def run_serve() -> int:
-    """Run `canyonos serve`: start the dashboard, with the database and the CanyonOS
-    API, its API in a new container, register this folder's running deploy, and show
+    """Run `canyonos serve`: start the CanyonOS API in a new container, with its
+    database and the dashboard, register this folder's running deploy, and show
     the dashboard's URL in the terminal. Returns 0 or 1."""
-    result = serve_dashboard(renewed=("api",), https=api_https())
+    result = serve_stack(renewed=("api",), https=api_https())
     if not result.ok:
         return 1
 

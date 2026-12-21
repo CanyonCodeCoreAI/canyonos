@@ -3,8 +3,9 @@
 > CanyonOS is an open source platform that deploys, observes and scales a multi-agent
 > application written in plain Python, with no SDK, no decorators and no tracing code,
 > locally with or without Docker, on EC2 or on Kubernetes. `canyonos deploy` builds an image per
-> agent, runs its replicas, serves an HTTP endpoint and starts a dashboard with traces,
-> model calls, tokens and cost.
+> agent, runs its replicas, and serves every workflow through the CanyonOS API, which
+> keeps traces, model calls, tokens and cost in its database. An optional dashboard
+> shows them.
 
 ## Estimated time
 
@@ -46,7 +47,7 @@ for the CanyonOS part only, not for writing or fixing the application itself.
 - [LLM Gateway](https://canyonos.readthedocs.io/en/latest/guides/LLM_GATEWAY/): which models agents may call, cost caps and spend rules
 - [CanyonOS model access](https://canyonos.readthedocs.io/en/latest/guides/MODEL_ACCESS/): call models with a CanyonOS model key instead of a provider key
 - [Prompt management](https://canyonos.readthedocs.io/en/latest/guides/PROMPTS/): versioned system prompts
-- [API key](https://canyonos.readthedocs.io/en/latest/guides/AUTHORIZATION/): securing the endpoint and dashboard
+- [API key](https://canyonos.readthedocs.io/en/latest/guides/AUTHORIZATION/): securing a workflow group on the CanyonOS API
 - [Local](https://canyonos.readthedocs.io/en/latest/guides/LOCAL/) (with or [without Docker](https://canyonos.readthedocs.io/en/latest/guides/LOCAL/#without-docker)), [EC2](https://canyonos.readthedocs.io/en/latest/guides/EC2/) and [Kubernetes](https://canyonos.readthedocs.io/en/latest/guides/KUBERNETES/): where a workflow runs
 - [Runtime contract](https://canyonos.readthedocs.io/en/latest/guides/RUNTIME_CONTRACT/): agent classes, the endpoint and its requests
 - [CLI reference](https://canyonos.readthedocs.io/en/latest/guides/CLI/): every command

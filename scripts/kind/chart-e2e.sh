@@ -10,12 +10,15 @@
 #   - a cluster running the last release that kept its CRDs in the chart's crds/
 #     folder (outside the Helm release) upgrades to this checkout as the Kubernetes
 #     guide says, with --reset-then-reuse-values, plus --take-ownership: the CRDs
-#     join the release, kept by Helm, and the project on them stays;
+#     join the release, kept by Helm, and the project on them stays; the CanyonOS API
+#     moves to namespace canyonos, its Secret's passwords with it, and the old
+#     namespace canyonos-dashboard stays, kept, with its Postgres disk and Secret;
 #   - a chart whose CRD adds a field brings it with `helm upgrade` alone, and the
 #     project's pods keep running;
-#   - `helm rollback`, then `helm uninstall`, leave the CRDs, the project and its pods;
+#   - `helm rollback`, then `helm uninstall`, leave the CRDs, the project and its pods,
+#     and the CanyonOS API's namespace with its Postgres disk and Secret;
 #   - installing again takes the project back;
-#   - with databaseUrl naming a Postgres of the cluster owner's, the chart
+#   - with database.url naming a Postgres of the cluster owner's, the chart
 #     runs no Postgres (no pod, StatefulSet, Service or disk), and the CanyonOS API
 #     comes up with its tables in that Postgres; installed again without it, the
 #     chart's own Postgres and its disk are back;
@@ -158,9 +161,28 @@ until_redis_ready "${OLD_REDIS_POD}" "on ${FROM}" >/dev/null
 [ "$(redis_cli "${OLD_REDIS_POD}" SET chart-e2e-kept before-the-upgrade)" = OK ] \
   || fail "could not write to the project's Redis on ${FROM}"
 
+api_secret() {  # namespace name: the Secret's passwords
+  k -n "$1" get secret "$2" -o jsonpath='{.data.db-password}/{.data.redis-password-key}'
+}
+old_passwords="$(api_secret canyonos-dashboard canyonos-dashboard)"
+[ "${old_passwords}" != / ] || fail "${FROM} made no Secret canyonos-dashboard"
+
 log "Upgrading to this checkout as the guide says (--reset-then-reuse-values), with --take-ownership"
 (cd "${REPO}" && bun run canyonos:dev --images-only)
 CANYONOS_KIND_REUSE_VALUES=1 operator
+# Up to 0.2.4 the API ran in canyonos-dashboard: the upgrade keeps that namespace, which
+# Helm would otherwise delete with the Postgres disk in it, and carries its Secret's
+# passwords over (until v0.2.6).
+[ "$(k get namespace canyonos-dashboard -o jsonpath='{.metadata.annotations.helm\.sh/resource-policy}')" = keep ] \
+  || fail "the upgrade did not keep namespace canyonos-dashboard"
+k -n canyonos-dashboard get persistentvolumeclaim data-canyonos-dashboard-db-0 >/dev/null \
+  || fail "the upgrade lost the old Postgres disk"
+[ "$(api_secret canyonos-dashboard canyonos-dashboard)" = "${old_passwords}" ] \
+  || fail "the upgrade changed the old Secret"
+[ "$(api_secret canyonos canyonos-api)" = "${old_passwords}" ] \
+  || fail "the new Secret canyonos-api does not carry the old passwords"
+[ "$(k -n canyonos get deploy canyonos-api -o jsonpath='{.status.readyReplicas}')" = 1 ] \
+  || fail "the CanyonOS API is not ready in namespace canyonos"
 for crd in "${CRDS[@]}"; do
   owner="$(k get crd "${crd}" -o jsonpath='{.metadata.annotations.meta\.helm\.sh/release-name}/{.metadata.annotations.meta\.helm\.sh/release-namespace}/{.metadata.annotations.helm\.sh/resource-policy}')"
   [ "${owner}" = "canyonos/${NAMESPACE}/keep" ] || fail "CRD ${crd} is not the release's, kept: ${owner}"
@@ -213,26 +235,30 @@ for crd in "${CRDS[@]}"; do
   k get crd "${crd}" >/dev/null 2>&1 || fail "the uninstall deleted CRD ${crd}"
 done
 same_project "after the uninstall"
-# The chart's builder and dashboard namespaces go with it: gone before installing again.
-for ns in canyonos-build canyonos-dashboard; do
-  k wait --for=delete "namespace/${ns}" --timeout=5m >/dev/null 2>&1 || true
-  k get namespace "${ns}" >/dev/null 2>&1 && fail "namespace ${ns} is still terminating"
+# The builder's namespace goes with it; the API's stay, with Postgres's disk and the
+# Secret its password is in, for the next install.
+k wait --for=delete namespace/canyonos-build --timeout=5m >/dev/null 2>&1 || true
+k get namespace canyonos-build >/dev/null 2>&1 && fail "namespace canyonos-build is still terminating"
+for ns in canyonos canyonos-dashboard; do
+  k get namespace "${ns}" >/dev/null 2>&1 || fail "the uninstall deleted namespace ${ns}"
 done
-echo "uninstalled; the CRDs and the project stayed"
+k -n canyonos get persistentvolumeclaim data-canyonos-db-0 >/dev/null || fail "the uninstall deleted Postgres's disk"
+echo "uninstalled; the CRDs, the project and the API's namespaces stayed"
 
 log "Installing again takes the project back"
 operator
 same_project "after installing again"
 echo "the project is back under the operator"
 
-log "databaseUrl: the CanyonOS API on a Postgres of the owner's, and none of CanyonOS's"
+log "database.url: the CanyonOS API on a Postgres of the owner's, and none of CanyonOS's"
 reinstall() {  # [env...]: the chart again, from scratch, with the environment given
   helm uninstall canyonos --namespace "${NAMESPACE}" --wait --timeout 10m >/dev/null
-  k wait --for=delete namespace/canyonos-dashboard --timeout=5m >/dev/null 2>&1 || true
-  k get namespace canyonos-dashboard >/dev/null 2>&1 && fail "namespace canyonos-dashboard is still terminating"
+  # Kept by the uninstall: deleted by hand, as an owner starting over would.
+  k delete namespace canyonos canyonos-dashboard --ignore-not-found --timeout=5m >/dev/null \
+    || fail "the API's namespaces are still terminating"
   env "$@" CANYONOS_KIND_CLUSTER="${CLUSTER_NAME}" "${HERE}/operator.sh"
 }
-canyonos_postgres() { k -n canyonos-dashboard get statefulset,service,pvc,pod -o name 2>/dev/null | grep canyonos-dashboard-db || true; }
+canyonos_postgres() { k -n canyonos get statefulset,service,pvc,pod -o name 2>/dev/null | grep canyonos-db || true; }
 k create namespace "${DB_NS}" >/dev/null
 k apply -f - >/dev/null <<YAML
 apiVersion: v1
@@ -278,20 +304,20 @@ owners_psql() { k -n "${DB_NS}" exec postgres -- psql -U postgres -tAc "$1"; }
 reinstall CANYONOS_KIND_DATABASE_URL="postgresql://postgres:owners-secret@postgres.${DB_NS}.svc:5432/postgres"
 left="$(canyonos_postgres)"
 [ -z "${left}" ] || fail "the chart runs a Postgres of its own beside the owner's: ${left}"
-[ "$(k -n canyonos-dashboard get deploy canyonos-dashboard-api -o jsonpath='{.status.readyReplicas}')" = 1 ] \
+[ "$(k -n canyonos get deploy canyonos-api -o jsonpath='{.status.readyReplicas}')" = 1 ] \
   || fail "the CanyonOS API is not ready on the owner's Postgres"
 [ "$(owners_psql "select to_regclass('public.workflow_groups') is not null")" = t ] \
   || fail "the CanyonOS API's tables are not in the owner's Postgres"
 echo "no Postgres of CanyonOS's; the CanyonOS API is ready with its tables in the owner's"
 
-log "Without databaseUrl, the chart's own Postgres is back"
+log "Without database.url, the chart's own Postgres is back"
 reinstall
-for object in statefulset/canyonos-dashboard-db service/canyonos-dashboard-db persistentvolumeclaim/data-canyonos-dashboard-db-0; do
-  k -n canyonos-dashboard get "${object}" >/dev/null 2>&1 || fail "the chart made no ${object}"
+for object in statefulset/canyonos-db service/canyonos-db persistentvolumeclaim/data-canyonos-db-0; do
+  k -n canyonos get "${object}" >/dev/null 2>&1 || fail "the chart made no ${object}"
 done
-k -n canyonos-dashboard wait --for=condition=Ready pod/canyonos-dashboard-db-0 --timeout=5m >/dev/null \
+k -n canyonos wait --for=condition=Ready pod/canyonos-db-0 --timeout=5m >/dev/null \
   || fail "the chart's own Postgres is not ready"
-same_project "after installing again without databaseUrl"
+same_project "after installing again without database.url"
 k delete namespace "${DB_NS}" --wait=false >/dev/null
 echo "the chart's own Postgres and its disk are back"
 

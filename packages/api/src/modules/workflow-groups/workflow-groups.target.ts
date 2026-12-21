@@ -8,14 +8,14 @@ import { docker_target } from './workflow-groups.docker';
 import { kubernetes_target } from './workflow-groups.kubernetes';
 import { venv_target } from './workflow-groups.venv';
 import type { OpenedWorkflowGroups } from '../auth/auth.plugin';
+import type { WorkflowGroupRegistration } from '../registry/registry.types';
 import type { CoreReply } from './workflow-groups.core';
 import type { WorkflowGroupRow } from './workflow-groups.repo';
 import type {
   ApplyFailureCode,
-  DashboardRegistration,
-  DashboardWorkflows,
   Health,
   RedisPasswordRotation,
+  RegisteredWorkflows,
   RunningReplicaLogs,
   WorkflowGroupBodyInput,
   WorkflowGroupStatus,
@@ -131,15 +131,15 @@ export interface WorkflowGroupTarget {
     name: string,
     tail: string
   ): Promise<RunningReplicaLogs>;
-  /** Registers the workflow group's workflows with this dashboard, before its deploy starts;
+  /** Registers the workflow group's workflows with this API, before its deploy starts;
    * `registration` is what the caller sent, which only Docker needs, and `opened` the workflow
    * groups the caller opens, out of which alone a workflow may move. */
-  register_dashboard(
+  register_workflows(
     workflow_group_id: string,
     row: WorkflowGroupRow | null,
-    registration: DashboardRegistration | undefined,
+    registration: WorkflowGroupRegistration | undefined,
     opened: OpenedWorkflowGroups
-  ): Promise<DashboardWorkflows>;
+  ): Promise<RegisteredWorkflows>;
 }
 
 /** This API process's target, from CANYONOS_TARGET. */

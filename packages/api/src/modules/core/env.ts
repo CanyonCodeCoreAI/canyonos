@@ -65,7 +65,7 @@ const canyonos = {
   redisHost: env.CANYONOS_REDIS_HOST ?? 'host.docker.internal',
   redisPort: parseInteger(env.CANYONOS_REDIS_PORT, 6379),
   redisPasswordKey: resolveRedisPasswordKey(env.REDIS_PASSWORD_ENCRYPTION_KEY, environment),
-  // Kubernetes: the workflows (and their Redis) the operator lists for this dashboard.
+  // Kubernetes: the workflows (and their Redis) the operator lists for this API.
   workflowsFile: env.CANYONOS_PROJECTS_FILE ?? null,
 };
 

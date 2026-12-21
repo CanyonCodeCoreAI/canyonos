@@ -117,10 +117,10 @@ describe('Redis-backed routes use the workflow port', () => {
   });
 });
 
-describe('on Kubernetes the operator lists workflow groups, and the dashboard their workflows', () => {
+describe('on Kubernetes the operator lists workflow groups, and the API their workflows', () => {
   beforeEach(reset_controller);
 
-  /** Runs `work` as a dashboard on Kubernetes whose operator lists `workflow_group_id`, its
+  /** Runs `work` as an API on Kubernetes whose operator lists `workflow_group_id`, its
    * Redis the one the suite seeds. */
   async function listing(workflow_group_id: string, work: () => Promise<void>): Promise<void> {
     const dir = mkdtempSync(join(tmpdir(), 'registry-'));
@@ -144,7 +144,7 @@ describe('on Kubernetes the operator lists workflow groups, and the dashboard th
   test("each workflow of a listed group is stored by its own id, and its routes reach the group's Redis", async () => {
     const workflow_group_id = await create_test_workflow_group();
     const workflow_id = await run_controller('helloworld');
-    // What an older dashboard stored for the listed group, as if it were a workflow.
+    // What an older API stored for the listed group, as if it were a workflow.
     await db.insert(workflows).values({ id: workflow_group_id, name: 'hello' });
 
     await listing(workflow_group_id, async () => {

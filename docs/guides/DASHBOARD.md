@@ -6,6 +6,10 @@ also change prompts, scaling and spend rules while a workflow runs. This page co
 dashboard a Docker deploy starts on your machine; for the one on a cluster, see
 [Kubernetes workflow group](KUBERNETES.md#dashboard).
 
+The dashboard is optional. It is a web app on the CanyonOS API, which keeps all of this
+in its database and serves it to any client: your own app, a script or a bot can read
+and change the same data through the API, with the same [API key](AUTHORIZATION.md).
+
 ## Open it
 
 `canyonos deploy` starts the dashboard and prints its address: `http://127.0.0.1:8081`,
@@ -21,8 +25,9 @@ every workflow group on the machine, so a dashboard that is already running keep
 [Ports a deploy opens](WORKFLOW_CONFIG.md#ports-a-deploy-opens) says
 what happens when the port you set is taken.
 
-`canyonos stop` stops the dashboard when no other workflow group is running, and keeps its
-history for the next start. `canyonos clean --all` removes it and its data.
+`canyonos stop` stops the dashboard, with the CanyonOS API and its database, when no
+other workflow group is running, and keeps their data for the next start.
+`canyonos clean --all` removes them and their data.
 
 ## Find a request
 
@@ -53,7 +58,7 @@ The pages are in the order the sidebar lists them under each workflow group.
 | Budget     | The workflow's default max cost per request, what a request does before passing it, and each request's cost, with **Approve** and **Stop** for paused ones            |
 
 Deleting a stopped workflow group on **Status** removes it and its telemetry from the
-dashboard, and can't be undone. It doesn't touch its folders.
+CanyonOS API's database, and can't be undone. It doesn't touch its folders.
 
 ## Change a running workflow
 
@@ -96,11 +101,11 @@ The CanyonOS API also keeps each workflow group's Redis password for its `dashbo
 user, encrypted with `REDIS_PASSWORD_ENCRYPTION_KEY`, and won't start without that key
 (32 characters or more). After a rotation it reads the new password from the workflow
 group's Global Controller. `canyonos serve` makes the key once and keeps it in
-`~/.canyonos/dashboard/.env`.
+`~/.canyonos/stack/.env`.
 
 ## Keep metrics longer
 
-The dashboard keeps metrics at two levels of detail. Ranges of 30 minutes or less read
+The CanyonOS API keeps metrics at two levels of detail. Ranges of 30 minutes or less read
 the raw ticks; longer ranges read the rollups.
 
 | Setting                         | Default | What it keeps                                                |
@@ -108,16 +113,16 @@ the raw ticks; longer ranges read the rollups.
 | `METRICS_RAW_RETENTION_DAYS`    | `3`     | Days of raw ticks, one per poll (every 5 seconds by default) |
 | `METRICS_ROLLUP_RETENTION_DAYS` | `120`   | Days of five-minute rollups                                  |
 
-Set them in the shell that starts the dashboard. To change them on a running dashboard,
-run `canyonos serve` with the new values, which restarts the dashboard's API with them:
+Set them in the shell that starts the CanyonOS API. To change them on a running API,
+run `canyonos serve` with the new values, which restarts the API with them:
 
 ```bash
 METRICS_RAW_RETENTION_DAYS=7 METRICS_ROLLUP_RETENTION_DAYS=365 canyonos serve
 ```
 
 The values are not saved. Each `canyonos serve`, and each `canyonos deploy` that starts
-the dashboard, uses the values its shell sets and the defaults for any it doesn't. A
-`canyonos deploy` while the dashboard is already running leaves it as it is.
+the API, uses the values its shell sets and the defaults for any it doesn't. A
+`canyonos deploy` while the API is already running leaves it as it is.
 
 ## How long logs are kept
 
@@ -146,7 +151,7 @@ starts the CanyonOS API:
 DATABASE_URL=postgresql://user:password@db.example.com:5432/canyonos canyonos serve
 ```
 
-The CLI keeps it in `~/.canyonos/dashboard/.env`, and every later start of the API
+The CLI keeps it in `~/.canyonos/stack/.env`, and every later start of the API
 uses it, from any shell, with or without the variable. A shell with another
 `DATABASE_URL` only gets a warning; to change the database, change it in that file,
 then run `canyonos serve`.
@@ -154,7 +159,7 @@ then run `canyonos serve`.
 The CanyonOS API and each workflow group's Global Controller connect from their
 containers, so a Postgres on this machine is `host.docker.internal`, not `localhost`.
 
-On Kubernetes, install the chart with `--set databaseUrl=<url>`; see
+On Kubernetes, install the chart with `--set database.url=<url>`; see
 [Operator settings](KUBERNETES.md#operator-settings).
 
 Agents never get it. An agent's own database is a variable in its workflow's `.env`

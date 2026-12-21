@@ -29,7 +29,7 @@ import (
 //     to Redis restarts on them (their redis-login changes), a few at a time, while
 //     the ones still on an old password keep working;
 //  3. once none is left on one, Redis accepts only the new passwords and closes the
-//     connections made before the rotation began, and the dashboard's.
+//     connections made before the rotation began, and the CanyonOS API's.
 //
 // Between rotations the operator checks that Redis accepts the Secret's passwords
 // alone: one that restarted from a redis.conf its pod had not refreshed yet would take
@@ -44,7 +44,7 @@ const (
 	// project that never asked for one has none.
 	ConditionRedisPasswordRotated = "RedisPasswordRotated"
 	// rotationGrace keeps the old password valid at least this long when the
-	// cluster has a dashboard: it learns a new one from the project list this
+	// cluster has a CanyonOS API: it learns a new one from the project list this
 	// operator writes (each minute) through its mounted Secret (refreshed within
 	// about a minute).
 	rotationGrace = 3 * time.Minute
@@ -129,8 +129,8 @@ func (r *CanyonProjectReconciler) startRotation(
 	return rotationRecheck, nil
 }
 
-// finishRotation retires the old passwords once no pod uses them (and the dashboard
-// has had time to learn the new ones).
+// finishRotation retires the old passwords once no pod uses them (and the CanyonOS
+// API has had time to learn the new ones).
 func (r *CanyonProjectReconciler) finishRotation(
 	ctx context.Context, project *canyonosv1alpha1.CanyonProject, redis *corev1.Secret, request string,
 ) (time.Duration, error) {
@@ -155,10 +155,10 @@ func (r *CanyonProjectReconciler) finishRotation(
 	if err != nil {
 		return 0, fmt.Errorf("when the rotation started, in Secret %s: %w", redis.Name, err)
 	}
-	if r.DashboardNamespace != "" {
+	if r.APINamespace != "" {
 		if wait := time.Until(started.Add(rotationGrace)); wait > 0 {
 			setRotation(project, request, canyonosv1alpha1.RedisPasswordRotating,
-				"every pod uses the new passwords; the old ones stay valid until the dashboard has the new one")
+				"every pod uses the new passwords; the old ones stay valid until the CanyonOS API has the new one")
 			return min(wait, rotationRecheck), nil
 		}
 	}
@@ -175,7 +175,7 @@ func (r *CanyonProjectReconciler) finishRotation(
 	if err := r.RedisAdmin.CloseConnectionsOlderThan(ctx, project, redis, time.Since(started)-time.Second); err != nil {
 		return 0, err
 	}
-	// And every connection of the dashboard, which signed in with its old password until
+	// And every connection of the CanyonOS API, which signed in with its old password until
 	// it had the new one, since the rotation began too. It signs in again with the new.
 	if err := r.RedisAdmin.CloseConnections(ctx, project, redis, builders.RedisUserDashboard); err != nil {
 		return 0, err

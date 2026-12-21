@@ -31,7 +31,7 @@ from .harness import (
     canyonos,
     case_slug,
     collect_container_logs,
-    dashboard_key,
+    session_api_key,
     deployed_endpoint,
     deployed_workflow_id,
     deployment_group,
@@ -250,8 +250,8 @@ def deployed(
     workflow, recorder, workspace, images, artifacts_dir
 ) -> Iterator[Deployed]:
     """Deploy the staged workflow with `canyonos deploy` and the session's API key, and
-    hand cases the endpoint and the dashboard API, both called with that key. The
-    deploy starts the dashboard, or replaces its API when it runs on another key,
+    hand cases the endpoint and the CanyonOS API, both called with that key. The
+    deploy starts the stack, or replaces its API when it runs on another key,
     since the API reads the key's hash only when it starts. Afterwards, and also when
     any of that fails, save the container logs and remove the deploy and its agents'
     images with `canyonos clean`. A failing clean fails the run, unless the deploy had
@@ -268,9 +268,9 @@ def deployed(
             timeout=DEPLOY_TIMEOUT,
         )
         assert (
-            f"Registered {workflow_name(folder)} with the dashboard" in deploy.output
+            f"Registered {workflow_name(folder)} with the CanyonOS API" in deploy.output
         ), deploy.output[-3000:]
-        api = Api(recorder, api_url(recorder), dashboard_key(recorder))
+        api = Api(recorder, api_url(recorder), session_api_key(recorder))
         yield Deployed(
             workflow=workflow,
             dir=workspace,

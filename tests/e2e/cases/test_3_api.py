@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""The dashboard API shows the deployed workflow's query as it ran: the calls it
+"""The CanyonOS API shows the deployed workflow's query as it ran: the calls it
 made, on which replicas, with their tokens and cost, and the
 workflow's figures agree with each other over this run. The dashboard page loads from
 its own port, and its `/api` proxy gives the same trace as the API. Telemetry
@@ -36,10 +36,10 @@ from ..harness import (
 )
 
 DATA_TIMEOUT = 90
-DASHBOARD_API = "canyonos-dashboard-api"
+API_CONTAINER = "canyonos-api"
 TRUSTED_MOUNT = "/etc/canyonos/auth/trusted"
-# Where the CLI keeps this machine's deploy key (dashboard_stack.DEPLOY_KEY_FILE).
-DEPLOY_KEY_FILE = "~/.canyonos/dashboard/deploy_key"
+# Where the CLI keeps this machine's deploy key (stack.DEPLOY_KEY_FILE).
+DEPLOY_KEY_FILE = "~/.canyonos/stack/deploy_key"
 RETIRED_AUTH_ENV = ("AUTH_DISABLED", "AUTH_TRUSTED_KEYS_DIR", "JWT_SECRET")
 # Read when pytest collects the cases, before the deploy, so every request this run
 # sends starts after it and none of an earlier run's can.
@@ -247,7 +247,7 @@ def test_blocks_and_agent_detail(deployed, query_result):
         deployed,
         f"/metrics/agents/{block['agent_id']}",
         lambda d: d["agent"]["request_count"] == d["workflow"]["request_count"],
-        f"every request's {endpoint_call} span to reach the dashboard",
+        f"every request's {endpoint_call} span to reach the CanyonOS API",
     )
     assert detail["label"] == endpoint_call, detail
     assert detail["agent"]["block_count"] >= 1, detail
@@ -310,7 +310,7 @@ def test_machine_resources(deployed):
 
 
 def test_replicas_report_the_routed_ones(recorder, deployed):
-    """The dashboard reports up exactly the replicas the reconciler routes to."""
+    """The CanyonOS API reports up exactly the replicas the reconciler routes to."""
     redis_client = store(recorder, deployed)
 
     def matching():
@@ -329,7 +329,7 @@ def test_replicas_report_the_routed_ones(recorder, deployed):
         }
         return reported if reported == routed and all(routed.values()) else None
 
-    poll(matching, timeout=DATA_TIMEOUT, what="the dashboard's replicas to be routed")
+    poll(matching, timeout=DATA_TIMEOUT, what="the API's replicas to be routed")
 
 
 @pytest.mark.trait("logs")
@@ -412,8 +412,8 @@ def _listed_ids(call) -> set[str]:
     return {workflow["id"] for workflow in call.json()}
 
 
-def test_the_dashboard_api_needs_the_workflow_group_s_key(recorder, deployed):
-    """Without a key the dashboard lists only workflow groups that have none, so not
+def test_the_api_needs_the_workflow_group_s_key(recorder, deployed):
+    """Without a key the CanyonOS API lists only workflow groups that have none, so not
     this one; a key no workflow group has, or its hash, is refused."""
     base_url = deployed.api.base_url
     status = http(recorder, "GET", f"{base_url}/v1/auth/status").json()
@@ -462,7 +462,7 @@ def test_the_dashboard_proxy_passes_the_key_on(recorder, deployed):
 def test_the_api_holds_only_the_deploy_key_hash(recorder, deployed):
     """The API gets the SHA-256 of this machine's deploy key and no API key: each
     workflow group's key hash is in its database, never in its environment."""
-    container = docker(recorder, ["inspect", DASHBOARD_API]).json()[0]
+    container = docker(recorder, ["inspect", API_CONTAINER]).json()[0]
     environment = container["Config"]["Env"]
     deploy_key = Path(DEPLOY_KEY_FILE).expanduser().read_text().strip()
     expected = f"CANYONOS_DEPLOY_KEY_HASH={hash_api_key(deploy_key)}"

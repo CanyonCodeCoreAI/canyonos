@@ -81,8 +81,8 @@ func GCSelector(p *canyonosv1alpha1.CanyonProject) map[string]string {
 
 // GCDeployment runs `run-gc` from the canyonos-core image. Recreate: two global
 // controllers at once would scale, clean up and export telemetry twice.
-// dashboardNamespace is the cluster dashboard's, empty for none.
-func GCDeployment(p *canyonosv1alpha1.CanyonProject, image, dashboardNamespace string) *appsv1.Deployment {
+// apiNamespace is the cluster CanyonOS API's, empty for none.
+func GCDeployment(p *canyonosv1alpha1.CanyonProject, image, apiNamespace string) *appsv1.Deployment {
 	labels := ProjectLabels(p, GCComponent)
 	probe := func(path string, period, failures int32) *corev1.Probe {
 		return &corev1.Probe{
@@ -106,7 +106,7 @@ func GCDeployment(p *canyonosv1alpha1.CanyonProject, image, dashboardNamespace s
 			Name:    "global-controller",
 			Image:   image,
 			Command: []string{pythonCommand, "-m", "canyonos_core.cli", "run-gc", "-c", gcConfigPath + "/workflow_group.yaml"},
-			Env:     gcEnv(p, dashboardNamespace),
+			Env:     gcEnv(p, apiNamespace),
 			EnvFrom: appEnv(p.Spec.EnvSecretRef),
 			Ports:   []corev1.ContainerPort{{Name: portHealth, ContainerPort: HealthPort}},
 			VolumeMounts: []corev1.VolumeMount{
@@ -151,8 +151,8 @@ func GCDeployment(p *canyonosv1alpha1.CanyonProject, image, dashboardNamespace s
 
 // gcEnv is the global controller's side of the contract with the operator: where it
 // runs, its project, its Redis, its writable data folder, its API key's hash, and the
-// cluster dashboard to send telemetry to when there is one.
-func gcEnv(p *canyonosv1alpha1.CanyonProject, dashboardNamespace string) []corev1.EnvVar {
+// cluster's CanyonOS API to send telemetry to when there is one.
+func gcEnv(p *canyonosv1alpha1.CanyonProject, apiNamespace string) []corev1.EnvVar {
 	name := p.Spec.DisplayName
 	if name == "" {
 		name = p.Name
@@ -167,14 +167,16 @@ func gcEnv(p *canyonosv1alpha1.CanyonProject, dashboardNamespace string) []corev
 		{Name: "CANYONOS_PROJECT_NAME", Value: name},
 		{Name: EnvProject, Value: p.Name},
 		{Name: envHome, Value: tmpDir},
-		// Empty: no CanyonOS API database to write telemetry to. The cluster's dashboard gets
-		// it over OTLP instead (CANYONOS_DASHBOARD_OTLP_ENDPOINT).
+		// Empty: no CanyonOS API database to write telemetry to. The cluster's CanyonOS API
+		// gets it over OTLP instead (CANYONOS_API_OTLP_ENDPOINT).
 		{Name: "DATABASE_URL", Value: ""},
 	}
-	if dashboardNamespace != "" {
-		env = append(env, corev1.EnvVar{
-			Name: "CANYONOS_DASHBOARD_OTLP_ENDPOINT", Value: DashboardOTLPEndpoint(dashboardNamespace),
-		})
+	if apiNamespace != "" {
+		env = append(env,
+			corev1.EnvVar{Name: "CANYONOS_API_OTLP_ENDPOINT", Value: APIOTLPEndpoint(apiNamespace)},
+			// Old name, for a canyonos-core image before v0.2.5; set too until v0.2.6.
+			corev1.EnvVar{Name: "CANYONOS_DASHBOARD_OTLP_ENDPOINT", Value: APIOTLPEndpoint(apiNamespace)},
+		)
 	}
 	env = append(env, secretEnv(EnvAPIKeyHash, APIKeyName(p.Name), APIKeyHashKey, false))
 	env = append(env, TLSEnv(p, GCTLSName(p.Name))...)

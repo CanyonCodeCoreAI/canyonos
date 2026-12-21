@@ -48,7 +48,7 @@ spec:
             {{- end }}
             # The CanyonOS API's, which every install has: the operator lists each project
             # there, and each project's Redis admits it.
-            - --dashboard-namespace={{ .Values.dashboard.namespace }}
+            - --api-namespace={{ include "canyonos.apiNamespace" . }}
             {{- if .Values.builder.enabled }}
             - --builder-address=tcp://buildkitd.{{ .Values.builder.namespace }}.svc:1234
             {{- range $pull, $push := .Values.builder.registryAliases }}

@@ -18,5 +18,5 @@ otel:
   destinations:
     - name: local
       protocol: http
-      endpoint: http://canyonos-dashboard-api:8080
+      endpoint: http://canyonos-api:8080
       headers: {}

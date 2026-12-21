@@ -53,8 +53,8 @@ from .harness import (
 )
 
 DEPLOY_TIMEOUT = 600
-HTTPS_CONTAINER = "canyonos-dashboard-https"
-DASHBOARD_CONTAINERS = "canyonos-dashboard-"
+HTTPS_CONTAINER = "canyonos-https"
+STACK_PROJECT = "canyonos-stack"
 PEBBLE_IMAGE = "ghcr.io/letsencrypt/pebble:2.10.3"
 ACME_NETWORK = "canyonos-e2e-acme"
 ACME_SUBNET = "10.231.7.0/24"
@@ -79,27 +79,25 @@ def _api_container_id() -> str:
     return docker("inspect", "--format", "{{.Id}}", API_CONTAINER)
 
 
-def _dashboard_containers(*flags: str) -> list[str]:
+def _stack_containers(*flags: str) -> list[str]:
     """The stack's running containers; with "-a", stopped ones too, which earlier
     cases leave behind."""
     return docker(
         "ps",
         *flags,
         "--filter",
-        f"name={DASHBOARD_CONTAINERS}",
+        f"label=com.docker.compose.project={STACK_PROJECT}",
         "--format",
         "{{.Names}}",
     ).split()
 
 
-def _dashboard_env(case: CliCase) -> list[str]:
-    return (case.home / ".canyonos" / "dashboard" / ".env").read_text().splitlines()
+def _stack_env(case: CliCase) -> list[str]:
+    return (case.home / ".canyonos" / "stack" / ".env").read_text().splitlines()
 
 
 def _api_port(case: CliCase) -> int:
-    ports = json.loads(
-        (case.home / ".canyonos" / "dashboard" / "ports.json").read_text()
-    )
+    ports = json.loads((case.home / ".canyonos" / "stack" / "ports.json").read_text())
     return ports["api"]
 
 
@@ -119,8 +117,8 @@ def test_https_without_a_public_ip_keeps_the_api_on_http(deployed_workflow):
     published = [binding["HostIp"] for binding in bindings["8080/tcp"] or []]
     assert published and all(ip in ("0.0.0.0", "::", "") for ip in published), bindings
     assert "443/tcp" not in bindings, bindings
-    assert HTTPS_CONTAINER not in _dashboard_containers("-a")
-    assert "CANYONOS_HTTPS=1" not in _dashboard_env(case)
+    assert HTTPS_CONTAINER not in _stack_containers("-a")
+    assert "CANYONOS_HTTPS=1" not in _stack_env(case)
 
 
 @needs_a_runtime
@@ -171,7 +169,7 @@ def test_https_refuses_a_workflow_group_without_an_api_key(
     assert refused.returncode == 1, said
     assert "https: true" in said and "--api-key" in said, said
     assert "Traceback" not in said, said
-    assert not _dashboard_containers(), "the refused deploy started the API"
+    assert not _stack_containers(), "the refused deploy started the API"
 
 
 def _boot_command() -> list[str]:
@@ -193,13 +191,13 @@ def test_the_boot_command_leaves_a_machine_without_https_alone(deployed_workflow
     assert program == "canyonos", program
 
     run_ok(case, args, timeout=DEPLOY_TIMEOUT, env=runtime_environment())
-    assert not _dashboard_containers(), "the boot command started the stack"
+    assert not _stack_containers(), "the boot command started the stack"
 
     deploy_starter(case, folder, f"--api-key={secrets.token_urlsafe(24)}")
     api = _api_container_id()
     run_ok(case, args, timeout=DEPLOY_TIMEOUT, env=runtime_environment())
     assert _api_container_id() == api, "the boot command replaced the API"
-    assert "canyonos-dashboard-web" not in _dashboard_containers()
+    assert "canyonos-dashboard" not in _stack_containers()
 
 
 # The HTTPS stack against Pebble.
@@ -269,7 +267,7 @@ def _acme_overlay(folder: Path, minica: Path) -> Path:
 def _compose(case: CliCase, overlay: Path, *args: str) -> None:
     """`docker compose` on the CLI's own stack with its `.env`, the HTTPS overlay and
     `overlay`, serving HTTPS at PUBLIC_HOST."""
-    env_file = case.home / ".canyonos" / "dashboard" / ".env"
+    env_file = case.home / ".canyonos" / "stack" / ".env"
     https_dir = case.home / ".canyonos" / "https"
     https_dir.mkdir(exist_ok=True)
     done = subprocess.run(
@@ -277,11 +275,11 @@ def _compose(case: CliCase, overlay: Path, *args: str) -> None:
             "docker",
             "compose",
             "-p",
-            "canyonos-dashboard",
+            "canyonos-stack",
             "--env-file",
             str(env_file),
             "-f",
-            str(_package_file("dashboard.compose.yml")),
+            str(_package_file("stack.compose.yml")),
             "-f",
             str(_package_file("https.compose.yml")),
             "-f",

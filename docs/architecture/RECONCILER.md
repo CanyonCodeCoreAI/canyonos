@@ -32,7 +32,7 @@ flowchart LR
   worker runs every reconcile, so two cannot race on one agent.
 - **The workflow configs are the source of truth.** Startup and every reload write each
   agent's starting count, its workflow's `min_replicas` or 1 without a policy, over the
-  desired count in Redis, except an agent stopped from the dashboard or an autoscaled
+  desired count in Redis, except an agent stopped through the API or an autoscaled
   agent that already runs, which keeps its count.
 - **Each pass removes, then fills.** A replica that is no longer wanted drains before
   it is removed. An unhealthy replica is removed at once, unless it stopped itself

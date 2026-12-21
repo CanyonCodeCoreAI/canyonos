@@ -14,8 +14,8 @@ Issues for newcomers are labeled `good first issue`; issues open to outside help
 | `packages/core`          | Runtime: controllers, LLM Gateway, policy, telemetry (`canyonos_core`)           | Python                   |
 | `packages/core/shared`   | Values the CLI, core and agent images share (`canyonos_shared`)                  | Python                   |
 | `packages/cli`           | The `canyonos` command line                                                      | Python                   |
-| `packages/api`           | Dashboard API, and the API the CLI runs Docker workflow groups through           | TypeScript (Bun)         |
-| `packages/web`           | Dashboard frontend                                                               | TypeScript (React, Vite) |
+| `packages/api`           | The CanyonOS API: every call, deploy and read goes through it                    | TypeScript (Bun)         |
+| `packages/web`           | The dashboard: an optional web app on the CanyonOS API                           | TypeScript (React, Vite) |
 | `packages/ui`            | Shared React components for `web`                                                | TypeScript (React)       |
 | `packages/operator`      | Kubernetes operator and its Helm chart                                           | Go                       |
 | `packages/cli-usage-api` | The API that receives the CLI's usage reports and `canyonos feedback`            | TypeScript (Bun)         |

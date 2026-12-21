@@ -40,7 +40,7 @@ Pieces that live elsewhere, under `packages/core/canyonos_core/` unless noted:
 | `reconciler/providers/shared_utils/llm_gateway_env.py` | The environment that routes the container's calls to the gateway |
 | `packages/operator/internal/builders/agent.go`         | The same environment, for Kubernetes                             |
 | `agent_base/Dockerfile`                                | The gateway's own venv, in the base of every agent image         |
-| `controller/utils/otel_writer.py`                      | Prices calls for the dashboard                                   |
+| `controller/utils/otel_writer.py`                      | Prices calls for the CanyonOS API's database                     |
 
 ## Where it runs
 
@@ -155,7 +155,7 @@ The gateway ties each call to the future that made it:
 - It counts `error_count`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `token_count`, and the cache read and write tokens. Input counts include cache tokens.
 - A call without a future id is on no future. Its cost still goes to its request when it names one. A caller that disconnects mid-stream records no usage.
 - A call that ends after cleanup has locked its request (`request:<request_id>:locked`, kept an hour) records nothing on the request. Its cost goes to the late cost instead. See [Missing cost](#missing-cost).
-- On each poll, the Global Controller scans `future:*` and sends the rows to the dashboard; `otel_writer.py` prices them. See [Controller](CONTROLLER.md).
+- On each poll, the Global Controller scans `future:*` and sends the rows to the CanyonOS API's database; `otel_writer.py` prices them. See [Controller](CONTROLLER.md).
 
 ## Missing cost
 

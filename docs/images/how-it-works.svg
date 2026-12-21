@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 480" font-family="Lato, 'Helvetica Neue', Arial, sans-serif" role="img" aria-labelledby="title">
   <!-- SPDX-FileCopyrightText: 2026 Canyon Code, Inc. -->
   <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-  <title id="title">canyonos deploy starts the Global Controller, which builds and starts your workflow's agent replicas, sends telemetry to the Dashboard and keeps shared state in Redis. Your app sends a request to the Endpoint, which routes it to Agent A; Agent A calls Agent B, and each agent's LLM Gateway sends its model calls to the model providers.</title>
+  <title id="title">canyonos deploy starts the Global Controller, which builds and starts your workflow's agent replicas, sends telemetry to the CanyonOS API and keeps shared state in Redis. Your app sends a request to the Endpoint, which routes it to Agent A; Agent A calls Agent B, and each agent's LLM Gateway sends its model calls to the model providers.</title>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#666"/>
@@ -42,8 +42,8 @@
   <text class="caption" x="350" y="110">and scales your agents</text>
 
   <rect class="box" x="500" y="50" width="130" height="70" rx="4"/>
-  <text class="label" x="565" y="76">Dashboard</text>
-  <text class="caption" x="565" y="95">traces, logs,</text>
+  <text class="label" x="565" y="76">CanyonOS API</text>
+  <text class="caption" x="565" y="95">stores traces, logs,</text>
   <text class="caption" x="565" y="110">metrics and spend</text>
 
   <rect class="box" x="650" y="50" width="130" height="70" rx="4"/>

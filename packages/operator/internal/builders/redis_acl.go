@@ -39,7 +39,7 @@ const (
 	// since the LLM gateway and the Local Controller in the agent's container write it
 	// with this user.
 	RedisUserAgent = "agent"
-	// RedisUserDashboard is the cluster dashboard's API, which takes workflow calls
+	// RedisUserDashboard is the cluster's CanyonOS API, which takes workflow calls
 	// and edits budgets, governance, prompts and scaling: every key.
 	RedisUserDashboard = "dashboard"
 	// RedisUserOperator is this operator's: replica records and routing, and the

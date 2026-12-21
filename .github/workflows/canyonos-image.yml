@@ -130,7 +130,7 @@ jobs:
           # title: the repo name.
           labels: |
             org.opencontainers.image.title=canyonos-${{ matrix.name }}
-            org.opencontainers.image.description=${{ matrix.name == 'api' && 'CanyonOS API — the Bun/Elysia backend for the CanyonOS dashboard.' || 'CanyonOS dashboard — the self-hosted web UI for CanyonOS.' }}
+            org.opencontainers.image.description=${{ matrix.name == 'api' && 'CanyonOS API — the Bun/Elysia API every CanyonOS client, the CLI and the dashboard included, calls.' || 'CanyonOS dashboard — the self-hosted web UI for CanyonOS.' }}
 
       - name: Build ${{ matrix.name }}
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0

@@ -4,7 +4,7 @@
 """Shapes spans, metric samples and logs into records of the CanyonOS API's database tables
 and writes them there.
 
-The dashboard is optional, so a write never raises: a database that cannot be reached
+The database is optional, so a write never raises: a database that cannot be reached
 is reported once and tried again later. Each write returns whether its records are
 stored, so a caller can keep them until they are.
 """
@@ -173,7 +173,7 @@ def _write(records, *statements):
     records again would be refused again."""
     global _connection, _reachable, _retry_at
     # No address means no CanyonOS API database to write to: the operator sets it empty on
-    # Kubernetes, whose dashboard gets telemetry from the collector over OTLP.
+    # Kubernetes, whose CanyonOS API gets telemetry from the collector over OTLP.
     if not API_DATABASE_URL:
         return True
     with _lock:

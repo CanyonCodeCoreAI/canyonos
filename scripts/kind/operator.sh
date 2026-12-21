@@ -6,7 +6,7 @@
 # checkout: the core, api and web images `bun run canyonos:dev` builds, and the
 # operator image built here, are pushed to the cluster's registry, then the operator's
 # chart is installed with the in-cluster image builder, the CanyonOS API and the
-# dashboard, whose routes take each workflow group's own API key, as its CanyonProject
+# dashboard; the API's routes take each workflow group's own API key, as its CanyonProject
 # carries it. An image that changed rolls out, one that did not restarts nothing. scripts/kind/up.sh runs it
 # first, and `bun run canyonos:dev` again after each rebuild while the cluster exists.
 # With --version, a published release instead, as a customer installs it: its chart
@@ -21,7 +21,7 @@
 #   CANYONOS_KIND_MAX_DRAIN_SECONDS  The chart's maxDrainSeconds, for this checkout's
 #                               install (default: the chart's, 0).
 #   CANYONOS_KIND_DATABASE_URL  A Postgres the CanyonOS API keeps its data in
-#                               (databaseUrl), instead of the chart's own.
+#                               (database.url), instead of the chart's own.
 # Needs docker, kind and kubectl; helm runs in a container.
 set -euo pipefail
 # Git Bash on Windows rewrites /... arguments into Windows paths.
@@ -76,7 +76,7 @@ helm() {
 
 # The cluster's own registry: the builder pushes to it over plain HTTP, by the name it
 # has inside the kind network.
-# The builder and the dashboard come with the chart's defaults.
+# The builder, the CanyonOS API and the dashboard come with the chart's defaults.
 kind_values=(
   --set "builder.insecureRegistries={kind-registry:5000}"
   --set "builder.registryAliases.localhost:5001=kind-registry:5000"
@@ -140,14 +140,14 @@ log "CanyonOS from this checkout"
 reuse=()
 [ "${CANYONOS_KIND_REUSE_VALUES:-}" = 1 ] && reuse=(--reset-then-reuse-values)
 [ -n "${CANYONOS_KIND_DATABASE_URL:-}" ] \
-  && kind_values+=(--set-string "databaseUrl=${CANYONOS_KIND_DATABASE_URL}")
+  && kind_values+=(--set-string "database.url=${CANYONOS_KIND_DATABASE_URL}")
 helm upgrade --install canyonos /charts/canyonos-operator \
   --namespace "${NAMESPACE}" --create-namespace --take-ownership \
   ${reuse[@]+"${reuse[@]}"} "${kind_values[@]}" \
   --set image.repository="${operator%:*}" --set image.tag="${operator##*:}" \
   --set controllerImage="${core}" \
-  --set dashboard.apiImage="${api}" \
-  --set dashboard.webImage="${web}" \
+  --set api.image="${api}" \
+  --set dashboard.image="${web}" \
   --set maxDrainSeconds="${CANYONOS_KIND_MAX_DRAIN_SECONDS:-0}" \
   --wait --timeout 10m >/dev/null
-echo "operator, builder, CanyonOS API and dashboard installed; the dashboard takes each workflow group's own API key"
+echo "operator, builder, CanyonOS API and dashboard installed; the API takes each workflow group's own API key"

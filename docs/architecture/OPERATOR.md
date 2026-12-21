@@ -96,8 +96,8 @@ Each project gets two NetworkPolicies, for ingress only:
 
 - `<project>-canyonos-redis` admits, to its Redis on 6379, the project's own pods
   (`canyonos.canyoncode.ai/project: <project>`), the operator's namespace, and the
-  cluster dashboard's API pod (`app.kubernetes.io/name: canyonos-dashboard-api` in the
-  dashboard's namespace), when there is a dashboard.
+  cluster's CanyonOS API pod (`app.kubernetes.io/name: canyonos-api` in the API's
+  namespace), when the operator runs with `--api-namespace`.
 - `<project>-canyonos-pods` admits, on any port, the same three to every pod of the
   project: `podSelector` `canyonos.canyoncode.ai/project: <project>`.
 
@@ -181,7 +181,7 @@ How a rotation runs is in
 [Redis users and passwords](../guides/KUBERNETES.md#redis-users-and-passwords).
 
 The operator also keeps each project's CA and signs every part's certificate, so Redis,
-gRPC between replicas and the dashboard's reads are mutual TLS; a project on an external
+gRPC between replicas and the CanyonOS API's reads are mutual TLS; a project on an external
 Redis gets none. See [Internal TLS](CONTROLLER.md#on-kubernetes).
 
 ## The Redis contract
@@ -207,28 +207,31 @@ the other's agents, and the operator rewrites everything at least once a minute 
 Redis lost it. For the full schema, see
 [Redis schema](RECONCILER.md#redis-schema).
 
-## Dashboard, deletion and install
+## The CanyonOS API, deletion and install
 
-- **Dashboard:** with `--dashboard-namespace`, which the chart always passes, the
-  operator keeps one Secret there, `canyonos-dashboard-projects`, listing each workflow
-  whose Redis is ready and how to sign in to it, the project's client certificate
-  included when the operator runs that Redis. Each workflow's Redis admits the
-  CanyonOS API's pod from that namespace, and each Global Controller sends it telemetry.
-- **The CanyonOS API:** the chart, not the operator, installs it in the dashboard's
-  namespace, whether or not `dashboard.enabled` adds the web front end. The CLI reaches
-  it through a port-forward, which every signed-in user may open (the Role
-  `canyonos-dashboard-api-forward`). It checks each caller's token with a TokenReview and
-  a SubjectAccessReview on CanyonProjects, then acts as its own ServiceAccount
-  `canyonos-api` (ClusterRole `canyonos-api`, cluster-wide even with
+- **Project list:** with `--api-namespace`, which the chart always passes, the operator
+  keeps one Secret there, `canyonos-api-projects`, listing each workflow whose Redis is
+  ready and how to sign in to it, the project's client certificate included when the
+  operator runs that Redis. Each workflow's Redis admits the CanyonOS API's pod from
+  that namespace, and each Global Controller sends it telemetry
+  (`CANYONOS_API_OTLP_ENDPOINT`). Until v0.2.6 the operator also takes the flag as
+  `--dashboard-namespace` and sets `CANYONOS_DASHBOARD_OTLP_ENDPOINT` too, their names
+  before 0.2.5.
+- **The CanyonOS API:** the chart, not the operator, installs it in its own namespace,
+  `canyonos` (`api.namespace`), with its database, whether or not `dashboard.enabled`
+  adds the dashboard. The CLI reaches it through a port-forward, which every signed-in
+  user may open (the Role `canyonos-api-forward`). It checks each caller's token with a
+  TokenReview and a SubjectAccessReview on CanyonProjects, then acts as its own
+  ServiceAccount `canyonos-api` (ClusterRole `canyonos-api`, cluster-wide even with
   `watchNamespaces`): it applies each workflow's `.env` Secrets and its CanyonBuild,
   sends the build pod the upload, and reads, annotates and deletes the CanyonProject the
   build applies. Its pod's `core` container, from the core image, runs the
   `canyonos_core.cli` commands it needs (unpacking a workflow, the deploy's plan, the
   build's upload) and gets no Kubernetes token. See
   [The CanyonOS API](../guides/KUBERNETES.md#the-canyonos-api).
-- **Dashboard key:** there is none of its own. The API reads each CanyonProject's
-  `spec.auth.apiKeyHash` when it starts, and a workflow group's dashboard routes take
-  only that workflow group's key. Of two CanyonProjects claiming one workflow group id,
+- **API key:** there is no chart-wide one. The API reads each CanyonProject's
+  `spec.auth.apiKeyHash` when it starts, and a workflow group's routes take only that
+  workflow group's key. Of two CanyonProjects claiming one workflow group id,
   the older is the workflow group's; a later one, made by hand in another namespace,
   sets no key.
 - **Deletion:** the finalizer `canyonos.canyoncode.ai/teardown` holds a CanyonAgent or
@@ -250,7 +253,7 @@ Paths are relative to `packages/operator`.
 | --------------------------- | -------------------------------------------------------------------------------------------- |
 | `api/v1alpha1/`             | The CRD types                                                                                |
 | `cmd/main.go`               | The manager, its flags and caches                                                            |
-| `internal/controller/`      | The reconcilers, rollout, teardown and the dashboard's workflow list                         |
+| `internal/controller/`      | The reconcilers, rollout, teardown and the CanyonOS API's project list                       |
 | `internal/builders/`        | The Kubernetes objects each resource becomes, including the agent's environment (`agent.go`) |
 | `internal/redisstate/`      | The replica records and routing table written to Redis                                       |
 | `charts/canyonos-operator/` | The Helm chart; `crds/` and `files/role.yaml` are generated                                  |

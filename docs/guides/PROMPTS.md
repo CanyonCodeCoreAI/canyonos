@@ -70,12 +70,12 @@ is kept.
 
 ## Where prompts are kept
 
-The dashboard keeps every version in its Postgres database, by each workflow's
-`workflow_id`. Once a minute while the workflow runs, and each time you open the Prompts
-page, the dashboard copies in every prompt from `prompts.yaml` it doesn't have yet, with
-all its versions. From then on, the dashboard's copy is what agents are sent, within a
-minute of each deploy. Without the dashboard, agents are sent the live versions in
-`prompts.yaml` as of the last deploy.
+The CanyonOS API keeps every version in its database, by each workflow's
+`workflow_id`. Once a minute while the workflow runs, and each time the prompts are read,
+as when you open the dashboard's Prompts page, the API copies in every prompt from
+`prompts.yaml` it doesn't have yet, with all its versions. From then on, the API's copy
+is what agents are sent, within a minute of each deploy. Without the CanyonOS API,
+agents are sent the live versions in `prompts.yaml` as of the last deploy.
 
 Because prompts are kept by `workflow_group_id`, they carry over to the next deploy only
 when the workflow group keeps its `workflow_group_id`, and deleting the workflow group on the
@@ -84,13 +84,13 @@ dashboard deletes its prompts. How the gateway gets the live versions is in
 
 ## Limits
 
-- Dashboard edits are not written back to `prompts.yaml`. Copy a version you want to
-  keep into the file.
-- Once the dashboard has a prompt, later changes to it in `prompts.yaml`, including new
+- Edits on the dashboard or through the CanyonOS API are not written back to
+  `prompts.yaml`. Copy a version you want to keep into the file.
+- Once the CanyonOS API has a prompt, later changes to it in `prompts.yaml`, including new
   versions, are ignored. Save a new version on the dashboard instead.
-- The dashboard cannot add or delete a prompt. To add one, put it in the record's
+- Neither the dashboard nor the CanyonOS API can add or delete a prompt. To add one, put it in the record's
   `prompts.yaml` and run `canyonos sync <workflow folder>` (Docker only) or
-  `canyonos deploy`; it reaches agents once the dashboard has stored it, within a
+  `canyonos deploy`; it reaches agents once the CanyonOS API has stored it, within a
   minute or when you next open the Prompts page.
 - Prompts are set on OpenAI chat completions and responses, Anthropic messages, and AWS
   Bedrock calls. A call with no place for a system prompt, such as an embeddings call,

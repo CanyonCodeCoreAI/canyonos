@@ -116,9 +116,7 @@ from canyonos_core.schema import (
     workflow_names,
 )
 from canyonos_core.schema.manifest import ROUTER_PICKS
-from canyonos_core.schema.otel_destinations import (
-    LOCAL_DASHBOARD_ENDPOINT,
-)
+from canyonos_core.schema.otel_destinations import is_local_api_endpoint
 from canyonos_core.schema.yaml_lines import parse_failure
 
 import local_controller_pb2
@@ -379,16 +377,16 @@ class GlobalController(ControllerContext):
 
     def _otel_destinations(self, otel_cfg, workflow_group_id):
         """The destinations the collector forwards to: otel.destinations with ${ENV_VAR}
-        refs expanded, plus the dashboard CANYONOS_DASHBOARD_OTLP_ENDPOINT names, which
+        refs expanded, plus the CanyonOS API CANYONOS_API_OTLP_ENDPOINT names, which
         takes workflow group `workflow_group_id`'s telemetry under that group's own path.
 
-        The local dashboard is left out, since telemetry is written straight to its
+        The local CanyonOS API is left out, since telemetry is written straight to its
         database, and so is any destination the orchestrator says this process cannot
         reach, such as host.docker.internal on Kubernetes."""
         destinations = []
         for destination in expand_env_value(otel_cfg.get("destinations") or []):
             endpoint = str(destination.get("endpoint", ""))
-            if endpoint.startswith(LOCAL_DASHBOARD_ENDPOINT):
+            if is_local_api_endpoint(endpoint):
                 continue
             if not self.orchestrator.can_reach(endpoint):
                 logger.info(
@@ -399,13 +397,17 @@ class GlobalController(ControllerContext):
                 )
                 continue
             destinations.append(destination)
-        dashboard = os.environ.get("CANYONOS_DASHBOARD_OTLP_ENDPOINT")
-        if dashboard:
+        # CANYONOS_DASHBOARD_OTLP_ENDPOINT is its name before 0.2.5, which an older
+        # operator sets; read too until v0.2.6.
+        api_endpoint = os.environ.get("CANYONOS_API_OTLP_ENDPOINT") or os.environ.get(
+            "CANYONOS_DASHBOARD_OTLP_ENDPOINT"
+        )
+        if api_endpoint:
             destinations.append(
                 {
-                    "name": "canyonos-dashboard",
+                    "name": "canyonos-api",
                     "protocol": "http",
-                    "endpoint": dashboard.rstrip("/")
+                    "endpoint": api_endpoint.rstrip("/")
                     + f"/v1/workflow-groups/{workflow_group_id}",
                     "signal_prefix": "",
                 }
@@ -450,7 +452,7 @@ class GlobalController(ControllerContext):
         for agent_spec in self.agent_specs:
             agent_spec["code_version"] = code.get(agent_spec.get("workflow"), "")
         write_config_specs(self.agent_specs, self.redis)
-        # Overwrites any dashboard edits, except prompts: the dashboard API owns prompts:config.
+        # Overwrites any edits made through the CanyonOS API, except prompts: the API owns prompts:config.
         self._write_policies(*config_files)
         # After the policies, which decide the agents that keep their live count.
         self._apply_configured_replicas()
@@ -552,7 +554,7 @@ class GlobalController(ControllerContext):
                     prompts["prompts"][qualify(name)] = versions
             document, path = _read_config_file(config_dir, "governance")
             if document is not None:
-                # Seeds governance:config per agent; a SET would overwrite dashboard edits.
+                # Seeds governance:config per agent; a SET would overwrite edits made through the API.
                 env = {
                     **read_dotenv(os.path.join(self.workspace, workflow_name, ".env")),
                     **os.environ,
@@ -594,7 +596,7 @@ class GlobalController(ControllerContext):
         }
         live_prompts = None
         if prompts is not None:
-            # prompts.yaml only seeds the prompts the dashboard API stores and publishes.
+            # prompts.yaml only seeds the prompts the CanyonOS API stores and publishes.
             payloads["prompts:yaml"] = json.dumps(prompts, default=str)
             live_prompts = _live_prompts(prompts, "prompts.yaml")
         return rules, payloads, live_prompts, governance_seed, budgets, limits
@@ -604,8 +606,8 @@ class GlobalController(ControllerContext):
     ):
         """Publish each workflow's policy rules and request limits, LiteLLM's prices,
         and each config file under its key, to every host Redis, and seed each
-        workflow's max cost per request and on_max_cost here where the dashboard has not
-        set one; the poll copies them to the other machines."""
+        workflow's max cost per request and on_max_cost here where the CanyonOS API has
+        not set one; the poll copies them to the other machines."""
         targets = list(self.machine_redis.values()) or [self.redis]
         rules_json = json.dumps(rules)
         prices_json = json.dumps(self.llm_prices)
@@ -631,7 +633,7 @@ class GlobalController(ControllerContext):
         for key, values in budgets.items():
             for workflow_name, value in values.items():
                 self.redis.client.hsetnx(key, workflow_name, value)
-        # Only an empty prompts:config: once the dashboard has published, its prompts are kept.
+        # Only an empty prompts:config: once the API has published, its prompts are kept.
         if live_prompts is not None:
             self.redis.set(
                 "prompts:config", json.dumps({"prompts": live_prompts}), nx=True
@@ -649,7 +651,7 @@ class GlobalController(ControllerContext):
 
     def _seed_governance(self, governance_seed):
         """Add governance.yaml's rules for every agent governance:config lacks; the
-        dashboard's rules for the others stay."""
+        rules set through the CanyonOS API for the others stay."""
         stored = self.redis.get(governance.CONFIG_KEY)
         try:
             existing = json.loads(stored or "null")
@@ -675,7 +677,7 @@ class GlobalController(ControllerContext):
     # Only relevant for demo purposes
     def _write_identity(self):
         """Publish the workflow group's id and each workflow's name, by its workflow_id, to
-        every machine's Redis, where the dashboard reads them."""
+        every machine's Redis, where the CanyonOS API reads them."""
         payload = {
             "workflow_group_id": str(self.config.get("workflow_group_id")),
             "workflows": json.dumps(
@@ -1291,9 +1293,9 @@ class GlobalController(ControllerContext):
                 except Exception as e:
                     logger.warning("Polling loop encountered an error: %s", e)
                 try:
-                    self._sync_dashboard_edits()
+                    self._sync_api_edits()
                 except Exception as e:
-                    logger.warning("Dashboard edit sync encountered an error: %s", e)
+                    logger.warning("API edit sync encountered an error: %s", e)
                 try:
                     self._apply_scaling()
                 except Exception as e:
@@ -1331,8 +1333,8 @@ class GlobalController(ControllerContext):
                 current.discard(key)
                 logger.warning("Could not load the Redis function library: %s", e)
 
-    def _sync_dashboard_edits(self):
-        """Copy dashboard edits to prompts:config, max cost per request and on_max_cost
+    def _sync_api_edits(self):
+        """Copy edits made through the CanyonOS API to prompts:config, max cost per request and on_max_cost
         from this Redis to the other machines' Redis."""
         payload = self.redis.get("prompts:config")
         budgets = {
@@ -1681,7 +1683,7 @@ class GlobalController(ControllerContext):
         return self.orchestrator.set_replicas(agent_name, count)
 
     def _apply_stops(self):
-        """Hold each agent stopped from the dashboard at 0 replicas, and bring one started
+        """Hold each agent stopped through the CanyonOS API at 0 replicas, and bring one started
         again back to its configured count."""
         stopped = self.redis.smembers(state.STOPPED_AGENTS_KEY)
         for agent_spec in self.agent_specs:
@@ -1702,7 +1704,7 @@ class GlobalController(ControllerContext):
 
     def _apply_configured_replicas(self):
         """Reset every agent's replica count to its starting count, at startup and on reload,
-        except agents stopped from the dashboard and autoscaled agents that already run."""
+        except agents stopped through the API and autoscaled agents that already run."""
         stopped = self.redis.smembers(state.STOPPED_AGENTS_KEY)
         autoscaled = scaling.read_policies(self.redis)
         counts = {}
@@ -1953,7 +1955,7 @@ class GlobalController(ControllerContext):
         so Redis does not fill up while the OTel Collector is out. Nothing is removed
         before it is stored.
 
-        Where the Global Controller writes the dashboard's database itself (Docker and
+        Where the Global Controller writes the CanyonOS API's database itself (Docker and
         EC2), a request whose records that database already stored (`stored`, from
         deliver_completed_requests) is cleaned up anyway: only the export to the
         collector is missing. It is returned, to be marked delivered. While the database
@@ -1987,7 +1989,7 @@ class GlobalController(ControllerContext):
             if unstored and not getattr(self, "_unstored_logged", False):
                 logger.warning(
                     "Keeping %d finished request(s) in Redis: their telemetry was not "
-                    "delivered in %ds and the dashboard's database does not answer, so "
+                    "delivered in %ds and the CanyonOS API's database does not answer, so "
                     "it is not stored yet.",
                     len(unstored),
                     TELEMETRY_WAIT_SECONDS,
@@ -1996,7 +1998,7 @@ class GlobalController(ControllerContext):
             if cleaned:
                 logger.warning(
                     "Cleaning up %d request(s) whose telemetry is stored in the "
-                    "dashboard's database but was not sent to the OTel Collector in %ds",
+                    "CanyonOS API's database but was not sent to the OTel Collector in %ds",
                     len(cleaned),
                     TELEMETRY_WAIT_SECONDS,
                 )

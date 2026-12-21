@@ -7,7 +7,7 @@
 # `restricted` enforced in every namespace, a registry on localhost:5001 that the nodes
 # pull from the same way EKS nodes pull from ECR or OpenShift nodes from the internal
 # registry, and then CanyonOS itself (scripts/kind/operator.sh): the operator, the
-# in-cluster image builder and the dashboard, from the images `bun run canyonos:dev`
+# in-cluster image builder, the CanyonOS API and the dashboard, from the images `bun run canyonos:dev`
 # builds from this checkout.
 #
 # Usage: scripts/kind/up.sh [--version X.Y.Z] [--no-operator] [--verify]
@@ -90,7 +90,7 @@ read -r cpus memory <<< "$(docker info --format '{{.NCPU}} {{.MemTotal}}')"
 memory_mib=$((memory / 1024 / 1024))
 echo "Docker has ${cpus} CPUs and $((memory_mib / 1024)) GiB of memory"
 if [ "${cpus}" -lt 4 ] || [ "${memory_mib}" -lt 7500 ]; then
-  echo "Warning: CanyonOS with its builder and dashboard wants at least 4 CPUs and 8 GB." >&2
+  echo "Warning: CanyonOS with its builder, API and dashboard wants at least 4 CPUs and 8 GB." >&2
   echo "Give Docker more (Docker Desktop: Settings > Resources), or deploys may wait for room." >&2
 fi
 

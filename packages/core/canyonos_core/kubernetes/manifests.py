@@ -21,7 +21,7 @@ from canyonos_core.kubernetes.api import (
 )
 from canyonos_core.kubernetes.names import agent_object_name, resource_name
 from canyonos_core.schema import DEPLOYMENT_CONFIG, workflow_names
-from canyonos_core.schema.otel_destinations import DOCKER_HOST, LOCAL_DASHBOARD_ENDPOINT
+from canyonos_core.schema.otel_destinations import DOCKER_HOST, is_local_api_endpoint
 
 OBJECT_API_VERSION = f"{API_GROUP}/{API_VERSION}"
 # Every apply of a project's objects owns their fields under this name, whether the
@@ -231,7 +231,7 @@ def render(
         )
     for destination in (config.get("otel") or {}).get("destinations") or []:
         endpoint = str(destination.get("endpoint", ""))
-        if DOCKER_HOST in endpoint or endpoint.startswith(LOCAL_DASHBOARD_ENDPOINT):
+        if DOCKER_HOST in endpoint or is_local_api_endpoint(endpoint):
             warnings.append(
                 f"otel destination {destination.get('name')!r} points at {endpoint}, "
                 "which a cluster does not have: it is skipped there"

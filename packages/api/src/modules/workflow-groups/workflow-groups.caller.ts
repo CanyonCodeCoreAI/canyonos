@@ -11,9 +11,9 @@ import * as k8s from '@core/kubernetes';
 
 import {
   bearer_key,
-  DASHBOARD_PATH,
   DEPLOY_KEY_UNSET,
   group_key,
+  GROUP_KEY_PATH,
   hook_refusal,
   is_deploy_key,
   is_routed_to,
@@ -37,8 +37,8 @@ import type { OpenedWorkflowGroups } from '../auth/auth.plugin';
 // its caller may edit. Both run before the body is read; a PUT of a workflow group's settings is
 // checked again, against the namespace its body names, before anything is written.
 
-// These routes serve no browser: no CORS. The exceptions: the dashboard's routes under a
-// workflow's own path, which take the workflow group's key, and a workflow group's telemetry
+// These routes serve no browser: no CORS. The exceptions: the routes under a workflow's own
+// path (GROUP_KEY_PATH), which take the workflow group's key, and a workflow group's telemetry
 // routes and a workflow's webhooks, which take no key.
 export const WORKFLOW_GROUPS_PATH = '/v1/workflow-groups';
 
@@ -142,13 +142,13 @@ async function namespaces_of(workflow_group_id: string): Promise<Set<string | nu
 
 type Guarded = Pick<Context, 'request' | 'set'>;
 
-/** Whether `request` is for a /v1/workflow-groups route this guard checks: not the dashboard's,
- * the telemetry's or a webhook's. */
+/** Whether `request` is for a /v1/workflow-groups route this guard checks: not a GROUP_KEY_PATH
+ * route, the telemetry's or a webhook's. */
 export function is_guarded_workflow_groups_path(request: Request): boolean {
   const { pathname } = new URL(request.url);
   return (
     (pathname === WORKFLOW_GROUPS_PATH || pathname.startsWith(`${WORKFLOW_GROUPS_PATH}/`)) &&
-    !is_routed_to(request, DASHBOARD_PATH) &&
+    !is_routed_to(request, GROUP_KEY_PATH) &&
     !is_routed_to(request, TELEMETRY_PATH) &&
     !is_routed_to(request, WEBHOOK_PATH)
   );

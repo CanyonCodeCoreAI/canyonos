@@ -3,7 +3,7 @@
 
 """A workflow called through the CanyonOS API pauses for a person's answer, holds each
 call to an agent behind a review gate until a reviewer approves or rejects it, and
-recovers a failed result from the dashboard after its Redis result expires. Its stateful
+recovers a failed result from the CanyonOS API's spans after its Redis result expires. Its stateful
 agent's replica holds each request it ran a call of until the request is cleaned up. The workflow
 group's internal traffic is mutual TLS, as every local deploy's is: its runtime refuses a
 caller without a certificate its CA signed, so each call and answer the API hands it
@@ -193,7 +193,7 @@ def _hello_failure(store, request_id):
     return None
 
 
-def _dashboard_failure(recorder, request_id):
+def _span_failure(recorder, request_id):
     """The root span's status, as the CanyonOS API's database holds it."""
     for span in spans_of(recorder, request_id):
         if span["parent_span_id"] is None:
@@ -576,21 +576,21 @@ def test_chat_finds_adds_switches_and_deletes_workflows_and_answers_questions(
     assert url not in (Path.home() / ".canyonos" / "chat.json").read_text()
 
 
-def test_failed_status_recovers_from_its_dashboard_span(recorder, human_input_deploy):
+def test_failed_status_recovers_from_its_stored_span(recorder, human_input_deploy):
     request_id = submit(recorder, human_input_deploy.endpoint, "fail")
     live = finished(recorder, human_input_deploy.endpoint, request_id, timeout=120)
     assert live["status"] == "error", live
     assert FAILURE in (live.get("error") or ""), live
 
-    dashboard = poll(
-        lambda: _dashboard_failure(recorder, request_id),
+    stored = poll(
+        lambda: _span_failure(recorder, request_id),
         timeout=120,
         interval=2,
         what=f"failed root span for {request_id}",
     )
-    status_code, status_message = dashboard
-    assert status_code == "STATUS_CODE_ERROR", dashboard
-    assert status_message == live["error"], dashboard
+    status_code, status_message = stored
+    assert status_code == "STATUS_CODE_ERROR", stored
+    assert status_message == live["error"], stored
 
     request = f"request:{request_id}"
 

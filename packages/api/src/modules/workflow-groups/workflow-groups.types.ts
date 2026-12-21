@@ -301,14 +301,12 @@ export const WorkflowGraphSchema = z.object({
   notes: z.array(WorkflowGraphNoteSchema),
 });
 
-// What `canyonos deploy` registers with the dashboard on Docker, before the Global Controller
-// starts: each workflow's name by its workflow_id, and the Redis the dashboard reads them from.
-export const DashboardRegistrationSchema = WorkflowGroupRegistrationSchema;
+// What a registration answers: each workflow the API now knows of the workflow group, by its
+// workflow_id, with its name.
+export const RegisteredWorkflowSchema = z.object({ workflow_id: z.string(), name: z.string() });
 
-export const DashboardWorkflowSchema = z.object({ workflow_id: z.string(), name: z.string() });
-
-export const DashboardWorkflowsSchema = z.object({
-  workflows: z.array(DashboardWorkflowSchema),
+export const RegisteredWorkflowsSchema = z.object({
+  workflows: z.array(RegisteredWorkflowSchema),
 });
 
 export const WORKFLOW_GROUP_ERRORS = [
@@ -393,9 +391,9 @@ export const WORKFLOW_GROUP_MODELS = {
   WorkflowGraphNote: WorkflowGraphNoteSchema,
   WorkflowGraph: WorkflowGraphSchema,
   RedisClientTls: RedisClientTlsSchema,
-  DashboardRegistration: DashboardRegistrationSchema,
-  DashboardWorkflow: DashboardWorkflowSchema,
-  DashboardWorkflows: DashboardWorkflowsSchema,
+  WorkflowGroupRegistration: WorkflowGroupRegistrationSchema,
+  RegisteredWorkflow: RegisteredWorkflowSchema,
+  RegisteredWorkflows: RegisteredWorkflowsSchema,
   WorkflowGroupError: WorkflowGroupErrorSchema,
 };
 
@@ -423,6 +421,5 @@ export type Fingerprints = z.infer<typeof FingerprintsSchema>;
 export type Workflow = z.infer<typeof WorkflowSchema>;
 export type Workflows = z.infer<typeof WorkflowsSchema>;
 export type WorkflowGraph = z.infer<typeof WorkflowGraphSchema>;
-export type DashboardRegistration = z.infer<typeof DashboardRegistrationSchema>;
-export type DashboardWorkflows = z.infer<typeof DashboardWorkflowsSchema>;
+export type RegisteredWorkflows = z.infer<typeof RegisteredWorkflowsSchema>;
 export type WorkflowGroupError = z.infer<typeof WorkflowGroupErrorSchema>;

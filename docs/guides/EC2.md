@@ -5,7 +5,7 @@ the workflow stays on the machine that runs `canyonos deploy`. You need an AWS a
 
 | Machine               | What runs on it                                                                       | Lifetime                                                                     |
 | --------------------- | ------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| The deploying machine | `canyonos deploy`, the CanyonOS API, the Global Controller and the dashboard          | Keep it running while the workflow is live. `canyonos provision` creates one |
+| The deploying machine | `canyonos deploy`, the CanyonOS API and its database, the Global Controller and the dashboard | Keep it running while the workflow is live. `canyonos provision` creates one |
 | Agent machines        | Your agents' replicas, and a Redis of their own with the workflow group's Redis users | Launched by `canyonos deploy`, terminated by `canyonos stop`                 |
 
 The top-level `provider` in `workflow_group.yaml` decides how agents get machines:

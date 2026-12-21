@@ -2,8 +2,8 @@
 
 | Folder | What it proves | Runs |
 |---|---|---|
-| [`e2e/`](e2e/README.md) | Real workflows deployed with the CLI and images from this checkout, checked through the CLI, the endpoint and the dashboard API. | `.github/workflows/e2e.yml`, on main, on a pull request with the `e2e` label, and by hand before a release |
+| [`e2e/`](e2e/README.md) | Real workflows deployed with the CLI and images from this checkout, checked through the CLI, the endpoint and the CanyonOS API. | `.github/workflows/e2e.yml`, on main, on a pull request with the `e2e` label, and by hand before a release |
 | `cli_usage/` | The real `canyonos` CLI reporting usage to the real usage API on DynamoDB Local. | `.github/workflows/cli-usage-api-e2e.yml` |
 
-The CLI's own subprocess tests live in `packages/cli/tests/e2e`. The API and
-dashboard tests live in `packages/api` and `packages/web`.
+The CLI's own subprocess tests live in `packages/cli/tests/e2e`. The CanyonOS API's and
+the dashboard's tests live in `packages/api` and `packages/web`.

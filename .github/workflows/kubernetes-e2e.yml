@@ -161,8 +161,8 @@ jobs:
           kubectl get pods -A -o wide || true
           kubectl get canyonprojects,canyonagents,canyonbuilds -A -o wide || true
           kubectl -n canyonos-system logs deploy/canyonos-controller-manager --tail=200 || true
-          kubectl -n canyonos-dashboard logs deploy/canyonos-dashboard-api -c api --tail=200 || true
-          kubectl -n canyonos-dashboard logs deploy/canyonos-dashboard-api -c core --tail=200 || true
+          kubectl -n canyonos logs deploy/canyonos-api -c api --tail=200 || true
+          kubectl -n canyonos logs deploy/canyonos-api -c core --tail=200 || true
           kubectl -n canyonos-e2e describe pods -l canyonos.canyoncode.ai/build || true
           kubectl -n canyonos-e2e logs -l canyonos.canyoncode.ai/build --all-containers --prefix --tail=100 || true
           kubectl get events -A --sort-by=.lastTimestamp | tail -50

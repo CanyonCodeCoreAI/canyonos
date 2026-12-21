@@ -50,7 +50,7 @@ The top-level `prompts` mapping contains a list of versions for each prompt name
 Every version has `version` and `content`; `updated_at` is an optional, quoted UTC
 ISO 8601 timestamp, and `live: true` marks the version agents are sent.
 
-- Compute the hash exactly as the dashboard does: the first eight lowercase hex
+- Compute the hash exactly as the CanyonOS API does: the first eight lowercase hex
   characters of SHA-256 over the UTF-8 `content` text.
 - Use `<agent>-<function>-<hash>-v<n>` for `version`, replacing every dot in the
   prompt name with a hyphen. Start `n` at 1; on a changed prompt, append a version
@@ -73,10 +73,11 @@ ISO 8601 timestamp, and `live: true` marks the version agents are sent.
 - Report the destination, extracted names, source locations, placeholder
   bindings, unrepresented call paths, and validation results.
 
-Creating the file makes prompts available to the running workflow's dashboard
+Creating the file makes prompts available to the CanyonOS API, and its dashboard,
 after controller startup. The gateway sends each function's live version as the
 system prompt of its LLM calls, so the code must stop sending those instructions
 itself; remove them from the code only when requested, and keep the runtime
-message it sends. Once a prompt is stored by the dashboard, later changes to it
+message it sends. Once a prompt is stored by the CanyonOS API, later changes to it
 in `prompts.yaml` are ignored; a prompt new to the file is stored the next time
-the dashboard reads prompts. Dashboard edits are not written back to the YAML.
+the API reads prompts. Edits on the dashboard or through the API are not written
+back to the YAML.

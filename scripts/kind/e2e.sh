@@ -41,15 +41,15 @@
 #     `deploy --detach` returns while it rolls; deploying one of them alone takes the other's agents
 #     and .env Secret out, and nothing else;
 #   - the CanyonOS API, restarted, still knows the running workflow group;
-#   - the dashboard lists the project's workflow by its own id, never the workflow
-#     group's, reads its Redis and receives its telemetry; its API holds no chart-wide
+#   - the CanyonOS API lists the project's workflow by its own id, never the workflow
+#     group's, reads its Redis and receives its telemetry; it holds no chart-wide
 #     key: the workflow group's routes take its own key, the hash its CanyonProject
 #     carries, also after the API restarts, refuse a request with no key or another
 #     one, and read and change with it; /v1/workflows with no key leaves the workflow
 #     out; its /v1/readyz reports the database ok and Docker disabled;
 #   - the project's Redis and a replica's gRPC refuse a plaintext client, a TLS client
 #     with no certificate and one another CA signed, and take the project's client
-#     certificate, so the requests and the dashboard above went over mutual TLS;
+#     certificate, so the requests and the API's reads above went over mutual TLS;
 #   - `canyonos rotate-redis-password` moves every pod to a new Redis password without
 #     restarting Redis, the old password stops working, `status` reports it rotated, and
 #     requests still work;
@@ -100,7 +100,7 @@ inside() {
     KUBECONFIG="${ADMIN}" kubectl -n canyonos-system logs deploy/canyonos-controller-manager --tail=40 >&2 || true
     # The CanyonOS API runs every deploy: its Bun process, and the core commands it queues.
     for container in api core; do
-      KUBECONFIG="${ADMIN}" kubectl -n canyonos-dashboard logs deploy/canyonos-dashboard-api -c "${container}" \
+      KUBECONFIG="${ADMIN}" kubectl -n canyonos logs deploy/canyonos-api -c "${container}" \
         --tail=80 --prefix >&2 || true
     done
     exit 1
@@ -314,7 +314,7 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
   }
   workflow="$(workflow_in /hw)"
   [ -n "${workflow}" ] || fail "the deploy wrote no workflow to ${record}"
-  # The workflow's calls and the dashboard's routes take its own id, never the workflow group's.
+  # The workflow's calls and its routes take its own id, never the workflow group's.
   workflow_id="$(workflow_id_in /hw)"
   [ -n "${workflow_id}" ] || fail "the deploy wrote no workflow_id for ${workflow} to ${record}"
   # The deploy forwards the CanyonOS API to 127.0.0.1:8080, where the workflow is called.
@@ -333,7 +333,7 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
   (
     trap 'kill "${child:-}" 2>/dev/null; exit 0' TERM
     while true; do
-      KUBECONFIG="${DEPLOYER}" kubectl -n canyonos-dashboard port-forward svc/canyonos-dashboard-api 18081:8080 >/dev/null 2>&1 &
+      KUBECONFIG="${DEPLOYER}" kubectl -n canyonos port-forward svc/canyonos-api 18081:8080 >/dev/null 2>&1 &
       child=$!
       wait "${child}" || true
       sleep 1
@@ -652,17 +652,17 @@ EOF
   said="$(canyonos test 2>&1)" || fail "canyonos test: ${said}"
   echo "${said}" | grep -qF "${api_key}" && fail "canyonos test showed the API key: ${said}"
 
-  log "The dashboard lists the project, reads its Redis and receives its telemetry"
+  log "The CanyonOS API lists the project, reads its Redis and receives its telemetry"
   for _ in $(seq 30); do
-    as_admin kubectl -n canyonos-dashboard get secret canyonos-dashboard-projects \
+    as_admin kubectl -n canyonos get secret canyonos-api-projects \
       -o jsonpath='{.data.projects\.json}' 2>/dev/null | base64 -d | grep -q "${project_id}" && break
     sleep 2
   done
-  # No chart-wide key: the workflow group's dashboard routes take its own key.
-  dashboard_key="${api_key}"
-  chart_hash="$(as_admin kubectl -n canyonos-dashboard get secret canyonos-dashboard -o jsonpath='{.data.api-key-hash}')"
+  # No chart-wide key: the workflow group's routes take its own key.
+  group_key="${api_key}"
+  chart_hash="$(as_admin kubectl -n canyonos get secret canyonos-api -o jsonpath='{.data.api-key-hash}')"
   [ -z "${chart_hash}" ] || fail "the chart's Secret still holds an api-key-hash"
-  api_spec="$(as_admin kubectl -n canyonos-dashboard get deploy canyonos-dashboard-api -o yaml)"
+  api_spec="$(as_admin kubectl -n canyonos get deploy canyonos-api -o yaml)"
   [[ "${api_spec}" == *CANYONOS_API_KEY_HASH* ]] && fail "the CanyonOS API still gets CANYONOS_API_KEY_HASH"
 
   log "The Global Controller sends telemetry over OTLP only: no CanyonOS API database, no receiver it cannot reach"
@@ -671,8 +671,8 @@ EOF
   [[ "${gc_log}" == *"Skipping OTel destination docker-host"* ]]     || fail "the Global Controller did not leave out the host.docker.internal receiver"
   # The API finds the workflow groups running on the cluster again from their
   # CanyonProjects, each with its key's hash (spec.auth.apiKeyHash).
-  as_admin kubectl -n canyonos-dashboard rollout restart deploy/canyonos-dashboard-api >/dev/null
-  as_admin kubectl -n canyonos-dashboard rollout status deploy/canyonos-dashboard-api --timeout=5m >/dev/null \
+  as_admin kubectl -n canyonos rollout restart deploy/canyonos-api >/dev/null
+  as_admin kubectl -n canyonos rollout status deploy/canyonos-api --timeout=5m >/dev/null \
     || fail "the CanyonOS API did not restart"
   restored=""
   for _ in $(seq 30); do
@@ -711,51 +711,51 @@ print((status["last_apply"] or {}).get("action"))'
   [ "$(as_deployer kubectl -n "${NS}" get "canyonproject/${project}" -o jsonpath='{.metadata.uid}' 2>/dev/null)" = "${project_uid}" ] \
     || fail "the refused redeploy replaced or deleted the CanyonProject"
   requests || fail "requests after the refused redeploy"
-  log "The dashboard's API verifies the workflow group's key"
+  log "The CanyonOS API verifies the workflow group's key"
   code="$(api_call GET /v1/auth/status "")"
   [ "${code}" = 200 ] && python -c 'import json, sys; sys.exit(json.load(open("/tmp/api.json")) != {"api_key_required": True})' \
     || fail "/v1/auth/status answered ${code}: $(cat /tmp/api.json)"
-  code="$(api_call GET /v1/workflows "not-${dashboard_key}")"
+  code="$(api_call GET /v1/workflows "not-${group_key}")"
   [ "${code}" = 401 ] && grep -q auth.invalid_key /tmp/api.json \
     || fail "/v1/workflows with another key answered ${code}: $(cat /tmp/api.json)"
-  code="$(api_call GET /v1/auth/check "${dashboard_key}")"
+  code="$(api_call GET /v1/auth/check "${group_key}")"
   [ "${code}" = 200 ] || fail "/v1/auth/check with the key answered ${code}: $(cat /tmp/api.json)"
   scaling="/v1/workflow-groups/${project_id}/workflows/${workflow_id}/scaling"
   code="$(api_call GET "${scaling}" "")"
   [ "${code}" = 401 ] && grep -q auth.missing_key /tmp/api.json \
     || fail "the workflow group's route with no key answered ${code}: $(cat /tmp/api.json)"
-  code="$(api_call GET "${scaling}" "not-${dashboard_key}")"
+  code="$(api_call GET "${scaling}" "not-${group_key}")"
   [ "${code}" = 401 ] && grep -q auth.invalid_key /tmp/api.json \
     || fail "the workflow group's route with another key answered ${code}: $(cat /tmp/api.json)"
   # The chart runs the API without Docker: ready means its database is, and Docker is off.
   code="$(api_call GET /v1/readyz "")"
   [ "${code}" = 200 ] && python -c 'import json, sys; sys.exit(json.load(open("/tmp/api.json"))["checks"] != {"database": "ok", "docker": "disabled"})' \
     || fail "/v1/readyz answered ${code}: $(cat /tmp/api.json)"
-  get() { curl -s -m 10 -H "Authorization: Bearer ${dashboard_key}" "${api}$1"; }
+  get() { curl -s -m 10 -H "Authorization: Bearer ${group_key}" "${api}$1"; }
   until_found() {  # path, text, what
     for _ in $(seq 40); do get "$1" | grep -q "$2" && return 0; sleep 5; done
     fail "$3: $(get "$1")"
   }
-  until_found /v1/workflows "${workflow_id}" "the dashboard does not list the project's workflow"
+  until_found /v1/workflows "${workflow_id}" "the CanyonOS API does not list the project's workflow"
   get /v1/workflows | python -c 'import sys, json; sys.exit(sys.argv[1] in {w["id"] for w in json.load(sys.stdin)})' \
-    "${project_id}" || fail "the dashboard lists the workflow group ${project_id} as a workflow: $(get /v1/workflows)"
+    "${project_id}" || fail "the CanyonOS API lists the workflow group ${project_id} as a workflow: $(get /v1/workflows)"
   code="$(api_call GET /v1/workflows "")"
   [ "${code}" = 200 ] && ! grep -q "${workflow_id}" /tmp/api.json \
     || fail "/v1/workflows with no key answered ${code} with the keyed workflow: $(cat /tmp/api.json)"
-  code="$(api_call GET "/v1/workflow-groups/${project_id}/workflows/${workflow_id}/scaling" "${dashboard_key}")"
+  code="$(api_call GET "/v1/workflow-groups/${project_id}/workflows/${workflow_id}/scaling" "${group_key}")"
   [ "${code}" = 200 ] || fail "reading scaling answered ${code}: $(cat /tmp/api.json)"
   # One replica, as helloworld runs: the policy changes nothing, and goes right after.
   policy='{"min_replicas": 1, "max_replicas": 1, "metric": "queue_length_total", "scale_up_above": 10, "scale_down_below": 1}'
-  code="$(api_call PUT "/v1/workflow-groups/${project_id}/workflows/${workflow_id}/scaling" "${dashboard_key}" "${policy}")"
+  code="$(api_call PUT "/v1/workflow-groups/${project_id}/workflows/${workflow_id}/scaling" "${group_key}" "${policy}")"
   [ "${code}" = 200 ] || fail "saving a scaling policy answered ${code}: $(cat /tmp/api.json)"
-  code="$(api_call DELETE "/v1/workflow-groups/${project_id}/workflows/${workflow_id}/scaling" "${dashboard_key}")"
+  code="$(api_call DELETE "/v1/workflow-groups/${project_id}/workflows/${workflow_id}/scaling" "${group_key}")"
   [ "${code}" = 200 ] || fail "deleting the scaling policy answered ${code}: $(cat /tmp/api.json)"
 
   # The routes are the workflow group's, from its Redis; their URLs start with the API's own.
-  reported_url="http://canyonos-dashboard-api.canyonos-dashboard.svc:8080/${workflow_id}"
+  reported_url="http://canyonos-api.canyonos.svc:8080/${workflow_id}"
   until_found "/v1/workflow-groups/${project_id}/workflows/${workflow_id}/monitoring/endpoint" "${reported_url}" \
-    "the dashboard could not read the project's Redis"
-  until_found "/v1/workflow-groups/${project_id}/workflows/${workflow_id}/monitoring/replicas" '"replica":' "no telemetry reached the dashboard"
+    "the CanyonOS API could not read the project's Redis"
+  until_found "/v1/workflow-groups/${project_id}/workflows/${workflow_id}/monitoring/replicas" '"replica":' "no telemetry reached the CanyonOS API"
   echo "listed, Redis read, telemetry in"
 
   log "The project's Redis and its replicas' gRPC take only mutual TLS with its own CA"
@@ -865,7 +865,7 @@ print((status["last_apply"] or {}).get("action"))'
   [ -n "${rolled}" ] || fail "pods still sign in with the old password: $(pods_on)"
   requests || fail "requests after the rotation"
   until_found "/v1/workflow-groups/${project_id}/workflows/${workflow_id}/monitoring/endpoint" "${reported_url}" \
-    "the dashboard lost the project's Redis after the rotation"
+    "the CanyonOS API lost the project's Redis after the rotation"
   # Redis's probes sign in with no password of their own: long enough for its liveness
   # probe to give up (6 x 10 s), they still pass.
   wait_for=$((rotated_at + 70 - $(date +%s)))
@@ -998,7 +998,7 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
     as_deployer kubectl -n "${NS}" get canyonproject/multi pod/multi-canyonos-redis-0 \
       -o jsonpath='{range .items[*]}{.metadata.uid} {end}'
   }
-  KUBECONFIG="${DEPLOYER}" kubectl -n canyonos-dashboard port-forward svc/canyonos-dashboard-api 18090:8080 >/dev/null 2>&1 &
+  KUBECONFIG="${DEPLOYER}" kubectl -n canyonos port-forward svc/canyonos-api 18090:8080 >/dev/null 2>&1 &
   multi_forward=$!
   said="$(workflow_up http://127.0.0.1:18090 "${beta_id}" "${api_key}")" \
     || fail "the CanyonOS API does not take ${beta}'s calls: ${said}"

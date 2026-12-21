@@ -95,23 +95,30 @@ jobs:
       # Both install modes must render: cluster-wide (with the builder and the
       # dashboard, the defaults) and limited to some namespaces; and with the builder
       # and the dashboard turned off. None takes an API key: each workflow group's
-      # dashboard routes take its own, from its CanyonProject.
+      # routes take its own, from its CanyonProject.
       - name: Lint and render the chart
         run: |
           helm lint canyonos-operator --set controllerImage=canyonos-core@sha256:0
           helm template t canyonos-operator --set controllerImage=canyonos-core@sha256:0 \
-            --set dashboard.apiImage=canyonos-api@sha256:0 --set dashboard.webImage=canyonos-web@sha256:0 \
+            --set api.image=canyonos-api@sha256:0 --set dashboard.image=canyonos-web@sha256:0 \
             > /dev/null
           helm template t canyonos-operator --set controllerImage=canyonos-core@sha256:0 \
             --set "watchNamespaces={team-a,team-b}" > /dev/null
-          helm template t canyonos-operator --set dashboard.existingSecret=mine > /dev/null
+          helm template t canyonos-operator --set api.existingSecret=mine > /dev/null
           helm template t canyonos-operator --set builder.enabled=false \
-            --set dashboard.enabled=false > /dev/null
+            --set dashboard.enabled=false > /tmp/no-dashboard.yaml
+          if grep -q '^  name: canyonos-dashboard$' /tmp/no-dashboard.yaml; then
+            echo "dashboard.enabled=false still renders the dashboard"; exit 1
+          fi
+          grep -q '^  name: canyonos-api$' /tmp/no-dashboard.yaml || { echo "no CanyonOS API without the dashboard"; exit 1; }
           # A release's chart installs with no image set: its own release's images, and
-          # the builder and the dashboard's web app.
+          # the builder, the CanyonOS API in namespace canyonos, its Postgres and the
+          # dashboard.
           helm template t canyonos-operator > /tmp/defaults.yaml
           grep -q '^  name: buildkitd$' /tmp/defaults.yaml || { echo "no builder by default"; exit 1; }
-          grep -q '^  name: canyonos-dashboard-web$' /tmp/defaults.yaml || { echo "no dashboard by default"; exit 1; }
+          grep -q '^  name: canyonos-dashboard$' /tmp/defaults.yaml || { echo "no dashboard by default"; exit 1; }
+          grep -q '^  name: canyonos-db$' /tmp/defaults.yaml || { echo "no Postgres by default"; exit 1; }
+          grep -q -- '--api-namespace=canyonos$' /tmp/defaults.yaml || { echo "the API is not in canyonos"; exit 1; }
           # No chart-wide key: neither the Secret nor the API's environment holds one.
           if grep -q -e 'api-key-hash' -e 'CANYONOS_API_KEY_HASH' /tmp/defaults.yaml; then
             echo "the chart still renders a chart-wide API key"; exit 1
@@ -126,50 +133,164 @@ jobs:
           if grep -q 'kind: CustomResourceDefinition' /tmp/no-crds.yaml; then exit 1; fi
 
       # Each pod setting reaches the pods it is for (the operator, the builder, and the
-      # dashboard's db, api and web), and podLabels never replace the chart's own labels.
+      # CanyonOS API's api, db and web), and podLabels never replace the chart's own labels.
       - name: Pod settings reach their pods
         run: |
           helm template t canyonos-operator --set builder.enabled=true --set dashboard.enabled=true \
-            --set dashboard.existingSecret=mine \
+            --set api.existingSecret=mine \
             --set "imagePullSecrets[0].name=main-login" \
             --set "builder.imagePullSecrets[0].name=build-login" \
-            --set "dashboard.imagePullSecrets[0].name=dash-login" \
+            --set "api.imagePullSecrets[0].name=api-login" \
             --set priorityClassName=canyonos-low \
             --set podLabels.team=platform --set "podLabels.app\.kubernetes\.io/name=taken" \
             --set "tolerations[0].key=operator-only" --set "tolerations[0].operator=Exists" \
             --set "builder.tolerations[0].key=build-only" --set "builder.tolerations[0].operator=Exists" \
-            --set "dashboard.tolerations[0].key=dash-only" --set "dashboard.tolerations[0].operator=Exists" \
-            --set dashboard.nodeSelector.pool=system --set builder.nodeSelector.pool=build \
-            --set dashboard.resources.db.limits.memory=2Gi \
-            --set dashboard.resources.core.limits.memory=3Gi > /tmp/set.yaml
+            --set "api.tolerations[0].key=api-only" --set "api.tolerations[0].operator=Exists" \
+            --set api.nodeSelector.pool=system --set builder.nodeSelector.pool=build \
+            --set database.resources.limits.memory=2Gi \
+            --set api.resources.core.limits.memory=3Gi \
+            --set dashboard.resources.limits.memory=5Gi > /tmp/set.yaml
           expect() {  # expect <count> <text>: the text is in the render that many times
             got="$(grep -cF -- "$2" /tmp/set.yaml || true)"
             [ "${got}" = "$1" ] || { echo "expected $1 x '$2', found ${got}"; exit 1; }
           }
           expect 1 "name: main-login"
           expect 1 "name: build-login"
-          expect 3 "name: dash-login"
+          expect 3 "name: api-login"
           expect 5 "priorityClassName: canyonos-low"
           expect 5 'team: "platform"'
           expect 0 '"taken"'
           expect 1 "key: operator-only"
           expect 1 "key: build-only"
-          expect 3 "key: dash-only"
+          expect 3 "key: api-only"
           expect 1 "pool: build"
           expect 3 "pool: system"
           expect 1 "memory: 2Gi"
           expect 1 "memory: 3Gi"
+          expect 1 "memory: 5Gi"
 
-      # An upgrade with --reuse-values from a release before dashboard.resources keeps
-      # that release's values, which have none: the templates' own sizes are then used,
-      # and must be the ones values.yaml gives.
-      - name: Dashboard sizes without dashboard.resources
+      # An upgrade with --reuse-values keeps the values of the release it upgrades, which
+      # may lack api, database or dashboard's keys: the templates' own defaults
+      # (canyonos.defaults) are then used, and must be the ones values.yaml gives.
+      - name: Defaults without api, database and dashboard values
         run: |
-          helm template t canyonos-operator --set dashboard.existingSecret=mine \
-            --set dashboard.enabled=true > /tmp/sizes.yaml
-          helm template t canyonos-operator --set dashboard.existingSecret=mine \
-            --set dashboard.enabled=true --set dashboard.resources=null > /tmp/no-sizes.yaml
+          helm template t canyonos-operator --set dashboard.existingSecret=mine > /tmp/sizes.yaml
+          helm template t canyonos-operator --set api=null --set database=null \
+            --set dashboard.image=null --set dashboard.resources=null \
+            --set dashboard.existingSecret=mine > /tmp/no-sizes.yaml
           diff /tmp/sizes.yaml /tmp/no-sizes.yaml
+
+      # Values up to 0.2.4 (dashboard.*, databaseUrl) are still read until 0.2.6, each
+      # where its new key holds its default, and NOTES.txt names each one set.
+      - name: Values up to 0.2.4 still count
+        run: |
+          old() {  # old <key=value>...: the render with these values set the old way
+            args=""; for v in "$@"; do args="${args} --set ${v}"; done
+            # shellcheck disable=SC2086
+            helm template t canyonos-operator --set dashboard.existingSecret=mine ${args}
+          }
+          new() {
+            args=""; for v in "$@"; do args="${args} --set ${v}"; done
+            # shellcheck disable=SC2086
+            helm template t canyonos-operator --set api.existingSecret=mine ${args}
+          }
+          same() {  # same <old key=value> <new key=value>: both render alike
+            old "$1" > /tmp/old.yaml; new "$2" > /tmp/new.yaml
+            diff /tmp/old.yaml /tmp/new.yaml || { echo "$1 does not render as $2"; exit 1; }
+          }
+          same dashboard.apiImage=canyonos-api@sha256:1 api.image=canyonos-api@sha256:1
+          same dashboard.webImage=canyonos-web@sha256:1 dashboard.image=canyonos-web@sha256:1
+          same dashboard.dbImage=postgres:17-alpine database.image=postgres:17-alpine
+          same dashboard.namespace=foo api.namespace=foo
+          same dashboard.createNamespace=false api.createNamespace=false
+          same dashboard.pullPolicy=Always api.pullPolicy=Always
+          same dashboard.storage=9Gi database.storage=9Gi
+          same dashboard.storageClassName=gp3 database.storageClassName=gp3
+          same dashboard.workspaceSize=7Gi api.workspaceSize=7Gi
+          same dashboard.metricsRawRetentionDays=5 api.metricsRawRetentionDays=5
+          same dashboard.metricsRollupRetentionDays=50 api.metricsRollupRetentionDays=50
+          same dashboard.resources.db.limits.memory=2Gi database.resources.limits.memory=2Gi
+          same dashboard.resources.api.limits.memory=3Gi api.resources.api.limits.memory=3Gi
+          same dashboard.resources.core.limits.memory=4Gi api.resources.core.limits.memory=4Gi
+          same dashboard.resources.web.limits.memory=5Gi dashboard.resources.limits.memory=5Gi
+          same dashboard.nodeSelector.pool=a api.nodeSelector.pool=a
+          same dashboard.priorityClassName=low api.priorityClassName=low
+          same databaseUrl=postgresql://u:p@h:5432/d database.url=postgresql://u:p@h:5432/d
+          old dashboard.api.ingress.enabled=true dashboard.api.ingress.host=api.example.com > /tmp/old.yaml
+          new api.ingress.enabled=true api.ingress.host=api.example.com > /tmp/new.yaml
+          diff /tmp/old.yaml /tmp/new.yaml
+          grep -q 'host: "api.example.com"' /tmp/new.yaml
+          # The API image an old key names is the one the API runs; a database URL
+          # leaves out the chart's Postgres.
+          old dashboard.apiImage=X | grep -q 'image: X$'
+          if old databaseUrl=postgresql://u:p@h:5432/d | grep -q '^kind: StatefulSet'; then
+            echo "databaseUrl still runs the chart's Postgres"; exit 1
+          fi
+          # A new key set away from its default wins over the old one.
+          old dashboard.namespace=foo api.namespace=bar | grep -q -- '--api-namespace=bar'
+          # NOTES.txt names each old key set, and never fails. Rendered as a template of
+          # a copy of the chart: helm template leaves NOTES.txt out, and helm install
+          # needs a cluster.
+          cp -R canyonos-operator /tmp/notes-chart
+          cp canyonos-operator/templates/NOTES.txt /tmp/notes-chart/notes.txt
+          printf 'notes: |\n{{ tpl (.Files.Get "notes.txt") . | indent 2 }}\n' \
+            > /tmp/notes-chart/templates/notes.yaml
+          notes() { helm template t /tmp/notes-chart --show-only templates/notes.yaml "$@"; }
+          notes --set dashboard.existingSecret=mine --set dashboard.apiImage=X \
+            --set databaseUrl=postgresql://u:p@h:5432/d > /tmp/notes.txt
+          grep -q 'dashboard.apiImage (now api.image)' /tmp/notes.txt
+          grep -q 'databaseUrl (now database.url)' /tmp/notes.txt
+          grep -q 'dashboard.existingSecret (now api.existingSecret)' /tmp/notes.txt
+          notes > /tmp/notes.txt
+          if grep -q DEPRECATED /tmp/notes.txt; then echo "a note with no old key set"; exit 1; fi
+          # --reuse-values from 0.2.4: that release's values, without this chart's api
+          # and database. It keeps the API in canyonos-dashboard, under the new names.
+          cat > /tmp/0.2.4.yaml <<'YAML'
+          databaseUrl: ""
+          dashboard:
+            enabled: true
+            namespace: canyonos-dashboard
+            createNamespace: true
+            apiImage: ""
+            webImage: ""
+            dbImage: postgres:16-alpine
+            pullPolicy: IfNotPresent
+            storage: 1Gi
+            storageClassName: ""
+            existingSecret: ""
+            workspaceSize: 4Gi
+            metricsRawRetentionDays: 3
+            metricsRollupRetentionDays: 120
+            resources:
+              db: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 512Mi}}
+              api: {requests: {cpu: 50m, memory: 256Mi}, limits: {memory: 1Gi}}
+              core: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 1Gi}}
+              web: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+            api:
+              ingress: {enabled: false, host: "", className: "", tls: false, tlsSecretName: "", annotations: {}}
+            nodeSelector: {}
+            tolerations: []
+            affinity: {}
+            imagePullSecrets: []
+            priorityClassName: ""
+          YAML
+          helm template t canyonos-operator --set api=null --set database=null -f /tmp/0.2.4.yaml > /tmp/reuse.yaml
+          grep -q -- '--api-namespace=canyonos-dashboard$' /tmp/reuse.yaml
+          grep -q '^  name: canyonos-db$' /tmp/reuse.yaml
+          grep -q 'image: postgres:16-alpine$' /tmp/reuse.yaml
+
+      # The upgrade from 0.2.4 keeps what the API had in namespace canyonos-dashboard:
+      # that namespace, rendered again with helm.sh/resource-policy: keep while it is
+      # this release's, and its Secret's passwords, copied into canyonos-api. Both need
+      # lookup, which `helm template` cannot do (it finds nothing), so this checks the
+      # templates ask for them; scripts/kind/chart-e2e.sh upgrades a real cluster.
+      - name: The upgrade keeps the old namespace and passwords
+        run: |
+          grep -q 'lookup "v1" "Namespace" "" \$name' canyonos-operator/templates/_helpers.tpl
+          grep -q 'canyonos.keptNamespaces' canyonos-operator/templates/api.yaml
+          grep -q 'lookup "v1" "Secret" \$legacyNamespace "canyonos-dashboard"' canyonos-operator/templates/api.yaml
+          helm template t canyonos-operator --show-only templates/api.yaml > /tmp/api.yaml
+          [ "$(grep -c '^    helm.sh/resource-policy: keep$' /tmp/api.yaml)" = 2 ]
 
       # On OpenShift (its security API, or `openshift` set where the chart is rendered
       # without the cluster), pods run as the user IDs it assigns unless fixedUsers says
@@ -177,15 +298,17 @@ jobs:
       - name: OpenShift
         run: |
           render() {  # render <helm template args>: the chart with the builder and dashboard on
-            helm template t canyonos-operator --set dashboard.existingSecret=mine \
+            helm template t canyonos-operator --set api.existingSecret=mine \
               --set builder.enabled=true --set dashboard.enabled=true "$@"
           }
           render --api-versions security.openshift.io/v1 > /tmp/openshift.yaml
           grep -q -- '--fixed-users=false' /tmp/openshift.yaml
-          if render --api-versions security.openshift.io/v1 --show-only templates/dashboard.yaml \
-            | grep -q runAsUser; then
-            echo "a dashboard pod asks for a fixed user on OpenShift"; exit 1
-          fi
+          for template in api database dashboard; do
+            if render --api-versions security.openshift.io/v1 --show-only "templates/${template}.yaml" \
+              | grep -q runAsUser; then
+              echo "a pod of templates/${template}.yaml asks for a fixed user on OpenShift"; exit 1
+            fi
+          done
           grep -q 'name: system:openshift:scc:nested-container' /tmp/openshift.yaml
           grep -q 'hostUsers: false' /tmp/openshift.yaml
           render --api-versions security.openshift.io/v1 --set fixedUsers=true | grep -q -- '--fixed-users=true'

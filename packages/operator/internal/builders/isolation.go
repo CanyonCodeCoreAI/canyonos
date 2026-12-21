@@ -19,20 +19,20 @@ import (
 const ProjectPodsComponent = "canyonos-pods"
 
 // PodsNetworkPolicy admits each of the project's pods only the project's own pods, the
-// operator and the cluster dashboard's API (when there is one), on any port: with
+// operator and the cluster's CanyonOS API (when there is one), on any port: with
 // several projects in one namespace, one project's pods reach no other's. The endpoint's
 // pod included: it takes calls from the CanyonOS API and results from its own
 // project's replicas, both over gRPC.
 func PodsNetworkPolicy(
-	p *canyonosv1alpha1.CanyonProject, operatorNamespace, dashboardNamespace string,
+	p *canyonosv1alpha1.CanyonProject, operatorNamespace, apiNamespace string,
 ) *networkingv1.NetworkPolicy {
 	own := map[string]string{LabelProject: p.Name}
 	peers := []networkingv1.NetworkPolicyPeer{
 		{PodSelector: &metav1.LabelSelector{MatchLabels: own}},
 		namespacePeer(operatorNamespace),
 	}
-	if dashboardNamespace != "" {
-		peers = append(peers, dashboardAPIPeer(dashboardNamespace))
+	if apiNamespace != "" {
+		peers = append(peers, apiPeer(apiNamespace))
 	}
 	return &networkingv1.NetworkPolicy{
 		ObjectMeta: metav1.ObjectMeta{

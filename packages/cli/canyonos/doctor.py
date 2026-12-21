@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 from canyonos import ui
 from canyonos.api import ApiError, deploy_health, is_running, workflow_group_status
-from canyonos.dashboard_stack import (
+from canyonos.stack import (
     LOCAL_DATABASE_URL,
     _container_health,
     _container_name,

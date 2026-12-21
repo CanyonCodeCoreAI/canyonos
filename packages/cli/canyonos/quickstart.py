@@ -27,13 +27,13 @@ from canyonos.constants import (
     workflow_config_path,
     workflow_folder,
 )
-from canyonos.dashboard_registration import (
+from canyonos.registration import (
     RegistrationError,
     add_sample_data,
     register_workflows,
 )
 from canyonos.api import ApiError, await_request, deploy_status, is_running
-from canyonos.dashboard_stack import dashboard_url, running_web_port
+from canyonos.stack import dashboard_url, running_web_port
 from canyonos.deploy import run_deploy
 from canyonos.doctor import run_doctor
 from canyonos.init import load_state
@@ -575,7 +575,7 @@ def _first_request(workflow, folder):
 
 
 def _add_sample_data(workflow):
-    """Ask the dashboard to add `workflow`'s example runs to each workflow of this
+    """Ask the CanyonOS API to add `workflow`'s example runs to each workflow of this
     workflow group, whether or not the first request worked. Never fails the run."""
     try:
         state = load_state()
@@ -589,7 +589,7 @@ def _add_sample_data(workflow):
             for entry in registered
         )
     except (KeyError, OSError, RuntimeError, ValueError, RegistrationError) as e:
-        ui.warn(f"The dashboard kept only this run's trace: {e}")
+        ui.warn(f"The CanyonOS API kept only this run's trace: {e}")
         return
 
     ui.ok(f"Added example runs ({spans} spans).")

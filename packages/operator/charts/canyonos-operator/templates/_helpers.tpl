@@ -104,17 +104,137 @@ affinity:
 {{- end }}
 {{- end }}
 
-{{/* A dashboard container's CPU and memory: (list . "db"), one of db, api, core and web.
-An upgrade with --reuse-values from a release before dashboard.resources keeps that
-release's values, which have none: the sizes values.yaml gives then (the Operator
-workflow checks the two agree). */}}
-{{- define "canyonos.dashboardResources" -}}
-{{- $root := index . 0 -}}
-{{- $name := index . 1 -}}
-{{- $sizes := dict
-  "db" (dict "requests" (dict "cpu" "50m" "memory" "128Mi") "limits" (dict "memory" "512Mi"))
-  "api" (dict "requests" (dict "cpu" "50m" "memory" "256Mi") "limits" (dict "memory" "1Gi"))
-  "core" (dict "requests" (dict "cpu" "50m" "memory" "128Mi") "limits" (dict "memory" "1Gi"))
-  "web" (dict "requests" (dict "cpu" "10m" "memory" "32Mi") "limits" (dict "memory" "128Mi")) -}}
-{{- toYaml (dig "resources" $name (index $sizes $name) ($root.Values.dashboard | default dict)) -}}
+{{/* The settings api, database and dashboard default to. An upgrade with --reuse-values
+keeps the values of the release it upgrades, which may lack some: these count then (the
+Operator workflow checks values.yaml gives the same). */}}
+{{- define "canyonos.defaults" -}}
+api:
+  namespace: canyonos
+  createNamespace: true
+  image: ""
+  pullPolicy: IfNotPresent
+  existingSecret: ""
+  workspaceSize: 4Gi
+  metricsRawRetentionDays: 3
+  metricsRollupRetentionDays: 120
+  logsRetentionDays: 7
+  logsWarningRetentionDays: 30
+  resources:
+    api: {requests: {cpu: 50m, memory: 256Mi}, limits: {memory: 1Gi}}
+    core: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 1Gi}}
+  ingress: {enabled: false, host: "", className: "", tls: false, tlsSecretName: "", annotations: {}}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  imagePullSecrets: []
+  priorityClassName: ""
+database:
+  url: ""
+  image: postgres:16-alpine
+  storage: 1Gi
+  storageClassName: ""
+  resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 512Mi}}
+dashboard:
+  image: ""
+  resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+{{- end }}
+
+{{/* The CanyonOS API's, its database's and the dashboard's settings, as YAML: (include
+"canyonos.settings" . | fromYaml). Each is its key under api, database or dashboard, else
+the key it had up to v0.2.4, else its default. A new key that holds its default yields to
+an old key that is set, so an earlier release's values file, or --reuse-values, still
+counts. Old keys are read until v0.2.6; deprecated lists those set, for NOTES.txt. */}}
+{{- define "canyonos.settings" -}}
+{{- $dashboard := .Values.dashboard | default dict -}}
+{{- $oldResources := $dashboard.resources | default dict -}}
+{{- $oldIngress := dig "api" "ingress" dict $dashboard -}}
+{{- $api := .Values.api | default dict -}}
+{{- $apiResources := $api.resources | default dict -}}
+{{- $apiIngress := $api.ingress | default dict -}}
+{{- $database := .Values.database | default dict -}}
+{{- /* dashboard.resources held db, api, core and web up to v0.2.4; now the web's alone. */}}
+{{- $webResources := omit $oldResources "db" "api" "core" "web" -}}
+{{- $moves := list
+  (list "api.namespace" $api.namespace "dashboard.namespace" $dashboard.namespace)
+  (list "api.createNamespace" $api.createNamespace "dashboard.createNamespace" $dashboard.createNamespace)
+  (list "api.image" $api.image "dashboard.apiImage" $dashboard.apiImage)
+  (list "api.pullPolicy" $api.pullPolicy "dashboard.pullPolicy" $dashboard.pullPolicy)
+  (list "api.existingSecret" $api.existingSecret "dashboard.existingSecret" $dashboard.existingSecret)
+  (list "api.workspaceSize" $api.workspaceSize "dashboard.workspaceSize" $dashboard.workspaceSize)
+  (list "api.metricsRawRetentionDays" $api.metricsRawRetentionDays "dashboard.metricsRawRetentionDays" $dashboard.metricsRawRetentionDays)
+  (list "api.metricsRollupRetentionDays" $api.metricsRollupRetentionDays "dashboard.metricsRollupRetentionDays" $dashboard.metricsRollupRetentionDays)
+  (list "api.logsRetentionDays" $api.logsRetentionDays "dashboard.logsRetentionDays" $dashboard.logsRetentionDays)
+  (list "api.logsWarningRetentionDays" $api.logsWarningRetentionDays "dashboard.logsWarningRetentionDays" $dashboard.logsWarningRetentionDays)
+  (list "api.resources.api" $apiResources.api "dashboard.resources.api" $oldResources.api)
+  (list "api.resources.core" $apiResources.core "dashboard.resources.core" $oldResources.core)
+  (list "api.ingress.enabled" $apiIngress.enabled "dashboard.api.ingress.enabled" $oldIngress.enabled)
+  (list "api.ingress.host" $apiIngress.host "dashboard.api.ingress.host" $oldIngress.host)
+  (list "api.ingress.className" $apiIngress.className "dashboard.api.ingress.className" $oldIngress.className)
+  (list "api.ingress.tls" $apiIngress.tls "dashboard.api.ingress.tls" $oldIngress.tls)
+  (list "api.ingress.tlsSecretName" $apiIngress.tlsSecretName "dashboard.api.ingress.tlsSecretName" $oldIngress.tlsSecretName)
+  (list "api.ingress.annotations" $apiIngress.annotations "dashboard.api.ingress.annotations" $oldIngress.annotations)
+  (list "api.nodeSelector" $api.nodeSelector "dashboard.nodeSelector" $dashboard.nodeSelector)
+  (list "api.tolerations" $api.tolerations "dashboard.tolerations" $dashboard.tolerations)
+  (list "api.affinity" $api.affinity "dashboard.affinity" $dashboard.affinity)
+  (list "api.imagePullSecrets" $api.imagePullSecrets "dashboard.imagePullSecrets" $dashboard.imagePullSecrets)
+  (list "api.priorityClassName" $api.priorityClassName "dashboard.priorityClassName" $dashboard.priorityClassName)
+  (list "database.url" $database.url "databaseUrl" .Values.databaseUrl)
+  (list "database.image" $database.image "dashboard.dbImage" $dashboard.dbImage)
+  (list "database.storage" $database.storage "dashboard.storage" $dashboard.storage)
+  (list "database.storageClassName" $database.storageClassName "dashboard.storageClassName" $dashboard.storageClassName)
+  (list "database.resources" $database.resources "dashboard.resources.db" $oldResources.db)
+  (list "dashboard.image" $dashboard.image "dashboard.webImage" $dashboard.webImage)
+  (list "dashboard.resources" $webResources "dashboard.resources.web" $oldResources.web) -}}
+{{- $defaults := include "canyonos.defaults" . | fromYaml -}}
+{{- $enabled := include "canyonos.setting" (list "dashboard.enabled" $dashboard.enabled) | default "true" -}}
+{{- $settings := dict "dashboard" (dict "enabled" (eq $enabled "true")) "deprecated" list -}}
+{{- range $move := $moves }}
+{{- $path := splitList "." (index $move 0) }}
+{{- $default := $defaults }}
+{{- range $key := $path }}{{ $default = index $default $key }}{{ end }}
+{{- $value := $default }}
+{{- $oldValue := index $move 3 }}
+{{- if and (not (kindIs "invalid" $oldValue)) (or (kindIs "bool" $oldValue) (not (empty $oldValue))) }}
+{{- $value = $oldValue }}
+{{- if and (kindIs "map" $oldValue) (kindIs "map" $default) }}
+{{- $value = mergeOverwrite (deepCopy $default) $oldValue }}
+{{- end }}
+{{- $_ := set $settings "deprecated" (append $settings.deprecated (printf "%s (now %s)" (index $move 2) (index $move 0))) }}
+{{- end }}
+{{- $newValue := index $move 1 }}
+{{- if and (not (kindIs "invalid" $newValue)) (or (kindIs "bool" $newValue) (not (empty $newValue))) (ne (toYaml $newValue) (toYaml $default)) }}
+{{- $value = $newValue }}
+{{- end }}
+{{- $node := $settings }}
+{{- range $key := initial $path }}
+{{- if not (hasKey $node $key) }}{{ $_ := set $node $key (dict) }}{{ end }}
+{{- $node = index $node $key }}
+{{- end }}
+{{- $_ := set $node (last $path) $value }}
+{{- end }}
+{{- toYaml $settings -}}
+{{- end }}
+
+{{/* The namespaces of the CanyonOS API up to v0.2.4 (dashboard.namespace, by default
+canyonos-dashboard) that this release made and still has, other than api.namespace's, as
+YAML {names: [...]}. Each is rendered again, kept (helm.sh/resource-policy), so dropping it
+from the chart never deletes it, and with it the old Postgres disk and Secret. lookup finds
+nothing when the chart is rendered without a cluster (helm template). Until v0.2.6. */}}
+{{- define "canyonos.keptNamespaces" -}}
+{{- $namespace := (include "canyonos.settings" . | fromYaml).api.namespace -}}
+{{- $kept := list -}}
+{{- range $name := uniq (compact (list (dig "namespace" "" ($.Values.dashboard | default dict)) "canyonos-dashboard")) }}
+{{- $found := lookup "v1" "Namespace" "" $name }}
+{{- $annotations := dig "metadata" "annotations" dict $found }}
+{{- if and $found (ne $name $namespace) (ne (dig "status" "phase" "" $found) "Terminating")
+  (eq (index $annotations "meta.helm.sh/release-name" | default "") $.Release.Name)
+  (eq (index $annotations "meta.helm.sh/release-namespace" | default "") $.Release.Namespace) }}
+{{- $kept = append $kept $name }}
+{{- end }}
+{{- end }}
+{{- toYaml (dict "names" $kept) -}}
+{{- end }}
+
+{{- define "canyonos.apiNamespace" -}}
+{{ (include "canyonos.settings" . | fromYaml).api.namespace }}
 {{- end }}

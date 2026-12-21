@@ -148,7 +148,7 @@ def gc_env():
 
 def client_certificate(common_name, name=None):
     """A client certificate the CA of workflow group `name` signs, for a process outside
-    the workflow group that reads its Redis, such as the dashboard: `{ca, cert, key}` as
+    the workflow group that reads its Redis, such as the CanyonOS API: `{ca, cert, key}` as
     PEM text, or None when it has no CA yet. It also names 127.0.0.1 and localhost, the
     Redis a host process reaches."""
     cert_path, key_path = ca_paths(name)

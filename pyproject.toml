@@ -72,7 +72,7 @@ exclude = [
     "packages/cli/canyonos/cluster_provision.py",
     "packages/cli/canyonos/constants.py",
     "packages/cli/canyonos/convert.py",
-    "packages/cli/canyonos/dashboard_stack.py",
+    "packages/cli/canyonos/stack.py",
     "packages/cli/canyonos/environments.py",
     "packages/cli/canyonos/keychain.py",
     "packages/cli/canyonos/kubectl.py",

@@ -571,14 +571,14 @@ export const venv_target: WorkflowGroupTarget = {
     return core_answer(reply, RunningReplicaLogsSchema);
   },
 
-  /** Registers the workflow group's workflows and its Redis with this dashboard, as
+  /** Registers the workflow group's workflows and its Redis with this API, as
    * `canyonos deploy` sets up its Global Controller and before that starts: the status reads
    * that Redis once the deploy runs. 422 without it: the body is optional only for Kubernetes. */
-  async register_dashboard(workflow_group_id, row, registration, opened) {
+  async register_workflows(workflow_group_id, row, registration, opened) {
     if (registration === undefined) {
       throw unprocessable(
         'workflow_groups.registration_required',
-        "Send the workflow group's workflows and its Redis: on venv the dashboard has no " +
+        "Send the workflow group's workflows and its Redis: on venv the API has no " +
           'other way to know them'
       );
     }

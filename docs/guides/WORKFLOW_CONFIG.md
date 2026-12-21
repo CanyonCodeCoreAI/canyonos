@@ -391,8 +391,8 @@ Leave `redis.port` and `dashboard_port` unset unless something needs a fixed por
 
 ### `otel.destinations`
 
-Telemetry always goes to the local dashboard. List a destination here to also send it
-to any other OpenTelemetry receiver.
+Telemetry always goes to the CanyonOS API's database, which the dashboard reads. List a
+destination here to also send it to any other OpenTelemetry receiver.
 
 ```yaml
 otel:
@@ -421,10 +421,11 @@ reachable from it: on Docker, from the machine that runs `canyonos deploy`. It r
 OpenTelemetry Collector for the destinations, and sends each request's traces and logs
 when the request completes.
 
-A destination on the local dashboard (`http://canyonos-dashboard-api:8080`) is ignored,
-since the dashboard already gets everything. On Kubernetes, a destination on
-`host.docker.internal` is skipped, and telemetry also goes to the
-cluster's dashboard when it has one.
+A destination on the local CanyonOS API (`http://canyonos-api:8080`, or
+`http://canyonos-dashboard-api:8080`, its name before 0.2.5, until v0.2.6) is ignored,
+since the API already gets everything. On Kubernetes, a destination on
+`host.docker.internal` is skipped, and telemetry also goes to the cluster's CanyonOS
+API.
 
 ## Environment variables
 

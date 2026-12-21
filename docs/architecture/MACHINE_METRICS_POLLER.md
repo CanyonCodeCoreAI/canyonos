@@ -1,6 +1,6 @@
 # Machine metrics poller
 
-The machine metrics poller samples one machine's CPU, memory, GPU, disk, network and uptime for the dashboard. Replicas report their own metrics from their Local Controller; this one is about the machine underneath them.
+The machine metrics poller samples one machine's CPU, memory, GPU, disk, network and uptime for the CanyonOS API's database, which the dashboard reads. Replicas report their own metrics from their Local Controller; this one is about the machine underneath them.
 
 It is a container that looks at the host, not at itself. Docker and EC2 deploys run one per machine.
 

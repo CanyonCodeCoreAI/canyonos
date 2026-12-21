@@ -24,8 +24,8 @@ from when there is one, and a copy of each workflow's `config/`. Run the other c
 folder: `canyonos deploy .`. From any folder, `canyonos deploy --workflow-group
 <workflow group>` redeploys it.
 
-`--api-key` sets the key every request to this workflow group and its dashboard
-routes must carry. The CLI saves it in the workflow group's record and later
+`--api-key` sets the key every request to this workflow group on the CanyonOS API must
+carry. The CLI saves it in the workflow group's record and later
 deploys of it reuse it, so pass it once.
 Without a key, the deploy warns and anyone who reaches the API can call it. See
 [API key](AUTHORIZATION.md).
@@ -36,9 +36,9 @@ The deploy then goes through four steps:
    missing or empty, and stops on any problem `canyonos validate` finds.
 2. It shows each agent's CPU, memory, GPU and replicas. Choose **1. Deploy**, or
    **2. Configure an agent** to change them first.
-3. It starts the CanyonOS API if it isn't running yet, builds an image per agent, and
-   starts the Global Controller, Redis, the agents' replicas, the endpoint and, if it
-   isn't running yet, the [dashboard](DASHBOARD.md).
+3. It starts the CanyonOS API and its database if they aren't running yet, builds an
+   image per agent, and starts the Global Controller, Redis, the agents' replicas, the
+   endpoint and, if it isn't running yet, the [dashboard](DASHBOARD.md).
    With `deploy_mode: toy`, each workflow's agents run in one replica with no image
    build, and the dashboard doesn't start: run `canyonos serve` for it.
 4. At **Deploy is live** it prints the dashboard address, `curl` commands to send a
@@ -63,7 +63,8 @@ The deploy then goes through four steps:
 | Agents       | none   | The Global Controller reaches them over a private Docker network |
 
 One CanyonOS API serves every workflow group on the machine: requests to each workflow,
-their results, and the dashboard's data. The CLI runs every workflow group through it.
+their results, and every read and change of a workflow, from the dashboard or a script.
+The CLI runs every workflow group through it.
 
 A port you set in `workflow_group.yaml` is never moved: if it's taken, the deploy stops,
 or for `dashboard_port`, only the dashboard doesn't start. The deploy says when a port
@@ -71,12 +72,27 @@ moved, and a redeploy tries the last deploy's ports first.
 [Ports a deploy opens](WORKFLOW_CONFIG.md#ports-a-deploy-opens) lists every port and the
 setting that fixes it.
 
+The API runs in the container `canyonos-api`, its database in `canyonos-db`, with its
+data in the Docker volume `canyonos-db-data`, and the dashboard in `canyonos-dashboard`,
+all in the Compose project `canyonos-stack`. The CLI keeps their settings, logs and this
+machine's deploy key in `~/.canyonos/stack/`.
+
+A CLI before 0.2.5 named them `canyonos-dashboard-*`, in the project
+`canyonos-dashboard`, and kept that folder in `~/.canyonos/dashboard/`. The first command
+that needs the folder moves it, and leaves a link at the old path until v0.2.6. The first
+command that starts the CanyonOS API, such as `canyonos serve` or `deploy`, stops the
+old project, copies its database into `canyonos-db-data` when CanyonOS runs its own
+database and that volume is empty, and removes the old containers. The old database's
+volume stays until `canyonos clean --all`. Until v0.2.6, `canyonos stop` and `clean`
+also act on a leftover old project. Workflow groups deployed before the upgrade keep
+working; deploy them again to move them to the new names.
+
 ## Run several workflows
 
 `canyonos deploy a b` runs both workflow folders in one workflow group, with one Global
 Controller, Redis and endpoint, and the API serves each route at
 `POST /<workflow_id>`. Each workflow group deploys on its own, so several can run at
-once and share one dashboard.
+once and share one CanyonOS API and one dashboard.
 Their containers and images are named `canyonos-<folder>-<id>-...`, such as
 `canyonos-a-1a2b3c4d-global-controller`, where `<folder>` is the folder that held the
 `workflow_group.yaml` the workflow group started from, else its first workflow folder,
@@ -123,8 +139,9 @@ canyonos clean    # stop, then remove the agent images and the workflow group's 
 ```
 
 With more than one workflow group, each lists them for you to pick, or takes a name:
-`canyonos stop my-workflow-1a2b3c4d` works from any folder. The dashboard stops with the
-last running workflow group and keeps its history. Neither command touches the `.env` in
+`canyonos stop my-workflow-1a2b3c4d` works from any folder. The CanyonOS API, its database and
+the dashboard stop with the last running workflow group, and the database keeps its
+history. Neither command touches the `.env` in
 a workflow folder.
 [Stop and clean up](CLI.md#stop-and-clean-up) has what each command removes, and
 `--all` for every workflow group on the machine.

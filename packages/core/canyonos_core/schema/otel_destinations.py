@@ -10,12 +10,20 @@ SUPPORTED_PROTOCOLS = ("grpc", "http", "http/protobuf")
 DESTINATION_KEYS = frozenset(
     {"name", "protocol", "endpoint", "headers", "insecure", "timeout"}
 )
-# The local dashboard's API by its container name, on the network each workflow shares
+# The local CanyonOS API by its container name, on the network each workflow shares
 # with it, so its host port never matters here.
-LOCAL_DASHBOARD_ENDPOINT = "http://canyonos-dashboard-api:8080"
+LOCAL_API_ENDPOINT = "http://canyonos-api:8080"
+# Its name before 0.2.5, which configs and running Global Controllers may still use;
+# matched too until v0.2.6.
+LEGACY_LOCAL_API_ENDPOINT = "http://canyonos-dashboard-api:8080"
 # Docker Desktop's name for the machine Docker runs on, which a config written for Docker
 # may name; it means nothing inside a cluster.
 DOCKER_HOST = "host.docker.internal"
+
+
+def is_local_api_endpoint(endpoint):
+    """Whether `endpoint` is the local CanyonOS API, by its name now or before 0.2.5."""
+    return endpoint.startswith((LOCAL_API_ENDPOINT, LEGACY_LOCAL_API_ENDPOINT))
 
 
 def _normalize_protocol(protocol):
@@ -91,7 +99,7 @@ def normalize_destination(destination):
         "insecure": destination.get("insecure"),
         "timeout": float(timeout) if timeout is not None else None,
         # What an HTTP signal's name goes after, under the endpoint; the Global Controller
-        # sets it to nothing for the dashboard, which takes `<endpoint>/traces`.
+        # sets it to nothing for the CanyonOS API, which takes `<endpoint>/traces`.
         "signal_prefix": destination.get("signal_prefix", "v1/"),
     }
 

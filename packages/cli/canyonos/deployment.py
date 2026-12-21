@@ -51,9 +51,12 @@ DEFAULT_TARGET = "docker"
 
 MAX_NAME_LENGTH = 24
 DEFAULT_NAME = "default"
-# A workflow group named `dashboard` would share the group `canyonos-dashboard` with the
-# dashboard stack, and taking that stack down would take the workflow group with it.
-RESERVED_NAMES = {"dashboard": "dashboard-deployment"}
+# A workflow group named after the stack's compose project (`stack`, or `dashboard` before
+# 0.2.5) would share its group, and taking the stack down would take the workflow group
+# with it; one named after a stack container (`canyonos-api`) would be mistaken for it.
+RESERVED_NAMES = {
+    name: f"{name}-deployment" for name in ("dashboard", "stack", "api", "db", "https")
+}
 # A workflow's name is its folder's, cut to this, then `-` and the start of its
 # workflow_id, so it is at most MAX_NAME_LENGTH long, as Docker names need.
 WORKFLOW_NAME_LENGTH = MAX_NAME_LENGTH - 9
@@ -85,7 +88,7 @@ def _docker_safe(name):
 
 def normalise(name):
     """Turn a folder name into a workflow group name: Docker-safe, and never one the
-    dashboard stack's group takes."""
+    stack's group or containers take."""
     deployment = _docker_safe(name)
     return RESERVED_NAMES.get(deployment, deployment)
 
@@ -234,7 +237,7 @@ def deployment_label_args():
 def gc_role_label_args():
     """Return the `docker create` flags that mark a container as a Global Controller,
     so `canyonos stop` can tell whether another workflow group still needs the
-    dashboard."""
+    stack."""
     return ["--label", f"{ROLE_LABEL}={GC_ROLE}"]
 
 
@@ -246,7 +249,7 @@ def workflow_group_label_args(workflow_group_id):
 
 def network_label_args():
     """Return the `docker network create` flags that put this workflow group's network in
-    its group and mark it as a workflow group's network, which the dashboard joins."""
+    its group and mark it as a workflow group's network, which the CanyonOS API joins."""
     return [*deployment_label_args(), "--label", f"{ROLE_LABEL}={NETWORK_ROLE}"]
 
 
@@ -306,7 +309,7 @@ def other_global_controllers_running(own_container_id, env=None):
     """Return True when a Global Controller other than `own_container_id` (any, when
     None) is running on this Docker engine, from any workflow group, or created by a
     deploy that has yet to have the CanyonOS API start it. Also True when Docker can't
-    answer, so the shared dashboard is never taken down from under another workflow
+    answer, so the shared stack is never taken down from under another workflow
     group."""
     try:
         result = run_docker(

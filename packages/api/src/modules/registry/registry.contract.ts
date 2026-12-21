@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { parse_json } from '@core/json';
 
 // The Redis keys a workflow group's Global Controller, reconciler and LLM gateway write, and
-// the dashboard reads or writes, in one place. The Python side owns them:
+// the API reads or writes, in one place. The Python side owns them:
 // packages/core/shared/canyonos_shared/endpoint.py (IDENTITY_KEY),
 // packages/core/canyonos_core/endpoint/__init__.py (ADDRESS_KEY, WEBHOOKS_KEY),
 // llm_gateway/budget.py (MAX_COST_PER_REQUEST_KEY, ON_MAX_COST_KEY),
@@ -28,7 +28,7 @@ export const ENDPOINT_KEY = 'endpoint:address';
 /** Every webhook, its secret included, as a JSON list (endpoint/__init__.py WEBHOOKS_KEY). */
 export const ENDPOINT_WEBHOOKS_KEY = 'endpoint:webhooks';
 export const ACTIVE_AGENTS_KEY = 'agents:active';
-/** The agents stopped from the dashboard; the Global Controller holds them at 0 replicas. */
+/** The agents stopped through the API; the Global Controller holds them at 0 replicas. */
 export const STOPPED_AGENTS_KEY = 'agents:stopped';
 export const LAUNCH_ERRORS_KEY = 'reconciler:launch_errors';
 export const MACHINE_ERRORS_KEY = 'reconciler:machine_errors';

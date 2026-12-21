@@ -58,7 +58,7 @@ respond to agent  curl -X POST http://127.0.0.1:8080/answer/<request_id> -H "Aut
 check result      curl -H "Authorization: Bearer <your api key>" http://127.0.0.1:8080/status/<request_id>
 ```
 
-The endpoint starts at 8080 and the dashboard at 8081; each moves to the next free port if needed. Use the URLs printed by `canyonos deploy` or `canyonos status`, replacing 8080 in the requests below with the endpoint's actual port.
+The CanyonOS API starts at 8080 and the dashboard at 8081; each moves to the next free port if needed. Use the URLs printed by `canyonos deploy` or `canyonos status`, replacing 8080 in the requests below with the API's actual port.
 
 ## 2. Test it
 
@@ -144,7 +144,7 @@ curl -X POST http://127.0.0.1:8080/<workflow_id> \
 ## 6. Stop
 
 ```bash
-canyonos stop    # remove the deploy, and stop the dashboard if no other workflow group is running
+canyonos stop    # remove the deploy, and stop the CanyonOS API and the dashboard if no other workflow group is running
 canyonos clean   # also remove the agents' images
 ```
 

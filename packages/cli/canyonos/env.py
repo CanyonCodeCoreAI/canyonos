@@ -5,8 +5,8 @@
 
 One variable decides the mode -- `CANYONOS_ENV`, read once, here -- and no
 other module reads the environment itself. Each artifact the CLI pulls from
-outside the repo (the Global Controller image, the porting skill, the dashboard
-images) gets a small pure resolver below, so the rules are unit-testable and
+outside the repo (the Global Controller image, the porting skill, the API and
+dashboard images) gets a small pure resolver below, so the rules are unit-testable and
 live in one place.
 
 Every artifact variable takes the same three forms:
@@ -43,7 +43,7 @@ LOCAL = "local"
 ENV_VAR = "CANYONOS_ENV"
 CORE_IMAGE_VAR = "CANYONOS_CORE_IMAGE"
 SKILL_SOURCE_VAR = "CANYONOS_SKILL_SOURCE"
-# Already the names `dashboard.compose.yml` interpolates.
+# Already the names `stack.compose.yml` interpolates.
 API_IMAGE_VAR = "CANYONOS_API_IMAGE"
 WEB_IMAGE_VAR = "CANYONOS_WEB_IMAGE"
 USAGE_URL_VAR = "CANYONOS_USAGE_URL"
@@ -132,21 +132,21 @@ def _resolve_skill_source(environment, value):
     )
 
 
-def _resolve_dashboard_image(environment, value, prod_image, local_image, variable):
-    """One dashboard image."""
+def _resolve_stack_image(environment, value, prod_image, local_image, variable):
+    """One image of the stack: the CanyonOS API's or the dashboard's."""
     return _resolve_artifact(environment, value, variable, prod_image, local_image)
 
 
 core_image = _resolve_core_image(environment, os.environ.get(CORE_IMAGE_VAR))
 skill_source = _resolve_skill_source(environment, os.environ.get(SKILL_SOURCE_VAR))
-api_image = _resolve_dashboard_image(
+api_image = _resolve_stack_image(
     environment,
     os.environ.get(API_IMAGE_VAR),
     PROD_API_IMAGE,
     LOCAL_API_IMAGE,
     API_IMAGE_VAR,
 )
-web_image = _resolve_dashboard_image(
+web_image = _resolve_stack_image(
     environment,
     os.environ.get(WEB_IMAGE_VAR),
     PROD_WEB_IMAGE,

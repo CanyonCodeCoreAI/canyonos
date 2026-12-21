@@ -23,10 +23,10 @@ except ImportError:
 logger = logging.getLogger(__name__)
 
 # How long a request's outcome stays in Redis after cleanup. After that, /status reads
-# the root span the dashboard's database keeps.
+# the root span the CanyonOS API's database keeps.
 RESULT_TTL_SECONDS = 3600
 # A result larger than this is not kept in Redis after cleanup: /status reads it from
-# the dashboard's database instead.
+# the CanyonOS API's database instead.
 RESULT_MAX_BYTES = 1024 * 1024
 # The root future's fields its request keeps in request:<request_id>:result.
 OUTCOME_FIELDS = ("result", "failed", "error", "error_message", "agent")

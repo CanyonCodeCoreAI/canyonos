@@ -70,7 +70,7 @@ const API_REFERENCE_PAGE = `<!doctype html>
 `;
 
 // The overview at the top of /docs, in Markdown. It is written for a developer new to CanyonOS.
-const API_OVERVIEW = `The CanyonOS API deploys workflow groups and reports on the workflows they run. The CanyonOS dashboard and the \`canyonos\` CLI both use this API.
+const API_OVERVIEW = `The CanyonOS API deploys workflow groups and reports on the workflows they run. The \`canyonos\` CLI, the optional CanyonOS dashboard and your own clients use this API.
 
 ## Terms
 

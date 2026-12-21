@@ -34,7 +34,7 @@ from ..harness import (
     canyonos,
     canyonos_in_terminal,
     cli_value,
-    dashboard_containers,
+    stack_containers,
     docker,
     group_settings,
     http,
@@ -50,7 +50,7 @@ from ..workflows import load_workflow
 pytestmark = pytest.mark.steps
 
 COPIES = ("first", "second")
-DASHBOARD_CONTAINERS = 3
+STACK_CONTAINERS = 3
 DEPLOY_TIMEOUT = 1800
 DOWN = "\x1b[B"
 GC_ROLE_LABEL = "canyonos.role=global-controller"
@@ -318,7 +318,7 @@ def test_clean_in_a_terminal_cleans_only_the_ticked_workflow_group(recorder, fle
     assert second not in _records(deployed=False)
     assert first in _running_workflow_groups(recorder)
     assert _images(recorder, first)
-    assert len(dashboard_containers(recorder)) == DASHBOARD_CONTAINERS
+    assert len(stack_containers(recorder)) == STACK_CONTAINERS
 
 
 def test_stop_refuses_a_selected_deployment_that_is_gone_and_leaves_the_other(
@@ -367,8 +367,8 @@ def test_naming_a_workflow_group_whose_controller_is_down_forces_its_stop(
     assert not workflow_group_containers(recorder, f"canyonos-{first}", every=True)
     assert first not in _records()
     assert first in _records(deployed=False)
-    assert not dashboard_containers(recorder)
-    assert len(dashboard_containers(recorder, every=True)) == DASHBOARD_CONTAINERS
+    assert not stack_containers(recorder)
+    assert len(stack_containers(recorder, every=True)) == STACK_CONTAINERS
 
 
 def test_stopping_a_workflow_group_no_longer_deployed_fails_and_clean_removes_it(

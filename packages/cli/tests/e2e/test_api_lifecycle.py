@@ -3,7 +3,7 @@
 
 """The CanyonOS API around a real deploy of the bundled Hello World: every command
 that runs or reads a deploy goes through it, so each must find it again when it is
-gone. A deploy registers with the dashboard before its upload, and `canyonos status`,
+gone. A deploy registers with the CanyonOS API before its upload, and `canyonos status`,
 `logs` and `sync` start a stopped API again; `canyonos stop` and `sync` bring back a
 removed one, which then serves them from what it stored; a rebuilt API image, or a
 deploy key the running API was not started with, has the next command that runs a
@@ -75,11 +75,11 @@ def _containers_of(case, folder: Path) -> list[str]:
 
 
 def _deploy_key_file(case) -> Path:
-    return case.home / ".canyonos" / "dashboard" / "deploy_key"
+    return case.home / ".canyonos" / "stack" / "deploy_key"
 
 
-def _dashboard_env(case) -> str:
-    return (case.home / ".canyonos" / "dashboard" / ".env").read_text()
+def _stack_env(case) -> str:
+    return (case.home / ".canyonos" / "stack" / ".env").read_text()
 
 
 def _api_env() -> list[str]:
@@ -138,7 +138,7 @@ def _status(case, folder: Path) -> dict:
 def test_a_deploy_registers_first_and_commands_start_a_stopped_api(
     deployed_workflow,
 ):
-    """A deploy without the dashboard registers the workflow group with it before the
+    """A deploy without the web dashboard registers the workflow group with the API before the
     upload, and `canyonos status`, `logs` and `sync` each start the CanyonOS API again
     after it was stopped, then answer from it."""
     case, folder = deployed_workflow
@@ -164,7 +164,7 @@ def test_a_deploy_registers_first_and_commands_start_a_stopped_api(
 def test_stop_brings_back_a_removed_api_and_stops_the_deploy(deployed_workflow):
     """With the API's container gone, not only stopped, `canyonos stop` makes it again
     and has it stop the deploy: nothing of the workflow group is left, and the API's
-    container is back, stopped with the rest of the dashboard after the last workflow
+    container is back, stopped with the rest of the stack after the last workflow
     group's stop."""
     case, folder = deployed_workflow
     deploy_starter(case, folder)
@@ -285,8 +285,8 @@ def test_the_deploy_key_is_made_once_and_only_its_hash_reaches_the_api(
     assert re.fullmatch(r"[0-9a-f]{64}", key), "the deploy key is not 32 random bytes"
     assert stat.S_IMODE(key_file.stat().st_mode) == 0o600
     key_hash = hashlib.sha256(key.encode()).hexdigest()
-    assert f"{DEPLOY_KEY_HASH}={key_hash}" in _dashboard_env(case).splitlines()
-    assert "CANYONOS_API_KEY_HASH" not in _dashboard_env(case)
+    assert f"{DEPLOY_KEY_HASH}={key_hash}" in _stack_env(case).splitlines()
+    assert "CANYONOS_API_KEY_HASH" not in _stack_env(case)
     api_env = _api_env()
     assert f"{DEPLOY_KEY_HASH}={key_hash}" in api_env, api_env
     assert not any(entry.startswith("CANYONOS_API_KEY_HASH=") for entry in api_env)
@@ -298,7 +298,7 @@ def test_the_deploy_key_is_made_once_and_only_its_hash_reaches_the_api(
     assert key_file.read_text().strip() == key, "a second deploy made a new key"
     assert _api_container()[0] == before, "a second deploy replaced the API"
 
-    env_path = case.home / ".canyonos" / "dashboard" / ".env"
+    env_path = case.home / ".canyonos" / "stack" / ".env"
     env_path.write_text(
         "".join(
             line
@@ -327,10 +327,8 @@ def test_the_deploy_key_is_made_once_and_only_its_hash_reaches_the_api(
 
 
 def _api_url(case) -> str:
-    """The CanyonOS API the CLI of `case` started, on the port its dashboard records."""
-    ports = json.loads(
-        (case.home / ".canyonos" / "dashboard" / "ports.json").read_text()
-    )
+    """The CanyonOS API the CLI of `case` started, on the port its stack records."""
+    ports = json.loads((case.home / ".canyonos" / "stack" / "ports.json").read_text())
     return f"http://127.0.0.1:{ports['api']}"
 
 

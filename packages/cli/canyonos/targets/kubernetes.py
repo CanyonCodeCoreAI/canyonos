@@ -4,7 +4,8 @@
 """The Kubernetes target: the CLI's way into the cluster `kubectl` points at. Every
 command reaches the cluster's CanyonOS API through a port-forward, signed in with the
 user's kubectl login, workflow calls included, and `serve` and `deploy` forward the
-dashboard to this machine. See `canyonos.targets` for what each interface name answers.
+dashboard, the web app on that API, to this machine. See `canyonos.targets` for what
+each interface name answers.
 """
 
 import json
@@ -23,15 +24,29 @@ from canyonos.api import delete_workflow_group
 from canyonos.routers import tell_routers
 from canyonos.targets import delete_each
 
-# Where the chart installs the cluster's CanyonOS API (the dashboard's, with the web app
-# beside it): its dashboard.namespace default.
-DASHBOARD_NAMESPACE = "canyonos-dashboard"
+# Where the chart installs the cluster's CanyonOS API, and the dashboard beside it: its
+# api.namespace default.
+API_NAMESPACE = "canyonos"
 API_FORWARD = "api"
-API_SERVICE_NAME = "canyonos-dashboard-api"
-API_SERVICE = f"svc/{API_SERVICE_NAME}"
+API_SERVICE_NAME = "canyonos-api"
 API_PORT = 8080
-DASHBOARD_SERVICE = "svc/canyonos-dashboard-web"
+DASHBOARD_SERVICE_NAME = "canyonos-dashboard"
 DASHBOARD_PORT = 8080
+# Charts up to 0.2.4 installed them in canyonos-dashboard, as canyonos-dashboard-api and
+# canyonos-dashboard-web, and an upgrade with --reuse-values keeps that namespace with the
+# new names: each (namespace, Service) is tried in turn until v0.2.6.
+LEGACY_NAMESPACE = "canyonos-dashboard"
+LEGACY_API_SERVICE_NAME = "canyonos-dashboard-api"
+API_LOCATIONS = (
+    (API_NAMESPACE, API_SERVICE_NAME),
+    (LEGACY_NAMESPACE, API_SERVICE_NAME),
+    (LEGACY_NAMESPACE, LEGACY_API_SERVICE_NAME),
+)
+DASHBOARD_LOCATIONS = (
+    (API_NAMESPACE, DASHBOARD_SERVICE_NAME),
+    (LEGACY_NAMESPACE, DASHBOARD_SERVICE_NAME),
+    (LEGACY_NAMESPACE, "canyonos-dashboard-web"),
+)
 # Where this machine's forwards look for a free port first: the ports Docker's API and
 # dashboard take here.
 LOCAL_API_PORT = 8080
@@ -62,6 +77,18 @@ def current_context():
     if found.returncode:
         return None
     return found.stdout.strip() or None
+
+
+def _locate(locations):
+    """The first (namespace, Service name) of `locations` the cluster has and the user
+    may read, and None; else the first, with kubectl's error reading it."""
+    first_error = None
+    for namespace, name in locations:
+        found = kubectl(["get", f"svc/{name}", "-n", namespace], check=False)
+        if not found.returncode:
+            return namespace, name, None
+        first_error = first_error or found.stderr.strip()
+    return *locations[0], first_error
 
 
 def _exec_plugin_token(plugin):
@@ -107,8 +134,8 @@ def _token_file_token(path):
 
 def state():
     """This folder's workflow group as `canyonos.api` takes it on Kubernetes: the local
-    URL of a forward to the cluster's CanyonOS API (the chart's
-    `canyonos-dashboard-api`), its workflow_group_id, and the user's kubectl login, a
+    URL of a forward to the cluster's CanyonOS API (the chart's `canyonos-api`), its
+    workflow_group_id, and the user's kubectl login, a
     token, a token file (a pod's ServiceAccount) or a token from its login plugin, in
     the headers every request sends, and what `canyonos.api` says of this API and how
     long it waits for it to stop a deploy."""
@@ -127,11 +154,12 @@ def state():
             "to a context that signs in with a token, a token file or a login plugin: "
             "kubectl config use-context <name>"
         )
+    namespace, service_name, _ = _locate(API_LOCATIONS)
     try:
         port = open_forward(
             API_FORWARD,
-            DASHBOARD_NAMESPACE,
-            API_SERVICE,
+            namespace,
+            f"svc/{service_name}",
             API_PORT,
             LOCAL_API_PORT,
             context=current_context(),
@@ -143,7 +171,7 @@ def state():
             raise
         raise CanyonOSMissingError(
             f"CanyonOS isn't installed on the cluster {current_context() or ''}: it has "
-            f"no {API_SERVICE} in {DASHBOARD_NAMESPACE}. {UPGRADE_CHART} (canyonos "
+            f"no svc/{service_name} in {namespace}. {UPGRADE_CHART} (canyonos "
             f"cluster up, on a local cluster). ({error})"
         ) from None
     return {
@@ -179,7 +207,8 @@ def bring_up(key, banner):
 def router_api_url():
     """The cluster API's in-cluster address, which a router in the cluster reads the
     workflow group through."""
-    return f"http://{API_SERVICE_NAME}.{DASHBOARD_NAMESPACE}.svc:{API_PORT}"
+    namespace, service_name, _ = _locate(API_LOCATIONS)
+    return f"http://{service_name}.{namespace}.svc:{API_PORT}"
 
 
 def dashboard_running():
@@ -245,21 +274,21 @@ def dashboard_url():
 
 def _forward_dashboard(port=None):
     """Forward the cluster's dashboard as `canyonos serve` does; returns the local port."""
-    found = kubectl(["get", DASHBOARD_SERVICE, "-n", DASHBOARD_NAMESPACE], check=False)
-    if found.returncode:
+    namespace, service_name, error = _locate(DASHBOARD_LOCATIONS)
+    if error:
         raise RuntimeError(
-            f"No CanyonOS dashboard you can reach in namespace {DASHBOARD_NAMESPACE}: "
+            f"No CanyonOS dashboard you can reach in namespace {namespace}: "
             "it is not installed (the operator's chart installs it unless "
             "dashboard.enabled=false; see docs/guides/KUBERNETES.md) or you may not "
             "open it there "
-            f"({found.stderr.strip()})"
+            f"({error})"
         )
     if port is None:
         port = read_config(deployment_config_path()).get("dashboard_port")
     return open_forward(
         DASHBOARD,
-        DASHBOARD_NAMESPACE,
-        DASHBOARD_SERVICE,
+        namespace,
+        f"svc/{service_name}",
         DASHBOARD_PORT,
         port or LOCAL_DASHBOARD_PORT,
         context=current_context(),
@@ -274,7 +303,9 @@ def reachable_url(url, state):
     Service, which only the cluster resolves; as it is otherwise, such as at an Ingress."""
     parts = urlsplit(url)
     labels = (parts.hostname or "").split(".")
-    if labels[0] != API_SERVICE_NAME or not (len(labels) == 1 or "svc" in labels[1:]):
+    if labels[0] not in (API_SERVICE_NAME, LEGACY_API_SERVICE_NAME) or not (
+        len(labels) == 1 or "svc" in labels[1:]
+    ):
         return url
     local = urlsplit(state["api_url"])
     return urlunsplit((local.scheme, local.netloc, parts.path, parts.query, ""))

@@ -102,5 +102,5 @@ Follow [Autoscaling](https://raw.githubusercontent.com/CanyonCodeCoreAI/canyonos
 
 The Global Controller publishes both files on startup and reload. Gateways
 read `llms.yaml` within 5 seconds and refuse every call until the first read.
-Dashboard scaling edits are not written back and are lost on reload; copy edits
-that must survive into `scaling.yaml`.
+Scaling edits on the dashboard or through the API are not written back and are
+lost on reload; copy edits that must survive into `scaling.yaml`.

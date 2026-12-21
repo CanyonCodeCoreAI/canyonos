@@ -89,7 +89,7 @@ external stores and concurrency controls; follow the
 - Check each image's dependency set with `uv pip compile`, using the target
   Python version and [runtime requirements](https://raw.githubusercontent.com/CanyonCodeCoreAI/canyonos/main/docs/guides/WORKFLOW_CONFIG.md#per-image-requirements).
   Report incompatible constraints instead of changing application dependencies.
-- Local dashboard tracing needs no config. Report another chosen destination as an
+- Tracing to the local CanyonOS API needs no config. Report another chosen destination as an
   [`otel:` block](https://raw.githubusercontent.com/CanyonCodeCoreAI/canyonos/main/docs/guides/WORKFLOW_CONFIG.md#oteldestinations)
   for `workflow_group.yaml`.
 - For model calls, follow [LLM gateway](https://raw.githubusercontent.com/CanyonCodeCoreAI/canyonos/main/docs/guides/LLM_GATEWAY.md).

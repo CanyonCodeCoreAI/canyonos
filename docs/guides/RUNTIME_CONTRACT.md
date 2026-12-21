@@ -461,7 +461,7 @@ limits:
 - Each setting is a positive number, and `max_reruns` a whole number. Another key under
   `limits:` fails the deploy.
 - A request's outcome stays in Redis for an hour after it finishes. After that, and for
-  a result over 1 MB, `GET /status/<request_id>` reads it from the dashboard's database.
+  a result over 1 MB, `GET /status/<request_id>` reads it from the CanyonOS API's database.
 
 #### Running a call again
 
@@ -530,7 +530,7 @@ body without `review` keeps the stored one. `GET .../governance` reports each ag
 `review`, with its `timeout_seconds`, or `null`.
 
 The file only adds rules for agents that have none stored yet, so changes made on the
-dashboard are kept when the file is published again. An invalid file fails the deploy.
+dashboard or through the API are kept when the file is published again. An invalid file fails the deploy.
 [Switching model on spend](LLM_GATEWAY.md#switching-model-on-spend) covers which
 models a switch can reach.
 

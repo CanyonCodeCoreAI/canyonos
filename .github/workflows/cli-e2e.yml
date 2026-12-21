@@ -126,7 +126,7 @@ jobs:
   standalone:
     # The onefile binary `install.sh` installs reads its packaged files through Nuitka's
     # own resource reader, which the console script never does: build it and run it on
-    # the cases that reach the dashboard's compose files, as the release does.
+    # the cases that reach the stack's compose files, as the release does.
     if: >-
       github.event_name != 'pull_request' || (
         contains(github.event.pull_request.labels.*.name, 'e2e') &&

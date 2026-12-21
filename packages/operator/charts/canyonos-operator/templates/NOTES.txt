@@ -1,19 +1,21 @@
+{{- $settings := include "canyonos.settings" . | fromYaml -}}
+{{- $ns := $settings.api.namespace -}}
 The CanyonOS operator is installed in {{ .Release.Namespace }}{{ if .Values.watchNamespaces }}, running projects in: {{ join ", " .Values.watchNamespaces }}{{ else }}, running projects in any namespace{{ end }}.
-The CanyonOS API, which `canyonos deploy` runs every project through, is in {{ .Values.dashboard.namespace }}.
-{{- with dig "api" "ingress" dict .Values.dashboard }}
-{{- if eq (include "canyonos.setting" (list "dashboard.api.ingress.enabled" .enabled)) "true" }}
-Callers outside the cluster reach each workflow at http{{ if or .tlsSecretName (eq (include "canyonos.setting" (list "dashboard.api.ingress.tls" .tls)) "true") }}s{{ end }}://{{ .host }}/<workflow_id>.
+The CanyonOS API, which `canyonos deploy` runs every project through, is in {{ $ns }}.
+{{- with $settings.api.ingress }}
+{{- if eq (include "canyonos.setting" (list "api.ingress.enabled" .enabled)) "true" }}
+Callers outside the cluster reach each workflow at http{{ if or .tlsSecretName (eq (include "canyonos.setting" (list "api.ingress.tls" .tls)) "true") }}s{{ end }}://{{ .host }}/<workflow_id>.
 {{- end }}
 {{- end }}
 
 Deploy a project with the CanyonOS CLI:  canyonos deploy --target kubernetes
 Check it:                                kubectl get canyonprojects,canyonagents -A
-{{- if .Values.dashboard.enabled }}
-Open the dashboard:                      kubectl -n {{ .Values.dashboard.namespace }} port-forward svc/canyonos-dashboard-web 8081:8080
-                                         then http://localhost:8081, signed in with the dashboard's API key
+{{- if $settings.dashboard.enabled }}
+Open the dashboard:                      kubectl -n {{ $ns }} port-forward svc/canyonos-dashboard 8081:8080
+                                         then http://localhost:8081, signed in with a workflow group's API key
 {{- end }}
 {{- /* lookup finds nothing when the chart is rendered without a cluster (helm template). */}}
-{{- if and (not .Values.dashboard.storageClassName) (lookup "v1" "Namespace" "" "kube-system") }}
+{{- if and (not $settings.database.url) (not $settings.database.storageClassName) (lookup "v1" "Namespace" "" "kube-system") }}
 {{- $default := false }}
 {{- range (lookup "storage.k8s.io/v1" "StorageClass" "" "").items }}
 {{- if eq (index (.metadata.annotations | default dict) "storageclass.kubernetes.io/is-default-class" | default "") "true" }}
@@ -23,7 +25,7 @@ Open the dashboard:                      kubectl -n {{ .Values.dashboard.namespa
 {{- if not $default }}
 
 WARNING: this cluster has no default StorageClass, so the CanyonOS API's Postgres waits
-(Pending) for a volume. Name one with --set dashboard.storageClassName=<class>
+(Pending) for a volume. Name one with --set database.storageClassName=<class>
 (kubectl get storageclass).
 {{- end }}
 {{- end }}
@@ -31,4 +33,18 @@ WARNING: this cluster has no default StorageClass, so the CanyonOS API's Postgre
 
 The in-cluster builder is off (builder.enabled=false): `canyonos deploy --target kubernetes`
 cannot build images in this cluster.
+{{- end }}
+{{- range (include "canyonos.keptNamespaces" . | fromYaml).names }}
+
+Namespace {{ . }}, the CanyonOS API's before 0.2.5, is kept with its Postgres disk
+(PersistentVolumeClaim data-canyonos-dashboard-db-0) and Secret canyonos-dashboard. The API
+now runs on a new, empty database in {{ $ns }}: move the old one's data into it, then
+delete {{ . }}, as docs/guides/KUBERNETES.md says for upgrading to 0.2.5.
+{{- end }}
+{{- with $settings.deprecated }}
+
+DEPRECATED values, still read until 0.2.6; move each to its new key:
+{{- range . }}
+  {{ . }}
+{{- end }}
 {{- end }}

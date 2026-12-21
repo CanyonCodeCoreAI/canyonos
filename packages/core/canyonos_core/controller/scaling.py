@@ -11,7 +11,7 @@ from canyonos_core.scaling import contract
 
 logger = logging.getLogger(__name__)
 
-# config/scaling.yaml as published by the GC; the dashboard edits it in place.
+# config/scaling.yaml as published by the GC; the CanyonOS API edits it in place.
 CONFIG_KEY = "scaling:config"
 
 # The CanyonOS API checks the dashboard's edits by the same rules, against copies of
@@ -36,7 +36,7 @@ def read_policies(redis_client):
 
 
 def policy_error(policy):
-    """Why a policy is invalid, or None; the same rules the dashboard API enforces."""
+    """Why a policy is invalid, or None; the same rules the CanyonOS API enforces."""
     if not isinstance(policy, dict):
         return "a policy must be a mapping"
     for field in ("min_replicas", "max_replicas"):

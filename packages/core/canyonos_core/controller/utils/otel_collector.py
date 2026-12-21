@@ -31,7 +31,7 @@ def _config(destinations):
     each destination."""
     exporters = {}
     for index, destination in enumerate(map(normalize_destination, destinations)):
-        # The dashboard API cannot read the gzip bodies the collector sends by default.
+        # The CanyonOS API cannot read the gzip bodies the collector sends by default.
         settings = {"endpoint": destination["endpoint"], "compression": "none"}
         if destination["headers"]:
             settings["headers"] = destination["headers"]
@@ -45,7 +45,7 @@ def _config(destinations):
                 insecure = destination["endpoint"].startswith("http://")
             settings["tls"] = {"insecure": insecure}
         else:
-            # Each signal's own URL: the dashboard takes them without the usual `v1/`.
+            # Each signal's own URL: the CanyonOS API takes them without the usual `v1/`.
             for signal in ("traces", "metrics", "logs"):
                 settings[f"{signal}_endpoint"] = (
                     f"{destination['endpoint'].rstrip('/')}/"
@@ -198,7 +198,7 @@ def send_logs(records):
             "severityNumber": record["severity_number"],
             "severityText": record["severity_text"],
             "body": {"stringValue": record["body"]},
-            # The id lets the dashboard API store a log that is sent again only once.
+            # The id lets the CanyonOS API store a log that is sent again only once.
             "attributes": _key_values(
                 {**record["attributes"], "canyonos.log.id": record["log_id"]}
             ),

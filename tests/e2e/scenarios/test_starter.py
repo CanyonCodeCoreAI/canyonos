@@ -43,7 +43,7 @@ API_KEY_HASH_KEY = "auth:api_key_hash"
 BEARER = '-H "Authorization: Bearer <your api key>"'
 OPEN_WARNING = (
     "This workflow group has no API key: anyone who reaches the CanyonOS API can call "
-    "its workflows and its dashboard routes. Set one with --api-key <key>."
+    "its workflows and read or change them. Set one with --api-key <key>."
 )
 
 
@@ -114,7 +114,7 @@ def test_new_app_deploys_and_answers(recorder, starter):
 def test_a_deploy_without_an_api_key_answers_anyone(recorder, starter):
     """Run without CANYONOS_API_KEY, and `--no-api-key` removes any key the workflow
     group's record keeps, so the deploy has no key at all; `--serve false` keeps it
-    off the shared dashboard."""
+    off the shared stack."""
     call = canyonos(
         recorder,
         ["deploy", str(workflow_dir(starter)), "--no-api-key", "--serve", "false"],

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 # A moto server standing in for Firehose and S3 for `bun run cli:usage:dev`. Its own Compose
-# project keeps it apart from the dashboard stack in .docker/docker-compose.yml; it keeps its data
+# project keeps it apart from the development stack in .docker/docker-compose.yml; it keeps its data
 # in memory, and `bun run cli:usage:reset` removes it.
 name: canyonos-cli-usage
 

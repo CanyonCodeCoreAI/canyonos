@@ -111,7 +111,7 @@ def _root(store, request_id):
 
 
 def _root_span(recorder, request_id):
-    """The request's root span in the dashboard's database, once stored."""
+    """The request's root span in the CanyonOS API's database, once stored."""
     roots = [s for s in spans_of(recorder, request_id) if not s["parent_span_id"]]
     return roots[0] if roots else None
 

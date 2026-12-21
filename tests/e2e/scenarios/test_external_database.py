@@ -3,13 +3,13 @@
 
 """CanyonOS on a Postgres of the user's own. With `DATABASE_URL` naming it in the shell
 that runs `canyonos deploy`, helloworld deploys and answers with no
-`canyonos-dashboard-db` container, `canyonos status`, `canyonos doctor` and the
-dashboard read it, and the CanyonOS API's tables and the Global Controller's spans and
+`canyonos-db` container, `canyonos status`, `canyonos doctor` and the
+CanyonOS API read it, and the CanyonOS API's tables and the Global Controller's spans and
 metrics are in that Postgres; neither the agent nor the endpoint gets a
 `DATABASE_URL`. The URL is kept: an API that starts again from a shell without the
 variable, or with another one, still runs on it. Once it is removed from the stack's
 `.env` and the stack is down, a deploy without the variable runs
-`canyonos-dashboard-db` again and the request's spans land there, as before. The
+`canyonos-db` again and the request's spans land there, as before. The
 cases are steps on one fleet: once one fails, the rest are skipped."""
 
 import json
@@ -21,8 +21,8 @@ from pathlib import Path
 import pytest
 
 from ..harness import (
+    API_CONTAINER,
     canyonos,
-    dashboard_containers,
     dashboard_port,
     deployed_endpoint,
     deployment_group,
@@ -31,6 +31,7 @@ from ..harness import (
     poll,
     result_of,
     spans_of,
+    stack_containers,
     stage,
     stop_workflow_group,
     workflow_dir,
@@ -41,14 +42,13 @@ from ..workflows import load_workflow
 
 pytestmark = pytest.mark.steps
 
-DASHBOARD_GROUP = "canyonos-dashboard"
-CANYONOS_DATABASE = f"{DASHBOARD_GROUP}-db"
-DASHBOARD_API = f"{DASHBOARD_GROUP}-api"
+STACK_GROUP = "canyonos-stack"
+CANYONOS_DATABASE = "canyonos-db"
 EXTERNAL_DATABASE = "canyonos-e2e-external-db"
 DEPLOY_TIMEOUT = 1800
 TELEMETRY_TIMEOUT = 90
 # Where the CLI keeps the CanyonOS API's database once it is set: HOME is the caller's.
-STACK_ENV = Path.home() / ".canyonos" / "dashboard" / ".env"
+STACK_ENV = Path.home() / ".canyonos" / "stack" / ".env"
 # Docker Desktop sends host.docker.internal to the host's loopback; a Linux engine
 # sends it to the bridge gateway, which a port published on 127.0.0.1 never answers.
 PUBLISH_HOST = "0.0.0.0" if sys.platform == "linux" else "127.0.0.1"
@@ -67,7 +67,7 @@ class Fleet:
 def _down(recorder):
     docker(
         recorder,
-        ["compose", "-p", DASHBOARD_GROUP, "down", "--volumes", "--remove-orphans"],
+        ["compose", "-p", STACK_GROUP, "down", "--volumes", "--remove-orphans"],
         check=False,
     )
 
@@ -86,7 +86,7 @@ def _forget_database_url():
 
 def _api_database_url(recorder):
     inspected = docker(
-        recorder, ["inspect", "-f", "{{json .Config.Env}}", DASHBOARD_API]
+        recorder, ["inspect", "-f", "{{json .Config.Env}}", API_CONTAINER]
     ).stdout
     urls = [
         line.removeprefix("DATABASE_URL=")
@@ -198,9 +198,9 @@ def _replica_database_urls(recorder, fleet):
 def test_a_deploy_with_database_url_runs_on_that_postgres(recorder, fleet):
     _deploy(recorder, fleet, fleet.database_url)
 
-    assert CANYONOS_DATABASE not in dashboard_containers(recorder, every=True)
+    assert CANYONOS_DATABASE not in stack_containers(recorder, every=True)
     inspected = docker(
-        recorder, ["inspect", "-f", "{{json .Config.Env}}", DASHBOARD_API]
+        recorder, ["inspect", "-f", "{{json .Config.Env}}", API_CONTAINER]
     ).stdout
     assert f"DATABASE_URL={fleet.database_url}" in inspected, inspected
     controller = f"{deployment_group(recorder, fleet.directory)}-global-controller"
@@ -254,17 +254,17 @@ def test_the_api_and_the_global_controller_write_to_that_postgres(recorder, flee
 
 
 def test_an_api_started_without_database_url_keeps_that_postgres(recorder, fleet):
-    docker(recorder, ["stop", DASHBOARD_API])
+    docker(recorder, ["stop", API_CONTAINER])
 
     canyonos(recorder, ["status"], cwd=fleet.directory)
 
     assert _api_database_url(recorder) == fleet.database_url
-    assert CANYONOS_DATABASE not in dashboard_containers(recorder, every=True)
+    assert CANYONOS_DATABASE not in stack_containers(recorder, every=True)
     _greet(recorder, fleet, "Kept")
 
 
 def test_another_database_url_in_the_shell_only_warns(recorder, fleet):
-    docker(recorder, ["stop", DASHBOARD_API])
+    docker(recorder, ["stop", API_CONTAINER])
 
     status = canyonos(
         recorder,
@@ -275,7 +275,7 @@ def test_another_database_url_in_the_shell_only_warns(recorder, fleet):
 
     assert str(STACK_ENV) in status.output, status.output
     assert _api_database_url(recorder) == fleet.database_url
-    assert CANYONOS_DATABASE not in dashboard_containers(recorder, every=True)
+    assert CANYONOS_DATABASE not in stack_containers(recorder, every=True)
 
 
 def test_without_database_url_canyonos_runs_its_own_postgres(recorder, fleet):
@@ -285,9 +285,9 @@ def test_without_database_url_canyonos_runs_its_own_postgres(recorder, fleet):
 
     _deploy(recorder, fleet)
 
-    assert CANYONOS_DATABASE in dashboard_containers(recorder)
+    assert CANYONOS_DATABASE in stack_containers(recorder)
     inspected = docker(
-        recorder, ["inspect", "-f", "{{json .Config.Env}}", DASHBOARD_API]
+        recorder, ["inspect", "-f", "{{json .Config.Env}}", API_CONTAINER]
     ).stdout
     assert fleet.database_url not in inspected, inspected
     _greet(recorder, fleet, "Builtin")

@@ -29,7 +29,7 @@ HEARTBEAT_KEY = "reconciler:heartbeat"
 
 IMAGES_READY_KEY = "reconciler:images_ready"
 
-# Agents stopped from the dashboard, written by the CanyonOS API; the Global Controller holds them at 0.
+# Agents stopped through the CanyonOS API, which writes them; the Global Controller holds them at 0.
 STOPPED_AGENTS_KEY = "agents:stopped"
 # A Redis password rotation: `requested` by the API, the rest the reconciler's
 # (redis_rotation.py).

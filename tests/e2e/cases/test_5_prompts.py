@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """Prompt management on a port with prompts.yaml: a version published and made
-live through the dashboard API is the one the LLM gateway sends with the next
-query's model call, and the dashboard records that version on the call. The
+live through the CanyonOS API is the one the LLM gateway sends with the next
+query's model call, and the CanyonOS API records that version on the call. The
 previous version is made live again afterwards. Runs only for workflows with the
 `prompts` trait whose queries finish in seconds."""
 
@@ -26,7 +26,7 @@ EDIT = "\n\nKeep the answer in exactly the format asked for above."
 
 
 def _versions_sent(recorder, deployed, name, since):
-    """Send the test query and return the prompt versions the dashboard recorded on
+    """Send the test query and return the prompt versions the CanyonOS API recorded on
     its calls named `name`, and the request id."""
     request_id, _ = result_of(
         recorder, deployed.endpoint, deployed.query, timeout=deployed.workflow.timeout
@@ -36,7 +36,7 @@ def _versions_sent(recorder, deployed, name, since):
 
 
 def _recorded_versions(deployed, request_id, name, since):
-    """The prompt versions the dashboard recorded on the request's `name` blocks,
+    """The prompt versions the CanyonOS API recorded on the request's `name` blocks,
     looked up in the window from `since` to now."""
     path = (
         f"/v1/workflow-groups/{deployed.workflow_group_id}"

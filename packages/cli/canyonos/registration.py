@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Register a workflow group with the local dashboard as its Global Controller is
-created: join the dashboard to the workflow group's network, then have the CanyonOS API
-store each workflow's name and the Redis the Global Controller uses, which the
-dashboard reaches by name on that network.
+"""Register a workflow group with the local CanyonOS API as its Global Controller is
+created: join the API to the workflow group's network, then have it store each
+workflow's name and the Redis the Global Controller uses, which it reaches by name on
+that network.
 
 `canyonos deploy` stops when it fails: the status and `canyonos curl` read the workflow
 group's Redis through it. Temporary: revisit with the workflow-key design in CAN-521 (the
@@ -20,8 +20,8 @@ import urllib.request
 
 from canyonos import deployment, internal_ca
 from canyonos.auth import bearer_header, workflow_group_api_key
-from canyonos.api import ApiError, put_dashboard
-from canyonos.dashboard_stack import join_deployment_network
+from canyonos.api import ApiError, put_registration
+from canyonos.stack import join_deployment_network
 from canyonos.init import controller_redis
 
 # How long a registration the API refuses with a 5xx, or doesn't answer, is tried
@@ -35,7 +35,7 @@ SAMPLE_DATA_TIMEOUT_SECONDS = 60
 
 
 class RegistrationError(Exception):
-    """Raised when the dashboard api does not register the workflow group."""
+    """Raised when the CanyonOS API does not register the workflow group."""
 
 
 def _error_message(error: urllib.error.HTTPError) -> str:
@@ -46,7 +46,7 @@ def _error_message(error: urllib.error.HTTPError) -> str:
         body = None
     if isinstance(body, dict) and isinstance(body.get("message"), str):
         return body["message"]
-    return f"the dashboard api answered HTTP {error.code}"
+    return f"the CanyonOS API answered HTTP {error.code}"
 
 
 def _post(
@@ -64,35 +64,35 @@ def _post(
     with urllib.request.urlopen(request, timeout=timeout) as response:
         registered = json.loads(response.read())
     if not isinstance(registered, dict):
-        raise RegistrationError("the dashboard api answered with an unexpected body")
+        raise RegistrationError("the CanyonOS API answered with an unexpected body")
     return registered
 
 
 def _api_port() -> int:
-    """The host port the dashboard's API is on."""
-    # Imported here: the dashboard's stack reads ports this module has no need of.
-    from canyonos.dashboard_stack import service_ports
+    """The host port the CanyonOS API is on."""
+    # Imported here: the stack reads ports this module has no need of.
+    from canyonos.stack import service_ports
 
     return service_ports()["api"]
 
 
 def _registration(state: dict) -> dict:
-    """What the dashboard stores for the workflow group `state` records: each workflow's
+    """What the CanyonOS API stores for the workflow group `state` records: each workflow's
     name by its workflow_id, and the Redis its Global Controller was created for, with
     a client certificate its CA signs when that Redis takes only TLS."""
     return {
         "workflows": deployment.workflow_names_by_id(),
         **controller_redis(state),
-        "redis_tls": internal_ca.client_certificate("dashboard"),
+        "redis_tls": internal_ca.client_certificate("api"),
     }
 
 
 def register_workflows(state: dict) -> list[dict]:
-    """Connect the dashboard's API to the network of the workflow group `state`
+    """Connect the CanyonOS API to the network of the workflow group `state`
     records, where it reaches the workflow group's Redis by name, then register the
     workflow group with it. Its Global Controller need not run. An API that doesn't
     answer or answers with a 5xx is asked again for up to RETRY_SECONDS; a 4xx answer
-    is final. Returns the dashboard's `{workflow_id, name}` of each workflow; raises
+    is final. Returns the API's `{workflow_id, name}` of each workflow; raises
     RegistrationError with Docker's or the API's message."""
     joined = join_deployment_network(deployment.deployment_group())
     if joined is not None:
@@ -104,7 +104,7 @@ def register_workflows(state: dict) -> list[dict]:
     deadline = time.monotonic() + RETRY_SECONDS
     while True:
         try:
-            return put_dashboard(state, registration)["workflows"]
+            return put_registration(state, registration)["workflows"]
         except ApiError as e:
             final = e.status is not None and e.status < 500
             if final or time.monotonic() > deadline:
@@ -118,7 +118,7 @@ def add_sample_data(
     workflow: str,
     api_port: int | None = None,
 ) -> dict:
-    """Ask the dashboard, its API on `api_port` or where it is when that is None, to
+    """Ask the CanyonOS API, on `api_port` or where it is when that is None, to
     add its recorded run of `workflow` to the workflow `workflow_id` of workflow group
     `workflow_group_id`.
 
@@ -147,4 +147,4 @@ def add_sample_data(
     except urllib.error.HTTPError as e:
         raise RegistrationError(_error_message(e)) from None
     except (OSError, ValueError) as e:
-        raise RegistrationError(f"the dashboard api did not answer: {e}") from None
+        raise RegistrationError(f"the CanyonOS API did not answer: {e}") from None

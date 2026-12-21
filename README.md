@@ -15,7 +15,7 @@ Maintained by [Canyon Code](https://canyoncode.ai/).
 
 ## Core Features
 - **Easy deployment**: Developers write agents in Python locally without any special features. CanyonOS instruments the code to simplify and automate the deploy.
-- **Complete Observability**: All metrics, logs, and traces from your runtime are collected and displayed, with OTel compatibility allowing connection to any OTel-compatible frontend. A Dashboard is included.
+- **Complete Observability**: All metrics, logs, and traces from your runtime are collected and displayed, with OTel compatibility allowing connection to any OTel-compatible frontend. The CanyonOS API keeps them in its database, and an optional dashboard shows them.
 - **Fully Asynchronous**: Asynchronous execution for scale is built in, without modifying your workflow.
 - **Non-invasive**: None of your existing code is changed. A new `.canyon` folder is created when building on top of an existing workflow.
 
@@ -26,7 +26,7 @@ Maintained by [Canyon Code](https://canyoncode.ai/).
 | Existing workflows | Refactor the app into a service yourself | `canyonos convert` does this with your coding agent | Run one command and review: **around 10 to 20 minutes**, longer for larger repos; **none** if already in CanyonOS format ([Convert](docs/guides/CONVERT_WORKFLOW.md)) |
 | Cloud machines | Set up EC2 or ECS with Terraform, networking and permissions | `canyonos provision` creates an EC2 machine in your AWS account | Run one command: **about 5 minutes** ([EC2](docs/guides/EC2.md)) |
 | Orchestration | Set up Kubernetes or other infrastructure | `canyonos deploy` does this automatically | Run one command: **around 2 to 5 minutes** first time, **about 1 minute** to redeploy; longer for more agents or larger dependencies |
-| Security | Build API-key auth and set up HTTPS | Built in: HTTPS (Enterprise), and an API key on the endpoint and dashboard ([API key](docs/guides/AUTHORIZATION.md)) | Add `--api-key`: **about 1 minute**. HTTPS: **nothing to set up** |
+| Security | Build API-key auth and set up HTTPS | Built in: HTTPS (Enterprise), and an API key on the CanyonOS API ([API key](docs/guides/AUTHORIZATION.md)) | Add `--api-key`: **about 1 minute**. HTTPS: **nothing to set up** |
 | Testing | Write tests and check the app handles load | `canyonos test` sends a request; CanyonOS is load tested, so a deploy handles concurrent requests without extra setup; the dashboard shows queues and replicas live | Run one command: **the workflow's own run time** |
 | Observability | Add Langfuse or other observability platforms | Built in, exports OTel anywhere | Nothing: open the dashboard the deploy starts |
 | Async Execution | Add Ray or other scaling frameworks | Built in, no code changes | Nothing for parallel calls. To autoscale, a five-line `scaling.yaml`, **about 2 minutes** ([Scaling](docs/guides/SCALING.md)) |
@@ -172,8 +172,8 @@ example, in a measured run, converting the Agentless workflow (about 8,600 lines
 about 9 minutes, and about 20 minutes of work in total from convert to its first result
 on EC2, with no manual fixes. Then deploy and test as above.
 
-The endpoint and the dashboard answer only requests that carry that key, as
-`Authorization: Bearer <your api key>`; see [API key](docs/guides/AUTHORIZATION.md).
+The CanyonOS API, which your app and the dashboard call, answers only requests that
+carry that key, as `Authorization: Bearer <your api key>`; see [API key](docs/guides/AUTHORIZATION.md).
 
 The complete path, including credentials, requests, and cleanup, is in the
 [CanyonOS documentation](https://canyonos.readthedocs.io/en/latest/). Start with
@@ -183,7 +183,7 @@ The complete path, including credentials, requests, and cleanup, is in the
 
 | Command | What it does |
 |---|---|
-| `deploy` | Build Docker images, launch the workflow, start the dashboard |
+| `deploy` | Build Docker images, launch the workflow, start the CanyonOS API and the dashboard |
 | `stop` | Stop the workflow group and remove its containers |
 | `dashboard` | Open the dashboard, signed in with this workflow group's API key |
 | `convert` | Optional: convert an existing workflow to CanyonOS format using your coding agent |

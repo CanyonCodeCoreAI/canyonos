@@ -47,8 +47,8 @@ export interface RegisteredWorkflowsJob {
   readonly failure_message: string;
 }
 
-/** What the tick runs: the governed spend the LLM gateway enforces, and the prompts made live in
- * the dashboard, which a redeployed controller does not have. */
+/** What the tick runs: the governed spend the LLM gateway enforces, and the prompts made live
+ * through the API, which a redeployed controller does not have. */
 const REGISTERED_WORKFLOW_JOBS: readonly RegisteredWorkflowsJob[] = [
   { job: publish_spend, failure_message: PUBLISH_SPEND_FAILED },
   { job: reconcile_live_prompts, failure_message: RECONCILE_PROMPTS_FAILED },
@@ -94,7 +94,8 @@ export async function for_each_registered_workflow(
 /** Runs the registered-workflow jobs on every running workflow at once, then every
  * `interval_ms`, one job after the other, re-arming after each round ends so a slow round never
  * overlaps the next. The first round is not left for an interval: until it runs, a controller
- * that started from prompts.yaml serves those prompts instead of the ones live in the dashboard. */
+ * that started from prompts.yaml serves those prompts instead of the ones made live through the
+ * API. */
 export function start_registered_workflows_tick(
   interval_ms: number = config.registry.tickIntervalMs,
   jobs: readonly RegisteredWorkflowsJob[] = REGISTERED_WORKFLOW_JOBS

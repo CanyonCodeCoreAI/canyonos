@@ -18,7 +18,7 @@ from ..harness import (
     canyonos,
     cli_value,
     controller_headers,
-    dashboard_containers,
+    stack_containers,
     docker,
     docker_name,
     hash_api_key,
@@ -31,10 +31,10 @@ from ..harness import (
 
 pytestmark = pytest.mark.trait("lifecycle")
 
-DASHBOARD = [
-    "canyonos-dashboard-api",
-    "canyonos-dashboard-db",
-    "canyonos-dashboard-web",
+STACK_CONTAINERS = [
+    "canyonos-api",
+    "canyonos-dashboard",
+    "canyonos-db",
 ]
 REPLICA_SUFFIX = "-[0-9a-f]{8}"
 API_KEY_HASH_KEY = "auth:api_key_hash"
@@ -147,7 +147,7 @@ def test_containers_up(recorder, deployed):
     assert set(containers) == matched, f"unexpected: {set(containers) - matched}"
     stopped = {name: state for name, state in containers.items() if state != "running"}
     assert not stopped, f"not running: {stopped}"
-    assert dashboard_containers(recorder) == DASHBOARD
+    assert stack_containers(recorder) == STACK_CONTAINERS
 
 
 def test_the_global_controller_publishes_the_key_hash(recorder, deployed):

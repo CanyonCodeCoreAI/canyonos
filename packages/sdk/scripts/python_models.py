@@ -4,7 +4,7 @@
 """Write the CLI's types for the API's /v1 routes, packages/cli/canyonos/sdk/models.py.
 
 The input is packages/api/openapi.json cut down to the /v1 paths and the components they
-reference, so a change to the rest of the dashboard API leaves the CLI's types alone.
+reference, so a change to the API's other routes leaves the CLI's types alone.
 Run with `bun run sdk:generate`, which writes openapi.json first.
 """
 

@@ -21,7 +21,7 @@ on:
       - 'packages/ui/**'
       - 'packages/tsconfig/**'
       - 'packages/cli-usage-api/package.json'
-      # The dashboard images install its package.json.
+      # The API and dashboard images install its package.json.
       - 'packages/sdk/package.json'
       - 'examples/**'
       - 'scripts/**'
@@ -41,7 +41,7 @@ on:
       - 'packages/ui/**'
       - 'packages/tsconfig/**'
       - 'packages/cli-usage-api/package.json'
-      # The dashboard images install its package.json.
+      # The API and dashboard images install its package.json.
       - 'packages/sdk/package.json'
       - 'examples/**'
       - 'scripts/**'

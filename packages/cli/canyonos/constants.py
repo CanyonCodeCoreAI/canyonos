@@ -20,7 +20,7 @@ from canyonos_shared.workflow_files import CANYON_DIR, DEPLOYMENT_CONFIG
 
 DEFAULT_REDIS_PORT = 6379
 DEFAULT_DASHBOARD_PORT = 8081
-DEFAULT_DASHBOARD_API_PORT = 8080
+DEFAULT_API_PORT = 8080
 
 _EC2_TOKEN_URL = "http://169.254.169.254/latest/api/token"
 _EC2_PUBLIC_IP_URL = "http://169.254.169.254/latest/meta-data/public-ipv4"

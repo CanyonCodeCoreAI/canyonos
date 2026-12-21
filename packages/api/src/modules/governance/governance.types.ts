@@ -63,7 +63,7 @@ export const SavedAgentRulesSchema = AgentRulesSchema.extend({
   review: ReviewRuleSchema.required().nullable(),
 });
 
-/** `stopped` when stopped from the dashboard, `unknown` before the controller's first sample. */
+/** `stopped` when stopped through the API, `unknown` before the controller's first sample. */
 export const AgentStatusSchema = z.enum(['up', 'down', 'stopped', 'unknown']);
 
 export const AgentSpendSchema = z.object({

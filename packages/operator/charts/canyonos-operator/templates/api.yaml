@@ -1,0 +1,366 @@
+# SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# The CanyonOS API, which every install has: `canyonos deploy` runs each workflow group
+# through it, it takes each workflow's calls, and every client reads it, the dashboard
+# (templates/dashboard.yaml) among them. Its database is templates/database.yaml. Only
+# api.ingress exposes the API outside the cluster: every signed-in user may port-forward
+# to it, and it checks with Kubernetes what each caller may do with a workflow group, and
+# answers a workflow group's calls and routes only with that workflow group's own key,
+# the hash its CanyonProject carries (spec.auth.apiKeyHash).
+{{- $settings := include "canyonos.settings" . | fromYaml }}
+{{- $api := $settings.api }}
+{{- $ns := $api.namespace }}
+{{- $secret := $api.existingSecret | default "canyonos-api" }}
+{{- $apiImage := $api.image | default (include "canyonos.releaseImage" (list . "api")) }}
+{{- $coreImage := .Values.controllerImage | default (include "canyonos.releaseImage" (list . "core")) }}
+{{- $apiIngress := $api.ingress }}
+{{- $apiIngressOn := eq (include "canyonos.setting" (list "api.ingress.enabled" $apiIngress.enabled)) "true" }}
+{{- $apiIngressTLS := or (not (empty $apiIngress.tlsSecretName)) (eq (include "canyonos.setting" (list "api.ingress.tls" $apiIngress.tls)) "true") }}
+{{- /* The API's public base URL, which the URLs it reports start with. */}}
+{{- $apiURL := printf "http://canyonos-api.%s.svc:8080" $ns }}
+{{- if $apiIngressOn }}
+{{- $apiURL = printf "%s://%s" (ternary "https" "http" $apiIngressTLS) (required "api.ingress.host is required when api.ingress.enabled is true" $apiIngress.host) }}
+{{- end }}
+{{- if eq (include "canyonos.setting" (list "api.createNamespace" $api.createNamespace)) "true" }}
+# Kept on uninstall, as Postgres's data in it is.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $ns }}
+  labels:
+    {{- include "canyonos.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+---
+{{- end }}
+{{- range (include "canyonos.keptNamespaces" . | fromYaml).names }}
+# The API's namespace up to v0.2.4, kept with the Postgres disk and Secret in it until
+# their data is moved and it is deleted by hand. Rendered until v0.2.6.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ . }}
+  labels:
+    {{- include "canyonos.labels" $ | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+---
+{{- end }}
+{{- if not $api.existingSecret }}
+{{- /* Generated on install, then kept: upgrades read it back (lookup) and an uninstall
+leaves it, as it leaves Postgres's data. Tools that render without the cluster (helm
+template, Argo CD) cannot read it back and would make a new password Postgres refuses:
+they set api.existingSecret instead. */}}
+{{- $existing := lookup "v1" "Secret" $ns $secret }}
+{{- /* Up to v0.2.4 it was Secret canyonos-dashboard, in dashboard.namespace: its values
+carry over, so the Redis passwords the API stored stay readable (until v0.2.6). */}}
+{{- range $legacyNamespace := uniq (compact (list $ns (dig "namespace" "" (.Values.dashboard | default dict)) "canyonos-dashboard")) }}
+{{- if not $existing }}
+{{- $existing = lookup "v1" "Secret" $legacyNamespace "canyonos-dashboard" }}
+{{- end }}
+{{- end }}
+{{- $redisPasswordKey := randAlphaNum 48 | b64enc }}
+{{- if $existing }}
+{{- /* Added after the first releases: a Secret made before it gets one on upgrade. */}}
+{{- $redisPasswordKey = index $existing.data "redis-password-key" | default $redisPasswordKey }}
+{{- end }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $secret }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "canyonos.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+data:
+  {{- if $existing }}
+  db-password: {{ index $existing.data "db-password" }}
+  {{- else }}
+  db-password: {{ randAlphaNum 32 | b64enc }}
+  {{- end }}
+  redis-password-key: {{ $redisPasswordKey }}
+---
+{{- end }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: canyonos-api
+  namespace: {{ $ns }}
+  labels:
+    {{- include "canyonos.labels" . | nindent 4 }}
+spec:
+  selector: {app.kubernetes.io/name: canyonos-api}
+  ports: [{name: http, port: 8080, targetPort: 8080}]
+---
+# Every signed-in user may port-forward to the CanyonOS API, as `canyonos deploy` does;
+# the API checks with Kubernetes what each one may do. Port-forward can't be limited to
+# one pod, so it reaches every pod here; Postgres still needs its password.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: canyonos-api-forward
+  namespace: {{ $ns }}
+  labels:
+    {{- include "canyonos.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [services]
+    resourceNames: [canyonos-api]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [pods/portforward]
+    verbs: [get, create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: canyonos-api-forward
+  namespace: {{ $ns }}
+  labels:
+    {{- include "canyonos.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: canyonos-api-forward
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: system:authenticated
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: canyonos-api
+  namespace: {{ $ns }}
+  labels:
+    {{- include "canyonos.labels" . | nindent 4 }}
+spec:
+  # One: it migrates its database on start, with no lock between replicas, and holds
+  # each deploy's progress in memory.
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/name: canyonos-api}
+  template:
+    metadata:
+      labels:
+        {{- include "canyonos.podLabels" (list . (dict "app.kubernetes.io/name" "canyonos-api" "app.kubernetes.io/part-of" "canyonos")) | trim | nindent 8 }}
+    spec:
+      serviceAccountName: canyonos-api
+      # Only the api container gets the service account's token (kube-api-access).
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        {{- if eq (include "canyonos.fixedUsers" .) "true" }}
+        # bun in the api image. The core image has no user of its own, so core runs as
+        # bun too, and both may change what the other writes in /workspace.
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        {{- end }}
+        seccompProfile: {type: RuntimeDefault}
+      {{- with include "canyonos.podExtras" (list . $api) | trim }}
+      {{- . | nindent 6 }}
+      {{- end }}
+      initContainers:
+        # Runs the canyonos_core.cli commands the API queues in /workspace/.canyonos/jobs
+        # (validating and unpacking a workflow, the deploy's plan, the build's upload),
+        # with no Kubernetes token and no port. An init container that keeps running (a
+        # sidecar): it is up before the API starts, and stops after it.
+        - name: core
+          image: {{ $coreImage }}
+          imagePullPolicy: {{ $api.pullPolicy }}
+          restartPolicy: Always
+          command: [python, -m, canyonos_core.cli, job-worker, --queue, /workspace/.canyonos/jobs]
+          workingDir: /workspace
+          env:
+            # No home of its own: the image has no such user.
+            - {name: HOME, value: /tmp}
+          resources:
+            {{- toYaml $api.resources.core | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: workspace, mountPath: /workspace}
+            - {name: core-tmp, mountPath: /tmp}
+      containers:
+        - name: api
+          image: {{ $apiImage }}
+          imagePullPolicy: {{ $api.pullPolicy }}
+          # As `canyonos serve` runs it on Docker, plus the projects the operator lists.
+          env:
+            {{- if $settings.database.url }}
+            - name: DATABASE_URL
+              valueFrom: {secretKeyRef: {name: canyonos-api-database, key: url}}
+            {{- else }}
+            - name: DB_PASSWORD
+              valueFrom: {secretKeyRef: {name: {{ $secret }}, key: db-password}}
+            - {name: DATABASE_URL, value: "postgresql://canyonos:$(DB_PASSWORD)@canyonos-db:5432/canyonos"}
+            {{- end }}
+            # Encrypts a Redis password the API stores; projects the operator lists keep
+            # theirs in its list, but the API refuses to start without the key.
+            - name: REDIS_PASSWORD_ENCRYPTION_KEY
+              valueFrom: {secretKeyRef: {name: {{ $secret }}, key: redis-password-key}}
+            - {name: LOG_LEVEL, value: info}
+            - {name: PORT, value: "8080"}
+            - {name: API_URL, value: {{ $apiURL | quote }}}
+            # Workflow groups run on this cluster, never on Docker.
+            - {name: CANYONOS_TARGET, value: kubernetes}
+            - {name: DOCKER_SOCKET, value: ""}
+            - {name: CANYONOS_PROJECTS_FILE, value: /etc/canyonos/projects/projects.json}
+            - {name: METRICS_RAW_RETENTION_DAYS, value: {{ $api.metricsRawRetentionDays | quote }}}
+            - {name: METRICS_ROLLUP_RETENTION_DAYS, value: {{ $api.metricsRollupRetentionDays | quote }}}
+            - {name: LOGS_RETENTION_DAYS, value: {{ $api.logsRetentionDays | quote }}}
+            - {name: LOGS_WARNING_RETENTION_DAYS, value: {{ $api.logsWarningRetentionDays | quote }}}
+          ports: [{name: http, containerPort: 8080}]
+          readinessProbe:
+            httpGet: {path: /v1/readyz, port: 8080}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /v1/healthz, port: 8080}
+            periodSeconds: 20
+            failureThreshold: 6
+          resources:
+            {{- toYaml $api.resources.api | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: projects, mountPath: /etc/canyonos/projects, readOnly: true}
+            - {name: workspace, mountPath: /workspace}
+            - {name: api-tmp, mountPath: /tmp}
+            - {name: kube-api-access, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}
+      volumes:
+        # Written by the operator once the first project's Redis is ready.
+        - name: projects
+          secret: {secretName: canyonos-api-projects, optional: true}
+        # Every workflow group's uploaded files, in /workspace/<workflow_group_id>, and
+        # the job queue. Lost with the pod: the API then rebuilds its workflow groups from
+        # their CanyonProjects, and the next `canyonos deploy` uploads the files again.
+        - name: workspace
+          emptyDir: {sizeLimit: {{ $api.workspaceSize }}}
+        - {name: api-tmp, emptyDir: {}}
+        - {name: core-tmp, emptyDir: {}}
+        # What Kubernetes mounts into every container when automountServiceAccountToken
+        # is on: a token it renews, the cluster's CA and the namespace.
+        - name: kube-api-access
+          projected:
+            sources:
+              - serviceAccountToken: {path: token, expirationSeconds: 3607}
+              - configMap:
+                  name: kube-root-ca.crt
+                  items: [{key: ca.crt, path: ca.crt}]
+              - downwardAPI:
+                  items:
+                    - path: namespace
+                      fieldRef: {apiVersion: v1, fieldPath: metadata.namespace}
+---
+# The API takes requests from the dashboard, and telemetry from each project's global
+# controller, in any namespace. A port-forward, as the CLI opens, is not subject to
+# NetworkPolicy. With its Ingress, it takes requests from anywhere: the ingress
+# controller may run in any namespace or on the nodes' network, and the Ingress already
+# exposes the API to everyone the controller serves.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: canyonos-api
+  namespace: {{ $ns }}
+  labels:
+    {{- include "canyonos.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: canyonos-api}
+  policyTypes: [Ingress]
+  ingress:
+    {{- if $apiIngressOn }}
+    - ports: [{port: 8080}]
+    {{- else }}
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: canyonos-dashboard}
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: canyonos-gc}
+            matchExpressions: [{key: canyonos.canyoncode.ai/project, operator: Exists}]
+      ports: [{port: 8080}]
+    {{- end }}
+{{- if $apiIngressOn }}
+---
+# The API at api.ingress.host, through the cluster's ingress controller, its class the
+# one named (or the cluster's default). The controller, its load balancer, DNS and
+# certificates stay the cluster owner's.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: canyonos-api
+  namespace: {{ $ns }}
+  labels:
+    {{- include "canyonos.labels" . | nindent 4 }}
+  {{- with $apiIngress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with $apiIngress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- if $apiIngress.tlsSecretName }}
+  tls: [{hosts: [{{ $apiIngress.host | quote }}], secretName: {{ $apiIngress.tlsSecretName | quote }}}]
+  {{- else if $apiIngressTLS }}
+  # The controller's own certificate: an empty entry, which OpenShift makes an edge
+  # Route with its router's certificate.
+  tls: [{}]
+  {{- end }}
+  rules:
+    - host: {{ $apiIngress.host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: canyonos-api
+                port: {number: 8080}
+{{- end }}
+---
+# The operator keeps the list of projects in one Secret here and may change nothing else.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: canyonos-api-registry
+  namespace: {{ $ns }}
+  labels:
+    {{- include "canyonos.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [canyonos-api-projects]
+    verbs: [get, update]
+  # Create cannot be limited by name; the operator creates only that one.
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: canyonos-api-registry
+  namespace: {{ $ns }}
+  labels:
+    {{- include "canyonos.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: canyonos-api-registry
+subjects:
+  - kind: ServiceAccount
+    name: canyonos-controller-manager
+    namespace: {{ .Release.Namespace }}

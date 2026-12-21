@@ -1,7 +1,7 @@
 # OTel Collector
 
-The Global Controller stores CanyonOS traces, metrics and logs in the dashboard's
-Postgres itself. The OpenTelemetry Collector sends the same telemetry to the other
+The Global Controller stores CanyonOS traces, metrics and logs in the CanyonOS API's
+database itself. The OpenTelemetry Collector sends the same telemetry to the other
 receivers in [`otel.destinations`](../guides/WORKFLOW_CONFIG.md#oteldestinations). It
 runs only when there is at least one.
 
@@ -25,7 +25,7 @@ controller metrics, the [machine metrics poller](MACHINE_METRICS_POLLER.md)'s
 ## How it works
 
 1. Every poll, the Global Controller reads the telemetry from Redis and shapes each
-   span, log and metric sample into a record of the dashboard's tables.
+   span, log and metric sample into a record of the CanyonOS API's tables.
 2. It inserts the records into Postgres. A span already stored is left as it is, and a
    stored log only gains a service name it was missing, so reading the same future
    twice adds nothing. Each metric sample is also added to
@@ -38,9 +38,9 @@ Metrics and the Global Controller's own logs go as they are read.
 
 ## Failure model
 
-- The dashboard is optional. If its Postgres does not answer after three tries, the
-  Global Controller logs it once, skips the writes and tries again 30 seconds later. That
-  telemetry is not stored. Cleanup and the collector carry on.
+- The Global Controller runs without the database. If it does not answer after three
+  tries, the Global Controller logs it once, skips the writes and tries again 30 seconds
+  later. That telemetry is not stored. Cleanup and the collector carry on.
 - If the collector does not take a batch after three tries, the Global Controller logs
   it. A request's spans and logs stay in Redis and go again on the next cycle. Metrics
   and the Global Controller's own logs are not sent again.
@@ -49,23 +49,26 @@ Metrics and the Global Controller's own logs go as they are read.
 - The collector retries a destination that fails, with its own defaults.
 - A collector that exits is restarted by the `ProcessSupervisor`.
 
-## Destinations and dashboard
+## Destinations and the CanyonOS API
 
 The Global Controller builds the collector's config from the list in three steps:
 
 1. Take `otel.destinations` from `workflow_group.yaml`, with `${VAR}` expanded, and
-   drop any that points at the local dashboard.
+   drop any that points at the local CanyonOS API (`http://canyonos-api:8080`, or
+   `http://canyonos-dashboard-api:8080`, its name before 0.2.5, until v0.2.6).
 2. Drop destinations the orchestrator says the Global Controller cannot reach: on
    Kubernetes, those on `host.docker.internal`, since a cluster has no way back to the
    laptop.
-3. If `CANYONOS_DASHBOARD_OTLP_ENDPOINT` is set (the operator sets it when the cluster
-   has a dashboard), add a `canyonos-dashboard` destination. On Kubernetes this is how
-   telemetry reaches the dashboard, whose API ingests the three signals at `POST
+3. If `CANYONOS_API_OTLP_ENDPOINT` is set (the operator sets it to the cluster's
+   CanyonOS API), add a `canyonos-api` destination. Until v0.2.6 the Global Controller
+   also reads it as `CANYONOS_DASHBOARD_OTLP_ENDPOINT`, its name before 0.2.5. On
+   Kubernetes this is how telemetry reaches the CanyonOS API, which ingests the three
+   signals at `POST
    /v1/workflow-groups/<workflow_group_id>/traces`, `/metrics` and `/logs`, with no key,
    and stores only what carries that workflow group's ID. The Global Controller writes
    to the CanyonOS API's database itself only when `DATABASE_URL` names
-   one; the operator sets it empty, so on Kubernetes telemetry reaches the dashboard
-   only this way.
+   one; the operator sets it empty, so on Kubernetes telemetry reaches the API only this
+   way.
 
 A config reload that changes the destinations rewrites the config and restarts the
 collector. With no destinations left, it stops.

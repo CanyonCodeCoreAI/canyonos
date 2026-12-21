@@ -7,8 +7,8 @@ Redis's data volume and the state of its deploy in its record under
 no-op, and `canyonos status` and `canyonos logs` then exit 3 for nothing running. `canyonos clean` removes the agents'
 images and the whole record and keeps a port, the workflow's `.canyon`: it cleans the
 workflow group, not its workflows. This runs last; the container logs are collected first, because
-stop removes them. What stop does to the shared dashboard is
-scenarios/test_shared_dashboard.py's.
+stop removes them. What stop does to the shared stack is
+scenarios/test_shared_stack.py's.
 
 Each run stages the workflow under a new workflow group id, so its images get new names;
 the clean here is the run's final teardown and keeps them from piling up. Only the

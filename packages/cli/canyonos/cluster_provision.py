@@ -281,7 +281,7 @@ def remove_context(cluster):
 def install_canyonos(cluster, chart_version, values=()):
     """Install CanyonOS of `chart_version` from the chart its release published, on
     the cluster, with `values` (Helm `--set` arguments) added, and Helm waiting until
-    the operator, the builder and the dashboard are ready. Run again, it upgrades it."""
+    the operator, the builder and the CanyonOS API are ready. Run again, it upgrades it."""
     helm = tools.path(tools.HELM)
     result = subprocess.run(
         [str(helm), "upgrade", "--install", "canyonos", CHART,
@@ -303,7 +303,7 @@ def install_canyonos(cluster, chart_version, values=()):
 
 
 def empty_cluster(cluster):
-    """Delete the namespaces CanyonOS workflows and its dashboard run in, so their
+    """Delete the namespaces CanyonOS workflows and its API run in, so their
     disks and load balancers are removed by the cluster before it is deleted. Returns
     False when the cluster couldn't be reached to do so."""
     found = kubectl(
@@ -319,7 +319,8 @@ def empty_cluster(cluster):
             timeout=60,
         )
         return reachable.returncode == 0
-    namespaces = sorted(set(found.stdout.split()) | {"canyonos-dashboard"})
+    # canyonos-dashboard: the API's up to 0.2.4, which an upgrade keeps (until v0.2.6).
+    namespaces = sorted(set(found.stdout.split()) | {"canyonos", "canyonos-dashboard"})
     kubectl(
         ["--context", cluster.context, "delete", "namespace", *namespaces,
          "--ignore-not-found", "--wait", "--timeout=10m"],
@@ -677,7 +678,7 @@ def choose_install():
                 (
                     INSTALL,
                     f"Yes, the published CanyonOS {env.PROD_CHART_VERSION}",
-                    "The operator, builder and dashboard of that release.",
+                    "The operator, builder, CanyonOS API and dashboard of that release.",
                 ),
                 (
                     SKIP_INSTALL,

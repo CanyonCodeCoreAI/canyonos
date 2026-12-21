@@ -142,7 +142,7 @@ that workflow's folder, but for `config/`, which is the record's.
 
 ### Prompt edits in `prompts.yaml` don't apply
 
-**Cause:** once a prompt exists, the dashboard owns it. `prompts.yaml` only adds new
+**Cause:** once a prompt exists, the CanyonOS API owns it. `prompts.yaml` only adds new
 prompts; edits to existing ones are ignored without a message.
 
 **Solution:** change existing prompts in the dashboard: open the prompt, create a new
@@ -187,17 +187,19 @@ If no other workflow group runs, `canyonos stop --all` removes the leftovers in 
 
 **Cause:** lines such as `#7 CANCELED` and `context canceled` are noise from Docker
 stopping the other build steps. The real cause is always on the line that starts with
-`✗ Root Cause:`. The dashboard may be left half running afterwards.
+`✗ Root Cause:`. The CanyonOS API, its database and the dashboard may be left half
+running afterwards.
 
-**Solution:** fix what the `Root Cause` line names, then stop the half-running dashboard
-without deleting its data, and deploy again:
+**Solution:** fix what the `Root Cause` line names, then stop the half-running stack and
+deploy again:
 
 ```bash
-docker compose -p canyonos-dashboard stop
+docker compose -p canyonos-stack stop
 canyonos deploy <workflow folder>...
 ```
 
-**Warning:** use `stop`, not `down`. `down` deletes the dashboard's data.
+The database keeps its data in the Docker volume `canyonos-db-data`, which only
+`canyonos clean --all` removes.
 
 ### Pressing Ctrl-C didn't cancel the deploy
 
@@ -263,7 +265,7 @@ How the key works is in [API key](AUTHORIZATION.md).
 
 ### `deploy` warns that the workflow group has no API key
 
-`This workflow group has no API key: anyone who reaches the CanyonOS API can call its workflows and its dashboard routes. Set one with --api-key <key>.`
+`This workflow group has no API key: anyone who reaches the CanyonOS API can call its workflows and read or change them. Set one with --api-key <key>.`
 
 **Cause:** the workflow group's record has no `api_key` and `CANYONOS_API_KEY` is not
 set, or the run passed `--no-api-key`. Nothing is checked for this workflow group.
@@ -408,10 +410,10 @@ curl -s -H "Authorization: Bearer <your api key>" http://127.0.0.1:8080/status/<
 
 ### The logs show `The CanyonOS API's database is not answering`
 
-**Cause:** the dashboard isn't running, so the workflow group can't store its monitoring data.
-Requests aren't affected.
+**Cause:** the CanyonOS API's database isn't running, so the workflow group can't store
+its monitoring data. Requests aren't affected.
 
-**Solution:** start the dashboard with `canyonos serve`, or ignore these lines.
+**Solution:** start it with `canyonos serve`, or ignore these lines.
 
 ## Results of agent calls
 
@@ -449,9 +451,9 @@ total = sum(counts)
 
 ## Dashboard
 
-The dashboard keeps its data in a Docker volume that survives `canyonos stop` and
-`canyonos clean`. It's only lost through `docker compose ... down` or
-`canyonos clean --all`.
+The dashboard shows what the CanyonOS API keeps in its database. That database keeps its
+data in the Docker volume `canyonos-db-data`, which survives `canyonos stop`,
+`canyonos clean` and `docker compose ... down`. Only `canyonos clean --all` removes it.
 
 ### The dashboard won't start because its port is taken
 
@@ -470,19 +472,16 @@ canyonos serve
 
 ### The dashboard keeps running after `stop`
 
-**Cause:** you started the dashboard on its own with `canyonos serve`. `stop` only stops
-the dashboard as part of stopping a workflow group, so it prints `! No workflow group is running.`
-and leaves it up.
+**Cause:** you started the CanyonOS API and the dashboard on their own with
+`canyonos serve`. `stop` only stops them as part of stopping a workflow group, so it
+prints `! No workflow group is running.` and leaves them up.
 
-**Solution:** stop it directly. Its data is kept, and `canyonos serve` starts it again
-later:
+**Solution:** stop them directly. The database's data is kept, and `canyonos serve`
+starts them again later:
 
 ```bash
-docker compose -p canyonos-dashboard stop
+docker compose -p canyonos-stack stop
 ```
-
-**Warning:** use `stop`, never `down`. `down` deletes the dashboard's data, so the next
-`serve` starts empty.
 
 ### A copied folder deploys into the workflow group it was copied from
 
@@ -507,13 +506,13 @@ from one of its workflow folders on the machine that holds it.
 
 ### The dashboard shows `registry.redis_auth_failed` for a workflow group
 
-`This workflow group's Redis refused the password the dashboard holds for it.`
+`This workflow group's Redis refused the password the CanyonOS API holds for it.`
 
-**Cause:** the password the dashboard holds for the workflow group no longer matches the
-workflow group's Redis.
+**Cause:** the password the CanyonOS API holds for the workflow group no longer matches
+the workflow group's Redis.
 
 **Solution:** run `canyonos deploy --workflow-group <workflow group>` from any folder.
-The deploy registers the current password with the dashboard.
+The deploy registers the current password with the CanyonOS API.
 
 ## Kubernetes
 
@@ -578,18 +577,21 @@ Start at step 1 and stop at the first step that fixes your problem.
 
 1. **Retry** after checking that `docker info` works.
 2. **Stop the workflow group:** `canyonos stop` in one of its workflow folders. Images
-   and dashboard data are kept.
-3. **Stop the dashboard:** `docker compose -p canyonos-dashboard stop`, if `stop` left
-   it running. Its data is kept.
+   and the database's data are kept.
+3. **Stop the CanyonOS API, its database and the dashboard:**
+   `docker compose -p canyonos-stack stop`, if `stop` left them running. The data is
+   kept.
 4. **Remove a failed deploy's leftovers:** `docker rm -f` the workflow group's
    `-redis-localhost` and `-metrics-localhost` containers, then `canyonos stop`. Find
    them with `docker ps -a --filter name=canyonos-<folder name>-`.
 5. **Stop everything:** `canyonos stop --all` stops every workflow group on the machine,
-   including ones whose workflow folders are gone, and the dashboard.
+   including ones whose workflow folders are gone, the CanyonOS API, its database and
+   the dashboard.
 6. **Remove one workflow group:** `canyonos clean` in one of its workflow folders also
    deletes its images and its record, settings included.
 7. **Remove CanyonOS completely:** `canyonos clean --all`. **Warning:** this deletes
-   every workflow group, the dashboard and its data, all CanyonOS images, and `~/.canyonos`.
+   every workflow group, the CanyonOS API, its database and data, the dashboard, all
+   CanyonOS images, and `~/.canyonos`.
    Use it only before uninstalling.
 
 ## Report a bug
@@ -603,4 +605,4 @@ Include these so the team can reproduce it:
 - For deploy problems, the output of `canyonos deploy -v`. For runtime or config
   problems, `canyonos logs --no-follow --tail 100`
 - Any log file the error points to, such as
-  `~/.canyonos/dashboard/logs/serve-<timestamp>.log`
+  `~/.canyonos/stack/logs/serve-<timestamp>.log`

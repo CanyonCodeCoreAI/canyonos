@@ -13,6 +13,7 @@ import { governanceRoutes } from '../governance/governance.routes';
 import { metricsRoutes } from '../metrics/metrics.routes';
 import { monitoringRoutes } from '../monitoring/monitoring.routes';
 import { promptsRoutes } from '../prompts/prompts.routes';
+import { WorkflowGroupRegistrationSchema } from '../registry/registry.types';
 import { requestsRoutes } from '../requests/requests.routes';
 import { runtimeRoutes } from '../runtime/runtime.routes';
 import { scalingRoutes } from '../scaling/scaling.routes';
@@ -35,13 +36,12 @@ import {
   list_workflows,
   put_workflow,
   put_workflow_group,
-  register_dashboard,
+  register_workflows,
   rotate_redis_password,
   set_finishing,
 } from './workflow-groups.service';
 import {
   AgentParams,
-  DashboardRegistrationSchema,
   LogsQuery,
   TailQuery,
   WORKFLOW_GROUP_MODELS,
@@ -74,6 +74,35 @@ const GZIP_BODY = {
     '`.env` file.',
   content: { 'application/gzip': { schema: { type: 'string', format: 'binary' } } },
 } as const;
+
+const registration_schemas = {
+  params: WorkflowGroupParams,
+  // Optional: Docker needs it (422 without), Kubernetes has the operator's registry instead.
+  body: WorkflowGroupRegistrationSchema.optional(),
+  response: {
+    200: 'RegisteredWorkflows',
+    ...refusals,
+    404: refused,
+    409: refused,
+    500: refused,
+  },
+} as const;
+
+const REGISTRATION_DESCRIPTION =
+  'Stores the name of each workflow, by `workflow_id`, with the Redis connection of the ' +
+  'workflow group. The connection includes the container name, port and password. It also ' +
+  'includes a client certificate when Redis accepts only TLS. `canyonos deploy` calls ' +
+  'this route after it creates the Global Controller container and before it starts it. ' +
+  'The API does not connect to Redis during this call. The status route and the workflow ' +
+  'routes use the connection once the deploy runs.\n\nReturns the workflows with the names ' +
+  'the API knows them by. A workflow that is already registered keeps its name. To move a ' +
+  'workflow from another workflow group, the caller must also open that group with its key, ' +
+  'the deploy key, or because it has no key. Otherwise the API returns 409 ' +
+  '`registry.workflow_taken`.\n\nOn Docker, the body is required. A request without a body ' +
+  'returns 422 `workflow_groups.registration_required`. Returns 404 if the workflow group ' +
+  'has no container or upload. On Kubernetes, the registry of the operator already lists ' +
+  'the workflow group. The API ignores the body and returns the workflows it knows for the ' +
+  'group.';
 
 /** Bun cuts a request its handler leaves silent for 30 s; a stop, an upload's check or a log
  * read can take longer, each bounded by its own timeout instead. */
@@ -315,7 +344,7 @@ export const workflowGroupsRoutes = new Elysia({ prefix: PREFIX, name: 'workflow
           'today a request waiting for approval, as `{request_id, status: ' +
           '"waiting_for_approval", question}` with `question` shaped like an entry of ' +
           "`GET /status/<request_id>`'s `questions`. Nothing is replayed; read " +
-          '`/status` on connecting. 409 while the dashboard knows no Redis of the deploy.',
+          '`/status` on connecting. 409 while the API knows no Redis of the deploy.',
       },
     }
   )
@@ -426,42 +455,37 @@ export const workflowGroupsRoutes = new Elysia({ prefix: PREFIX, name: 'workflow
     }
   )
   .put(
-    '/:workflow_group_id/dashboard',
-    ({ params, body, opened }) => register_dashboard(params.workflow_group_id, body, opened),
+    '/:workflow_group_id/registration',
+    ({ params, body, opened }) => register_workflows(params.workflow_group_id, body, opened),
     {
-      params: WorkflowGroupParams,
-      // Optional: Docker needs it (422 without), Kubernetes has the operator's registry instead.
-      body: DashboardRegistrationSchema.optional(),
-      response: {
-        200: 'DashboardWorkflows',
-        ...refusals,
-        404: refused,
-        409: refused,
-        500: refused,
-      },
+      ...registration_schemas,
       detail: {
         ...doc,
-        operationId: 'putWorkflowGroupDashboard',
-        summary: 'Register workflows with the dashboard',
-        description:
-          'Stores the name of each workflow, by `workflow_id`, with the Redis connection of the ' +
-          'workflow group. The connection includes the container name, port and password. It also ' +
-          'includes a client certificate when Redis accepts only TLS. `canyonos deploy` calls ' +
-          'this route after it creates the Global Controller container and before it starts it. ' +
-          'The API does not connect to Redis during this call. The status route and the dashboard ' +
-          'use the connection once the deploy runs.\n\nReturns the workflows with their dashboard ' +
-          'names. A workflow that is already registered keeps its name. To move a workflow from ' +
-          'another workflow group, the caller must also open that group with its key, the deploy ' +
-          'key, or because it has no key. Otherwise the API returns 409 ' +
-          '`registry.workflow_taken`.\n\nOn Docker, the body is required. A request without a body ' +
-          'returns 422 `workflow_groups.registration_required`. Returns 404 if the workflow group ' +
-          'has no container or upload. On Kubernetes, the registry of the operator already lists ' +
-          'the workflow group. The API ignores the body and returns the workflows the dashboard ' +
-          'knows for the group.',
+        operationId: 'putWorkflowGroupRegistration',
+        summary: 'Register workflows with the CanyonOS API',
+        description: REGISTRATION_DESCRIPTION,
       },
     }
   )
-  // What the dashboard reads and sets of one workflow; these take the API key.
+  // The registration's old path, which the CLI of v0.2.4 and older calls; until v0.2.6.
+  .put(
+    '/:workflow_group_id/dashboard',
+    ({ params, body, opened }) => register_workflows(params.workflow_group_id, body, opened),
+    {
+      ...registration_schemas,
+      detail: {
+        ...doc,
+        operationId: 'putWorkflowGroupDashboard',
+        summary: 'Register workflows with the CanyonOS API (deprecated)',
+        description:
+          'Deprecated, and removed in v0.2.6: call ' +
+          '`PUT /v1/workflow-groups/{workflow_group_id}/registration`, which answers the same.' +
+          `\n\n${REGISTRATION_DESCRIPTION}`,
+        deprecated: true,
+      },
+    }
+  )
+  // What a client reads and sets of one workflow; these take the workflow group's key.
   .use(requestsRoutes)
   .use(metricsRoutes)
   .use(monitoringRoutes)

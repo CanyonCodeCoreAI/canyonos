@@ -26,7 +26,7 @@ BEARER_PLACEHOLDER = '-H "Authorization: Bearer <your api key>"'
 
 NO_KEY_WARNING = (
     "This workflow group has no API key: anyone who reaches the CanyonOS API can call "
-    "its workflows and its dashboard routes. Set one with --api-key <key>."
+    "its workflows and read or change them. Set one with --api-key <key>."
 )
 HTTPS_NEEDS_KEY = (
     "`https: true` serves this workflow group's workflows to anyone on the internet, "

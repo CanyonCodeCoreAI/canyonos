@@ -11,8 +11,8 @@ A Bun + Turborepo workspace (TypeScript) and a uv workspace (Python) in one repo
 | `packages/core`          | Runtime: controllers, LLM gateway, policy, telemetry (`canyonos_core`) | Python                   |
 | `packages/core/shared`   | Values the CLI, core and agent images share (`canyonos_shared`)        | Python                   |
 | `packages/cli`           | The `canyonos` command line                                            | Python                   |
-| `packages/api`           | Dashboard API, and the API the CLI runs Docker workflow groups through | TypeScript (Bun)         |
-| `packages/web`           | Dashboard frontend                                                     | TypeScript (React, Vite) |
+| `packages/api`           | The CanyonOS API: every call, deploy and read goes through it          | TypeScript (Bun)         |
+| `packages/web`           | The dashboard: an optional web app on the CanyonOS API                 | TypeScript (React, Vite) |
 | `packages/ui`            | Shared React components for `web`                                      | TypeScript (React)       |
 | `packages/operator`      | Kubernetes operator that runs workflow groups in a cluster             | Go                       |
 | `packages/cli-usage-api` | Receives CLI usage reports and `canyonos feedback`                     | TypeScript (Bun)         |
@@ -61,6 +61,7 @@ Run `bun run check` and the E2E suite that covers the change before calling it d
   - _orchestrator_: what starts, replaces and removes an agent's replicas; on Docker and EC2, CanyonOS's own reconciler; on Kubernetes, the operator and Kubernetes. The Global Controller decides how many replicas each agent should have and asks `gc.orchestrator` (`controller/orchestrator.py`) to run them. Never "replica manager" or "backend", and never call it "replicas", which are the running copies.
   - _workflow_: one folder deployed with `canyonos deploy`, keyed by its `workflow_id`. Never "project" or "folder".
   - _workflow group_: the workflows deployed together, keyed by `workflow_group_id`; `workflow_group` in code. Never "deployment".
+  - _CanyonOS API_: the Bun API in `packages/api`, on `8080`, the one HTTP door to CanyonOS; its Postgres is _the database_. _dashboard_: only the optional web app in `packages/web`, one client of the API like any other. Never call the API or the database part of the dashboard.
   - Names that predate this and stay: stored Redis keys such as `agent_instance:*` and `agent:<name>:instances`, AWS API names such as `run_instances` or `InstanceType`, and Kubernetes and operator names such as the `CanyonProject` resource, its `project_id` and `apply-project`.
 - Name a variable for what it holds, with its subject: `memory_per_call`, not `per_call`. If the code already has a word for that thing, use it rather than a new one: the cap on one replica's calls is `max_workers`, not `replica_limit`.
 - Core modules are also imported as flat modules inside container images. Do not "fix" those fallback imports or the `E402` ignore in `pyproject.toml`.
@@ -95,7 +96,7 @@ When a check fails, put the code behind the interface instead:
 
 ## Reporting CanyonOS bugs
 
-When you hit a bug in CanyonOS itself (the `canyonos` CLI, the runtime or the dashboard), ask your user whether to report it. Only if they agree, run:
+When you hit a bug in CanyonOS itself (the `canyonos` CLI, the runtime, the CanyonOS API or the dashboard), ask your user whether to report it. Only if they agree, run:
 
 ```bash
 canyonos feedback --yes "<what you ran, what you expected, what happened>"

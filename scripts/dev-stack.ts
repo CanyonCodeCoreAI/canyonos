@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * Runs the dashboard on the host for the hot-reload loop: local Postgres through Compose, then
- * the API and Vite in watch mode. A variable set in the shell wins over each default below. With
+ * Runs the CanyonOS API and the dashboard on the host for the hot-reload loop: local Postgres
+ * through Compose, then the API and Vite in watch mode. A variable set in the shell wins over each default below. With
  * `SEED_DEV_DATA=true` the API seeds a demo workflow group, open unless the shell sets
  * `SEED_DEV_API_KEY_HASH`.
  */
