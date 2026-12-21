@@ -348,7 +348,7 @@ def governed(recorder, images, tmp_path_factory):
         )
     finally:
         os.environ.pop("WORKFLOWS_TICK_INTERVAL_MS", None)
-        stop = stop_workflow_group(recorder, directory)
+        stop = stop_workflow_group(recorder, directory, clean=True)
     assert stop is None or stop.code == 0, stop.output[-2000:]
 
 

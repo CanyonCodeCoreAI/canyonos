@@ -340,9 +340,9 @@ def _tear_down(recorder, dirs: dict[str, Path], groups: dict[str, str]) -> None:
     fail naming each stop that failed and each group left with containers."""
     problems = []
     for directory in dirs.values():
-        call = stop_workflow_group(recorder, directory)
+        call = stop_workflow_group(recorder, directory, clean=True)
         if call is not None and call.code != 0:
-            problems.append(f"canyonos stop in {directory}: {call.output[-2000:]}")
+            problems.append(f"canyonos clean in {directory}: {call.output[-2000:]}")
     for group in groups.values():
         left = workflow_group_containers(recorder, group, every=True)
         if left:
@@ -814,7 +814,7 @@ def test_redeploy_without_fixed_ports_moves_past_the_other_workflow_group(
             what=f"machine metrics in {container}",
         )
     finally:
-        stop = stop_workflow_group(recorder, directory)
+        stop = stop_workflow_group(recorder, directory, clean=True)
     assert stop is None or stop.code == 0, stop.output
 
 
@@ -909,7 +909,7 @@ def test_a_starting_dashboard_takes_its_dashboard_port(recorder, fleet):
         published = docker(recorder, ["port", controller]).output.strip()
         assert not published, published
     finally:
-        stop = stop_workflow_group(recorder, directory)
+        stop = stop_workflow_group(recorder, directory, clean=True)
     assert stop is None or stop.code == 0, stop.output
 
 
@@ -934,5 +934,5 @@ def test_the_api_and_a_starting_dashboard_get_their_own_ports(recorder, fleet):
         assert _port_of(route["url"]) == api_port, endpoint
         greets(recorder, directory, "own-port")
     finally:
-        stop = stop_workflow_group(recorder, directory)
+        stop = stop_workflow_group(recorder, directory, clean=True)
     assert stop is None or stop.code == 0, stop.output

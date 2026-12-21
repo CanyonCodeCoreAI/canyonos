@@ -123,7 +123,7 @@ def routed(recorder, images, tmp_path_factory):
             label=qualified(folder, "LabelAgent.label"),
         )
     finally:
-        stop = stop_workflow_group(recorder, directory)
+        stop = stop_workflow_group(recorder, directory, clean=True)
         router.shutdown()
     assert stop is None or stop.code == 0, stop.output[-2000:]
 

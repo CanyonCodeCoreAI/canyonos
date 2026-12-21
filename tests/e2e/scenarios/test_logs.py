@@ -145,7 +145,7 @@ def logs_deploy(recorder, images, tmp_path_factory):
             workflow_id=deployed_workflow_id(api, directory),
         )
     finally:
-        stop = stop_workflow_group(recorder, directory)
+        stop = stop_workflow_group(recorder, directory, clean=True)
         assert stop is None or stop.code == 0, stop.output[-2000:]
 
 

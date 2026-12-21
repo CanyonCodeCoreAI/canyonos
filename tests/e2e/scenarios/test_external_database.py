@@ -154,7 +154,7 @@ def fleet(request, recorder, images, tmp_path_factory) -> Fleet:
     request.addfinalizer(_forget_database_url)
     database_url = _external_database(recorder, request)
     directory = stage(recorder, load_workflow("helloworld"), parent, {})
-    request.addfinalizer(lambda: stop_workflow_group(recorder, directory))
+    request.addfinalizer(lambda: stop_workflow_group(recorder, directory, clean=True))
     return Fleet(directory=directory, database_url=database_url)
 
 

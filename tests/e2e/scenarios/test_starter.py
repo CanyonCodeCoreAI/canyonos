@@ -55,7 +55,7 @@ def starter(recorder, images, tmp_path):
     workflow_dir(directory).mkdir(parents=True)
     canyonos(recorder, ["new-app"], cwd=workflow_dir(directory))
     yield directory
-    stop_workflow_group(recorder, directory)
+    stop_workflow_group(recorder, directory, clean=True)
 
 
 def _deploy(recorder, directory, check=True):

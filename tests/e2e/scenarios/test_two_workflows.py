@@ -70,7 +70,7 @@ def deployment(recorder, images, tmp_path):
         (tmp_path / name).mkdir()
         canyonos(recorder, ["new-app"], cwd=tmp_path / name)
     yield tmp_path
-    stop_workflow_group(recorder, tmp_path)
+    stop_workflow_group(recorder, tmp_path, clean=True)
 
 
 def _workflow_ids(folders):
@@ -376,4 +376,4 @@ def test_two_folders_of_the_same_name_are_two_workflows(recorder, images, tmp_pa
             first = first or routes
             assert routes == first
     finally:
-        stop_workflow_group(recorder, tmp_path)
+        stop_workflow_group(recorder, tmp_path, clean=True)
