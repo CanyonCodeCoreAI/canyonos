@@ -51,6 +51,8 @@ import type {
 const venv_logger = logger.child({ domain: LOG_DOMAINS.WORKFLOW_GROUPS });
 
 const CORE_CLI = [config.workflowGroups.corePython!, '-m', 'canyonos_core.cli'];
+// `run-deploy` without the rest of the CLI, whose imports would stay in memory while it runs.
+const RUN_DEPLOY = [config.workflowGroups.corePython!, '-m', 'canyonos_core.deploy_runner'];
 // In each group folder: what the CLI and this target keep of its Global Controller.
 const STATE_DIR = '.canyonos';
 const CONTROLLER_ENV = 'controller-env.json';
@@ -147,7 +149,7 @@ async function start_controller(controller: VenvController): Promise<void> {
   const started_at_ms = Date.now();
   const log_fd = openSync(join(dir, CONTROLLER_LOG), 'w');
   try {
-    const child = Bun.spawn([...CORE_CLI, 'run-deploy'], {
+    const child = Bun.spawn(RUN_DEPLOY, {
       cwd: group_dir(controller.workflow_group_id),
       env: controller.env,
       detached: true,

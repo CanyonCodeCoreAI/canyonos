@@ -222,3 +222,7 @@ def run(workspace=None, progress_file=PROGRESS_FILE):
     default), keeping its progress in `progress_file`, and return the exit code: 0 when
     this process was asked to stop and the deploy ended, else the deploy's own."""
     return _Runner(workspace or os.getcwd(), progress_file).run()
+
+
+if __name__ == "__main__":
+    sys.exit(run())

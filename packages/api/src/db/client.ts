@@ -49,7 +49,12 @@ if (pglite_socket) {
   // A process that was killed leaves its socket file behind.
   rmSync(pglite_socket, { force: true });
   pglite_server = new PGLiteSocketServer({
-    db: holding_open_queries(await PGlite.create(config.database.url)),
+    db: holding_open_queries(
+      await PGlite.create(config.database.url, {
+        // PGlite holds this whole buffer from its start: 128 MB by default.
+        startParams: [...PGlite.defaultStartParams, '-c', 'shared_buffers=8MB'],
+      })
+    ),
     path: pglite_socket,
     maxConnections: PGLITE_MAX_CONNECTIONS,
   });

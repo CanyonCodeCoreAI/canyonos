@@ -32,12 +32,12 @@ const APPLY_TIMEOUT_MS = 30_000;
 // Status reads while a second connection writes on the PGlite socket.
 const SHARED_SOCKET_ROUNDS = 100;
 
-// `core.sh -m canyonos_core.cli <command> ...`: each call adds a line to calls.log, its command,
-// cwd, CANYONOS_TARGET and env names. `run-deploy` reports itself up, answers each reload, records
-// each signal in the group folder's `signals`, and on TERM reports itself stopped, as run-deploy
-// does, and exits 143.
+// `core.sh -m canyonos_core.cli <command> ...`, or `core.sh -m canyonos_core.deploy_runner` for
+// `run-deploy`: each call adds a line to calls.log, its command, cwd, CANYONOS_TARGET and env names.
+// `run-deploy` reports itself up, answers each reload, records each signal in the group folder's
+// `signals`, and on TERM reports itself stopped, as run-deploy does, and exits 143.
 const CORE_SH = `#!/bin/sh
-command=$3
+command=\${3:-run-deploy}
 echo "$command|$(pwd)|$CANYONOS_TARGET|$(env | sed 's/=.*//' | sort | tr '\\n' ' ')" >> '${calls_log}'
 started=$(date +%s)
 seq=0

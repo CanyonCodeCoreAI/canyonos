@@ -22,9 +22,9 @@ from __future__ import annotations
 import base64
 import json
 import struct
+import threading
 import zlib
 
-import boto3
 from botocore.exceptions import ClientError
 
 from canyonos_core.llm_gateway import bedrock_paths
@@ -111,13 +111,24 @@ class BedrockProvider(Provider):
 
     def __init__(self, cfg):
         super().__init__(cfg)
-        # Explicitly set endpoint_url to bypass AWS_ENDPOINT_URL_BEDROCK_RUNTIME
-        # environment variable that points to this gateway (would create infinite loop)
-        self._client = boto3.client(
-            "bedrock-runtime",
-            region_name=cfg.bedrock_region,
-            endpoint_url=cfg.bedrock_upstream_url,
-        )
+        self._client = None
+        self._client_lock = threading.Lock()
+
+    def _bedrock(self):
+        """The gateway's Bedrock client, made on the first Bedrock call."""
+        with self._client_lock:
+            if self._client is None:
+                # Imported here so a gateway that never calls Bedrock doesn't hold it in memory.
+                import boto3
+
+                # Explicitly set endpoint_url to bypass AWS_ENDPOINT_URL_BEDROCK_RUNTIME
+                # environment variable that points to this gateway (would create infinite loop)
+                self._client = boto3.client(
+                    "bedrock-runtime",
+                    region_name=self.cfg.bedrock_region,
+                    endpoint_url=self.cfg.bedrock_upstream_url,
+                )
+            return self._client
 
     def forward(self, req, subpath, body, added_headers):
         """Run the Bedrock operation named in the path and return its response. The
@@ -127,7 +138,7 @@ class BedrockProvider(Provider):
 
         try:
             if op == "invoke":
-                resp = self._client.invoke_model(
+                resp = self._bedrock().invoke_model(
                     modelId=model_id,
                     body=body,
                     contentType=req.headers.get("Content-Type", "application/json"),
@@ -144,7 +155,7 @@ class BedrockProvider(Provider):
             elif op == "converse":
                 params = json.loads(body)
                 params["modelId"] = model_id
-                resp = self._client.converse(**params)
+                resp = self._bedrock().converse(**params)
 
                 # Return response as JSON
                 response_data = {
@@ -168,7 +179,7 @@ class BedrockProvider(Provider):
             elif op == "converse-stream":
                 params = json.loads(body)
                 params["modelId"] = model_id
-                resp = self._client.converse_stream(**params)
+                resp = self._bedrock().converse_stream(**params)
 
                 pr = GatewayResponse(
                     status=resp.get("ResponseMetadata", {}).get("HTTPStatusCode", 200),
@@ -178,7 +189,7 @@ class BedrockProvider(Provider):
                 return pr
 
             elif op == "invoke-with-response-stream":
-                resp = self._client.invoke_model_with_response_stream(
+                resp = self._bedrock().invoke_model_with_response_stream(
                     modelId=model_id,
                     body=body,
                     contentType=req.headers.get("Content-Type", "application/json"),
