@@ -8,7 +8,8 @@ or refused when it is taken: what reads it back would otherwise look for it wher
 isn't. Any other port starts at the one it had last time, or its default, and moves to
 the next one that is free on every interface (`port_utils.is_port_free`) and claimed by
 nothing else of CanyonOS here: another workflow group's Redis (its state.json), a
-running port-forward (its record), or the CanyonOS API and the dashboard.
+running port-forward (its record), the CanyonOS API and the dashboard, or a process
+that may not have bound its port yet (`port_utils.claimed_ports`).
 
 A command picks its ports and writes them down under `held()`, so two commands at
 the same moment never pick the same one.
@@ -21,7 +22,11 @@ import os
 from canyonos import deployment, ui
 from canyonos.errors import CommandError
 from canyonos.os_support import file_lock
-from canyonos_shared.port_utils import find_free_port
+from canyonos_shared.port_utils import (
+    PORTS_LOCK_FILE,
+    claimed_ports,
+    find_free_port,
+)
 
 STACK = "the CanyonOS stack"
 
@@ -30,9 +35,8 @@ STACK = "the CanyonOS stack"
 def held():
     """Hold the lock every command picks a port under, waiting for one that has it."""
     # Beside `workflows/`, not in it: every entry there is read as a workflow group.
-    home = os.path.dirname(deployment.deployments_dir())
-    os.makedirs(home, exist_ok=True)
-    lock = os.path.join(home, "ports.lock")
+    lock = os.path.expanduser(PORTS_LOCK_FILE)
+    os.makedirs(os.path.dirname(lock), exist_ok=True)
     with file_lock(lock, wait=True):
         yield
 
@@ -62,6 +66,7 @@ def claimed(dashboard_port=None, picking_stack=False):
                     claims[state["redis_port"]] = f"workflow group {name}"
     for name in running_forwards():
         claims[forward_port(name)] = f"the port-forward {name}"
+    claims.update(dict.fromkeys(claimed_ports(), "a process starting here"))
     if picking_stack:
         published = (running_web_port(), running_api_port())
         claims.update({port: STACK for port in published if port})

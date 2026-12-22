@@ -297,16 +297,22 @@ def _tear_down(recorder, workspace: Path, artifacts_dir: Path, *, raise_on_failu
     """Save every container's log under containers/, then run `canyonos clean`, so a
     workflow the `lifecycle` cases do not stop and clean leaves no agent images
     either; nothing is left to clean after they ran. With `raise_on_failure`, a failed
-    clean fails the run with CallFailed, and on venv so does a process it left running."""
+    clean fails the run with CallFailed, and on venv so does a process of its own it left running."""
     try:
         collect_container_logs(recorder, artifacts_dir / "containers")
     except Exception:
         (artifacts_dir / "containers_error.txt").write_text(traceback.format_exc())
+    venv_check = raise_on_failure and recorder.target == "venv"
+    group = deployment_group(recorder, workspace) if venv_check else None
     stop = stop_workflow_group(recorder, workspace, clean=True)
     if raise_on_failure and stop is not None and stop.code != 0:
         raise CallFailed(stop)
-    if raise_on_failure and recorder.target == "venv":
-        running = [name for name in os.listdir(PROCESSES_DIR) if process_pid(name)]
+    if venv_check:
+        running = [
+            name
+            for name in os.listdir(PROCESSES_DIR)
+            if name.startswith(f"{group}-") and process_pid(name)
+        ]
         assert not running, f"canyonos clean left these running: {running}"
 
 

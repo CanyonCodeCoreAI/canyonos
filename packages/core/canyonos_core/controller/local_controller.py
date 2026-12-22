@@ -186,6 +186,15 @@ CGROUP = Path("/sys/fs/cgroup")
 MEMORY_LIMIT_MB = os.environ.get("CANYONOS_MEMORY_LIMIT_MB")
 if MEMORY_LIMIT_MB:
     import psutil
+
+
+def _phys_footprint(pid):
+    """The memory macOS charges to process `pid`, compressed pages included; 0 once it has exited."""
+    info = (ctypes.c_uint64 * 12)()
+    ctypes.CDLL("/usr/lib/libSystem.dylib").proc_pid_rusage(pid, 0, info)
+    return info[9]
+
+
 # A replica only queues a request forwarded to it, so one slower than this to
 # accept it is stuck.
 FORWARD_TIMEOUT_SECONDS = 2
@@ -776,17 +785,19 @@ class LocalController(object):
     def _container_memory(self):
         """Read this replica's memory use and limit, for the metrics heartbeat. On Docker,
         use leaves out file cache the kernel can reclaim and includes swap; on venv, it is
-        the resident memory and swap of this process and its children."""
+        this process's and its children's resident memory and swap on Linux, footprint on macOS."""
         if MEMORY_LIMIT_MB:
             process = psutil.Process()
-            # macOS has no swap per process and refuses another process's full info.
-            memory = [
-                p.memory_full_info() if psutil.LINUX else p.memory_info()
-                for p in [process, *process.children(recursive=True)]
-            ]
+            processes = [process, *process.children(recursive=True)]
             return {
+                # Resident memory falls below the startup reading when macOS compresses idle pages.
                 "canyonos.agent.memory.used": str(
-                    sum(m.rss + getattr(m, "swap", 0) for m in memory)
+                    sum(_phys_footprint(p.pid) for p in processes)
+                    if psutil.MACOS
+                    else sum(
+                        m.rss + m.swap
+                        for m in (p.memory_full_info() for p in processes)
+                    )
                 ),
                 "canyonos.agent.memory.limit": str(int(MEMORY_LIMIT_MB) * 1024 * 1024),
             }
@@ -1985,9 +1996,12 @@ class LocalController(object):
                 data.get("rerun") or "",
             )
             with self._executor_futures_lock:
-                self._agent_queue.append(
-                    ((future_id, origin, agent_name, function, request_id), call_args)
-                )
+                # A call made by a call running here goes first: _drain starts it even at the limit.
+                (
+                    self._agent_queue.appendleft
+                    if parent and not origin
+                    else self._agent_queue.append
+                )(((future_id, origin, agent_name, function, request_id), call_args))
             self._drain()
         else:
             # Register the target as a consumer for any Future args
@@ -2049,15 +2063,19 @@ class LocalController(object):
 
     def _drain(self):
         """Start calls waiting to run on this replica's agent, keeping at most the current
-        limit running at once, oldest first; runs when a call arrives or finishes."""
+        limit running at once, oldest first; runs when a call arrives or finishes. A call
+        made by a call running here starts past the limit, since its parent waits on it."""
         while True:
             with self._executor_futures_lock:
-                if (
-                    not self._agent_queue
-                    or len(self._executor_futures) >= self._max_workers
+                if not self._agent_queue:
+                    return
+                call_info, call_args = self._agent_queue[0]
+                # call_args[7] is the parent; no origin means a call on this replica made it.
+                if len(self._executor_futures) >= self._max_workers and not (
+                    call_args[7] and not call_info[1]
                 ):
                     return
-                call_info, call_args = self._agent_queue.popleft()
+                self._agent_queue.popleft()
                 executor_future = self._executor.submit(
                     self._execute_locally, *call_args
                 )

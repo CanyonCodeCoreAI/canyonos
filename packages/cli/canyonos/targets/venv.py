@@ -55,6 +55,7 @@ from canyonos.os_support import make_private_dir, spawn_detached, write_private_
 from canyonos.routers import tell_routers
 from canyonos.targets import delete_each
 from canyonos_shared import docker_names
+from canyonos_shared.port_utils import claim_ports
 from canyonos_shared.redis_users import PASSWORD_ENV
 
 VENV_DIR = Path.home() / ".canyonos" / "venv"
@@ -147,6 +148,7 @@ def _ensure_api():
     command, cwd = _api_command()
     with ports.held():
         port = ports.pick(8080, "CanyonOS API", ports.claimed())
+        claim_ports([port])
     api_secrets = _stack_secrets(VENV_DIR / "api.env")
     write_private_file(
         VENV_DIR / "api.env",
@@ -250,7 +252,9 @@ def bring_up(key, banner):
         if is_running(workflow_group_status(api)):
             delete_workflow_group(api)
         if redis_port is None:
-            redis_port = ports.pick(kept_port, "Redis", ports.claimed())
+            with ports.held():
+                redis_port = ports.pick(kept_port, "Redis", ports.claimed())
+                claim_ports([redis_port])
         controller_env = {
             REDIS_HOST_ENV: "127.0.0.1",
             REDIS_PORT_ENV: str(redis_port),

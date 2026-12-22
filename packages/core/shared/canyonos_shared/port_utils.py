@@ -25,9 +25,11 @@ A port conflict surfaces in one of two ways, depending on where the caller runs:
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import socket
+import time
 
 # Docker emits the first message for a container-vs-container port clash, and the
 # second when a non-container listener (a stray process, an ssh tunnel, a manual
@@ -45,6 +47,12 @@ PORT_CONFLICT_MARKERS = (
 _CLASHED_PORT = re.compile(r"(?:\d{1,3}(?:\.\d{1,3}){3}|\[[0-9a-fA-F:]*\]):(\d+)")
 
 DEFAULT_MAX_PORT_ATTEMPTS = 500
+# The lock every pick of a port on this machine is made under.
+PORTS_LOCK_FILE = os.path.join("~", ".canyonos", "ports.lock")
+# Ports given to a process on this machine that may not have bound them yet, which a
+# probe would miss, each with when it was claimed, for PORT_CLAIM_SECONDS.
+PORT_CLAIMS_FILE = os.path.join("~", ".canyonos", "port-claims.json")
+PORT_CLAIM_SECONDS = 60
 
 
 def next_port(port: int, skip: frozenset[int] = frozenset()) -> int:
@@ -115,3 +123,27 @@ def find_free_port(
     raise RuntimeError(
         f"no free port found after {max_attempts} attempts starting at {start}"
     )
+
+
+def claimed_ports() -> dict[int, float]:
+    """The ports in PORT_CLAIMS_FILE claimed less than PORT_CLAIM_SECONDS ago, each with
+    when."""
+    try:
+        with open(os.path.expanduser(PORT_CLAIMS_FILE), encoding="utf-8") as f:
+            claims = json.load(f)
+    except FileNotFoundError:
+        return {}
+    now = time.time()
+    return {
+        int(port): at for port, at in claims.items() if now - at < PORT_CLAIM_SECONDS
+    }
+
+
+def claim_ports(ports) -> None:
+    """Add `ports` to PORT_CLAIMS_FILE, claimed now, and drop the claims that lapsed.
+    Called under PORTS_LOCK_FILE's lock, in the hold that picked them."""
+    path = os.path.expanduser(PORT_CLAIMS_FILE)
+    claims = {**claimed_ports(), **dict.fromkeys(ports, time.time())}
+    with open(f"{path}.tmp", "w", encoding="utf-8") as f:
+        json.dump(claims, f)
+    os.replace(f"{path}.tmp", path)

@@ -194,6 +194,8 @@ def _write(records, *statements):
                         keepalives_interval=5,
                         keepalives_count=3,
                         tcp_user_timeout=10_000,
+                        # PGlite runs every connection on one session, where other Global Controllers' prepared statement names clash.
+                        prepare_threshold=None,
                     )
                 with _connection.transaction():
                     for sql in statements:

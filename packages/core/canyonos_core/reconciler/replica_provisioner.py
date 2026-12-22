@@ -5,7 +5,10 @@
 up. Touches only replica records, routing and containers; the controller imports nothing
 from here."""
 
+import contextlib
+import fcntl
 import logging
+import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
@@ -34,11 +37,30 @@ from canyonos_core.reconciler.providers.shared_utils.resource_limits import (
 from canyonos_core.reconciler.replicas import DRAIN_TIMEOUT_SECONDS
 from canyonos_core.reconciler.routing import publish_routing_snapshot
 from canyonos_core.scaling import contract
+from canyonos_shared.port_utils import (
+    PORTS_LOCK_FILE,
+    claim_ports,
+    claimed_ports,
+    is_port_free,
+)
 
 PORT_CLAIM_LOCK_SECONDS = 10
 # How long a removed replica's hourly cost stays, for pricing the spans of calls it ran.
 REPLICA_COST_TTL_SECONDS = 24 * 3600
 logger = logging.getLogger(__name__)
+
+
+@contextlib.contextmanager
+def _ports_lock():
+    """Hold this machine's port lock, the one the CLI picks its ports under."""
+    path = os.path.expanduser(PORTS_LOCK_FILE)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    descriptor = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(descriptor)
 
 
 class ReplicaProvisioner(object):
@@ -463,11 +485,18 @@ class ReplicaProvisioner(object):
             # From the container port, so a replica alone on a machine publishes the port it listens on.
             port = CONTAINER_PORT
             ports = []
-            for _ in fields:
-                while port in used:
-                    port += 1
-                used.add(port)
-                ports.append(port)
+            # Other workflow groups' processes on this machine hold or claim ports too.
+            local = _is_local_host(host)
+            with _ports_lock() if local else contextlib.nullcontext():
+                if local:
+                    used |= claimed_ports().keys()
+                for _ in fields:
+                    while port in used or (local and not is_port_free(port)):
+                        port += 1
+                    used.add(port)
+                    ports.append(port)
+                if local:
+                    claim_ports(ports)
 
             self.redis.hset_multiple(
                 key,

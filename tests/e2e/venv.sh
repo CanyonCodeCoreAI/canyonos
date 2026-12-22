@@ -4,12 +4,13 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 # Runs the E2E check on `target: venv`, without Docker, in a temporary HOME, so your own
-# ~/.canyonos is never touched: each workflow's cases, then each scenario, one at a
-# time, leaving out the ones in SKIP. Needs uv, bun and redis-server. Secrets come from
-# the environment or tests/e2e/.env. Artifacts land in $E2E_ARTIFACTS_DIR (default: a
-# temp directory printed at the end).
+# ~/.canyonos is never touched: each workflow's cases and each scenario, $JOBS at a time
+# (default 5) sharing one CanyonOS API, leaving out the ones in SKIP. One suite runs in
+# the foreground. Needs uv, bun and redis-server. Secrets come from the environment or
+# tests/e2e/.env. Artifacts and each suite's output land in $E2E_ARTIFACTS_DIR (default:
+# a temp directory printed at the end).
 #
-# Usage: tests/e2e/venv.sh [<workflow> | scenarios | scenarios/<file>.py] [pytest args...]
+# Usage: [JOBS=n] tests/e2e/venv.sh [<workflow> | scenarios | scenarios/<file>.py] [pytest args...]
 
 set -euo pipefail
 
@@ -73,7 +74,10 @@ SKIP=(
 )
 
 if [[ $# -eq 0 || $1 == -* ]]; then
-  suites=(tests/e2e/workflows/* tests/e2e/scenarios/test_*.py)
+  # The longest first, so the run doesn't end waiting on one of them.
+  suites=(tests/e2e/workflows/context-propagation tests/e2e/workflows/helloworld
+    tests/e2e/scenarios/test_{human_input,governance,request_limits}.py
+    tests/e2e/workflows/* tests/e2e/scenarios/test_*.py)
 else
   suites=("$1")
   shift
@@ -93,7 +97,7 @@ export HOME
 cleanup() {
   cp "$HOME/.canyonos/venv/api.log" "$ARTIFACTS_DIR/" 2>/dev/null || true
   # What a failed run left running: the API, Global Controllers, Redis and replicas.
-  for pid in $(cat "$HOME"/.canyonos/processes/*/pid 2>/dev/null) \
+  for pid in $(awk 1 "$HOME"/.canyonos/processes/*/pid 2>/dev/null) \
     $(jq -r .pid "$HOME"/.canyonos/venv/api.json "$HOME"/.canyonos/venv/workspace/*/.canyonos/controller.json 2>/dev/null); do
     kill -9 -- "-$pid" 2>/dev/null || kill -9 "$pid" 2>/dev/null || true
   done
@@ -103,21 +107,73 @@ cleanup() {
 }
 trap cleanup EXIT
 
-failed=()
-for suite in "${suites[@]}"; do
-  suite="${suite#tests/e2e/}"
-  [[ $suite == */* ]] || suite="workflows/$suite"
-  [[ " ${SKIP[*]} " == *" tests/e2e/$suite "* ]] && continue
+run_suite() {
+  local suite=$1 tests artifacts
   if [[ $suite == scenarios/* ]]; then
     tests=("tests/e2e/$suite")
   else
     tests=(tests/e2e/cases --workflow="${suite#workflows/}")
   fi
   artifacts="$ARTIFACTS_DIR/$(basename "$suite" .py)"
-  echo "==> $suite"
   # Exit code 5: the arguments select none of this suite's tests.
   uv run --frozen pytest "${tests[@]}" --target=venv "${deselect[@]}" \
     --artifacts-dir="$artifacts" --junitxml="$artifacts/junit.xml" \
-    -o junit_family=xunit2 -p no:cacheprovider "$@" || [[ $? -eq 5 ]] || failed+=("$suite")
+    --basetemp="$HOME/pytest-$(basename "$suite" .py)" \
+    -o junit_family=xunit2 -p no:cacheprovider ${pytest_args[@]+"${pytest_args[@]}"} ||
+    [[ $? -eq 5 ]]
+}
+
+pytest_args=("$@")
+queue=()
+for suite in "${suites[@]}"; do
+  suite="${suite#tests/e2e/}"
+  [[ $suite == */* ]] || suite="workflows/$suite"
+  [[ " ${SKIP[*]} " == *" tests/e2e/$suite "* || " ${queue[*]-} " == *" $suite "* ]] ||
+    queue+=("$suite")
+done
+
+if [[ ${#queue[@]} -eq 1 ]]; then
+  echo "==> ${queue[0]}"
+  run_suite "${queue[0]}"
+  exit
+fi
+
+failed=()
+running=() # pid:suite:start
+reap() {
+  local entry pid suite start still=()
+  for entry in ${running[@]+"${running[@]}"}; do
+    IFS=: read -r pid suite start <<<"$entry"
+    if jobs -rp | grep -qx "$pid"; then
+      still+=("$entry")
+    elif wait "$pid"; then
+      echo "PASS $suite ($(($(date +%s) - start))s)"
+    else
+      echo "FAIL $suite ($(($(date +%s) - start))s): $ARTIFACTS_DIR/$(basename "$suite" .py).log"
+      failed+=("$suite")
+    fi
+  done
+  running=(${still[@]+"${still[@]}"})
+}
+mkdir -p "$ARTIFACTS_DIR"
+for suite in "${queue[@]}"; do
+  while [[ ${#running[@]} -ge ${JOBS:-5} ]]; do
+    sleep 2
+    reap
+  done
+  run_suite "$suite" >"$ARTIFACTS_DIR/$(basename "$suite" .py).log" 2>&1 &
+  running+=("$!:$suite:$(date +%s)")
+  echo "==> $suite"
+  # The first deploy starts the CanyonOS API, which two deploys at once would both start.
+  if [[ $suite == "${queue[0]}" ]]; then
+    until curl -sf "http://127.0.0.1:$(jq -r .port "$HOME/.canyonos/venv/api.json" 2>/dev/null)/v1/healthz" >/dev/null 2>&1; do
+      [[ -n $(jobs -rp) ]] || break
+      sleep 1
+    done
+  fi
+done
+while [[ ${#running[@]} -gt 0 ]]; do
+  sleep 2
+  reap
 done
 [[ ${#failed[@]} -eq 0 ]] || { echo "Failed: ${failed[*]}"; exit 1; }

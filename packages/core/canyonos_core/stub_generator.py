@@ -11,6 +11,7 @@ definitions.
 """
 
 import ast
+import fcntl
 import hashlib
 import json
 import os
@@ -799,14 +800,18 @@ def agent_base_image(workflow_dir):
 
 def _ensure_venv(path, python_version, install, run):
     """Make a venv at `path` and run the shell command `install` with `$env` set to it,
-    unless an earlier build finished it. `run` runs each command and raises if it fails."""
-    done = os.path.join(path, "done")
-    if os.path.exists(done):
-        return
-    shutil.rmtree(path, ignore_errors=True)
-    run(["uv", "venv", "--python", python_version, path])
-    run(["sh", "-c", install], env={**os.environ, "env": path})
-    open(done, "w").close()
+    unless an earlier build finished it; builds of one `path` wait for each other. `run`
+    runs each command and raises if it fails."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(f"{path}.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        done = os.path.join(path, "done")
+        if os.path.exists(done):
+            return
+        shutil.rmtree(path, ignore_errors=True)
+        run(["uv", "venv", "--python", python_version, path])
+        run(["sh", "-c", install], env={**os.environ, "env": path})
+        open(done, "w").close()
 
 
 def build_bundle_venv(bundle_dir, workflow_dir, requirements, run):
