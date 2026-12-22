@@ -1,8 +1,8 @@
 # Local workflow group
 
-A local deploy runs the whole workflow as Docker containers on the machine that runs
-`canyonos deploy`. It is the default, so a `workflow_group.yaml` that sets neither `target`
-nor `provider` deploys this way. This page covers what a deploy starts, the ports it
+A local deploy with `target: docker` in `workflow_group.yaml` runs the whole workflow as
+Docker containers on the machine that runs `canyonos deploy`. Without a `target`, it runs
+[without Docker](#without-docker). This page covers what a deploy starts, the ports it
 opens, and how to check, change and stop it.
 
 You need CanyonOS [installed](../INSTALLATION.md) and Docker running; `canyonos doctor`
@@ -150,9 +150,9 @@ If something goes wrong, see [Troubleshooting](TROUBLESHOOTING.md).
 
 ## Without Docker
 
-The quickest way to run a workflow on your machine: put `target: venv` in its
-`workflow_group.yaml`, then `canyonos deploy .` as above. It needs nothing installed but
-CanyonOS: no Docker, Postgres or Redis.
+The quickest way to run a workflow on your machine, and the default: leave `target` unset
+or put `target: venv` in its `workflow_group.yaml`, then `canyonos deploy .` as above. It
+needs nothing installed but CanyonOS: no Docker, Postgres or Redis.
 
 ```yaml
 target: venv
@@ -182,15 +182,15 @@ Two settings in the workflow group's `workflow_group.yaml`, in its record
 `~/.canyonos/workflows/<workflow group>/`, decide where a workflow runs:
 
 - `target` picks what runs it: `docker`, CanyonOS on the machine that runs
-  `canyonos deploy` (the default), `venv`, the same machine without Docker, or
+  `canyonos deploy`, `venv`, the same machine without Docker (the default with `provider: local`), or
   `kubernetes`, the CanyonOS operator on a cluster.
 - `provider` picks where the agents run, and only applies to the `docker` target:
   `local` (the default), or EC2 with `ec2-pool` or `ec2-assign`.
 
 | Deploy to                   | `target`     | `provider`                 | Set it with                       |
 | --------------------------- | ------------ | -------------------------- | --------------------------------- |
-| Locally, with Docker        | `docker`     | `local`                    | Nothing; it's the default         |
-| [Locally, without Docker](#without-docker) | `venv` | `local`             | `target` in `workflow_group.yaml`     |
+| Locally, with Docker        | `docker`     | `local`                    | `target` in `workflow_group.yaml` |
+| [Locally, without Docker](#without-docker) | `venv` | `local`             | Nothing; it's the default             |
 | [EC2](EC2.md)               | `docker`     | `ec2-pool` or `ec2-assign` | `provider` in `workflow_group.yaml`   |
 | [Kubernetes](KUBERNETES.md) | `kubernetes` | not used                   | `target` in `workflow_group.yaml`     |
 

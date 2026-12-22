@@ -3,6 +3,11 @@
 
 """Where a workflow group runs, its `target:` in workflow_group.yaml."""
 
-# Docker on the deploying machine (the default, first), the Kubernetes cluster, or
-# processes in uv venvs on the deploying machine.
-TARGETS = ("docker", "kubernetes", "venv")
+# Processes in uv venvs on the deploying machine, Docker on it, or the Kubernetes cluster.
+TARGETS = ("venv", "docker", "kubernetes")
+
+
+def default_target(provider):
+    """The target of a workflow group with no `target:`, given its `provider:` (None when
+    unset): venv when its agents run on this machine, else Docker."""
+    return "venv" if str(provider or "local").casefold() == "local" else "docker"

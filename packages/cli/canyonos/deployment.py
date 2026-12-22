@@ -40,14 +40,13 @@ from canyonos.errors import CommandError
 from canyonos.targets import TARGETS, target_named
 from canyonos_shared import docker_names
 from canyonos_shared.docker_names import PROJECT_LABEL
+from canyonos_shared.targets import default_target
 
 ROLE_LABEL = "canyonos.role"
 GC_ROLE = "global-controller"
 # The CanyonOS API finds a workflow group's Global Controller container by it.
 WORKFLOW_GROUP_LABEL = "canyonos.workflow_group_id"
 NETWORK_ROLE = "deployment-network"
-
-DEFAULT_TARGET = "docker"
 
 MAX_NAME_LENGTH = 24
 DEFAULT_NAME = "default"
@@ -201,21 +200,22 @@ def workflow_names_by_id():
 
 
 def configured_target(config_path=None):
-    """The `target` in this workflow group's config, lowercased, or docker without one (or
-    without a config). Any other value, or a config that is not valid YAML, is
-    refused here, before a command acts on it: a Kubernetes workflow group must not pass
-    for a Docker one."""
+    """The `target` in this workflow group's config, lowercased, or `default_target` of its
+    `provider` without one, or docker without a config, as outside any workflow group.
+    Any other value, or a config that is not valid YAML, is refused here, before a
+    command acts on it: a Kubernetes workflow group must not pass for a Docker one."""
     config_path = config_path or deployment_config_path()
     try:
         with open(config_path, encoding="utf-8") as f:
             config = yaml.safe_load(f)
     except FileNotFoundError:
-        return DEFAULT_TARGET
+        return "docker"
     except (OSError, yaml.YAMLError) as error:
         raise CommandError(f"Could not read {config_path}: {error}") from None
-    value = config.get("target") if isinstance(config, dict) else None
+    config = config if isinstance(config, dict) else {}
+    value = config.get("target")
     if value is None:
-        return DEFAULT_TARGET
+        return default_target(config.get("provider"))
     if not isinstance(value, str) or value.casefold() not in TARGETS:
         raise CommandError(
             f"`target: {value}` in {config_path} is not one of {', '.join(TARGETS)}"

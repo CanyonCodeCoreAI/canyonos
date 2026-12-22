@@ -44,7 +44,7 @@ One CanyonOS API serves every workflow group on the machine.
 
 | Where                | What runs there                                                                  | Read more                          |
 | -------------------- | -------------------------------------------------------------------------------- | ---------------------------------- |
-| Locally, with Docker | Everything, by default                                                           | [Local](guides/LOCAL.md)           |
+| Locally, with Docker | Everything                                                                       | [Local](guides/LOCAL.md)           |
 | EC2                  | Your agents, on EC2 machines; the rest stays on the machine that runs the deploy | [EC2](guides/EC2.md)               |
 | Kubernetes           | Everything, in a namespace it may share, run by the CanyonOS operator            | [Kubernetes](guides/KUBERNETES.md) |
 

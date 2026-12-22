@@ -8,16 +8,16 @@
 # Where the deployment runs: `docker` is Docker on this machine; `venv` is this machine
 # without Docker, one process per workflow; `kubernetes` is the cluster kubectl points
 # at, with the settings a cluster needs in a `kubernetes:` section.
-target: docker
+target: venv
 
 # Where every agent runs: `local` is this machine; `ec2-pool` and `ec2-assign` run
-# them on Amazon EC2.
+# them on Amazon EC2, with `target: docker`.
 provider: local
 
 # How each workflow's agents run: `distributed` gives each agent its own container;
 # `toy` runs all of a workflow's agents in one container, which deploys faster.
 # Toy runs only on this machine (`provider: local`) or on Kubernetes.
-# By default it's `distributed`.
+# On venv it's always `toy`; elsewhere it's `distributed` by default.
 # deploy_mode: distributed
 
 # Serve the workflow calls over HTTPS on 443 too, with a Let's Encrypt certificate for this machine's public IP.

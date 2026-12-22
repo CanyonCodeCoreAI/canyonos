@@ -36,9 +36,9 @@ from ..harness import (
 from ..workflows import load_workflow
 
 # The workflow's max running time, short so a test can wait it out.
-MAX_RUNNING_SECONDS = 20
+MAX_RUNNING_SECONDS = 5
 # How long the slow request runs: past MAX_RUNNING_SECONDS, then it would succeed.
-SLOW_SECONDS = 60
+SLOW_SECONDS = 30
 # The default max input size, which this workflow does not change.
 MAX_INPUT_BYTES = 20 * 1024 * 1024
 # A day: the most any key a request writes lives (redis_client.REQUEST_KEY_TTL_SECONDS).

@@ -66,6 +66,7 @@ def _workflow(folder: Path) -> None:
 def _broken_workflow(case: CliCase) -> None:
     _workflow(case.cwd / "echo")
     (case.cwd / "echo" / ".env.example").write_text("API_KEY=\n# OPTIONAL_KEY=\n")
+    (case.cwd / "workflow_group.yaml").write_text("target: docker\n")
 
 
 def _key_file(case: CliCase) -> Path:
@@ -87,7 +88,7 @@ def _deployed_up_to_docker(
 ) -> subprocess.CompletedProcess[str]:
     """`canyonos deploy` with `args` from `cwd` with no Docker engine, which it gets to
     once it picked or made the workflow group's record; fail unless it stopped there."""
-    result = _deploy(case, *args, docker=False, cwd=cwd)
+    result = _deploy(case, "--target", "docker", *args, docker=False, cwd=cwd)
     assert result.returncode == DOCKER_UNAVAILABLE, _said(result)
     return result
 
@@ -166,7 +167,9 @@ def test_deploy_from_inside_a_workflow_folder_names_the_workflow_group_after_it(
     _workflow(folder)
 
     # Hide Docker so the command stops after creating the record in either installation.
-    result = cli_case.run([executable, "deploy", "."], cwd=folder, env={"PATH": ""})
+    result = cli_case.run(
+        [executable, "deploy", ".", "--target", "docker"], cwd=folder, env={"PATH": ""}
+    )
     assert result.returncode == DOCKER_UNAVAILABLE, _said(result)
 
     record = workflow_group_record(cli_case, folder)

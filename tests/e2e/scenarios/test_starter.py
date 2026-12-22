@@ -61,7 +61,7 @@ def starter(recorder, images, tmp_path):
 def _deploy(recorder, directory, check=True):
     return canyonos(
         recorder,
-        ["deploy", str(workflow_dir(directory))],
+        ["deploy", "--target", recorder.target, str(workflow_dir(directory))],
         cwd=directory,
         timeout=DEPLOY_TIMEOUT,
         check=check,
@@ -117,7 +117,15 @@ def test_a_deploy_without_an_api_key_answers_anyone(recorder, starter):
     off the shared stack."""
     call = canyonos(
         recorder,
-        ["deploy", str(workflow_dir(starter)), "--no-api-key", "--serve", "false"],
+        [
+            "deploy",
+            "--target",
+            "docker",
+            str(workflow_dir(starter)),
+            "--no-api-key",
+            "--serve",
+            "false",
+        ],
         cwd=starter,
         timeout=DEPLOY_TIMEOUT,
         keyed=False,

@@ -119,9 +119,8 @@ Claim success only after validation exits 0 with no open blocker.
 Only once the conversion is reported and you are asked to run it, with no terminal
 attached. Run every command from the workflow folder:
 
-- Without Docker, or for the quickest run, put `target: venv` in the workflow folder's
-  `workflow_group.yaml` before the first deploy, and in the record's after it. Each
-  workflow then runs as one process, with nothing installed but CanyonOS and no
+- With no `target` in `workflow_group.yaml` the workflow runs without Docker, `target: venv`:
+  each workflow runs as one process, with nothing installed but CanyonOS and no
   dashboard. See [Without Docker](https://raw.githubusercontent.com/CanyonCodeCoreAI/canyonos/main/docs/guides/LOCAL.md#without-docker).
 - `canyonos deploy . --serve false`: build and start it without the dashboard, using
   default resources instead of asking. It makes the workflow group's record,

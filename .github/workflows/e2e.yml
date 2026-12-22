@@ -97,9 +97,11 @@ jobs:
       - id: list
         env:
           WORKFLOWS: ${{ inputs.workflows || 'pr' }}
+          # Scenarios that check no Docker behaviour: only the venv job runs them.
+          VENV_SCENARIOS: test_call_links test_request_limits test_router test_webhooks
         run: |
           echo "matrix=$(uv run --frozen python tests/e2e/workflows.py $WORKFLOWS)" >> "$GITHUB_OUTPUT"
-          echo "scenarios=$(cd tests/e2e/scenarios && basename -s .py test_*.py | jq -nRc '[inputs]')" >> "$GITHUB_OUTPUT"
+          echo "scenarios=$(cd tests/e2e/scenarios && basename -s .py test_*.py | jq -nRc '[inputs] - $ARGS.positional' --args $VENV_SCENARIOS)" >> "$GITHUB_OUTPUT"
 
   workflow:
     needs: workflows
@@ -172,9 +174,10 @@ jobs:
           path: ${{ runner.temp }}/e2e
           retention-days: 14
 
-  # The same cases on `target: venv`: no Docker, so no images to build.
+  # The same workflows' cases, then the scenarios, on `target: venv`, leaving out what
+  # tests/e2e/venv.sh skips: no Docker, so no images to build.
   venv:
-    name: ${{ matrix.workflow }} on venv
+    name: ${{ matrix.suite }} on venv
     needs: workflows
     # A run by hand with workflow names runs only those workflows.
     if: github.event_name != 'workflow_dispatch' || contains(fromJson('["", "pr", "release"]'), inputs.workflows)
@@ -183,7 +186,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        workflow: [portfolio, helloworld]
+        suite: ${{ fromJson(needs.workflows.outputs.matrix) }}
+        include:
+          - suite: scenarios
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -204,34 +209,24 @@ jobs:
 
       - run: bun install --frozen-lockfile
 
-      # A checkout's version may have no redis-server in its release yet. The service apt
-      # starts would hold port 6379, which portfolio's workflow_group.yaml sets.
-      - run: sudo apt-get install -y redis-server && sudo systemctl disable --now redis-server
+      # A checkout's version may have no redis-server in its release yet.
+      - run: sudo apt-get install -y redis-server
 
-      - name: Run the cases for ${{ matrix.workflow }} on venv
+      - name: Run ${{ matrix.suite }} on venv
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          WORKFLOW: ${{ matrix.workflow }}
-          ARTIFACTS: ${{ runner.temp }}/venv-${{ matrix.workflow }}
-        run: |
-          mkdir -p "$ARTIFACTS"
-          # The cases that don't inspect Docker containers or the web dashboard.
-          timeout -s INT 25m uv run --frozen pytest tests/e2e/cases \
-            -k "test_2_query or test_5_prompts or test_8_controller_api or test_8_replica_contract" \
-            --workflow="$WORKFLOW" --target=venv --artifacts-dir="$ARTIFACTS" \
-            --junitxml="$ARTIFACTS/junit.xml" -o junit_family=xunit2 \
-            -p no:cacheprovider -v
-
-      - if: always()
-        run: cp ~/.canyonos/venv/api.log "${{ runner.temp }}/venv-${{ matrix.workflow }}/"
+          BEDROCK_SWITCH_MODEL_ID: ${{ vars.BEDROCK_SWITCH_MODEL_ID || 'meta.llama3-8b-instruct-v1:0' }}
+          SUITE: ${{ matrix.suite }}
+          E2E_ARTIFACTS_DIR: ${{ runner.temp }}/venv-${{ matrix.suite }}
+        run: timeout -s INT 25m tests/e2e/venv.sh "$SUITE" -v
 
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: venv-${{ matrix.workflow }}
-          path: ${{ runner.temp }}/venv-${{ matrix.workflow }}
+          name: venv-${{ matrix.suite }}
+          path: ${{ runner.temp }}/venv-${{ matrix.suite }}
           retention-days: 14
 
   python:

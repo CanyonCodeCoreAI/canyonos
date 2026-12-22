@@ -29,6 +29,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlencode
 
+import psycopg
 import redis
 import requests
 import yaml
@@ -398,12 +399,17 @@ def docker(
 
 
 def spans_of(recorder: Recorder, request_id: str) -> list[dict]:
-    """The request's `otel_spans` rows, read from the CanyonOS API's database through its
-    private container network; none while the database can't be read."""
+    """The request's `otel_spans` rows, read from the CanyonOS API's database: on venv
+    through its PGlite socket, else through its private container network, none while
+    it can't be read."""
     query = (
         "select coalesce(json_agg(s), '[]'::json)::text from otel_spans s"
         f" where trace_id = '{request_id}'"
     )
+    if recorder.target == "venv":
+        url = f"postgresql:///postgres?host={VENV_DIR / 'database'}"
+        with psycopg.connect(url) as database:
+            return _json.loads(database.execute(query).fetchone()[0])
     call = docker(
         recorder,
         ["exec", "canyonos-db", "psql", "-U", "canyonos", "-d", "canyonos"]
@@ -664,8 +670,9 @@ def stage(recorder: Recorder, workflow, parent: Path, secrets: dict[str, str]) -
     overlay files; then its `workflow_group.yaml`, if any, moved up into the workflow group
     folder; then the workflow's `env` and `secrets`, and the fake Bedrock's address as
     `BEDROCK_UPSTREAM_URL` and the fake OpenRouter's as `OPENROUTER_UPSTREAM_URL`, added
-    to the workflow folder's `.env`. On venv, the workflow group folder's
-    `workflow_group.yaml` gets `target: venv`, and the fakes answer at 127.0.0.1."""
+    to the workflow folder's `.env`. The workflow group folder's `workflow_group.yaml`
+    gets the run's `target`; on venv also a one-second `poll_interval` and no fixed
+    Redis port, and the fakes answer at 127.0.0.1."""
     from .workflows import Git
 
     deployment = parent / workflow.name
@@ -697,12 +704,16 @@ def stage(recorder: Recorder, workflow, parent: Path, secrets: dict[str, str]) -
         "BEDROCK_UPSTREAM_URL": fake_bedrock.url(),
         "OPENROUTER_UPSTREAM_URL": fake_openrouter.url(),
     }
+    group_file = deployment / "workflow_group.yaml"
+    settings = (
+        yaml.safe_load(group_file.read_text()) if group_file.is_file() else {}
+    ) or {}
     if recorder.target == "venv":
-        group_file = deployment / "workflow_group.yaml"
-        settings = (
-            yaml.safe_load(group_file.read_text()) if group_file.is_file() else {}
-        )
-        group_file.write_text(yaml.safe_dump({**(settings or {}), "target": "venv"}))
+        # The deploy then picks a free port: 6379 may be taken on this machine.
+        (settings.get("redis") or {}).pop("port", None)
+        settings["poll_interval"] = 1
+    group_file.write_text(yaml.safe_dump({**settings, "target": recorder.target}))
+    if recorder.target == "venv":
         fakes = {
             name: url.replace("host.docker.internal", "127.0.0.1")
             for name, url in fakes.items()

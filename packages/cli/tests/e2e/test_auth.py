@@ -75,7 +75,9 @@ def _deploy(
             "agents:\n  - name: Echo\n    entrypoint: agents/echo.py\n"
         )
     return case.run_cli(
-        ["deploy", folder, *args], timeout=60, env={**NO_DOCKER, **(env or {})}
+        ["deploy", folder, "--target", "docker", *args],
+        timeout=60,
+        env={**NO_DOCKER, **(env or {})},
     )
 
 

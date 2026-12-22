@@ -121,7 +121,12 @@ def _holds(recorder, controller, workflow):
 
 
 def test_two_workflows_share_a_workflow_group_and_sync_one(recorder, deployment):
-    canyonos(recorder, ["deploy", *WORKFLOWS], cwd=deployment, timeout=DEPLOY_TIMEOUT)
+    canyonos(
+        recorder,
+        ["deploy", "--target", "docker", *WORKFLOWS],
+        cwd=deployment,
+        timeout=DEPLOY_TIMEOUT,
+    )
     group = record(deployment)
     assert not (deployment / "workflow_group.yaml").exists()
     alpha_config, beta_config = (
@@ -215,7 +220,12 @@ def _keep_up(redis_client, workflow, agents, until, timeout):
 
 
 def test_adding_a_workflow_restarts_none_of_the_others(recorder, deployment):
-    canyonos(recorder, ["deploy", "alpha"], cwd=deployment, timeout=DEPLOY_TIMEOUT)
+    canyonos(
+        recorder,
+        ["deploy", "--target", "docker", "alpha"],
+        cwd=deployment,
+        timeout=DEPLOY_TIMEOUT,
+    )
     group = record(deployment)
     before = _containers(recorder, deployment / "alpha")
 
@@ -366,7 +376,12 @@ def test_two_folders_of_the_same_name_are_two_workflows(recorder, images, tmp_pa
     first = group = None
     try:
         for cwd, paths in deploys:
-            canyonos(recorder, ["deploy", *paths], cwd=cwd, timeout=DEPLOY_TIMEOUT)
+            canyonos(
+                recorder,
+                ["deploy", "--target", "docker", *paths],
+                cwd=cwd,
+                timeout=DEPLOY_TIMEOUT,
+            )
             group = group or record(tmp_path)
             assert record(tmp_path) == group
             routes = _workflow_ids(folders)

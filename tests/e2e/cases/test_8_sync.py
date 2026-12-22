@@ -121,7 +121,10 @@ def _synced(recorder, deployed, edited):
             poll(
                 lambda: (
                     agent_status(recorder, deployed, agent)[:2] == (count, count)
-                    and len(replica_containers(recorder, deployed, agent)) == count
+                    and (
+                        recorder.target == "venv"
+                        or len(replica_containers(recorder, deployed, agent)) == count
+                    )
                 ),
                 timeout=SYNC_TIMEOUT,
                 what=f"{agent} back at {count} replicas",

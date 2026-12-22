@@ -188,13 +188,15 @@ def _ensure_api():
 
 def state():
     """This folder's workflow group as `canyonos.api` takes it on venv: this machine's
-    CanyonOS API, started unless it runs, called with this machine's deploy key."""
+    CanyonOS API, started unless it runs, called with this machine's deploy key.
+    FileNotFoundError, as on Docker, when this folder has no workflow group."""
+    workflow_group_id = read_config(deployment_config_path()).get("workflow_group_id")
+    if not workflow_group_id:
+        raise FileNotFoundError(deployment_config_path())
     return {
         "api_url": f"http://127.0.0.1:{_ensure_api()}",
         "api_headers": docker_api_headers(),
-        "workflow_group_id": read_config(deployment_config_path()).get(
-            "workflow_group_id"
-        ),
+        "workflow_group_id": workflow_group_id,
         "api_name": "this machine's CanyonOS API",
         "older_api_fix": "Restart it: kill the pid in ~/.canyonos/venv/api.json",
         "other_release": (
@@ -307,7 +309,7 @@ def _delete():
 def serve():
     ui.say(
         "`target: venv` runs no web dashboard. This machine's CanyonOS API is at "
-        f"{state()['api_url']}"
+        f"http://127.0.0.1:{_ensure_api()}"
     )
     return 0
 

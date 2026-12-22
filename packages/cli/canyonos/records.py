@@ -95,7 +95,7 @@ def workflows(name):
 
 
 def target(name):
-    """The `target` record `name` deploys to: docker without one, None when its config
+    """The `target` record `name` deploys to: venv without one, None when its config
     names no target CanyonOS knows or can't be read."""
     try:
         return deployment.configured_target(

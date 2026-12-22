@@ -82,6 +82,7 @@ def _record(
     workflow_id = "5a30382f-8890-44dc-80f4-bef8f59f9181"
     (record / "workflow_group.yaml").write_text(
         f"workflow_group_id: {deployment_id}\n"
+        "target: docker\n"
         f"workflows:\n  {folder}-{workflow_id[:8]}:\n    path: {directory}\n"
         f"    workflow_id: {workflow_id}\n"
     )

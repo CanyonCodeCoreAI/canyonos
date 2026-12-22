@@ -84,13 +84,13 @@ see [CanyonOS model access](MODEL_ACCESS.md).
 
 ## 4. Choose where it runs
 
-By default the workflow runs locally, on Docker on your machine: for that, go on to
+By default the workflow runs locally, without Docker: for that, go on to
 [step 5](#5-deploy). To run it somewhere else, set that up first:
 
 | Where                | What to do                                                                                                                               | Details                     |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
-| Locally, with Docker | Nothing; it's the default. If you switched to Kubernetes, set `target: docker` in `workflow_group.yaml`                                  | [Local](LOCAL.md)           |
-| Locally, without Docker | Set `target: venv` in `workflow_group.yaml`: no Docker, Postgres or Redis needed, the quickest way to try it | [Without Docker](LOCAL.md#without-docker) |
+| Locally, with Docker | Set `target: docker` in `workflow_group.yaml`                                                                                            | [Local](LOCAL.md)           |
+| Locally, without Docker | Nothing; it's the default: no Docker, Postgres or Redis needed, the quickest way to try it | [Without Docker](LOCAL.md#without-docker) |
 | EC2                  | Run `canyonos provision` to create a machine on AWS to deploy from, copy the workflow there, and set `provider` in `workflow_group.yaml` | [EC2](EC2.md)               |
 | Kubernetes           | Set `target: kubernetes` in `workflow_group.yaml` for your cluster; `canyonos cluster up` makes a local one to try it                    | [Kubernetes](KUBERNETES.md) |
 

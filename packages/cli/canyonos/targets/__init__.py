@@ -148,7 +148,6 @@ def _run_on_each_target(command: Callable[[Target, list], bool], refs, from_fold
     `--json` lists the workflow groups of every run. True when every run returns
     True."""
     from canyonos import records, ui
-    from canyonos.deployment import DEFAULT_TARGET
 
     if not refs or from_folder:
         return command(target(), refs)
@@ -158,7 +157,7 @@ def _run_on_each_target(command: Callable[[Target, list], bool], refs, from_fold
             name = records.resolve(ref, missing_ok=True)
         except RuntimeError:
             name = None  # several: Docker's choice lists each with its ID
-        named_target = (records.target(name) if name else None) or DEFAULT_TARGET
+        named_target = (records.target(name) if name else None) or "docker"
         refs_by_target.setdefault(named_target, []).append(ref)
     ok, listed = True, []
     for named_target, target_refs in refs_by_target.items():

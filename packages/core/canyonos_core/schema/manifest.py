@@ -28,7 +28,7 @@ from canyonos_core.controller.utils.config_env import (
     resolve_env_file,
 )
 from canyonos_core.reconciler import providers
-from canyonos_shared.targets import TARGETS
+from canyonos_shared.targets import TARGETS, default_target
 from canyonos_shared.workflow_files import DEPLOYMENT_CONFIG
 from canyonos_core.schema._checks import (
     _counts,
@@ -393,8 +393,11 @@ def _one_of(collector, node, key, choices):
     return value.casefold()
 
 
-def _target(collector, node):
-    """The target in any casing, lowercased; Kubernetes needs the `kubernetes:` section."""
+def _target(collector, node, provider):
+    """The target in any casing, lowercased, or `default_target(provider)` when unset;
+    Kubernetes needs the `kubernetes:` section."""
+    if node.get("target") is None:
+        return default_target(provider)
     target = _one_of(collector, node, "target", TARGETS)
     if target == "kubernetes" and node.get("kubernetes") is None:
         collector.add(
@@ -1023,7 +1026,7 @@ def load_deployment(workspace):
         ]
         manifest = Manifest(
             agents=tuple(agent_specs),
-            target=_target(collector, document),
+            target=_target(collector, document, provider),
             deploy_mode=_one_of(collector, document, "deploy_mode", DEPLOY_MODES),
             provider=provider,
             poll_interval=_number(collector, document, "poll_interval", "", 5, 0),
@@ -1109,7 +1112,10 @@ def load_deployment_config(workspace):
     )
     config["deploy_mode"] = str(config.get("deploy_mode", DEPLOY_MODES[0])).casefold()
     # venv runs each workflow's agents together in one process.
-    if str(config.get("target", "")).casefold() == "venv":
+    if (
+        str(config.get("target") or default_target(config.get("provider"))).casefold()
+        == "venv"
+    ):
         config["deploy_mode"] = "toy"
     _agents_as_named(config)
     agent_specs = []
