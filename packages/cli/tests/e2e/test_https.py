@@ -298,7 +298,21 @@ def _compose(case: CliCase, overlay: Path, *args: str) -> None:
             "CANYONOS_PUBLIC_HOST": PUBLIC_HOST,
         },
     )
-    assert done.returncode == 0, done.stdout + done.stderr
+    assert done.returncode == 0, done.stdout + done.stderr + _port_443_holders()
+
+
+def _port_443_holders() -> str:
+    """The sockets on port 443 and each container's published ports, for a failed up."""
+    shown = ""
+    for command in (
+        ["sudo", "-n", "ss", "-tanp", "sport = :443"],
+        ["docker", "ps", "-a", "--format", "{{.Names}} {{.Ports}}"],
+    ):
+        done = subprocess.run(
+            command, capture_output=True, text=True, env={**os.environ, **DOCKER}
+        )
+        shown += f"\n$ {shlex.join(command)}\n{done.stdout}{done.stderr}"
+    return shown
 
 
 def _pebble_root() -> str:
