@@ -300,7 +300,7 @@ def _tear_down(recorder, workspace: Path, artifacts_dir: Path, *, raise_on_failu
     clean fails the run with CallFailed, and on venv so does a process of its own it left running."""
     try:
         collect_container_logs(recorder, artifacts_dir / "containers")
-    except Exception:
+    except Exception:  # noqa: BLE001
         (artifacts_dir / "containers_error.txt").write_text(traceback.format_exc())
     venv_check = raise_on_failure and recorder.target == "venv"
     group = deployment_group(recorder, workspace) if venv_check else None
@@ -365,7 +365,7 @@ def _write_trace(item, report, slug: str, start: int) -> None:
         if doctors:
             (directory / "doctor.txt").write_text("\n".join(doctors))
         collect_container_logs(recorder, directory / "containers")
-    except Exception:
+    except Exception:  # noqa: BLE001
         (directory / "trace_error.txt").write_text(traceback.format_exc())
 
 

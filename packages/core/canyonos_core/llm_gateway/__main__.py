@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Entry point: ``python -m llm_gateway``."""
+"""Entry point: ``python -m canyonos_core.llm_gateway``."""
 
 from __future__ import annotations
 
@@ -30,8 +30,6 @@ def main() -> None:
         cfg.bedrock_upstream_url,
         cfg.bedrock_region,
     )
-    # threaded so concurrent callers don't serialize; dev server is fine for a
-    # local gateway.
     app.run(host=cfg.host, port=cfg.port, threaded=True)
 
 

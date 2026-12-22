@@ -2,9 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """
-Minimal arrow-key select menu, no dependency beyond the standard library.
-
-Used by any command that involves selecting options, no other purpose beyond this.
+Show arrow-key menus and text input boxes in the terminal.
 """
 
 import shutil
@@ -63,15 +61,8 @@ def can_prompt():
 def select_menu(
     options: Sequence[tuple[T, object]], title, footer=None, header=None
 ) -> T | None:
-    """Arrow-key single-select over `options` (a list of (value, label) pairs).
-
-    Returns the chosen value, or None if there's nothing to choose from or
-    the user cancelled (Esc/Ctrl-C).
-
-    A label may span several lines (split on newlines); the cursor sits on its
-    first line. `header` lines are drawn above the options and `footer` lines
-    under them; neither can be selected.
-    """
+    """Arrow-key menu over `options`, (value, label) pairs. Returns the chosen value, or
+    None when there is nothing to pick or on Esc/Ctrl-C."""
     choice = action_menu(options, title, footer=footer, header=header)
     return choice.value if choice.action is MenuAction.SELECT else None
 
@@ -84,11 +75,9 @@ def action_menu(
     footer=None,
     header=None,
 ) -> MenuChoice[T]:
-    """Show `select_menu`'s menu and return which key closed it, with the option it
-    chose. With `deletable`, the delete key ('d') returns DELETE with the hovered
-    value, so the caller acts on it instead of choosing it. With `quittable`, the quit
-    key ('q') returns QUIT, so the caller can leave a whole nested session, where Esc
-    (CANCEL) leaves only this menu."""
+    """Show `select_menu`'s menu and return the key that closed it with the option
+    chosen or hovered: SELECT, CANCEL on Esc, DELETE on 'd' if `deletable`, or QUIT on
+    'q' if `quittable`, which leaves nested menus too."""
     if not options or not can_prompt():
         return MenuChoice(MenuAction.CANCEL)
     n = len(options)
@@ -115,13 +104,9 @@ def action_menu(
 
 
 def multi_select_menu(options, title, selected=()):
-    """Arrow-key multi-select over `options` (a list of (value, label) pairs): space
-    ticks or unticks the hovered option, enter confirms. The values in `selected`
-    start ticked.
-
-    Returns the ticked values in option order, possibly none, or None if there's
-    nothing to choose from or the user cancelled (Esc/Ctrl-C).
-    """
+    """Arrow-key multi-select over `options`, (value, label) pairs, with `selected`
+    ticked: space ticks or unticks, enter confirms. Returns the ticked values in option
+    order, or None when there's nothing to choose or on Esc/Ctrl-C."""
     if not options or not can_prompt():
         return None
     ticked = {i for i, (value, _) in enumerate(options) if value in selected}
@@ -143,11 +128,9 @@ def multi_select_menu(options, title, selected=()):
 
 
 def _run_menu(options, title, hints, on_key, mark=None, header=None, footer=None):
-    """Draw `options` (a list of (value, label) pairs) under `title` and move the
-    cursor with the arrow keys until `on_key(key, idx)` returns a result, which is
-    returned. `on_key` returns MENU_CONTINUE to keep the menu open, and None on
-    Esc/Ctrl-C ends it. `mark(i)` prefixes each option's first line; `hints` go in
-    the help line between moving and cancelling."""
+    """Draw `options`, (value, label) pairs, under `title` and move with the arrow keys
+    until `on_key(key, idx)` returns other than MENU_CONTINUE, then return that; None on
+    Esc/Ctrl-C. `mark(i)` prefixes each option; `hints` join the help line."""
     out = sys.stderr
     idx = 0
     n = len(options)
@@ -178,9 +161,7 @@ def _run_menu(options, title, hints, on_key, mark=None, header=None, footer=None
                 # Synchronized update: supporting terminals paint the whole frame at once.
                 out.write("\x1b[?2026h")
                 if prev_frame is not None:
-                    # How far back up to move is read off the frame we actually
-                    # wrote last time, not recomputed separately -- it can't drift
-                    # out of sync with what's really on screen.
+                    # Move up by the lines of the frame last written.
                     out.write(f"\r\x1b[{prev_frame.count(chr(10))}A")
                 out.write(text + "\x1b[J\x1b[?2026l")
                 out.flush()
@@ -231,15 +212,9 @@ def input_line(prompt, hint="enter save · esc back", error=None):
 
 
 def input_form(labels, hint, error=None, commands=None, history=()):
-    """Draw a box to type in for each of `labels`, all at once at the bottom of the
-    terminal, with `hint` and an optional red `error` under them; output printed while
-    no form is open scrolls above them. Tab or ↓ moves to the next box, shift-tab or ↑
-    back; in a box ← → Home End move, Delete and Backspace erase, and Ctrl-U erases up
-    to the cursor. Enter returns what each box holds, in order; a newline pasted with
-    more text stays in the box. Ctrl-P and Ctrl-N fill the boxes from `history`, earlier
-    returns oldest first. The `commands` (name to description) that start with what the
-    first box holds replace the hint, and tab fills in the first of them. Returns None
-    on Ctrl-C or Ctrl-D."""
+    """Draw a box to type in for each of `labels` at the bottom of the terminal, with
+    `hint` and an optional red `error` under them. Returns what each box holds, in
+    order, or None on Ctrl-C or Ctrl-D."""
     if not can_prompt():
         return None
 
@@ -263,7 +238,7 @@ def input_form(labels, hint, error=None, commands=None, history=()):
         columns, rows = shutil.get_terminal_size()
         width, top = columns - 1, rows - height + 1
         inner = width - 4
-        # Each box shows the stretch of its text, in screen columns, that holds its cursor.
+        # Each box shows the part of its text, in screen columns, that holds its cursor.
         starts = []
         for value, cursor in zip(values, cursors):
             start = max(0, cursor - inner)
@@ -288,8 +263,7 @@ def input_form(labels, hint, error=None, commands=None, history=()):
         else:
             lines.append(f"\x1b[2m{hint[:width]}\x1b[0m")
         lines.append(f"\x1b[1;31m{f'✗ {error}'[:width]}\x1b[0m" if error else "")
-        # Keep scrolling output above the form, wipe where a resize left the last one,
-        # then park the cursor in the focused box.
+        # Keep output above the form, clear resize leftovers, then place the cursor.
         out.write(f"\x1b[?2026h\x1b[1;{top - 1}r")
         if drawn_top not in (None, top):
             out.write(f"\x1b[{min(top, drawn_top)};1H\x1b[J")
@@ -300,8 +274,7 @@ def input_form(labels, hint, error=None, commands=None, history=()):
         out.flush()
         drawn_top = top
 
-    # Clear an earlier form under the output, scroll up to make room for this one, and
-    # remember where output was printing, so it carries on there once the form is done.
+    # Clear an old form, scroll up to make room, and save where output resumes after it.
     out.write("\x1b7\x1b[r\x1b8\x1b[J" + "\x1bD" * height + f"\x1b[{height}A\x1b7")
     with keypresses(sys.stdin) as read_key, on_resize(draw):
         try:

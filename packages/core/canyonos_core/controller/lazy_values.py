@@ -1,33 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Lets agent code use an agent call's result as if the call had returned it, waiting
-only at the line that first needs the value.
-
-A call to another agent returns a Future at once. The Local Controller loads the
-agent's own modules through this module, which rewrites each one as it is imported:
-
-- A line that uses a value (`a + b`, `if a:`, `a["k"]`, `a.strip()`, `f"{a}"`,
-  `for x in a`, `x, y = a`) first turns a Future into its result, as the type its
-  function declares in `workflow_config.yaml`. `await a` waits for it without
-  blocking the event loop.
-- A line that only passes a value along (`x = a`, `[a, b]`, `return a`) leaves it
-  a Future, so nothing waits.
-- A call decides when it runs. Another agent's call and the workflow's own functions
-  take Futures as they are: the called agent's replica waits for them just before
-  it runs, and the workflow's code is rewritten too. Anything else, such as a library,
-  `print` or `json.dumps`, gets the results, inside dicts, lists and tuples too, and
-  in the attributes of the workflow's own objects.
-
-Only the workflow's files that call an agent are rewritten: those that import an
-agent's stub, directly or through another of the workflow's files that does. Every
-other file, such as a helper module or an agent that calls no other, is loaded as
-written and runs at full speed; a call from rewritten code hands it results, as it
-does a library. The standard library, installed packages, CanyonOS's own modules and
-the generated agent stubs are never rewritten. A file with a
-`# canyonos: no-rewrite` line is loaded as written. Setting `CANYONOS_LAZY_VALUES=0`
-in an agent's environment turns all of this off.
-"""
+"""Rewrites the workflow's code as the Local Controller loads it, so a Future from an
+agent call waits only at the line that first uses its value, as the type its function
+declares in workflow_config.yaml. Only files that call an agent are rewritten."""
 
 import ast
 import asyncio
@@ -54,8 +30,7 @@ from canyonos_shared.agent_image import FLAT_FILES
 # A line in a file that keeps it from being rewritten. The generated stubs carry it.
 NO_REWRITE_PRAGMA = "# canyonos: no-rewrite"
 
-# Directories under the workflow that hold someone else's code: the image's copies of
-# the LLM Gateway and of canyonos_shared, and a virtualenv left in the workflow.
+# Directories of others' code: the image's LLM Gateway and canyonos_shared, and virtualenvs.
 _SKIPPED_DIRECTORIES = frozenset(
     {
         "canyonos_core",
@@ -76,31 +51,23 @@ _AUG_NAME, _AUG_ATTRIBUTE, _AUG_ITEM = (
 )
 _UNPACK, _UNPACK_EACH = "__canyon_unpack__", "__canyon_unpack_each__"
 
-# Calls that look at the calling frame, which a call through __canyon_call__ would
-# change: they are left as written.
+# Calls that read the calling frame, which __canyon_call__ would change: left as is.
 _FRAME_NAMES = frozenset(
     {"super", "locals", "vars", "globals", "dir", "eval", "exec", "breakpoint"}
 )
 _FRAME_ATTRIBUTES = frozenset({"_getframe", "currentframe", "stack"})
 
-# The Future's methods that decide when to wait, always read on the Future rather
-# than on its result, so code written with `.value()` keeps working. Any other
-# attribute is read on the result, or on the Future when the result has no such
-# attribute (see use_attribute).
 FUTURE_ATTRIBUTES = frozenset({"value", "resolved", "is_available"})
 
 _REWRITTEN_FILES = set()
 _REWRITTEN_MODULES = set()
-# Every module loaded from the workflow's files, rewritten or not: a library handed
-# one of their objects gets the Futures on it resolved (see _replace_attributes).
+# Every workflow module, rewritten or not; Futures on their objects get resolved.
 _WORKFLOW_MODULES = set()
 _install_lock = threading.Lock()
 _installed_roots = set()
 
 
-# --------------------------------------------------------------------------- #
-#  What rewritten code calls                                                   #
-# --------------------------------------------------------------------------- #
+# What rewritten code calls
 
 
 def use(value):
@@ -167,10 +134,9 @@ def _may_hold_futures(kind):
 
 
 def _replace_futures(value, seen):
-    """`value` with every Future in it, at any depth of dicts, lists, tuples and sets,
-    replaced by its result. The same object when it holds none. An object of one of
-    the workflow's own classes is kept, with the Futures in its attributes replaced in
-    place (see _replace_attributes)."""
+    """`value` with every Future in it, at any depth of dicts, lists, tuples and
+    sets, replaced by its result; the same object when it holds none. A workflow
+    class's object is kept, with the Futures in its attributes replaced in place."""
     if isinstance(value, Future):
         return value.resolved()
     kind = type(value)
@@ -180,8 +146,7 @@ def _replace_futures(value, seen):
         if kind.__module__ in _WORKFLOW_MODULES:
             _replace_attributes(value, seen)
         return value
-    # The kinds of items, gathered at C speed, so a list of 20,000 strings is not
-    # walked item by item when nothing in it can be a Future.
+    # Item types, gathered at C speed, so a list that can't hold a Future isn't walked.
     kinds = set(map(type, value))
     if kind is dict:
         kinds.update(map(type, value.values()))
@@ -207,9 +172,7 @@ def _replace_futures(value, seen):
 
 def _replace_attributes(value, seen):
     """Replace each Future in the attributes of `value`, an object of a workflow class,
-    by its result, in the object itself: a library it is handed may keep it, so the
-    workflow's code and the library go on seeing the same object. Written straight to
-    `__dict__`, so a frozen dataclass or a model that checks assignments takes it."""
+    by its result, in place."""
     attributes = getattr(value, "__dict__", None)
     if not isinstance(attributes, dict):
         return
@@ -274,8 +237,7 @@ _SHALLOW_BUILTINS = {
     )
 }
 
-# asyncio calls that take awaitables, which a Future is (Future.__await__): given
-# the Futures, they wait for them without blocking the event loop.
+# asyncio calls that wait on awaitables, such as a Future, without blocking the loop.
 _AWAITING = {
     id(f): f
     for f in (
@@ -351,9 +313,8 @@ def _code_is_rewritten(func):
 
 def _is_workflow_code(func):
     """True when calling `func` runs rewritten code first, which waits for a Future
-    where it uses it: a workflow function or method, a workflow class whose own
-    `__init__` takes the arguments, or a workflow object's `__call__`. A class whose
-    arguments reach a library first, such as a pydantic model, is not."""
+    where it uses it: a workflow function, method, object's `__call__`, or class
+    whose own `__init__` takes the args; not one whose args reach a library first."""
     if isinstance(func, functools.partial):
         func = func.func
     if isinstance(func, type):
@@ -473,9 +434,7 @@ _HELPERS = {
 }
 
 
-# --------------------------------------------------------------------------- #
-#  The rewrite                                                                 #
-# --------------------------------------------------------------------------- #
+# The rewrite
 
 
 def _helper(name, *args):
@@ -563,8 +522,7 @@ class _Rewriter(ast.NodeTransformer):
             result.extend(new if isinstance(new, list) else [new])
         return result
 
-    # Definitions: annotations are left alone, since they describe types and run
-    # at import; defaults and decorators are ordinary expressions.
+    # Annotations are left alone: they describe types and run at import.
     def _visit_function(self, node):
         node.decorator_list = self._visit_list(node.decorator_list)
         node.args.defaults = self._visit_list(node.args.defaults)
@@ -807,9 +765,7 @@ def compile_source(source, path, module_name=None):
     return code
 
 
-# --------------------------------------------------------------------------- #
-#  Loading                                                                     #
-# --------------------------------------------------------------------------- #
+# Loading
 
 
 class _RewritingLoader(importlib.machinery.SourceFileLoader):

@@ -1,11 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""
-Logic for `canyonos config`: view or change the workflow group's `workflow_group.yaml`.
-
-View merely prints out the config, while change opens up a separate temp screen for easy changes.
-"""
+"""Logic for `canyonos config`: view the workflow group's `workflow_group.yaml`, or
+change it in a separate screen."""
 
 from enum import Enum
 
@@ -38,8 +35,6 @@ OPTIONS = [
 BORDER = GREEN
 HEADER = f"bold {GREEN}"
 
-# Rendered as their own tables (in this order); everything else scalar at the
-# top level is collected into a single "General" table.
 STRUCTURED_KEYS = ("otel",)
 
 
@@ -108,8 +103,6 @@ def _run_view_config():
         ui.console.print(_otel_table(config["otel"]))
         ui.blank()
 
-    # Every other top-level key: dicts get their own table, bare scalars are
-    # gathered into a single "General" table.
     general = {}
     for key, value in config.items():
         if key in STRUCTURED_KEYS:
@@ -125,10 +118,7 @@ def _run_view_config():
 
 
 def _is_leaf(value):
-    """A value the user edits directly: any scalar, or a list of only scalars.
-
-    A non-leaf would be a key that hosts more keys, with only the lowest key's hosting a value
-    """
+    """A value the user edits directly: any scalar, or a list of only scalars."""
     if isinstance(value, dict):
         return False
     if isinstance(value, list):
@@ -170,11 +160,6 @@ def _cast(raw, current):
 
 
 class _Screen:
-    """Owns the alt-screen: clears and redraws a persistent breadcrumb header
-    (plus a transient status line) before each menu/prompt, so the change
-    session replaces the view in place instead of scrolling.
-    """
-
     def __init__(self, console):
         self.console = console
         self.status = ""
@@ -238,7 +223,7 @@ def _navigate(screen, node, breadcrumb):
         options: list[tuple[object, str]]
         if isinstance(node, dict):
             options = [(k, f"{k}: {_preview(v)}") for k, v in node.items()]
-        else:  # list
+        else:
             options = [
                 (i, f"{_seq_label(i, item)}: {_preview(item)}")
                 for i, item in enumerate(node)
@@ -259,13 +244,13 @@ def _navigate(screen, node, breadcrumb):
         key = choice.value
         if choice.action is MenuAction.DELETE:
             if key == BACK:
-                continue  # the Back entry isn't deletable
+                continue
             if _confirm_delete(screen, node, key, breadcrumb):
                 label = key if isinstance(node, dict) else _seq_label(key, node[key])
                 del node[key]
                 screen.status = f"Deleted '{label}'"
                 return _Outcome.CHANGED
-            continue  # delete cancelled: stay on this menu
+            continue
 
         if key == BACK:
             return _Outcome.BACK
@@ -275,12 +260,10 @@ def _navigate(screen, node, breadcrumb):
         if _is_leaf(child):
             if _edit_leaf(screen, node, key, breadcrumb + [str(label)]):
                 return _Outcome.CHANGED
-            # cancelled/invalid: stay on this menu
         else:
             outcome = _navigate(screen, child, breadcrumb + [str(label)])
             if outcome is not _Outcome.BACK:
                 return outcome
-            # backed out of the child: stay on this menu
 
 
 def _run_change_config():
@@ -296,8 +279,7 @@ def _run_change_config():
 
     screen = _Screen(ui.console)
     saves = 0
-    # Alternate screen: the whole session replaces the view, and the terminal
-    # scrollback is restored untouched on exit.
+    # The alternate screen leaves the terminal's scrollback untouched on exit.
     ui.console.set_alt_screen(True)
     try:
         while True:

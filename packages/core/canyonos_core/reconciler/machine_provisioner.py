@@ -51,11 +51,9 @@ class MachineProvisioner(object):
     def _declared(
         self, agent_specs
     ) -> Iterator[tuple[str, providers.ReconcilerProvider, dict, int, list]]:
-        """For each machine spec the config declares for the providers the agent specs use:
-        its provider name, provider, how many machines of it to run, and the records of
-        the machines already started for it. A provider with a machine per replica
-        declares, for each of its agents, one machine per replica, of the type its
-        section maps the agent to, kept for one of that agent's replicas by `agent_name`."""
+        """Yield (provider name, provider, machine spec, count, started records) per
+        declared machine spec. A machine-per-replica provider declares one per replica
+        of each agent, with its `agent_name`."""
         records = [
             self.redis.hgetall(key) for key in self.redis.scan_keys("machine_record:*")
         ]
@@ -107,11 +105,9 @@ class MachineProvisioner(object):
                 )
 
     def start_missing(self, agent_specs):
-        """Start every machine the config declares for the providers the agent specs use
-        that has no record yet, each in the background, so the pass goes on while they
-        boot. A record is saved before its machine starts, so it can be terminated whatever
-        happens next, and one that never came up still counts until it is, so no more than
-        the declared number ever run at once."""
+        """Start each declared machine that has no record yet, in the background. Its
+        record is saved before it starts and counts toward the declared number until
+        it is terminated."""
         missing = []
         for provider_name, provider, machine_spec, count, started in self._declared(
             agent_specs
@@ -151,10 +147,9 @@ class MachineProvisioner(object):
         launch_id,
         machine_type,
     ):
-        """Start one machine, wait for it and start its Redis and metrics collector,
-        saving what the provider returns to its record. Runs in its own thread. A failed
-        start saves its error by machine type until every machine of that type is up;
-        find_dead replaces a record left without private_host."""
+        """Start one machine and its Redis and metrics collector, saving what the
+        provider returns to its record. A failed start's error is kept by machine type
+        until all of that type are up; find_dead replaces one left without a host."""
         key = f"machine_record:{launch_id}"
         try:
             machine = provider.start_machine(machine_spec, launch_id)
@@ -174,15 +169,14 @@ class MachineProvisioner(object):
                 self.redis.hgetall(record_key)
                 for record_key in self.redis.scan_keys("machine_record:*")
             ]
-            # Only once no machine of this type is left without a host, so the error of
-            # one that failed beside it stays.
+            # Only once every machine of this type is up, so another one's error stays.
             if all(
                 record.get("private_host")
                 for record in records
                 if _machine_type(record["provider"], record) == machine_type
             ):
                 self.redis.hdel(state.MACHINE_ERRORS_KEY, machine_type)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning("Failed to start machine %s: %r", launch_id, e)
             self.redis.hset(state.MACHINE_ERRORS_KEY, machine_type, str(e))
         finally:
@@ -193,10 +187,9 @@ class MachineProvisioner(object):
         return bool(self._starting)
 
     def machines_for_replicas(self):
-        """The machines replicas can be placed on: those up, and those started less than
-        START_WAIT_SECONDS ago, whose replicas wait for them. Each has its launch id,
-        provider, record, hourly cost, capacity (None means no limit) and whether it is
-        up."""
+        """The machines replicas can be placed on: those up, and those started less
+        than START_WAIT_SECONDS ago, whose replicas wait for them. A None capacity
+        means no limit."""
         # Copied first, so a start ending while the records are read isn't taken as failed.
         starting = set(self._starting)
         machines = []
@@ -226,8 +219,7 @@ class MachineProvisioner(object):
         return machines
 
     def _start_metrics_collector(self, machine_spec, machine):
-        """Start the machine's metrics collector from the official release image, as
-        this machine's own runs from an image the machine may have no way to pull. This
+        """Start the machine's metrics collector from the official release image; this
         machine's collector is the Global Controller's."""
         host = machine["private_host"]
         if _is_local_host(host):
@@ -256,10 +248,9 @@ class MachineProvisioner(object):
         )
 
     def find_surplus(self, agent_specs):
-        """The launch ids of the machines the config no longer wants: of a type, market or
-        provider it does not declare, or past their type's count. Machines that never came
-        up go first, then those without replicas, then the newest. Empty until every
-        machine kept is up, so the replicas moved off them always have somewhere to go."""
+        """Launch ids of machines the config no longer declares or past their type's
+        count, dropping first those never up, then those without replicas, then the
+        newest. Empty until every kept machine is up."""
         occupied = {
             self.redis.hget(key, "machine")
             for key in self.redis.scan_keys("agent_instance:*")

@@ -22,23 +22,13 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
-# How long a request's outcome stays in Redis after cleanup. After that, /status reads
-# the root span the CanyonOS API's database keeps.
+# How long a request's outcome stays in Redis after cleanup, for /status.
 RESULT_TTL_SECONDS = 3600
-# A result larger than this is not kept in Redis after cleanup: /status reads it from
-# the CanyonOS API's database instead.
+# A larger result isn't kept after cleanup: /status reads it from the CanyonOS API.
 RESULT_MAX_BYTES = 1024 * 1024
 # The root future's fields its request keeps in request:<request_id>:result.
 OUTCOME_FIELDS = ("result", "failed", "error", "error_message", "agent")
-# Cleans up one request in one step, so no write lands between locking it and reading its
-# futures. Skipped, returning nil, unless its telemetry is delivered (KEYS[7]) and while
-# someone holds its cleanup lock (KEYS[1]) with a TTL. Locks it (KEYS[2]) for ARGV[1]
-# seconds, keeps the root future's fields ARGV[5..] in KEYS[3] for ARGV[2] seconds,
-# leaving out a result over ARGV[3] bytes, removes ARGV[4] from the open requests KEYS[4],
-# and deletes its futures, KEYS[1] and KEYS[5..]; returns how many futures it deleted.
-# A cleanup lock with no TTL is stale: a Local Controller that cleaned up requests itself,
-# before the Global Controller did, set it without one and was stopped before it released
-# it. Its request is cleaned up as if it were not there.
+# Cleans up one request atomically, as cleanup_requests says; KEYS from _script_keys.
 _CLEANUP_SCRIPT = """
 if redis.call('EXISTS', KEYS[7]) == 0 or redis.call('PTTL', KEYS[1]) >= 0 then
     return false
@@ -52,7 +42,7 @@ if root_id then
     for i, field in ipairs(fields) do
         if values[i] then
             if field == 'result' and #values[i] > tonumber(ARGV[3]) then
-                -- Too large to keep in Redis: /status reads it from the dashboard.
+                -- Too large to keep in Redis: /status reads it from the database.
                 table.insert(outcome, 'result_omitted')
                 table.insert(outcome, '1')
             else
@@ -77,7 +67,7 @@ end
 redis.call('DEL', KEYS[1], unpack(KEYS, 5))
 return #future_ids
 """
-# Registered once on an unconnected client, so each call sends EVALSHA on the pipeline it is given.
+# Registered once; each call runs it on the pipeline it is given.
 _cleanup = redis.Redis().register_script(_CLEANUP_SCRIPT)
 
 
@@ -100,12 +90,9 @@ def _script_keys(request_id):
 
 
 def cleanup_requests(redis_client, request_ids):
-    """Lock each of `request_ids` against writes in `redis_client` and delete its keys
-    there, keeping its outcome RESULT_TTL_SECONDS for /status, all in one round trip. A
-    request is skipped unless the Global Controller has marked its telemetry delivered
-    there, and while someone holds its cleanup lock with a TTL; a lock with none is stale,
-    and deleted with the request's keys. A request whose cleanup fails is logged and left
-    for the next cycle; a Redis that can't be reached raises."""
+    """Lock each of `request_ids` and delete its keys in `redis_client`, in one round
+    trip, keeping its outcome RESULT_TTL_SECONDS for /status. Skips a request not yet
+    delivered or whose cleanup lock has a TTL. Raises when Redis can't be reached."""
     request_ids = list(request_ids)
     pipe = redis_client.client.pipeline(transaction=False)
     for request_id in request_ids:

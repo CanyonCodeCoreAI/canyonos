@@ -1,11 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""The changes the CanyonOS API makes to a Docker workflow group's workspace, each run
-as a `canyonos_core.cli` command in a one-off container of the core image that mounts
-the workspace volume at `/workspace`: unpack an uploaded workflow once it passes
-`canyonos validate`, remove workflows, and write `workflow_group.yaml` and its `.env`.
-The CanyonOS API puts each command's input under `/tmp` of that container."""
+"""The changes the CanyonOS API makes to a workflow group's workspace, each run as a
+`canyonos_core.cli` command: unpack a workflow upload that passes `canyonos validate`,
+remove workflows, and write `workflow_group.yaml` and its `.env`."""
 
 import json
 import os
@@ -25,8 +23,7 @@ from canyonos_core.workspace_upload import (
     remove_stale_entries,
 )
 
-# What each workflow's last upload put in the workspace, by path, so the next upload
-# or a removal deletes only that. A dot folder: no workflow can be named so.
+# Paths each workflow's last upload wrote; a later upload or removal deletes only these.
 ENTRIES_DIR = os.path.join(".canyonos", "entries")
 # Where the CanyonOS API puts `write-group-files`' input.
 GROUP_FILES_REQUEST = "/tmp/group.json"
@@ -76,18 +73,15 @@ def _write_entries(workspace, name, entries):
 
 
 def put_workflow(workspace, name, archive_path):
-    """Check the gzip tar of workflow `name` at `archive_path` as `canyonos validate`
-    does, then unpack it into `workspace/<name>`, removing what its last upload had and
-    this one lacks. Return its files' digests, keyed `<name>/<path>`, a warning when its
-    `.env` lacks values its `.env.example` names, its test query, and its agent graph
-    (graph.py), null when it can't be read. On a bad archive, an unsafe path or
-    findings, raise CommandError and leave the old files in place."""
+    """Check workflow `name`'s gzip tar at `archive_path` as `canyonos validate` does,
+    then unpack it over `workspace/<name>`'s last upload. Return its digests, warnings,
+    test query and graph, or raise CommandError and leave the old files."""
     _check_name(name, code="workflow_invalid", findings=[], warnings=[])
     # The check reads the group's `.env` as the Global Controller does at startup.
     load_dotenv(os.path.join(workspace, ".env"))
     workflow_dir = os.path.join(workspace, name)
     try:
-        # nosemgrep: trailofbits.python.tarfile-extractall-traversal.tarfile-extractall-traversal
+        # nosemgrep: trailofbits.python.tarfile-extractall-traversal.tarfile-extractall-traversal  # noqa: ERA001
         with tarfile.open(archive_path, mode="r:gz") as archive:
             members = archive.getmembers()
             entries = archive_entries(members)
@@ -98,8 +92,7 @@ def put_workflow(workspace, name, archive_path):
                 _validate(checked, name, warnings, _keys_in_secret(workspace))
                 graph = _graph(checked, name)
             previous = _read_entries(workspace, name) or {}
-            # Kept first with both uploads' entries, so an unpack cut short is still
-            # cleaned up by the next upload.
+            # Both uploads' entries, so the next upload cleans up an unpack cut short.
             _write_entries(workspace, name, {**previous, **entries})
             remove_stale_entries(workflow_dir, previous, entries)
             archive.extractall(workflow_dir, members, filter="tar")
@@ -126,7 +119,7 @@ def _graph(workflow_dir, name):
     fails: the graph only describes the workflow, so it never refuses an upload."""
     try:
         return build_graph(workflow_dir, name)
-    except Exception as e:  # noqa: BLE001 - any failure here leaves the upload as is
+    except Exception as e:  # noqa: BLE001
         print(f"Could not read {name}'s agent graph: {e!r}", file=sys.stderr)
         return None
 
@@ -210,10 +203,9 @@ def remove_workflows(workspace, names):
 
 
 def write_group_files(workspace, request_path=GROUP_FILES_REQUEST):
-    """Write `workflow_group.yaml` into `workspace` from the `config` text in the JSON
-    at `request_path`, and its `.env` from `env`, removing that `.env` when `env` is
-    null. Raise CommandError when the request can't be read or a file can't be
-    written."""
+    """Write `workflow_group.yaml` and `.env` into `workspace` from the `config` and
+    `env` texts in the JSON at `request_path`, removing `.env` when `env` is null. Raise
+    CommandError when the request can't be read or a file can't be written."""
     try:
         with open(request_path, encoding="utf-8") as f:
             request = json.load(f)

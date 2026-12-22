@@ -1,18 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""How a call ends before it finishes, the same way wherever it is checked.
-
-A call is lost when the replica that took it can no longer finish it (`why_lost`).
-The Local Controller checks the calls it sent to another replica. The Global
-Controller checks each request's root call, which the CanyonOS API sent. Both fail a
-lost call with REPLICA_REMOVED_ERROR (canyonos_shared.failure_codes) and
-`stopped_message`, so a caller reads the same words whichever call was lost.
-
-A request that ends closes the questions it still waits on (`take_waiting_questions`).
-They are listed in the main machine's Redis, each with the address of the replica
-that asked it, which is where its failure is sent.
-"""
+"""How a call ends before it finishes, the same way wherever it is checked: a lost call
+(`why_lost`) fails with REPLICA_REMOVED_ERROR and `stopped_message`, and an ended
+request's waiting questions are closed (`take_waiting_questions`)."""
 
 import json
 import logging
@@ -20,37 +11,23 @@ import time
 
 logger = logging.getLogger(__name__)
 
-# Heartbeats a replica may miss before the calls it took are failed: it was killed and
-# nothing has replaced it yet.
+# Heartbeats a replica may miss before the calls it took fail.
 HEARTBEAT_MISSED_LIMIT = 6
-# Heartbeat intervals a replica must stay out of routing_table:replicas, with Redis
-# reachable and no new heartbeat from it, before the calls it took fail as gone. A table
-# republished without a replica that still runs, as around a Redis restart, fails nothing.
+# Heartbeat intervals out of routing_table:replicas before a replica's calls fail.
 GONE_AFTER_HEARTBEATS = 3
 
-# The error of a question whose request ended before anyone answered it; its
-# error_name is REQUEST_FINISHED (canyonos_shared.failure_codes).
+# The error of a question whose request ended first; its error_name is REQUEST_FINISHED.
 QUESTION_NOT_ANSWERED = "Request finished before the question was answered"
 
-# The fields a root call's record gets in the main Redis when a replica takes it: the
-# address of that replica and the start time of its process, as in its heartbeat.
+# A root call's taker: the replica's address and its process's start time.
 TAKEN_BY_FIELD = "taken_by"
 TAKEN_STARTED_AT_FIELD = "taken_started_at"
 
 
 def why_lost(gone, taken_started_at, heartbeat, stale_before):
-    """Why a replica can no longer finish a call it took, or None when it still can.
-    `gone` says whether it left routing_table:replicas for good (GoneFromRouting).
-    `taken_started_at` is the start time of its process when it took the call, None
-    when unknown. `heartbeat` is its (started_at, observed_at), both None when it has
-    none. The caller passes the later of observed_at and when it reached that Redis
-    again, so time Redis was down counts as no missed heartbeat. Lost when the replica:
-    - left the routing table without draining and stopped reporting, such as one on a
-      machine that died;
-    - restarted: another process runs at its address, as when Kubernetes restarts an
-      OOM-killed container or recreates a pod under the same name;
-    - last reported before `stale_before`, HEARTBEAT_MISSED_LIMIT heartbeats ago: it
-      was killed and nothing has replaced it yet."""
+    """Why a replica can no longer finish a call it took, or None: it left the routing
+    table for good (`gone`), restarted since `taken_started_at`, or last reported in
+    `heartbeat` (started_at, observed_at) before `stale_before`."""
     started_at, observed_at = heartbeat
     if gone:
         return "its replica is gone (its machine may have stopped)"
@@ -67,15 +44,12 @@ def stopped_message(agent_name, method, why):
 
 
 class GoneFromRouting:
-    """Which replicas left routing_table:replicas for good. A replica counts as gone
-    once it stayed out of the table on every pass for GONE_AFTER_HEARTBEATS heartbeat
-    intervals, with its Redis reachable all that time, and sent no new heartbeat
-    meanwhile. A replica that still reports runs, so the calls it took still finish,
-    whatever one read of the table says."""
+    """Which replicas left routing_table:replicas for good: out of it on every pass for
+    GONE_AFTER_HEARTBEATS heartbeat intervals, with their Redis reachable all that time
+    and no new heartbeat meanwhile."""
 
     def __init__(self):
-        # By address: (since when, on the monotonic clock; when its Redis was reachable
-        # from, then; its heartbeat's observed_at, then).
+        # address: (first missing, monotonic; its reachable_since and observed_at then)
         self._missing_since = {}
 
     def reset(self):
@@ -83,11 +57,9 @@ class GoneFromRouting:
         self._missing_since = {}
 
     def update(self, missing, observed_at, reachable_since, interval):
-        """The addresses in `missing`, those not in routing_table:replicas this pass,
-        that are gone. `observed_at` and `reachable_since` give, by address, its last
-        heartbeat (None without one) and since when the Redis holding it was
-        reachable (None while it is not). `interval` is the heartbeat interval, in
-        seconds."""
+        """Which addresses in `missing` from routing_table:replicas are gone, given each
+        one's last heartbeat in `observed_at` and since when its Redis was reachable in
+        `reachable_since`. `interval` is the heartbeat interval, in seconds."""
         now = time.monotonic()
         tracked = {}
         for address in missing:
@@ -116,8 +88,7 @@ class GoneFromRouting:
 
 def heartbeats(client, addresses):
     """The heartbeat each of `addresses` has in the Redis of `client`, a redis-py
-    client, as (started_at, observed_at): the start time of the process at that
-    address and when it last reported. An address with none there, such as a replica
+    client, as (started_at, observed_at); an address with none there, such as a replica
     on another machine, is left out."""
     addresses = sorted(addresses)
     if not addresses:
@@ -136,10 +107,9 @@ def heartbeats(client, addresses):
 
 
 def take_waiting_questions(main, request_id):
-    """Take every question `request_id` still waits on off its list in the main Redis,
-    `main`, a RedisClient, and yield each as (future_id, address): the address of the
-    replica that asked it, None for an entry that names none. Each pop is sent once,
-    so a lost reply never takes a question twice."""
+    """Take every question `request_id` still waits on off its list in `main`, the main
+    Redis, and yield each as (future_id, address of the replica that asked it, or None).
+    Each pop is sent once, so a lost reply never takes a question twice."""
     while (raw := main.rpop(f"request:{request_id}:waiting")) is not None:
         try:
             entry = json.loads(raw)

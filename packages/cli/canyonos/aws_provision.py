@@ -1,20 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""
-The AWS EC2 machine provisioner of `canyonos provision`: sign in to AWS, choose where
-the machine goes and how it is reached, then launch an EC2 machine that runs
-`canyonos deploy`.
-
-Nothing is created in AWS until you confirm the summary, except a default VPC when the
-region has no VPC at all. A run that stops partway removes what it created. Everything
-a run creates is tagged with its provision ID, so tearing it down later deletes
-that machine with its own security group and key pair, the agent machines it deployed
-and their key pair, and nothing you made yourself.
-The machine's subnet and security group are what its agent machines get too: when the
-`ec2-pool:` or `ec2-assign:` section of `workflow_config.yaml` leaves them out, the EC2
-provider reads them from the machine it runs on.
-"""
+"""The AWS EC2 provisioner of `canyonos provision`: launch a machine that runs
+`canyonos deploy`, tagging all it makes with the provision ID. Its agent machines get
+its subnet and security group when `ec2-pool:` or `ec2-assign:` leave them out."""
 
 import json
 import os
@@ -51,16 +40,13 @@ UBUNTU_AMI_PARAMETER = (
     "/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id"
 )
 SSH_USER = "ubuntu"
-# The smallest disk provisioning gives the machine; an AMI with a bigger snapshot gets its size.
+# The smallest disk the machine gets; an AMI with a bigger snapshot gets its size.
 ROOT_VOLUME_GIB = 30
-# Swap so small machine types survive building images and running agents: a t3.micro
-# has under 1 GiB of memory, and without swap the kernel kills CanyonOS processes.
+# Swap, without which the kernel kills CanyonOS processes on small machines.
 SWAP_GIB = 2
 MACHINE_NAME = "canyonos-controller"
 ROLE_NAME = "canyonos-controller"
-# Ports you reach the machine on from your own address: SSH, then the CanyonOS API,
-# which takes every workflow call (8080, or 8082 when 8080 is taken, since it skips the
-# dashboard's), and the dashboard (8081).
+# Open to your IP: SSH, and the CanyonOS API and dashboard ports.
 CALLER_PORTS = ((22, 22), (8080, 8082))
 CALLER_IP_URL = "https://checkip.amazonaws.com"
 REPO = "CanyonCodeCoreAI/canyonos"
@@ -73,7 +59,6 @@ UV_INSTALL_URL = f"https://astral.sh/uv/{UV_VERSION}/install.sh"
 # A new instance profile takes a few seconds before EC2 accepts it.
 PROFILE_READY_SECONDS = 60
 # x86 only: agent images are built for linux/amd64.
-# What `--yes` launches when no --machine-type is given.
 DEFAULT_MACHINE_TYPE = "t3.large"
 # What --security-group, --key-pair and --role take to make one, and --role for none.
 NEW = "new"
@@ -109,8 +94,7 @@ CONTROLLER_POLICY = {
                 "StringEquals": {"aws:ResourceTag/CreatedBy": AGENT_CREATED_BY}
             },
         },
-        # Only tags given at creation: the agent machines', and the key pair's that a
-        # deploy imports for them.
+        # Tags given at creation only: on agent machines and their imported key pair.
         {
             "Effect": "Allow",
             "Action": "ec2:CreateTags",
@@ -140,13 +124,8 @@ def release_tag(version):
 
 
 def user_data(version, dev=False):
-    """The boot script for the controller machine: add a swap file if the machine has no
-    swap, install Docker, Compose and zstd if the AMI lacks them, then exactly this
-    version of the CanyonOS CLI. With `dev`, it installs uv and rsync instead, for
-    provisioning to install this checkout's CLI after boot. It also has every later
-    boot run `canyonos serve --at-boot`, which restarts the CanyonOS API at the new
-    public IP only when the last deploy turned HTTPS on, and otherwise does nothing:
-    the API, and any certificate Caddy got, are for the address the machine had."""
+    """The controller machine's boot script; with `dev` it installs uv and rsync instead
+    of the CLI, for provisioning to install this checkout's CLI after boot."""
     if dev:
         cli = (
             "command -v rsync || (apt-get update && apt-get install -y rsync)\n"
@@ -210,8 +189,7 @@ def release_exists(version):
         return None
 
 
-# The tags machines got under this command's earlier names, `canyonos setup` and
-# `canyonos install`; teardown still finds them.
+# Tags of machines made under the old names `canyonos setup` and `canyonos install`.
 OLD_CREATED_BY = ("canyonos install", "canyonos setup")
 OLD_ID_TAGS = ("canyonos-install", "canyonos-setup")
 # A terminated machine's network interface takes a while to let go of its group.
@@ -377,10 +355,8 @@ def launch_request(
     version,
     dev=False,
 ):
-    """The `run_instances` request for the controller machine: a public IP, IMDSv2 with
-    a hop limit of 2 so the Global Controller container can use the machine's role, and
-    a boot script that installs Docker and the CanyonOS CLI, or, with `dev`, what
-    provisioning needs to install this checkout's CLI after boot."""
+    """The `run_instances` request for the controller machine, whose IMDSv2 hop limit
+    of 2 lets the Global Controller container use the machine's role."""
     request = {
         "ImageId": ami_id,
         "InstanceType": machine_type,
@@ -525,15 +501,9 @@ def _live_machines(ec2, filters):
 
 
 def removal_plan(ec2, provision_id, machine_ids=(), id_tag=PROVISION_ID_TAG):
-    """What tearing down one provision run deletes: the given machines, and the security groups
-    and key pairs tagged with its provision ID. The agent machines the given machines deployed
-    are terminated too, and so are any in a removed group, since they would keep it from
-    being deleted. So are the key pairs the deploy made for them, under
-    `agent_key_names`: those tagged with a given machine's id, and those the removed
-    agent machines launched with, which a deploy from before that tag left untagged.
-    Never touches a key pair or group that neither provisioning nor a deploy made. One that
-    another running machine still uses is kept, under `kept` with the machines using it.
-    `tags` holds each removed group, agent machine and key pair's `provenance`."""
+    """What tearing down a provision run deletes: the given machines, their agent
+    machines and those agents' key pairs, the agent machines in a removed group, and
+    its tagged security groups and key pairs that no other running machine uses."""
     machine_ids = list(machine_ids)
     by_provision = [{"Name": f"tag:{id_tag}", "Values": [provision_id]}]
     group_ids, agent_ids, key_names, agent_key_names = [], [], [], []
@@ -659,11 +629,8 @@ def _delete_group_when_released(ec2, group_id, deadline_seconds):
 
 def remove_resources(ec2, plan, ssh_dir=None, group_release_seconds=None):
     """Delete what a removal plan lists: terminate the machines and wait until they are
-    gone, then delete the security groups, the key pairs, and the private keys saved
-    for them under `~/.ssh`. Returns what was removed, one line each. Callers confirm
-    the key pairs provisioning made (`key_names`) with you first and take out any you
-    keep. The agent machines' key pairs go with them: their private key is on the
-    machine that deployed them."""
+    gone, then delete the security groups, key pairs and their private keys in `~/.ssh`.
+    Returns a line per removal. Callers drop the `key_names` you choose to keep."""
     removed = describe_plan(plan, ssh_dir)
     machine_ids = plan["machine_ids"] + plan["agent_ids"]
     if machine_ids:
@@ -855,8 +822,7 @@ class _AwsProvision:
     def teardown(self):
         """Run `canyonos provision` → Tear down: sign in, pick a region and one of
         the Global Controller machines provisioned there, then remove it with what
-        provisioning made for it, and the agent machines it deployed with their key
-        pair."""
+        provisioning made for it and its agent machines with their key pair."""
         self.session = self._sign_in()
         self.region = self._choose_region(warn_about_ami=False)
         self.ec2 = self.session.client("ec2", region_name=self.region)
@@ -995,10 +961,6 @@ class _AwsProvision:
         )
 
     def rollback(self):
-        """Remove what this run created in AWS, other than the IAM role and a default
-        VPC. A key pair it created is removed only if you say so, since its private key
-        may already be in use somewhere AWS can't see. Does nothing if it created
-        nothing."""
         if self.ec2 is None:
             return
         plan = removal_plan(

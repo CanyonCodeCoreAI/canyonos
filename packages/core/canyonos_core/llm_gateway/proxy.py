@@ -1,11 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""The proxy every HTTP(S) call in an agent container leaves through: mitmproxy, run inside
-the gateway's process. It decrypts only calls to known LLM hosts and sends their
-OpenAI-format and Anthropic calls to the gateway, which forwards them to the host they were
-addressed to. Every other call passes through untouched, and each TLS connection to a host
-it does not decrypt is counted (ledger.UNKNOWN_HOST)."""
+"""The mitmproxy every HTTP(S) call in an agent container leaves through, run in the
+gateway's process. It decrypts calls to known LLM hosts only, sends their LLM calls to
+the gateway and passes every other call through untouched, counting it by host."""
 
 from __future__ import annotations
 
@@ -56,7 +54,7 @@ class LlmCalls:
     def tls_clienthello(self, data):
         """Pass a connection to any other host through still encrypted, so its client keeps
         its own TLS: fingerprint, pinned certificate, client certificate. Count it by
-        host, since a model call in it is not seen."""
+        host."""
         sni = data.client_hello.sni
         data.ignore_connection = llm_host(sni) is None
         if data.ignore_connection:

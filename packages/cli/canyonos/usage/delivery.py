@@ -1,12 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""
-Sends the usage events waiting in `~/.canyonos/usage/outbox/` to the usage API selected
-by `canyonos.env`. Every run of a reported command ends by starting a background copy of
-the CLI that does the sending, so it never slows a command down, shows anything or changes how
-the command exits. Events stay in the outbox until the API has stored them.
-"""
+"""Sends the usage events in `~/.canyonos/usage/outbox/` to the usage API `canyonos.env`
+picks, from a background copy of the CLI each reported command starts. Events stay in
+the outbox until the API stores them."""
 
 import hashlib
 import http.client
@@ -51,8 +48,7 @@ EVENT_KEYS = frozenset(
         "cli_version",
     }
 )
-# Zod's UTC datetime, with the fraction bounded so a full batch stays under the API's
-# 16 KiB body limit.
+# Zod's UTC datetime, the fraction bounded so a full batch fits the API's body limit.
 UTC_TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$")
 
 
@@ -71,13 +67,9 @@ def _reporting_is_on() -> bool:
 
 
 def start_delivery(command: str, settings_at_start: tuple[int, int] | None) -> None:
-    """Start sending the waiting usage events in the background as a run of a reported
-    `command` ends, when usage reporting is on, events are waiting and a usage API is
-    selected. `settings_at_start` is the settings stamp taken as the run started: a run
-    during which the settings were first saved, by its own first-event notice or by a
-    run beside it, sends nothing, so the first event waits for a run that starts after
-    the notice and can still be deleted. Return at once without waiting for it; never
-    show anything or raise."""
+    """Start sending waiting usage events in the background as a reported `command`
+    ends; never waits, shows anything or raises. A run during which the settings were
+    first saved sends nothing, so the first event waits until after the notice."""
     try:
         if command not in REPORTED_COMMANDS or env.usage_url is None:
             return
@@ -86,8 +78,7 @@ def start_delivery(command: str, settings_at_start: tuple[int, int] | None) -> N
         if not _reporting_is_on() or not pending_events():
             return
         spawn_detached(delivery_command(), cwd=usage_dir())
-    # Usage reporting must never change what the command printed or how it exited.
-    except Exception:
+    except Exception:  # noqa: BLE001, S110
         pass
 
 
@@ -207,11 +198,9 @@ def _deliver(url: str) -> None:
 
 
 def deliver_pending_events() -> None:
-    """Run by the background copy of the CLI: send the waiting events to the usage API
-    oldest first, a batch at a time, deleting each batch once it is stored. Stop at the
-    first failure or when usage reporting is turned off, keeping what is left for the
-    next run. Files that are not valid events are deleted. If another copy is already
-    sending, return at once."""
+    """Run by the background copy: send waiting events oldest first, a batch at a time,
+    deleting each batch once stored and any invalid file. Stop at the first failure,
+    when reporting is off, or at once when another copy is sending."""
     url = env.usage_url
     if url is None:
         return
@@ -219,6 +208,5 @@ def deliver_pending_events() -> None:
         with file_lock(usage_dir() / "delivery.lock", wait=False) as held:
             if held:
                 _deliver(url)
-    # Running detached with nowhere to report to: whatever is left waits for next time.
-    except Exception:
+    except Exception:  # noqa: BLE001, S110
         pass

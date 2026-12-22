@@ -1,14 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""`canyonos deploy` through the installed command: the checks it runs before
-anything is built, the workflows' own checked by the Global Controller it starts, and
-the record under `~/.canyonos/workflows/` it picks or makes for the workflow group
-before them, where `--api-key` keeps the workflow group's key. The folder checks come
-first, before `--api-key` stores anything: a run that must stop there points
-DOCKER_HOST at nothing, so a Docker call would show. The record is settled before the
-deploy looks for Docker, so the cases on records run with no Docker engine and stop at
-that. `canyonos serve`, which takes no key, stops there too."""
+"""`canyonos deploy` through the installed command: its checks before anything is built,
+the workflows' own checks by the Global Controller, and the record it picks or makes.
+The record is settled before deploy looks for Docker, so its cases need no Docker."""
 
 from __future__ import annotations
 
@@ -31,7 +26,6 @@ from .harness import (
 )
 
 NO_DOCKER = {"DOCKER_HOST": "unix:///nonexistent.sock"}
-# What `canyonos deploy` exits with when it finds no Docker engine.
 DOCKER_UNAVAILABLE = 4
 ECHO = "echo-[0-9a-f]{8}"
 SCHEMA_ERROR = rf"CANYON-SCHEMA {ECHO}/config/workflow_config\.yaml:1"

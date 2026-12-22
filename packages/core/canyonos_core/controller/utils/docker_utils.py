@@ -8,8 +8,7 @@ import subprocess
 
 
 def docker_available(probe_cmd=("docker", "info")):
-    """Return True if Docker is installed and its daemon answers; checked before
-    building images and before an EC2 deploy."""
+    """Return True if Docker is installed and its daemon answers."""
     if not shutil.which("docker"):
         return False
 

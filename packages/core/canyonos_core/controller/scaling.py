@@ -14,11 +14,8 @@ logger = logging.getLogger(__name__)
 # config/scaling.yaml as published by the GC; the CanyonOS API edits it in place.
 CONFIG_KEY = "scaling:config"
 
-# The CanyonOS API checks the dashboard's edits by the same rules, against copies of
-# these two (packages/api/src/modules/scaling/scaling.types.ts), which
-# `bun run copied-values:check` checks.
 METRICS = ("queue_length_total", "requests_per_minute_per_replica")
-# Nothing is measured at zero replicas, so an agent scaled to zero could never scale back up.
+# Nothing is measured at zero replicas, so zero could never scale back up.
 MIN_REPLICAS_FLOOR = 1
 
 

@@ -1,9 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-# The values the `canyonos` CLI, core and the agent images all need. It lives under
-# packages/core so the core image, built from that folder, has it; the CLI installs it
-# from PyPI. Standard library only, so it adds nothing else to a CLI install.
+# Values the `canyonos` CLI, core and agent images all need; standard library only.
 
 [project]
 name = "canyonos-shared"

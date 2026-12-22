@@ -3,9 +3,6 @@
 
 """The Global Controller: deploys a workflow group's agents, runs the reconciler and OTel
 Collector beside it, and tracks controller health in Redis."""
-# Global Controller
-# Daemon process that maintains a routing table in Redis for multiple local controllers.
-# Periodically polls Redis to check controller health and updates the routing table.
 
 import hashlib
 import json
@@ -67,6 +64,7 @@ from canyonos_core.llm_gateway.budget import MAX_COST_PER_REQUEST_KEY, ON_MAX_CO
 from canyonos_core.llm_gateway.routing import ROUTER_URLS_KEY
 from canyonos_core.reconciler import state
 from canyonos_core.reconciler.replicas import (
+    DRAIN_TIMEOUT_SECONDS,
     machine_metrics_key,
     private_ip_for_other_machines,
     start_local_metrics_collector,
@@ -123,11 +121,9 @@ import local_controller_pb2
 import local_controller_pb2_grpc
 
 logging.basicConfig(level=logging.INFO)
-# How long a finished request may wait for its telemetry to be delivered before cleanup
-# goes on without it (see _clean_undelivered).
+# How long a finished request waits for its telemetry before cleanup goes on without it.
 TELEMETRY_WAIT_SECONDS = 600
-# How long the Global Controller waits for a replica to take the failure of a question
-# it asked, when the question's request ended.
+# How long to wait for a replica to take the failure of a question whose request ended.
 END_REQUEST_TIMEOUT_SECONDS = 10
 # How many of those failures are sent at once, off the cleanup loop.
 QUESTION_NOTE_WORKERS = 8
@@ -138,9 +134,7 @@ LOST_ADDRESS_SECONDS = 600
 
 logger = logging.getLogger(__name__)
 
-# Teardown waits this long for the reconciler to drain every replica and terminate every
-# machine: the 180-second drain plus removal; any left over keep Redis up for the next startup.
-STOP_TIMEOUT_SECONDS = 240
+STOP_TIMEOUT_SECONDS = DRAIN_TIMEOUT_SECONDS + 60
 
 GLOBAL_CONTROLLER_LOG_SOURCE = "Global Controller"
 
@@ -149,16 +143,15 @@ REDIS_ANSWERS = "answers"
 REDIS_REFUSES_PASSWORD = "refuses the password"
 REDIS_SILENT = "silent"
 
-# How long a replica may stay short of "healthy" before the deploy is called dead; covers the slowest cold start.
+# A replica not healthy by then fails the deploy; covers the slowest cold start.
 CONTROLLER_READY_TIMEOUT_SECONDS = 360
 
-# Statuses a container publishes on its way out. Nothing republishes over them, so
-# waiting on one can only ever time out.
+# A container's last statuses; nothing overwrites them, so waiting on one times out.
 _TERMINAL_STATUSES = frozenset({"failed", "stopped"})
 
 
 def _live_first(version):
-    """Decides which version of a prompt agents get: the one marked `live: true`, otherwise the one with the highest `-v<n>`, and if those tie, the most recently updated."""
+    """Sort key whose max is the prompt version agents get."""
     n = re.search(r"-v(\d+)$", str(version.get("version", "")))
     return (
         version.get("live") is True,
@@ -168,7 +161,8 @@ def _live_first(version):
 
 
 def _live_prompts(document, path):
-    """Checks that prompts.yaml is well formed and returns the version agents should get for each prompt, raising an error that names the problem if the file is malformed."""
+    """The version agents get of each prompt in prompts.yaml. Raises RuntimeError
+    when the file is malformed."""
     prompts = (document.get("prompts") or {}) if isinstance(document, dict) else None
     if not isinstance(prompts, dict):
         raise RuntimeError(f"{path} must have a `prompts:` mapping of prompt names.")
@@ -221,10 +215,9 @@ def _policy_rules(document, path, qualify):
 
 
 def _merge_llm_entry(entries, name, entry, qualify, path, workflow_agents):
-    """Add a workflow's llms.yaml `entry` to `entries`, its agents named as `qualify`
-    does. Without `agents:`, every one of `workflow_agents` may call the model,
-    uncapped. Two workflows may share an entry only when they set it the same way,
-    since the gateway prices and caps every call by the one entry."""
+    """Add a workflow's llms.yaml `entry` to `entries`; without `agents:`, every one of
+    `workflow_agents` may call the model, uncapped. Two workflows may share an entry
+    only when set the same way."""
     if not isinstance(entry, dict):
         raise RuntimeError(f"{path}: entry {name} must be a mapping.")
     agents = entry.get("agents")
@@ -246,15 +239,7 @@ def _merge_llm_entry(entries, name, entry, qualify, path, workflow_agents):
 
 
 class GlobalController(ControllerContext):
-    """
-    Daemon that manages a routing table across the local controllers of multiple replicas.
-
-    At startup it reads a YAML config file listing known agents, writes the
-    initial routing table to Redis, then enters a polling loop that periodically
-    checks controller health and refreshes the table.
-
-    Designed to be subclassed — override the _on_* hooks to extend behavior.
-    """
+    """Daemon that publishes a workflow group's config and polls its replicas' health and metrics."""
 
     POLICY_RULES_KEY = "policy:rules"
     # Redis keys of the config files last published, so a removed file's key is cleared.
@@ -269,20 +254,18 @@ class GlobalController(ControllerContext):
         self._metrics_collectors = {}  # host -> collector container name (one per host)
         self._last_status = {}  # address -> last known status
         self._lc_stubs = {}  # address -> gRPC stub
+        self._finished_futures = {}
         self._lc_stubs_lock = threading.Lock()
-        # Sends the failures of questions whose request ended (_fail_question), so a
-        # replica that does not answer never holds up the cleanup loop.
+        # Sends the failures of questions whose request ended, off the cleanup loop.
         self._question_notes = ThreadPoolExecutor(
             max_workers=QUESTION_NOTE_WORKERS, thread_name_prefix="question-note"
         )
-        # Replicas judged lost, by address, with when: no note is sent to them.
+        # Address -> when its replica was judged lost; no question failure goes to it.
         self._lost_addresses = {}
-        # Clean up anything a previous run left behind
         self.orchestrator.remove_stale_containers()
 
         self.process_supervisor = ProcessSupervisor()
         try:
-            # Start what the replicas need, then write routing table and policies
             self.orchestrator.start_support_services()
             # Before any replica starts: agents may run only these functions, never a script.
             load_functions(self.redis.client)
@@ -292,9 +275,8 @@ class GlobalController(ControllerContext):
                 **pricing_refresh.openrouter_prices(),
             }
             pricing.add_prices(self.llm_prices)
-            self._apply_config(
-                self._read_config_folder(), load_deployment(self.workspace)
-            )
+            manifest = load_deployment(self.workspace)
+            self._apply_config(self._read_config_folder(), manifest)
             # A stop killed midway leaves the flag set; clear it or the fleet stays at zero.
             state.clear_stopping(self.redis)
             # A flag left by the last deploy would launch its images before these are built.
@@ -305,7 +287,7 @@ class GlobalController(ControllerContext):
             )
 
             self._process_logs = None
-            if self.config.get("logs", True):
+            if manifest.logs:
                 self._process_logs = otel_writer.ProcessLogHandler(
                     GLOBAL_CONTROLLER_LOG_SOURCE, self.config.get("workflow_group_id")
                 )
@@ -334,7 +316,7 @@ class GlobalController(ControllerContext):
         except Exception:
             try:
                 self.process_supervisor.terminate_all()
-            except Exception as cleanup_error:
+            except Exception as cleanup_error:  # noqa: BLE001
                 logger.warning(
                     "Failed to stop supervised processes after initialization failure: %s",
                     cleanup_error,
@@ -347,10 +329,6 @@ class GlobalController(ControllerContext):
         """Who runs this workflow group's replicas (controller/orchestrator.py), picked on first use."""
         return orchestrator_for(self)
 
-    # ------------------------------------------------------------------ #
-    #  Stale container removal                                             #
-    # ------------------------------------------------------------------ #
-
     def _remove_stale_containers(self):
         """Remove this machine's Redis and metrics containers left stopped by previous runs."""
         logger.info("Checking for stale containers from previous runs...")
@@ -358,31 +336,20 @@ class GlobalController(ControllerContext):
             redis_container_name("localhost"),
             metrics_container_name("localhost"),
         ):
-            try:
-                inspect = self._run_cmd(
-                    ["docker", "inspect", "-f", "{{.State.Running}}", container_name],
-                    "localhost",
-                )
-                if inspect.returncode == 0 and inspect.stdout.strip() == "true":
-                    continue  # already running -- reused, not stale
-                self._run_cmd(["docker", "rm", "-f", "-v", container_name], "localhost")
-            except Exception:
-                pass  # Container didn't exist, that's fine
+            inspect = self._run_cmd(
+                ["docker", "inspect", "-f", "{{.State.Running}}", container_name],
+                "localhost",
+            )
+            if inspect.returncode == 0 and inspect.stdout.strip() == "true":
+                continue  # already running -- reused, not stale
+            self._run_cmd(["docker", "rm", "-f", "-v", container_name], "localhost")
 
         logger.info("Stale container removal complete.")
 
-    # ------------------------------------------------------------------ #
-    #  Config                                                             #
-    # ------------------------------------------------------------------ #
-
     def _otel_destinations(self, otel_cfg, workflow_group_id):
-        """The destinations the collector forwards to: otel.destinations with ${ENV_VAR}
-        refs expanded, plus the CanyonOS API CANYONOS_API_OTLP_ENDPOINT names, which
-        takes workflow group `workflow_group_id`'s telemetry under that group's own path.
-
-        The local CanyonOS API is left out, since telemetry is written straight to its
-        database, and so is any destination the orchestrator says this process cannot
-        reach, such as host.docker.internal on Kubernetes."""
+        """Where the collector forwards telemetry: otel.destinations plus the
+        CANYONOS_API_OTLP_ENDPOINT CanyonOS API, minus the local CanyonOS API and any
+        the orchestrator says this process can't reach."""
         destinations = []
         for destination in expand_env_value(otel_cfg.get("destinations") or []):
             endpoint = str(destination.get("endpoint", ""))
@@ -397,8 +364,6 @@ class GlobalController(ControllerContext):
                 )
                 continue
             destinations.append(destination)
-        # CANYONOS_DASHBOARD_OTLP_ENDPOINT is its name before 0.2.5, which an older
-        # operator sets; read too until v0.2.6.
         api_endpoint = os.environ.get("CANYONOS_API_OTLP_ENDPOINT") or os.environ.get(
             "CANYONOS_DASHBOARD_OTLP_ENDPOINT"
         )
@@ -452,7 +417,7 @@ class GlobalController(ControllerContext):
         for agent_spec in self.agent_specs:
             agent_spec["code_version"] = code.get(agent_spec.get("workflow"), "")
         write_config_specs(self.agent_specs, self.redis)
-        # Overwrites any edits made through the CanyonOS API, except prompts: the API owns prompts:config.
+        # Overwrites any CanyonOS API edits, except prompts: the API owns prompts:config.
         self._write_policies(*config_files)
         # After the policies, which decide the agents that keep their live count.
         self._apply_configured_replicas()
@@ -463,8 +428,7 @@ class GlobalController(ControllerContext):
             json.dumps([asdict(webhook) for webhook in manifest.endpoint.webhooks]),
         )
         self.redis.replace_hash(ADDRESS_KEY, endpoint_record(manifest))
-        # A deploy takes new calls again: a flag left by an older deploy would refuse them
-        # all. A restart applies the deploy it last applied and keeps the flag.
+        # A new deploy clears the finishing flag; a restart of the same deploy keeps it.
         applied_deploy = hashlib.sha256(
             json.dumps(
                 [fingerprints(digests), api_key_hash_from_env(os.environ)]
@@ -475,12 +439,9 @@ class GlobalController(ControllerContext):
             self.redis.set(APPLIED_DEPLOY_KEY, applied_deploy)
 
     def _read_config_folder(self):
-        """Parse every workflow's config files into what the workflow group publishes:
-        returns (policy rules by workflow, payloads by Redis key, prompts.yaml's live
-        versions or None, governance.yaml's rules or None, llms.yaml's
-        max_cost_per_request and on_max_cost by Redis hash and workflow). Agent names
-        in the files become `<workflow>.<agent>`, as in the agent specs. A file that is not UTF-8, not
-        valid YAML, or not the expected shape raises a RuntimeError that names it."""
+        """Parse every workflow's config files; returns (policy rules by workflow,
+        payloads by Redis key, live prompts or None, governance rules or None, budgets
+        and request limits by Redis hash and workflow); bad files raise RuntimeError."""
         rules = {}
         scaling_policies = {}
         llm_entries = {}
@@ -554,7 +515,7 @@ class GlobalController(ControllerContext):
                     prompts["prompts"][qualify(name)] = versions
             document, path = _read_config_file(config_dir, "governance")
             if document is not None:
-                # Seeds governance:config per agent; a SET would overwrite edits made through the API.
+                # Seeds governance:config per agent; a SET would overwrite API edits.
                 env = {
                     **read_dotenv(os.path.join(self.workspace, workflow_name, ".env")),
                     **os.environ,
@@ -570,8 +531,7 @@ class GlobalController(ControllerContext):
                             qualify(agent) for agent in agent_rules["requires"]
                         ]
                     governance_seed["agents"][qualify(name)] = agent_rules
-        # The gateway prices and caps a call by its model's one entry, so a second name
-        # for the same model, in this workflow or another, would be silently dropped.
+        # The gateway prices and caps by one entry per model, dropping any second name.
         names_by_model = {}
         for name, entry in llm_entries.items():
             if not entry.get("model_id"):
@@ -604,10 +564,9 @@ class GlobalController(ControllerContext):
     def _write_policies(
         self, rules, payloads, live_prompts, governance_seed, budgets, limits
     ):
-        """Publish each workflow's policy rules and request limits, LiteLLM's prices,
-        and each config file under its key, to every host Redis, and seed each
-        workflow's max cost per request and on_max_cost here where the CanyonOS API has
-        not set one; the poll copies them to the other machines."""
+        """Publish each workflow's policy rules, request limits, prices and config files
+        to every host Redis; seed its max cost per request and on_max_cost here where
+        the CanyonOS API set none. The poll copies them to the other machines."""
         targets = list(self.machine_redis.values()) or [self.redis]
         rules_json = json.dumps(rules)
         prices_json = json.dumps(self.llm_prices)
@@ -674,7 +633,6 @@ class GlobalController(ControllerContext):
             for name, entry in (self.config.get("workflows") or {}).items()
         }
 
-    # Only relevant for demo purposes
     def _write_identity(self):
         """Publish the workflow group's id and each workflow's name, by its workflow_id, to
         every machine's Redis, where the CanyonOS API reads them."""
@@ -714,16 +672,8 @@ class GlobalController(ControllerContext):
                 len(targets),
             )
 
-    # The reconciler publishes the routing table (its keys are in canyonos_shared.routing);
-    # nothing here writes it.
-
     def get_machine_redis(self, host):
-        """Get the RedisClient for a specific machine."""
         return self.machine_redis.get(host)
-
-    # ------------------------------------------------------------------ #
-    #  Redis container management                                         #
-    # ------------------------------------------------------------------ #
 
     def _redis_container_running(self, container_name, host):
         """Whether a Redis container by this name exists and is running."""
@@ -755,9 +705,8 @@ class GlobalController(ControllerContext):
 
     def _launch_redis_containers(self):
         """Launch this machine's Redis container, reusing one that's already healthy.
-        A machine in the pool gets its Redis when the reconciler starts it. A Redis an
-        older CanyonOS started, with no users, is replaced, and its keys moved to the new
-        one; should that fail, it is put back as it was."""
+        A machine in the pool gets its Redis when the reconciler starts it. A Redis from
+        an older CanyonOS is replaced and its keys moved, or put back on failure."""
         old = self._take_down_old_redis()
         try:
             self._launch_redis_container()
@@ -861,8 +810,7 @@ class GlobalController(ControllerContext):
             "Moved %d keys from the Redis an older CanyonOS started to the new Redis.",
             len(keys),
         )
-        # A collector the older CanyonOS started signs in with the old password; the
-        # next step starts one with its own user.
+        # The old collector signs in with the old Redis password.
         self._run_cmd(["docker", "rm", "-f", metrics_container_name(host)], host)
         result = self._run_cmd(["docker", "rm", "-v", kept_name], host)
         if result.returncode != 0:
@@ -884,8 +832,7 @@ class GlobalController(ControllerContext):
         private_ip = private_ip_for_other_machines(self)
 
         running = self._redis_container_running(container_name, host)
-        # Without this the ping below could be answered by an unrelated Redis
-        # on that port, and the GC would adopt it as its own.
+        # Else an unrelated Redis on that port could answer the ping and be adopted.
         if running and not self._redis_container_serves_port(
             container_name, host, redis_port
         ):
@@ -942,9 +889,7 @@ class GlobalController(ControllerContext):
                 "Reusing existing Redis container %s on %s", container_name, host
             )
         else:
-            # Redis listens on the declared port inside the container too, so
-            # agents reaching it by container name over the workflow group's network use
-            # the same number the host does.
+            # Same port inside, for agents reaching it by container name.
             cmd = [
                 "docker",
                 "run",
@@ -1000,9 +945,6 @@ class GlobalController(ControllerContext):
 
             if result.returncode != 0:
                 if is_port_conflict(result.stderr):
-                    # A publish failure leaves the fixed-name container in
-                    # `Created` state -- remove it, or the next deploy fails
-                    # on the name instead of reporting the real problem.
                     self._run_cmd(["docker", "rm", "-f", "-v", container_name], host)
                     if "port" in (self.config.get("redis") or {}):
                         advice = (
@@ -1010,8 +952,7 @@ class GlobalController(ControllerContext):
                             "or delete it so CanyonOS picks a free port."
                         )
                     else:
-                        # The CLI picked it free and unclaimed: something outside
-                        # CanyonOS took it since.
+                        # The CLI picked a free port; something else took it since.
                         advice = "Deploy again, and CanyonOS picks another."
                     logger.critical(
                         "Redis port %d on %s is already in use. %s",
@@ -1047,7 +988,6 @@ class GlobalController(ControllerContext):
         self.redis_containers[host] = container_name
         self.redis_ports[host] = redis_port
 
-        # Create a RedisClient for this machine
         redis_client = RedisClient(host=connect_host, port=redis_port)
         try:
             _wait_for_redis(redis_client, host, redis_port)
@@ -1055,7 +995,6 @@ class GlobalController(ControllerContext):
             logger.critical("%s", e)
             sys.exit(1)
         self.machine_redis[host] = redis_client
-        # Update the primary redis client to the local machine's Redis
         self.redis = redis_client
 
         logger.info(
@@ -1065,13 +1004,9 @@ class GlobalController(ControllerContext):
         )
 
     def _launch_metrics_collectors(self):
-        """Start this machine's metrics collector as a sibling container, from this
-        Global Controller's own image. The reconciler starts each other machine's, with
-        its Redis (see MachineProvisioner._start_machine).
-
-        Best-effort and idempotent, mirroring _launch_redis_containers: a collector
-        already running is reused; a launch failure is logged, not fatal.
-        """
+        """Start this machine's metrics collector as a container from this Global
+        Controller's image, reusing a running one; a failed launch is only logged. The
+        reconciler starts each other machine's."""
         container_name = start_local_metrics_collector(self)
         if container_name:
             self._metrics_collectors["localhost"] = container_name
@@ -1081,22 +1016,20 @@ class GlobalController(ControllerContext):
         for host, container_name in self._metrics_collectors.items():
             try:
                 self._run_cmd(["docker", "rm", "-f", container_name], host)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 logger.warning("Failed to stop metrics collector on %s: %s", host, e)
         self._metrics_collectors.clear()
 
     def _stop_redis_containers(self, launched_only=False):
         """Stop and remove all Redis containers owned by this controller, and their data.
         With `launched_only`, for a startup that failed: only those this process
-        started, and their data volumes stay, so a Redis reused from the last run and
-        what an earlier one kept survive a failed redeploy."""
+        started, and their data volumes stay."""
         failures = []
         for host, container_name in list(self.redis_containers.items()):
             if launched_only and host not in self.launched_redis:
                 continue
             errors = []
-            # -v: the image's VOLUME /data leaves an anonymous volume no later
-            # Redis reuses.
+            # -v: the image's VOLUME /data leaves an anonymous volume no Redis reuses.
             for action, flags in (("stop", []), ("rm", ["-v"])):
                 try:
                     result = self._run_cmd(
@@ -1109,7 +1042,7 @@ class GlobalController(ControllerContext):
                         errors.append(
                             f"docker {action} exited with code {result.returncode}: {(result.stderr or '').strip()}"
                         )
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001
                     errors.append(f"docker {action}: {e}")
             if not errors and not launched_only:
                 # Its data goes with it: the next deploy starts from an empty Redis.
@@ -1132,24 +1065,9 @@ class GlobalController(ControllerContext):
                 logger.info("Stopped Redis %s on %s", container_name, host)
         return failures
 
-    # ------------------------------------------------------------------ #
-    #  Startup health check                                               #
-    # ------------------------------------------------------------------ #
-
     def _wait_for_healthy(self, timeout=CONTROLLER_READY_TIMEOUT_SECONDS, interval=0.5):
-        """
-        Block until all controllers report healthy in Redis, or fail the deploy.
-
-        A replica that exists but never reports healthy is fatal, as is one left
-        with no record at all because its launch failed, and one that
-        reports a terminal status ("failed", "stopped") is fatal at once: the
-        rest of the timeout would be dead time before a verdict already decided,
-        during which the reconciler may replace the container holding the cause.
-
-        Args:
-            timeout:  Maximum seconds to wait.
-            interval: Seconds between checks.
-        """
+        """Block until all controllers report healthy in Redis, or fail the deploy; a
+        replica that reports "failed" or "stopped" fails it at once."""
         expected = {
             agent_spec["name"]: state.get_desired(
                 self.redis, agent_spec["name"], agent_spec["replicas"]
@@ -1254,9 +1172,7 @@ class GlobalController(ControllerContext):
         if not failed:
             return
 
-        # The cause (e.g. an adapter's ModuleNotFoundError) exists only inside the
-        # container, which teardown removes. After a terminal status the others' logs
-        # hold nothing yet; a timeout shows every laggard.
+        # The cause exists only inside the container, which teardown removes.
         for replica, status in terminal or pending:
             if replica["agent_name"] in failed:
                 dump_container_log(replica, status, self.orchestrator.replica_log_tail)
@@ -1273,10 +1189,6 @@ class GlobalController(ControllerContext):
             )
         )
 
-    # ------------------------------------------------------------------ #
-    #  Polling loop                                                       #
-    # ------------------------------------------------------------------ #
-
     def run(self):
         """Start the daemon polling loop."""
         self.running = True
@@ -1285,20 +1197,19 @@ class GlobalController(ControllerContext):
         )
         try:
             while self.running:
-                # First, so a Redis that came back empty gets the functions agents call
-                # before the slower steps below run (redis_client.FUNCTION_WAIT_SECONDS).
+                # First, so an emptied Redis gets its functions before the rest.
                 self._keep_functions_loaded()
                 try:
                     self._poll_controllers()
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001
                     logger.warning("Polling loop encountered an error: %s", e)
                 try:
                     self._sync_api_edits()
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001
                     logger.warning("API edit sync encountered an error: %s", e)
                 try:
                     self._apply_scaling()
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001
                     logger.warning("Scaling policy encountered an error: %s", e)
                 # After scaling, so scaling's stale sample cannot add to a count just restored.
                 try:
@@ -1316,8 +1227,7 @@ class GlobalController(ControllerContext):
         """Load the function library agents call (redis_client.FUNCTION_LIBRARY) into
         each machine's Redis that lacks it, such as one that came back empty."""
         clients = {id(c): c for c in (self.redis, *self.machine_redis.values()) if c}
-        # Redis clients known to hold this code: each poll only checks that the
-        # library is still there, without reading its code.
+        # Redis clients known to hold the library: a poll only checks it is still there.
         current = self.__dict__.setdefault("_functions_current", set())
         for key, redis_client in clients.items():
             try:
@@ -1334,8 +1244,8 @@ class GlobalController(ControllerContext):
                 logger.warning("Could not load the Redis function library: %s", e)
 
     def _sync_api_edits(self):
-        """Copy edits made through the CanyonOS API to prompts:config, max cost per request and on_max_cost
-        from this Redis to the other machines' Redis."""
+        """Copy CanyonOS API edits to prompts:config, max cost per request and
+        on_max_cost from this Redis to the other machines' Redis."""
         payload = self.redis.get("prompts:config")
         budgets = {
             key: self.redis.hgetall(key)
@@ -1366,8 +1276,6 @@ class GlobalController(ControllerContext):
             self.orchestrator.restart_stalled_reconciler(self.process_supervisor)
             self.process_supervisor.check_and_respawn()
 
-        # Polled in parallel, one replica's slow Redis round-trip no longer
-        # gates every other replica's poll.
         replicas = list_replicas(self.redis)
         self.remove_unused_redis_clients(replicas)
         replica_samples = []
@@ -1379,14 +1287,11 @@ class GlobalController(ControllerContext):
         if self._process_logs is not None:
             try:
                 self._process_logs.store()
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 logger.warning(
                     "Failed to store the Global Controller's logs (non-fatal): %s", e
                 )
 
-        # Machine-level metrics are per-host, so they're read once per host here rather
-        # than inside the per-replica loop above (N replicas on a box would otherwise
-        # re-read and re-write the same machine sample N times).
         self.orchestrator.poll_machine_metrics()
         # A draining replica is on its way out, so it must not count towards scaling.
         self._record_agent_samples(
@@ -1398,18 +1303,11 @@ class GlobalController(ControllerContext):
         )
 
     def _send_telemetry_per_host(self):
-        """Store the futures' telemetry from each machine's Redis, once per poll.
-
-        Telemetry lives in the machine's Redis, not in a replica: polled per replica,
-        every replica on a machine would scan and store the same futures again. Hosts
-        are read in parallel, like _poll_machine_metrics, so a slow one does not hold
-        up the others.
-        """
+        """Store the futures' telemetry from each machine's Redis, once per poll and
+        per machine: read per replica, the same futures would be stored again."""
         # No machine Redis (Kubernetes: every replica writes to the workflow group's): this one.
         hosts = dict(self.machine_redis) or {"workflow_group": self.redis}
-        # Futures already stored finished, per host, so a poll reads only those still
-        # running or new. One set per host: the threads share nothing.
-        finished = self.__dict__.setdefault("_finished_futures", {})
+        finished = self._finished_futures
         for host in list(finished):
             if host not in hosts:
                 del finished[host]
@@ -1434,11 +1332,10 @@ class GlobalController(ControllerContext):
                     finished=finished[host],
                     log_cursors=log_cursors[host],
                 )
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 logger.warning(
                     "Failed to store telemetry for host %s (non-fatal): %s", host, e
                 )
-            # Kept apart, so a failure in one does not hold up the other.
             try:
                 store_replica_output(
                     hosts[host],
@@ -1456,19 +1353,15 @@ class GlobalController(ControllerContext):
             list(executor.map(send, hosts))
 
     def _poll_machine_metrics(self):
-        """Read each machine's metrics hash from its own Redis (written by its
-        collector, see start_metrics_collector): this machine's, and every
-        other machine the reconciler started, whether or not replicas run on it.
-        Persist each as one time-series row in metrics_waiting. Best-effort: a hash not
-        written yet or an unreachable Redis is skipped, never fatal.
-        """
+        """Read the metrics hash each machine's collector writes to its own Redis,
+        for this machine and every other one the reconciler started."""
         hosts = ["localhost"]
         try:
             for key in self.redis.scan_keys("machine_record:*"):
                 host = self.redis.hget(key, "private_host")
                 if host and not _is_local_host(host) and host not in hosts:
                     hosts.append(host)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning("Failed to list machines for metrics (non-fatal): %s", e)
         rows = []
         for host in hosts:
@@ -1481,7 +1374,7 @@ class GlobalController(ControllerContext):
                     )
                 )
                 metrics = machine_redis.hgetall(machine_metrics_key(host))
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 logger.warning(
                     "Failed to read machine metrics from %s (non-fatal): %s", host, e
                 )
@@ -1498,7 +1391,7 @@ class GlobalController(ControllerContext):
         if rows:
             try:
                 otel_writer.store_metrics(rows)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 logger.warning("Failed to record machine metrics (non-fatal): %s", e)
 
     def _poll_one_replica(self, replica):
@@ -1508,7 +1401,7 @@ class GlobalController(ControllerContext):
             host = replica["private_host"]
             port = replica["host_port"]
             machine_redis = self.orchestrator.machine_redis_for_replica(replica)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning("Failed to poll replica %s: %s", replica, e)
             return
 
@@ -1516,8 +1409,6 @@ class GlobalController(ControllerContext):
         status_key = f"controller:{address}:status"
         metrics_key = f"controller:{address}:metrics"
 
-        # Getting metrics from local controllers
-        # See LocalController._execute_locally
         metrics = None
         try:
             metrics = machine_redis.hgetall(metrics_key)
@@ -1541,7 +1432,7 @@ class GlobalController(ControllerContext):
                             }
                         ]
                     )
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001
                     logger.warning(
                         "Failed to write replica metrics row for %s (%s:%s) "
                         "(non-fatal): %s",
@@ -1551,7 +1442,7 @@ class GlobalController(ControllerContext):
                         e,
                     )
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning(
                 "Failed to poll metrics for replica %s (%s:%s): %s",
                 name,
@@ -1564,7 +1455,7 @@ class GlobalController(ControllerContext):
         if metrics:
             try:
                 sample = self._record_replica_sample(replica, metrics)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 logger.warning(
                     "Failed to record scaling sample for replica %s (%s:%s) "
                     "(non-fatal): %s",
@@ -1593,12 +1484,11 @@ class GlobalController(ControllerContext):
                     self._on_controller_unhealthy(name, host, port)
                 self._last_status[address] = status
             else:
-                # No change — healthy stays quiet, unhealthy stays quiet too
                 if status == "healthy":
                     self._on_controller_healthy(name, host, port)
                 else:
                     self._on_controller_unhealthy(name, host, port)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning(
                 "Failed to poll status for replica %s (%s:%s): %s",
                 name,
@@ -1683,8 +1573,8 @@ class GlobalController(ControllerContext):
         return self.orchestrator.set_replicas(agent_name, count)
 
     def _apply_stops(self):
-        """Hold each agent stopped through the CanyonOS API at 0 replicas, and bring one started
-        again back to its configured count."""
+        """Hold each agent stopped through the CanyonOS API at 0 replicas, and bring one
+        started again back to its configured count."""
         stopped = self.redis.smembers(state.STOPPED_AGENTS_KEY)
         for agent_spec in self.agent_specs:
             name = agent_spec["name"]
@@ -1731,31 +1621,19 @@ class GlobalController(ControllerContext):
                 e,
             )
 
-    # ------------------------------------------------------------------ #
-    #  Extensibility hooks — override in subclasses                       #
-    # ------------------------------------------------------------------ #
-
     def _on_controller_healthy(self, name, host, port):
-        """Called when a controller is detected as healthy."""
         pass
 
     def _on_controller_unhealthy(self, name, host, port):
-        """Called when a controller is unreachable or unhealthy."""
         pass
 
     def _on_routing_table_updated(self, table):
-        """Called after the routing table has been written to Redis."""
         pass
 
-    # ------------------------------------------------------------------ #
-    #  Cleanup                                                            #
-    # ------------------------------------------------------------------ #
-
     def _send_call(self, address, payload):
-        """Send a call, `payload` as JSON, to the replica at `address` (Execute), and
-        return its reply as JSON. ABORTED means the replica could not record that it
-        took the call, so it may have: the same send goes to the same replica again,
-        and runs there at most once (root_taken_key)."""
+        """Send `payload` as JSON to the replica at `address` (Execute) and return its
+        JSON reply. An ABORTED call is sent to the same replica again, which runs it at
+        most once."""
         for attempt in range(SEND_CALL_TRIES):
             try:
                 reply = self._get_lc_stub(address).Execute(
@@ -1792,10 +1670,9 @@ class GlobalController(ControllerContext):
             time.sleep(self.poll_interval)
 
     def _watch_redis_memory(self):
-        """Read, publish and record the memory of each machine's Redis, and make room in
-        any that is filling up. A span counts as stored once the telemetry poll wrote it
-        to the CanyonOS API's database; on Kubernetes, which has none here, only once its
-        request is delivered."""
+        """Read, publish and record each machine's Redis memory, and make room in any
+        that is filling up. A span counts as stored once written to the CanyonOS API's
+        database or, on Kubernetes, once its request is delivered."""
         # No machine Redis (Kubernetes: every replica writes to the workflow group's): this one.
         hosts = dict(self.machine_redis) or {"workflow_group": self.redis}
         finished = self.__dict__.setdefault("_finished_futures", {})
@@ -1866,7 +1743,7 @@ class GlobalController(ControllerContext):
                 logger.warning("Root call check encountered an error: %s", e)
             try:
                 self._trigger_cleanup()
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 logger.warning("Cleanup loop encountered an error: %s", e)
 
     def _end_request(
@@ -1877,11 +1754,9 @@ class GlobalController(ControllerContext):
         error_name=REQUEST_TIMED_OUT,
         lost_address=None,
     ):
-        """End a request before it finished. Store the failure of its root call in the
-        main Redis, marked so that no later result replaces it, and mark the request
-        completed. Then fail each question it waits on, at the replica that asked it,
-        in the background. `lost_address` is the replica judged lost that had its root
-        call: it gets no note. True once the failure is stored."""
+        """End a request early: store its root call's failure, which no later result
+        replaces, mark it completed, and fail each question it waits on in the
+        background, except at `lost_address`. True once the failure is stored."""
         now = time.monotonic()
         if lost_address:
             self._lost_addresses[lost_address] = now
@@ -1909,7 +1784,7 @@ class GlobalController(ControllerContext):
         for future_id, address in request_end.take_waiting_questions(
             self.redis, request_id
         ):
-            # A question listed before questions named their replica: its consumers.
+            # A question with no replica named goes to its consumers.
             addresses = (
                 [address]
                 if address
@@ -1951,20 +1826,9 @@ class GlobalController(ControllerContext):
             )
 
     def _clean_undelivered(self, redis_clients, undelivered, stored):
-        """Requests whose telemetry has not been delivered for TELEMETRY_WAIT_SECONDS,
-        so Redis does not fill up while the OTel Collector is out. Nothing is removed
-        before it is stored.
-
-        Where the Global Controller writes the CanyonOS API's database itself (Docker and
-        EC2), a request whose records that database already stored (`stored`, from
-        deliver_completed_requests) is cleaned up anyway: only the export to the
-        collector is missing. It is returned, to be marked delivered. While the database
-        does not answer, nothing is cleaned up: the requests stay in Redis, and the
-        memory guard (redis_memory.py) frees what is already stored when Redis fills up.
-
-        Where the dashboard gets data only through the collector (Kubernetes), each
-        call's input and logs are dropped and its result and other fields kept until
-        delivery: returns none."""
+        """Requests undelivered for TELEMETRY_WAIT_SECONDS whose telemetry the CanyonOS
+        API's database already stored, to mark delivered. Where telemetry goes only via
+        the collector, drops their finished calls' inputs and logs and returns none."""
         # The database answered: a later outage gets its own warning.
         if stored:
             self._unstored_logged = False
@@ -2032,14 +1896,10 @@ class GlobalController(ControllerContext):
         return set()
 
     def _trigger_cleanup(self):
-        """Drain completed requests whose futures are gone, and delete every delivered
-        one's keys from every machine's Redis. A request is judged on every machine's
-        futures, so a machine whose Redis does not answer within its client's timeouts
-        (redis_client.timeout_options) ends the cycle before anything is cleaned up on
-        any machine; the next cycle tries again."""
-        # Falls back to self.redis alone if machine_redis is unset/empty.
-        machine_redis_map = getattr(self, "machine_redis", None) or {}
-        redis_clients = list(machine_redis_map.values()) or [self.redis]
+        """Drain completed requests whose futures are gone from every machine's Redis,
+        and delete each delivered one's keys there. A machine whose Redis does not
+        answer ends the cycle before anything is cleaned up; the next cycle retries."""
+        redis_clients = list(self.machine_redis.values()) or [self.redis]
 
         completed_by_client = {}
         all_completed = set()
@@ -2058,9 +1918,7 @@ class GlobalController(ControllerContext):
             self.config.get("workflow_group_id"),
             self._workflow_ids(),
         )
-        # A request leaves "request:completed" only once its futures are gone on every
-        # machine. A cleanup that fails on one leaves them in place there, so the
-        # request stays delivered and is cleaned up again next cycle.
+        # A request leaves request:completed only once its futures are gone everywhere.
         for client, completed in completed_by_client.items():
             to_remove = completed & gone
             if to_remove:
@@ -2083,10 +1941,6 @@ class GlobalController(ControllerContext):
                     e,
                 )
 
-        # One round trip per machine, each in its own thread, so a slow Redis does not
-        # delay the others' cleanup. The block still waits for every thread, but a Redis
-        # that stopped answering fails within its client's timeouts, so it delays the
-        # next cycle rather than stopping it.
         with ThreadPoolExecutor(max_workers=len(redis_clients)) as executor:
             list(executor.map(clean, redis_clients))
         logger.info(
@@ -2094,14 +1948,6 @@ class GlobalController(ControllerContext):
             len(delivered),
             len(redis_clients),
         )
-
-    # ------------------------------------------------------------------ #
-    #  Replica launching                                                  #
-    # ------------------------------------------------------------------ #
-
-    # ------------------------------------------------------------------ #
-    #  Shutdown                                                           #
-    # ------------------------------------------------------------------ #
 
     def cleanup(self):
         """Full cleanup — stop all containers and Redis, called on exit."""
@@ -2143,9 +1989,7 @@ class GlobalController(ControllerContext):
     def stop(self):
         """Gracefully shut down the daemon and all agent processes.
 
-        Returns what it could not remove rather than raising: this runs from a
-        signal handler and again from atexit, where an exception would skip the
-        handler's own exit and then repeat on the way out.
+        Returns what it could not remove.
         """
         # A second signal arriving mid-stop must not start a second teardown.
         if self._stopping:
@@ -2157,13 +2001,11 @@ class GlobalController(ControllerContext):
         removed = False
         try:
             removed = self.orchestrator.remove_all_replicas()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             failures.append(f"replica removal: {e}")
-        # Whatever removes the replicas has to outlive `remove_all_replicas`, so the
-        # supervised processes stop only now, and the support services after them.
         try:
             self.process_supervisor.terminate_all()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             failures.append(f"supervised processes: {e}")
         failures += self.orchestrator.stop_support_services(removed and not failures)
         if failures:

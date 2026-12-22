@@ -1,27 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""
-Environments a person set up in the CanyonOS desktop app, such as Stage or Production,
-and the commands that act on them: `canyonos context` (list, `--set-env`, `--delete`), and
-`deploy`, `list`, `status` and `stop` when an environment other than Development is in
-effect. Those four then run the desktop app's binary, `canyonos-app`, which does the
-work. Every other command runs on Development, this machine.
-
-The environment in effect is, highest first: a command's `--env`, the
-CANYONOS_ENVIRONMENT variable, the `environment` that `context --set-env` saved in
-`~/.canyonos/context.json`, else `local`. The desktop app sets
-CANYONOS_ENVIRONMENT=local on every `canyonos` it runs, because `canyonos-app deploy`
-runs `canyonos deploy` itself. Honouring the variable keeps that inner call on this
-machine instead of forwarding it back to the app.
-
-`context --delete` runs `canyonos-app environments delete <name>`. An older app ignores
-the extra words and only lists, so the CLI lists again afterwards and checks the
-environment is gone.
-
-The app is found at CANYONOS_APP when set, else as `canyonos-app` on PATH, else in
-CanyonOS.app under /Applications or ~/Applications on macOS.
-"""
+"""Environments set up in the CanyonOS desktop app, such as Stage or Production, where
+`FORWARDED_COMMANDS` run through its `canyonos-app`. The app runs `canyonos` with
+CANYONOS_ENVIRONMENT=local, so the `canyonos deploy` it runs stays on this machine."""
 
 import json
 import urllib.parse
@@ -142,8 +124,7 @@ def app_environments(app, quiet=False):
                 "name": str(entry["name"]),
                 "label": str(entry.get("label") or entry["name"]),
                 "kind": str(entry.get("kind") or ""),
-                # Where the app found it: the IT file, a platform or controller, your file, or
-                # built in. Apps before canyonos.conf don't say.
+                # Where the app found the environment; older apps don't say.
                 **({"source": str(entry["source"])} if entry.get("source") else {}),
             }
             for entry in listed
@@ -205,7 +186,9 @@ def run_contexts(as_json=False):
         listed += app_environments(app)
     entries = [{**entry, "selected": entry["name"] == selected} for entry in listed]
     if as_json:
-        print(json.dumps({"environments": entries, "selected": selected}, indent=2))
+        ui.write(
+            json.dumps({"environments": entries, "selected": selected}, indent=2) + "\n"
+        )
         return True
     width = max(len(entry["label"]) for entry in entries)
     for entry in entries:
@@ -264,9 +247,8 @@ def _find(environments, name):
 
 def run_delete_environment(name, yes=False):
     """Run `canyonos context --delete`: delete environment `name` from the desktop app,
-    after asking unless `yes`. The app refuses while deployments run there, and never
-    removes what the environment left on its target. Selects Development when the
-    deleted environment was selected. Returns False when nothing was deleted."""
+    after asking unless `yes`; the app refuses while deployments run there. Selects
+    Development when it was selected. Returns False when nothing was deleted."""
     name = normalize(name)
     if name == LOCAL:
         ui.fail(f"{DEVELOPMENT} is this machine. It can't be deleted.")
@@ -353,7 +335,7 @@ _capabilities_by_app = {}
 
 def app_capabilities(app):
     """What `canyonos-app` says it supports: `(schema, capabilities)`, or None for an app
-    from before `version --json`, which supports every forwarded command. Asked once per
+    without `version --json`, which supports every forwarded command. Asked once per
     app per command."""
     if app not in _capabilities_by_app:
         done = _run_app(app, ["version", "--json"], capture=True, quiet=True)
@@ -422,7 +404,7 @@ def _refuse_local_options(name, options, doing):
 
 def _print_json_result(code, name, **result):
     ok = code == 0
-    print(
+    ui.write(
         json.dumps(
             {
                 "ok": ok,
@@ -433,6 +415,7 @@ def _print_json_result(code, name, **result):
             },
             indent=2,
         )
+        + "\n"
     )
 
 
@@ -508,7 +491,7 @@ def _stop(app, name, args):
         ui.fail(f"Could not stop the deployments on {label_of(name)}.")
     if args.json:
         if done.stdout:
-            sys.stderr.write(done.stdout)
+            ui.write(done.stdout, stderr=True)
         _print_json_result(
             done.returncode, name, stopped=ids if done.returncode == 0 else []
         )
@@ -542,7 +525,10 @@ def _list(app, name, args):
             "The CanyonOS desktop app sent a deployment list the CLI cannot read."
         )
     if args.json:
-        print(json.dumps({"environment": name, "deployments": deployments}, indent=2))
+        ui.write(
+            json.dumps({"environment": name, "deployments": deployments}, indent=2)
+            + "\n"
+        )
         return 0
     label = label_of(name)
     if not deployments:

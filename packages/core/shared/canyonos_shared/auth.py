@@ -3,6 +3,5 @@
 
 """How a workflow group's API key reaches its Global Controller."""
 
-# `canyonos deploy` sets it to the SHA-256 of the key; core reads it
-# (canyonos_core/auth.py), and so does the operator's global controller pod.
+# The SHA-256 of the key, which `canyonos deploy` sets for the Global Controller.
 API_KEY_HASH_ENV = "CANYONOS_API_KEY_HASH"

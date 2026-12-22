@@ -18,17 +18,9 @@ logger = logging.getLogger(__name__)
 
 @contextmanager
 def env_file_args(controller, env_file_path, host, user, is_local):
-    """
-    Yield the `docker run` flags that hand `env_file_path` to a container.
-
-    A container on this machine reads the original file. A container on a
-    remote host gets a 0600 copy, deleted as soon as the `with` body ends --
-    success or failure, since by then the container holds the variables
-    itself. Keep that body tight around `docker run` so the copy is never
-    on the host longer than it has to be.
-
-    Yields an empty list when there is no env file.
-    """
+    """Yield the `docker run` flags handing `env_file_path` to a container. A remote
+    host gets a 0600 copy, deleted when the `with` body ends, by when the container
+    holds the values: keep that body tight around `docker run`."""
     if not env_file_path:
         yield []
         return
@@ -46,13 +38,9 @@ def env_file_args(controller, env_file_path, host, user, is_local):
 
 @contextmanager
 def values_env_file_args(values, remote=None, prefix="canyonos-"):
-    """
-    Yield the `docker run` flags that hand a container `values`, {name: value}, in a
-    private env file, deleted once the `with` body ends, by when `docker run` has read
-    it. A container on another machine, `remote` as `(controller, host, ssh user)`,
-    gets a copy there (env_file_args). Keep the body tight around `docker run`. The
-    values stay off the command line.
-    """
+    """Yield `docker run` flags giving a container `values`, {name: value}, in a private
+    env file deleted when the `with` body ends: keep it tight around `docker run`. With
+    `remote` as `(controller, host, ssh user)`, the file is copied there."""
     descriptor, path = tempfile.mkstemp(prefix=prefix, suffix=".env")
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as output:
@@ -72,7 +60,7 @@ def _remove_remote_copy(controller, remote_path, host, user):
         result = controller._run_cmd(["rm", "-rf", remote_dir], host, user=user)
         if getattr(result, "returncode", 0) != 0:
             logger.warning("Failed to delete env file copy %s on %s", remote_path, host)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning(
             "Failed to delete env file copy %s on %s: %s", remote_path, host, e
         )

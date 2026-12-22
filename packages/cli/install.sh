@@ -12,12 +12,7 @@ set -eu
 REPO="CanyonCodeCoreAI/canyonos"
 INSTALL_DIR="${CANYONOS_INSTALL_DIR:-$HOME/.local/bin}"
 
-# Reads the /releases JSON on stdin and prints the newest stable "v0.2.PATCH" tag
-# that is not a pre-release. The array is collapsed to one release per line so the
-# tag and the pre-release flag of the same release stay together. The API lists
-# by creation date, so the tags are sorted by version before the newest is taken.
-# A suffixed tag such as v0.2.0-rc.1 is skipped whatever its flag, and so is every
-# tag outside the v0.2 release line (including v0.1.*, v1.*, cli-v*, core-v*, ...).
+# Newest non-prerelease v0.2.N tag from the /releases JSON on stdin, sorted by version.
 latest_release_tag() {
     tr -d ' \n' \
         | sed 's/},{/}\
@@ -77,8 +72,6 @@ case ":$PATH:" in
     *) echo "Add $INSTALL_DIR to your PATH to use 'canyonos' directly." ;;
 esac
 
-# Installing is only the first of two commands, and nothing else tells anyone
-# what the second one is.
 echo
 echo "Next: canyonos quickstart"
 echo "      Walks you from here to your first trace in the dashboard."

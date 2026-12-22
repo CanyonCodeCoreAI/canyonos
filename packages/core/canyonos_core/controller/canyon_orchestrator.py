@@ -26,8 +26,7 @@ class CanyonOrchestrator:
     """Docker and EC2: the Global Controller starts the replicas' Redis and collectors,
     and its reconciler process keeps each agent at its desired count."""
 
-    # The Global Controller writes the CanyonOS API's database itself, so a finished
-    # request can be cleaned up when the collector is out (_clean_undelivered).
+    # The Global Controller also writes telemetry to the CanyonOS API's database itself.
     telemetry_only_through_collector = False
 
     def __init__(self, gc):
@@ -131,8 +130,7 @@ class CanyonOrchestrator:
         the collectors, and Redis too when `clean` (every replica is gone and nothing
         failed). Returns what it could not remove."""
         failures = []
-        # The reconciler did the removing, so it had to outlive `remove_all_replicas`;
-        # clearing the flag before it died would have it refill everything just removed.
+        # Only now, or the running reconciler would refill every replica just removed.
         try:
             state.clear_stopping(self.gc.redis)
         except Exception as e:

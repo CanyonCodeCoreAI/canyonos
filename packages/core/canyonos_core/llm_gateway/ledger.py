@@ -1,20 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Keeps every model call's cost either recorded or counted as missing.
-
-The gateway sends its cost and token writes through `LEDGER`. A write that Redis does
-not take because it is down, slow or full is kept in memory and sent again every
-RETRY_SECONDS, for up to KEEP_SECONDS. When more than MAX_KEPT writes wait, the oldest
-is dropped. A dropped write is counted and logged. Kept writes are lost if the gateway
-process exits.
-
-`LEDGER` also counts, per workflow, the model calls whose cost the gateway could not
-record, with a reason. It adds them up in memory and sends them to
-`request:cost_gaps:<workflow>` in the main machine's Redis every RETRY_SECONDS. The
-counts sit under `request:` because the agent's Redis user may write only there
-(redis_users.py); no request id has that form.
-"""
+"""Keeps every model call's cost either recorded or counted as missing: `LEDGER` retries
+the cost and token writes Redis did not take for up to KEEP_SECONDS, and counts per
+workflow the calls whose cost it could not record, in `request:cost_gaps:<workflow>`."""
 
 from __future__ import annotations
 
@@ -41,7 +30,7 @@ HOSTS_KEY = "request:cost_gaps:{workflow}:hosts"
 
 # A 200 response with no token usage: recorded as 0 tokens.
 NO_USAGE = "no_usage"
-# A TLS connection to a host the proxy does not decrypt, so a model call in it is not seen.
+# A TLS connection to a host the proxy does not decrypt: its model calls are not seen.
 UNKNOWN_HOST = "unknown_host"
 # A call without an x-canyonos-future-id header: its tokens are on no future.
 NO_FUTURE_ID = "no_future_id"
@@ -52,7 +41,7 @@ NO_PRICE = "no_price"
 # A call that ended after cleanup locked its request, and its USD cost.
 LATE_CALLS = "late_calls"
 LATE_COST = "late_cost"
-# A cost or token write dropped after KEEP_SECONDS or when too many waited, and its USD cost.
+# A cost or token write dropped after KEEP_SECONDS or past MAX_KEPT, and its USD cost.
 LOST_WRITES = "lost_writes"
 LOST_COST = "lost_cost"
 
@@ -62,12 +51,10 @@ RETRY_SECONDS = 2
 KEEP_SECONDS = 300
 # The most writes kept at once; past it the oldest is dropped.
 MAX_KEPT = 10_000
-# The most hosts counted per workflow between two sends; the rest count under OTHER_HOSTS.
+# Hosts counted per workflow between two sends; the rest count under OTHER_HOSTS.
 MAX_HOSTS = 200
 OTHER_HOSTS = "(other hosts)"
-# Redis errors that mean "try again later": the server is unreachable, slow, loading,
-# running a long script, out of memory or a read-only replica after a failover.
-# redis-py raises its own class for most replies; BUSY still arrives as text.
+# Redis errors that mean "try again later", as exceptions or as reply text.
 _RETRY_LATER_ERRORS = (
     redis.ConnectionError,
     redis.TimeoutError,
@@ -121,8 +108,7 @@ class Ledger:
         self._kept: deque[_Kept] = deque()
         self._counts: defaultdict[str, defaultdict[str, float]] = _new_counts()
         self._hosts: defaultdict[str, Counter] = defaultdict(Counter)
-        # Counts whose send failed without a reply, with the once-key the send also
-        # wrote: Redis may have added them, so they are added again only if it did not.
+        # Counts whose send got no reply, with its once-key: Redis may have added them.
         self._unsure = None
         self._redis = None
         self._started = False
@@ -276,6 +262,5 @@ class Ledger:
                 self._hosts[workflow].update(by_host)
 
 
-# The gateway's one ledger: hooks.py and budget writes use it, and so does the proxy,
-# which runs in the gateway's process.
+# The gateway's one ledger, shared by hooks.py, budget writes and the proxy.
 LEDGER = Ledger()

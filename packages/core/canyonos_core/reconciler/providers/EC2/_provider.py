@@ -1,19 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""
-EC2 provider for CanyonOS.
-
-This module is the EC2-specific backend for `provider: ec2-pool` and
-`provider: ec2-assign` agents.
-It does three things:
-1. create an EC2 machine
-2. wait until that machine can run containers
-3. terminate the EC2 machine
-
-`providers.bind` sets `_controller` before any of these helpers run, so
-they can read config and run commands over SSH.
-"""
+"""EC2 backend for the ec2-pool and ec2-assign providers. `providers.bind` sets
+`_controller`, which the helpers here use for config and SSH, before any helper runs."""
 
 import functools
 import hashlib
@@ -60,12 +49,7 @@ _imported_key_pairs = set()
 
 
 def _generate_default_key(key_path):
-    """Create a fresh ed25519 keypair at the default SSH key path.
-
-    Guarded by a lock since replicas provision concurrently in a thread pool
-    -- without it, two threads could both see the file missing and race to
-    generate it at the same path.
-    """
+    """Create an ed25519 keypair at the default SSH key path."""
     with _default_key_lock:
         if os.path.isfile(key_path):
             return
@@ -154,11 +138,9 @@ def _read_metadata(path, token):
 
 
 def _deploying_machine():
-    """Return the EC2 id (`machine_id`), region, subnet and security groups of the EC2
-    machine this runs on, read from the EC2 metadata service (IMDSv2) and kept, or None
-    when this is not an EC2 machine or the metadata can't be reached from the Global
-    Controller container. A failure is the answer for `METADATA_RETRY_SECONDS`, so
-    launches off EC2 don't each wait for it."""
+    """This machine's EC2 id, region, subnet and security groups from the EC2 metadata
+    service, cached; None off EC2 or when unreachable, a failure being cached for
+    `METADATA_RETRY_SECONDS`."""
     global _own_machine, _own_machine_failed_at
     with _own_machine_lock:
         recently_failed = (
@@ -221,18 +203,8 @@ def _ec2_config():
 
 
 def _ensure_key_pair_imported(cfg, key_path, client):
-    """Import the controller's SSH public key as a per-workflow-group EC2 key pair, if it isn't already.
-
-    Naming the key pair after the workflow group id and a hash of the public key itself
-    (rather than one fixed name) keeps unrelated workflow groups, and a key that gets
-    regenerated after the original file is lost, from colliding under the same
-    AWS key pair name and silently drifting out of sync with it.
-
-    Deployed from an EC2 machine, the key pair is tagged with that machine's id like the
-    agent machines are, so tearing it down with `canyonos provision` removes it too. A
-    role that can't tag a key pair, such as one an older `canyonos provision` made, gets
-    it untagged.
-    """
+    """Import the controller's SSH public key as a per-workflow-group EC2 key pair, if
+    it isn't already, tagged with the deploying EC2 machine's id when there is one."""
     public_key = subprocess.run(
         ["ssh-keygen", "-y", "-f", key_path],
         capture_output=True,
@@ -352,7 +324,7 @@ def start_machine(machine_spec, launch_id):
         request["IamInstanceProfile"] = {"Name": cfg["iam_profile_name"]}
 
     market_type = machine_spec.get("market_type", "on-demand")
-    # AWS has no "on-demand" MarketType; omitting InstanceMarketOptions is how on-demand is requested.
+    # AWS has no "on-demand" MarketType; on-demand is the default.
     if market_type != "on-demand":
         request["InstanceMarketOptions"] = {"MarketType": market_type}
 
@@ -445,10 +417,9 @@ def machine_alive(machine):
 
 
 def terminate_machine(machine):
-    """Terminate an EC2 machine. If the launch stopped before its machine id was saved,
-    the machine is found by its launch id instead. A machine that is already gone is not
-    an error. A recent launch that AWS doesn't list yet raises, so the record is kept
-    and removal is tried again later."""
+    """Terminate an EC2 machine, found by launch id if its id wasn't saved. One already
+    gone is not an error; a recent launch AWS doesn't list yet raises, so the record is
+    kept and removal is retried."""
     import boto3
     from botocore.exceptions import ClientError
 

@@ -15,21 +15,15 @@ _dump_lock = threading.Lock()
 
 
 def dump_container_log(replica, status, log_tail):
-    """Copy the last lines of a failed container's output into this log, between
-    a start line and an end line.
-
-    `canyonos deploy` treats error lines in this log as a failed deploy. The start
-    and end lines tell it that the errors in between came from the container, so it
-    prints them instead of reacting to them. Each copied line is indented so it can
-    never be mistaken for the end line. The start and end text must match what
-    `PhaseTracker` in canyonos_core/deploy_progress.py looks for.
-    """
+    """Copy a failed container's last output lines, indented, into this log between
+    start and end lines, so `canyonos deploy` prints their errors instead of failing.
+    The start and end text must match what deploy_progress.PhaseTracker looks for."""
     name = replica["agent_name"]
     try:
         lines = log_tail(replica, FAILURE_LOG_TAIL_LINES) or [
             "(the container produced no output)"
         ]
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         # An unreadable log must not stop the failure summary that follows.
         lines = [f"could not read the log of {name}: {e}"]
     with _dump_lock:

@@ -1,12 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Take a project's upload in an in-cluster build pod.
-
-`canyonos deploy --target kubernetes` sends the project (its `.canyon` folder and config) as a
-gzipped tar by HTTP PUT through a port-forward to the build pod; this unpacks it and
-lets the build start. A port-forward needs only `pods/portforward`, not `pods/exec`.
-"""
+"""Take a project's upload in an in-cluster build pod."""
 
 import io
 import logging
@@ -20,18 +15,15 @@ logger = logging.getLogger(__name__)
 
 # The largest upload taken: a project is code and config, not data.
 MAX_UPLOAD_BYTES = 512 * 1024 * 1024
-# Written into the destination once the project is unpacked: the build container,
-# running beside this one, starts when it appears. (A port-forward reaches only a
-# running pod, so the receiver cannot be an init container.)
+# Written once the project is unpacked; the build container starts when it appears.
 RECEIVED_MARKER = ".canyonos-received"
 
 
 def unpack(archive, dest):
     """Unpack a gzipped tar into dest, refusing anything that would land outside it
     (absolute paths, `..`, links out) and keeping no owner from the sender."""
-    # The "data" filter is that refusal (tarfile, Python 3.11.4+; the core image runs
-    # 3.11), which the rule does not recognise; the tests upload a `../` entry.
-    # nosemgrep: trailofbits.python.tarfile-extractall-traversal.tarfile-extractall-traversal
+    # The "data" filter does that refusal, which the rule misses; tests send `../`.
+    # nosemgrep: trailofbits.python.tarfile-extractall-traversal.tarfile-extractall-traversal  # noqa: ERA001
     with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
         tar.extractall(dest, filter="data")
 
@@ -64,10 +56,10 @@ def receive_upload(dest, port, timeout):
             self.wfile.write(b"received\n")
             done.set()
 
-        def log_message(self, format, *args):  # noqa: A002 (the base class names it)
+        def log_message(self, format, *args):
             logger.info("upload: " + format, *args)
 
-    # All addresses: the /v1 API server next to the operator sends the upload from its pod.
+    # All addresses: the CanyonOS API sends the upload from its own pod.
     server = HTTPServer(("0.0.0.0", port), Handler)
     server.timeout = 1
     logger.info("Waiting for the project upload on port %d", port)

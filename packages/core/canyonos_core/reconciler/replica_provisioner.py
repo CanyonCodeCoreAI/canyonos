@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """Launch, drain and remove agent replicas on the machines the machine provisioner keeps
-up. Touches only replica records, routing and containers; the controller imports nothing
-from here."""
+up. Touches only replica records, routing and containers."""
 
 import contextlib
 import fcntl
@@ -122,8 +121,6 @@ class ReplicaProvisioner(object):
                 self._delete_replica_record(replica_id, replica)
             wanted += [agent_spec] * (int(agent_spec.get("replicas", 1)) - counted)
 
-        # How much of each machine its replicas already take, and how many they are,
-        # from their records.
         used = {}
         for key in self.redis.scan_keys("agent_instance:*"):
             record = self.redis.hgetall(key)
@@ -237,7 +234,7 @@ class ReplicaProvisioner(object):
             # All launches have ended, so this removes failed ones, not ones in progress.
             try:
                 self.remove_unfinished()
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 logger.warning("Failed to remove unfinished launches: %s", e)
             raise failures[0]
         return records
@@ -279,8 +276,7 @@ class ReplicaProvisioner(object):
                 *gateway_ports,
             )
         except ForeignContainerError:
-            # The container under this name is another workflow group's: left in the
-            # record, remove_unfinished would remove theirs as ours.
+            # Another group's container; remove_unfinished would delete it as ours.
             self._delete_replica_record(replica_id, {"agent_name": agent_name})
             raise
         self._write_replica(replica, hourly_cost)
@@ -319,10 +315,9 @@ class ReplicaProvisioner(object):
         self.redis.sadd(f"agent:{agent_name}:instances", replica_id)
 
     def remove_replica(self, replica_id, drain=True):
-        """Remove a replica's container, delete its record, and republish the routing
-        table without it; return True once it is gone. With drain, first have it take no
-        new requests and, over repeated calls, wait until it reports idle or
-        DRAIN_TIMEOUT_SECONDS pass, returning False until then. Its machine is kept."""
+        """Remove a replica's container and record, republish routing, return True.
+        With drain, first stop its new requests and return False until it reports
+        idle or DRAIN_TIMEOUT_SECONDS pass. Its machine is kept."""
         key = f"agent_instance:{replica_id}"
         replica = self.redis.hgetall(key)
         if not replica:
@@ -378,15 +373,8 @@ class ReplicaProvisioner(object):
         )
 
     def _delete_controller_keys(self, replica):
-        """Delete the keys the removed replica wrote about itself: its status, metrics
-        and drain flag. Its hourly cost expires in a day instead, since the spans of
-        calls it ran are still priced with it.
-
-        Hygiene: these keys should not outlive the replica record they belong to. The
-        guarantee that a stale status is never read lives at launch, where
-        `launch` clears it, fail-closed, right before `docker run`. Best
-        effort here: a machine whose Redis is already gone must not stop the removal.
-        """
+        """Delete the status, metrics and drain flag the removed replica wrote about
+        itself, and let its hourly cost expire in a day; best effort."""
         address = replica["address"]
         try:
             machine_redis = (
@@ -401,7 +389,7 @@ class ReplicaProvisioner(object):
             machine_redis.expire(
                 f"agent:{replica['replica_id']}:hourly_cost", REPLICA_COST_TTL_SECONDS
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning(
                 "Could not clear the keys of %s: %s", replica.get("container_name"), e
             )

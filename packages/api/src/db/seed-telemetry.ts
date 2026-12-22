@@ -41,7 +41,7 @@ interface SeedSpan {
   readonly output?: string;
 }
 
-// `Retrieval` carries no cost attribute on purpose: the dashboard needs an unpriced block to show.
+// `Retrieval` carries no cost attribute, so the dashboard has an unpriced block to show.
 const SEED_SPANS: readonly SeedSpan[] = [
   {
     suffix: 'intake',

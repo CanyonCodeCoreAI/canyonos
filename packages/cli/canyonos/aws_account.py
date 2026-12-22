@@ -106,10 +106,8 @@ def choose_region(session, title):
 
 
 def terraform_environment(session, region):
-    """The environment Terraform signs in to AWS with as `session` does. Access keys
-    entered for this run are passed as they are; any other credentials Terraform reads
-    from where boto3 found them (the environment, AWS_PROFILE, SSO), so it refreshes
-    short-lived ones itself during a long run instead of using a copy that expires."""
+    """The environment Terraform signs in to AWS with: access keys typed in for this
+    run; Terraform finds any other credentials itself, where boto3 found them."""
     aws = {"AWS_REGION": region}
     credentials = session.get_credentials()
     if credentials.method == "explicit":
@@ -228,12 +226,9 @@ def _name(tags):
 
 
 def networks(session, region):
-    """The VPCs in `region` a cluster could be made in, each with its subnets by zone: a
-    subnet is public when its route table sends 0.0.0.0/0 to an internet gateway, and
-    private otherwise, `egress` saying how it reaches out (NAT gateway, transit
-    gateway, ...) or None when it can't. Returns [{vpc_id, name, cidr, zones: {zone:
-    {"public": [subnet], "private": [subnet]}}}], a subnet being {id, name, free_ips,
-    egress, elb_tag}."""
+    """The VPCs in `region` a cluster could go in, as [{vpc_id, name, cidr, zones:
+    {zone: {"public": [subnet], "private": [subnet]}}}], a subnet being {id, name,
+    free_ips, egress, elb_tag}."""
     ec2 = session.client("ec2", region_name=region)
     tables = ec2.describe_route_tables()["RouteTables"]
     found = []
@@ -307,8 +302,7 @@ def networks(session, region):
 def refused(session, requests):
     """Which of `requests`, each (action, resource ARN, {condition key: value}), IAM's
     policy simulator says the signed-in identity may not do, as "action on resource"
-    lines, without doing any of them. [] when it allows them all, or when the
-    simulator can't be asked (no permission to use it): then only trying tells."""
+    lines; [] when it allows them all or can't be asked (no permission to use it)."""
     from botocore.exceptions import BotoCoreError, ClientError
 
     iam = session.client("iam")

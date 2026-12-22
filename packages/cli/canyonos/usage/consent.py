@@ -1,12 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""
-Usage reporting is on by default. Before the first event is recorded, the CLI shows a
-notice in the terminal saying what is sent and how to turn it off. That event waits for
-the next `canyonos` run, so turning reporting off right away sends nothing; `canyonos
-contact` shows or changes the choice afterwards.
-"""
+"""Usage reporting is on by default. Before the first event is recorded, the CLI shows
+a notice saying what is sent and how to turn it off; that event waits for the next run,
+so turning reporting off at once sends nothing. `canyonos contact` changes it later."""
 
 import sys
 
@@ -42,10 +39,9 @@ def is_interactive() -> bool:
 
 
 def show_first_event_notice(command: str) -> None:
-    """Tell the user on stderr, before the first usage event is recorded, that usage
-    for the `command` that just finished will be sent with their next `canyonos`
-    command: what is and isn't sent, where the full list is, and how to turn it off
-    before anything leaves the machine. stderr keeps `--json` output parseable."""
+    """Tell the user on stderr, before the first usage event is recorded, that the
+    finished `command`'s usage goes with their next `canyonos` command: what is sent,
+    where the full list is, and how to turn it off first."""
     ui.err_console.print()
     ui.err_console.print(
         Text(

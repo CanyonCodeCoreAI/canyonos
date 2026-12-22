@@ -2,24 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """
-The record of each workflow group on this machine: `~/.canyonos/workflows/<workflow
-group>/`, which holds its `workflow_group.yaml`, each workflow's `<workflow>/config/`,
-the state of its last deploy and its CA. `canyonos deploy` reads and writes the workflow group's settings there, never in the
-folder it runs from, so a workflow group is redeployed from any folder.
-
-A workflow group is a name: `--workflow-group <name>` deploys into the recorded one of
-that name, or makes it. Giving a recorded one other folders replaces its workflows,
-after asking. Without a name, a deploy finds its workflow group by the workflow folders
-it is given: the record whose `workflows:` lists exactly those folders, by absolute
-path; else it makes one named after them. A new record starts from the
-`workflow_group.yaml` of the folder the deploy runs from when there is one.
-
-A workflow's `config/` is copied into the record on its first deploy, and the record's
-copy is deployed from then on, with the code in the workflow's folder. `validate` and
-`convert` still work on the folder.
-
-Every command then runs from the record's folder (`enter`), as if typed there; the
-folders it was given are absolute by then.
+The record of each workflow group on this machine: `~/.canyonos/workflows/<group>/`,
+with its `workflow_group.yaml`, each workflow's `config/`, its last deploy's state and
+its CA. `canyonos deploy` keeps the group's settings there, not where it runs.
 """
 
 import hashlib
@@ -37,6 +22,7 @@ from canyonos.constants import (
     workflow_folder,
     write_config,
 )
+from canyonos.deployment import ID_PREFIX_LENGTH
 from utils.tui import can_prompt, select_menu
 
 
@@ -184,13 +170,9 @@ def _seed():
 
 
 def _create(seed, folders, name=None):
-    """Make the record of a new workflow group for the workflow `folders`, starting from
-    the `workflow_group.yaml` at `seed`, keeping its workflow_group_id unless another
-    record has it, and the `.env` beside it (readable only by you), or from the
-    starter's. The workflow group is called `name`, by default the seed's folder's name,
-    else the first workflow's. The records an older CLI kept for that workflow group
-    under `~/.canyonos/deployments/` move into it. Returns its record's name; raises,
-    leaving no record, when a folder is no workflow."""
+    """Make the record of a new workflow group for workflow `folders` from the config at
+    `seed` and its `.env`, if any; named `name`, else after the seed's folder or first
+    workflow. Returns its name; if a folder isn't a workflow, raises and makes none."""
     # Imported here: deploy imports this module.
     from canyonos.deploy import require_deployment_id, save_deployment_config
 
@@ -214,7 +196,7 @@ def _create(seed, folders, name=None):
             os.chmod(record_env, 0o600)
     save_deployment_config(config_path)
     workflow_group_id = read_config(config_path)["workflow_group_id"]
-    name = f"{deployment.normalise(base)}-{workflow_group_id[:8]}"
+    name = f"{deployment.normalise(base)}-{workflow_group_id[:ID_PREFIX_LENGTH]}"
     record = os.path.join(deployment.deployments_dir(), name)
     os.rename(staging, record)
     typed_in = os.getcwd()
@@ -248,7 +230,6 @@ def _create(seed, folders, name=None):
 
 
 def _drop_workflow_group_id(config_path):
-    """Remove the `workflow_group_id` of the config at `config_path`."""
     yaml_rt = round_trip_yaml()
     data = load_yaml(config_path, yaml_rt.load)
     if isinstance(data, dict) and data.pop("workflow_group_id", None):
@@ -279,7 +260,7 @@ def pick_workflow(name, path, action="replace"):
     ]
     if len(ids) == 1:
         return ids[0]
-    listed = ", ".join(workflow_id[:8] for workflow_id in ids)
+    listed = ", ".join(workflow_id[:ID_PREFIX_LENGTH] for workflow_id in ids)
     if not can_prompt():
         raise RuntimeError(
             f"{path} has {len(ids)} workflows in {name} ({listed}): run this from a "
@@ -295,13 +276,9 @@ def pick_workflow(name, path, action="replace"):
 
 
 def enter_for_deploy(folders, ref=None, add=False):
-    """Enter the record `canyonos deploy` acts on, making it when there is none, and
-    return the workflow folders to deploy, absolute: those the record lists and
-    `folders`, and the workflow_ids of the workflows `folders` replace (None without
-    `folders`: all of them). A folder new to the record adds a workflow; one it has
-    replaces its workflow, keeping its workflow_id, unless `add`. `ref`,
-    --workflow-group, is a workflow group's name: the recorded one it names, else a
-    new one it names."""
+    """Enter the record `canyonos deploy` acts on, making it if needed; return the
+    record's and `folders`' absolute workflow folders, and the workflow_ids `folders`
+    replace: None without `folders`, none with `add`. `ref` is the --workflow-group."""
     paths = {os.path.abspath(folder) for folder in folders}
     seed = _seed()
     if ref:
@@ -344,7 +321,7 @@ def enter_for_deploy(folders, ref=None, add=False):
             if paths != recorded:
                 ui.warn(
                     f"{path} is already in {name}: this replaces its workflow "
-                    f"{workflow_id[:8]}."
+                    f"{workflow_id[:ID_PREFIX_LENGTH]}."
                 )
         folders = sorted(recorded | paths)
     folders = [os.path.abspath(folder) for folder in folders]
@@ -353,10 +330,9 @@ def enter_for_deploy(folders, ref=None, add=False):
 
 
 def pick(here, selected):
-    """The record a command that names none acts on: the only one of `here`, the records
-    the folder it runs from belongs to, else `selected`, the `context --set-group` pick (a
-    name, or None), when it is one of them or there are none; None when there is none.
-    Raises when the folder belongs to several and the pick is none of them."""
+    """The record a command that names none acts on: the only one of `here` (the
+    folder's records), else `selected` (the `context --set-group` pick) if in `here` or
+    `here` is empty, else None. Raises if `here` has several and none is `selected`."""
     if len(here) == 1:
         return here[0]
     if selected is not None and (not here or selected in here):
@@ -385,12 +361,9 @@ def workflow_config_dir(name):
 
 
 def import_workflow_configs(workflows, prune=True, replaced=()):
-    """Give each of `workflows` (name to folder) its `config/` in the record, copied
-    from the workflow's own folder until a deploy of it has gone through
-    (`mark_deployed`); from then on the record's copy is the one deployed, and a
-    folder `config/` changed since is only reported, unless the workflow is among
-    `replaced`, which copies it again. With `prune`, remove the copies of workflows
-    the workflow group no longer has."""
+    """Copy the `config/` of each of `workflows` (name to folder) into the record until
+    its first deploy (`mark_deployed`), or again if in `replaced`; after that, only warn
+    if the folder's copy changed. With `prune`, remove copies of dropped workflows."""
     for name, folder in workflows.items():
         source = os.path.join(workflow_folder(folder), "config")
         kept = workflow_config_dir(name)

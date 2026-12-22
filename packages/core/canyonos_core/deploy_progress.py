@@ -3,8 +3,7 @@
 
 """Read a deploy's output lines into its progress: the phase it is in, the steps it
 finished, and why it failed. `run-deploy` writes it to the Global Controller
-container's progress file on Docker, and the Kubernetes server's
-`GET /v1/workflow-groups/<workflow_group_id>` reports it."""
+container's progress file."""
 
 import re
 import threading
@@ -13,11 +12,7 @@ from collections import deque
 
 _TRACEBACK = "Traceback (most recent call last):"
 
-# Substrings that mean the in-container deploy hit something fatal. `WARNING:` is
-# deliberately absent: the OTel-not-configured notice and stub_generator's
-# "Warning:" lines are benign and fire on nearly every run. `CRITICAL:` is the
-# levelname prefix logging emits for the GlobalController's pre-exit failures
-# (a Redis port collision, a missing Docker), which otherwise vanish in quiet mode.
+# Substrings of a fatal deploy line; not `WARNING:`, which most runs log harmlessly.
 _ERROR_MARKERS = (
     "ERROR:",
     "CRITICAL:",
@@ -37,8 +32,7 @@ _CONTAINER_LOG_END = "--- end container log:"
 # The global controller logs this once, when the workflow is up.
 UP_MARKER = "Global controller started, polling every"
 
-# The global controller's verdict when a replica never came up. Its own words
-# only name the agent; the reason is in the container log quoted before it.
+# The global controller's verdict when a replica never came up; the log above says why.
 _READINESS_FAILED = "failed to become healthy"
 # Its verdict when a replica's launch failed, e.g. an EC2 replica that never answered.
 _LAUNCH_FAILED = "could not start:"
@@ -60,20 +54,12 @@ _LOG_LINE = re.compile(r"[A-Z]+:[^\s:]+:(.*)")
 
 
 def _log_message(line):
-    """The message of a `LEVEL:logger:message` line, or "" for anything else.
-
-    Sentinels count only at the start of the message: every quoted payload line
-    is indented, so text that merely mentions one can never open or close a
-    block.
-    """
+    """The message of a `LEVEL:logger:message` line, or "" for anything else."""
     log = _LOG_LINE.match(line)
     return log.group(1) if log else ""
 
 
-# (substring, spinner message, completed message). A None spinner message keeps
-# whatever the spinner already shows; a None completed message prints nothing.
-# Matched by substring against the raw line, so a phase that never runs is simply
-# never matched -- nothing here assumes a phase happens, or happens in order.
+# (substring, spinner message, completed message); a None message is skipped.
 _PHASES = (
     ("Generating stub:", "Generating stubs and Docker contexts...", None),
     ("Compiling gRPC proto:", "Generating stubs and Docker contexts...", None),
@@ -88,11 +74,8 @@ _PHASES = (
 
 
 class PhaseTracker:
-    """Turns the container's log lines into the handful of events worth showing.
-
-    `parse_line()` returns (spinner_message, completed_message, is_error) -- any of
-    which may be None -- so the caller owns all printing.
-    """
+    """Turns the deploy's log lines into the few events worth showing; `parse_line()`
+    returns (spinner_message, completed_message, is_error), any of which may be None."""
 
     def __init__(self):
         self.spinner = None
@@ -116,9 +99,6 @@ class PhaseTracker:
     def parse_line(self, line):
         """Read one deploy log line and return the progress message `canyonos deploy`
         should show in the terminal for it, if any."""
-        # A quoted container log is data, not this deploy's own output: nothing
-        # inside the block decides anything. The caller still prints and buffers
-        # every line of it -- that block is the whole point of the dump.
         message = _log_message(line)
         if message.startswith(_CONTAINER_LOG_BEGIN):
             self.in_container_log = True
@@ -170,8 +150,6 @@ class PhaseTracker:
 
         for marker, spinner, done in _PHASES:
             if marker in line:
-                # Repeats (one `Generating stub:` per agent) collapse: the
-                # spinner is only re-emitted when the message actually changes.
                 if spinner and spinner != self.spinner and not self.building:
                     self.spinner = spinner
                     return spinner, done, False
@@ -180,12 +158,7 @@ class PhaseTracker:
         return None, None, False
 
     def oldest_open_step(self):
-        """The buildx step that has been running longest, as (name, started), or None;
-        `started` is a wall-clock time in seconds.
-
-        buildx builds every image at once and reprints a step's header whenever its
-        output resumes, so the last header seen is not the step holding things up.
-        """
+        """The buildx step running longest, as (name, wall-clock start), or None."""
         return min(self.open_steps.values(), key=lambda step: step[1], default=None)
 
     def _open_quote(self, header):
@@ -205,14 +178,9 @@ class PhaseTracker:
             self.agent_errors.append(f"{self._quoted_agent}: {error}")
 
     def explain_failure(self, trigger, after):
-        """Say why the deploy failed, for the Root Cause line in the terminal.
-
-        A failed build step is explained by uv's own lines for that step, a
-        replica that never came up by the error its container logged, and a
-        traceback by the exception line that ends it, found in the log lines
-        `after` the trigger. Any other failure line explains itself, without its
-        log prefix.
-        """
+        """Why the deploy failed, for the Root Cause line: a build step by uv's lines, a
+        replica that never came up by its container's error, a traceback by its last
+        line in `after`, and any other line by itself, without its log prefix."""
         step = re.match(r"#(\d+) ERROR: ", trigger)
         if step and step.group(1) in self.step_details:
             return "\n".join(self.step_details[step.group(1)])
@@ -227,9 +195,7 @@ class PhaseTracker:
         return (_log_message(trigger) or trigger).strip()
 
     def agents_ready_message(self):
-        """(message, all_ready). Stays partial-aware because the up-marker can
-        arrive with agents still unhealthy on runtimes that only warn about it.
-        """
+        """(message, all_ready)."""
         ready = len(self.replicas_ready)
         if ready < self.replicas_total:
             return (
@@ -247,9 +213,9 @@ _KEPT_LINES = 20_000
 
 
 class DeployProgress:
-    """One deploy as its runner sees it: its process, its last 20,000 output lines (the
-    controller log), its phase, and its last reload's outcome. A reader thread feeds it
-    each line the process prints, then calls `finish` once it exits."""
+    """One deploy as its runner sees it: its process, recent output lines, phase, and
+    last reload's outcome. A reader thread feeds it each line the process prints, then
+    calls `finish` once it exits."""
 
     def __init__(self, process, deployed):
         self.process = process
@@ -338,29 +304,3 @@ class DeployProgress:
                 self.error_code = "controller_exited"
             self.finished = True
             self.changed.notify_all()
-
-    def report(self):
-        """Return the deploy's fields of
-        `GET /v1/workflow-groups/<workflow_group_id>`."""
-        with self.changed:
-            now = time.time()
-            oldest = self.tracker.oldest_open_step()
-            return {
-                "running": not self.finished,
-                "phase": self.phase,
-                "message": self.message,
-                "steps": list(self.steps),
-                "slowest_step": (
-                    {"name": oldest[0], "seconds": round(now - oldest[1], 1)}
-                    if oldest
-                    else None
-                ),
-                "idle_seconds": (
-                    round(now - self.last_output, 1)
-                    if self.last_output is not None
-                    else None
-                ),
-                "error": self.error,
-                "error_code": self.error_code,
-                "root_cause": self.root_cause,
-            }

@@ -1,19 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""The CanyonOS API around a real deploy of the bundled Hello World: every command
-that runs or reads a deploy goes through it, so each must find it again when it is
-gone. A deploy registers with the CanyonOS API before its upload, and `canyonos status`,
-`logs` and `sync` start a stopped API again; `canyonos stop` and `sync` bring back a
-removed one, which then serves them from what it stored; a rebuilt API image, or a
-deploy key the running API was not started with, has the next command that runs a
-deploy replace the API, while `status` names the fix; the deploy key is made once and
-only its hash reaches the API, and a workflow group's new API key restarts no API;
-and an API image that is nowhere stops a deploy before it starts anything, naming the
-image and the variable that picks it.
-
-Each case has its own HOME, but the API's container name, ports and the Docker engine
-are the machine's, so every case tears its deploy down whether or not it passed."""
+"""The CanyonOS API around a real deploy of the bundled Hello World, which every
+command that runs or reads a deploy must find again when it is gone. The API's
+container, ports and Docker engine are the machine's, so each case removes its deploy.
+"""
 
 from __future__ import annotations
 

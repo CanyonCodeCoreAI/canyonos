@@ -5,12 +5,9 @@
 
 
 def place(machines, provider_name, replica):
-    """Put a replica on the least loaded machine of its provider, where a machine's
-    load is the larger of its CPU and memory fill. A machine started for one agent
-    (its record has `agent_name`) takes one replica of that agent, so a replica whose
-    own machine failed to start waits for the replacement instead of sharing. A pool
-    never refuses: replicas rarely use their full limits, so a full pool is shared
-    evenly. None when its provider has no machine for it."""
+    """Put a replica on its provider's least loaded machine, by the larger of CPU and
+    memory fill; a machine started for one agent takes one of its replicas. A pool never
+    refuses. None when the provider has no machine for it."""
     agent_name = replica["agent_spec"]["name"]
     candidates = [
         m

@@ -2,10 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """
-Logic for `canyonos test`: send one prompt to each workflow the workflow group running
-from this folder serves, through the CanyonOS API with that workflow group's API key
-when it has one, and report what each answered. It deploys nothing: run
-`canyonos deploy <workflow folder>...` first.
+Logic for `canyonos test`: send one prompt to each workflow of this folder's running
+workflow group through the CanyonOS API, with its API key if any, and report the
+answers. It deploys nothing: run `canyonos deploy <workflow folder>...` first.
 """
 
 import json
@@ -75,11 +74,9 @@ def _send_query(url, body, headers):
 
 
 def _await_result(route_url, request_id, timeout, sign):
-    """Wait for request `request_id`, sent to the route at `route_url`, reading its
-    status each time with the header `sign` returns, until it is done, errors or waits
-    for an answer; `{"status": "timeout"}` when it is still running after `timeout`
-    seconds. Raises ApiError at an HTTP error answer `await_request` does not read
-    again after."""
+    """Wait, reading its status with `sign()`'s header, until request `request_id` to
+    `route_url` is done, errors or waits for an answer; `{"status": "timeout"}` after
+    `timeout` seconds. Raises ApiError on an HTTP error `await_request` won't retry."""
     with ui.status("Running query..."):
         return await_request(
             request_status_url(route_url, request_id),
@@ -92,13 +89,13 @@ def _await_result(route_url, request_id, timeout, sign):
 class _Run:
     """One `canyonos test` invocation: the phases it got through, and what they found."""
 
-    def __init__(self, query):
+    def __init__(self, query, as_json=False):
         # The query given on the command line, sent to every route in place of its own.
         self.query = query
+        self.as_json = as_json
         self.started = time.monotonic()
         self.phases = []
-        # The URL of each route queried so far, the query it was sent, and the result
-        # of each that answered.
+        # Per route queried: its URL, the query sent, and the result once it answered.
         self.endpoints = []
         self.queries = []
         self.results = []
@@ -139,10 +136,9 @@ def _parse_answer(text, kind):
 
 
 def _query(run, endpoint, workflow_group_id, timeout, queries, sign):
-    """Send every route of workflow group `workflow_group_id`'s deployed endpoint a test
-    query: the one given on the command line, else its workflow's in `queries`, else
-    DEFAULT_QUERY, each call with the header `sign` returns. Stores each result on the
-    run; raises if one errors or times out."""
+    """Send each route of the group's endpoint a test query: the command line's, else
+    its workflow's in `queries`, else DEFAULT_QUERY, each with `sign()`'s header. Stores
+    each result on the run; raises if one errors or times out."""
     run.begin("query", "Query the workflows")
     for route in endpoint["routes"]:
         query = run.query or queries.get(route.get("workflow")) or DEFAULT_QUERY
@@ -169,10 +165,9 @@ def _type_answer(question, schema):
 
 
 def _query_route(run, url, workflow_group_id, body, timeout, sign, answer=_type_answer):
-    """POST `body` to the route at `url` of workflow group `workflow_group_id`, each
-    call with the header `sign` returns, answer each question the workflow asks with
-    `answer(question, schema)`, and return its result; raises if it errors or times
-    out, or asks a question when `workflow_group_id`, where answers go, is None."""
+    """POST `body` to the route at `url` with `sign()`'s header, answer each question
+    the workflow asks with `answer(question, schema)`, and return its result. Raises on
+    error or timeout, or on a question when `workflow_group_id` is None."""
     ui.say(f"POST {url}  {json.dumps(body)}")
 
     try:
@@ -199,8 +194,7 @@ def _query_route(run, url, workflow_group_id, body, timeout, sign, answer=_type_
         answer_url = answers_url(url, workflow_group_id, request_id)
         asked = data["question"]
         schema = asked["input_schema"]
-        # Quiet means --json, which can't show the question; with no terminal, no one can type.
-        if ui.console.quiet or not is_terminal(sys.stdin):
+        if run.as_json or not is_terminal(sys.stdin):
             run.answer_url = answer_url
             example = {key: f"<{kind}>" for key, kind in schema.items()}
             raise CommandError(
@@ -247,11 +241,6 @@ def _run_test(run, timeout=REQUEST_TIMEOUT):
         test_queries(existing),
         auth_header,
     )
-
-
-# ------------------------------------------------------------------ #
-#  Output                                                             #
-# ------------------------------------------------------------------ #
 
 
 def _summary_body(run):
@@ -327,7 +316,7 @@ def _payload(run):
 def run_test(prompt=None, as_json=False, timeout=REQUEST_TIMEOUT):
     """Run `canyonos test`: query each workflow of the running workflow group with its
     API key, report the results, and return the exit code."""
-    run = _Run(prompt)
+    run = _Run(prompt, as_json)
     ui.set_quiet(as_json)
 
     try:
@@ -349,7 +338,7 @@ def run_test(prompt=None, as_json=False, timeout=REQUEST_TIMEOUT):
             run.failed(run.error)
 
         if as_json:
-            print(json.dumps(_payload(run), indent=2))
+            ui.write(json.dumps(_payload(run), indent=2) + "\n")
         else:
             _print_summary(run)
 

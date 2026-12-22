@@ -1,10 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""A workflow group's API key, which lets a caller query its workflows. The Global Controller
-reads the key's SHA-256 hash from its environment and publishes it to Redis; the
-CanyonOS API compares the hash of each request's bearer with it. No hash means no
-check."""
+"""A workflow group's API key, which lets a caller query its workflows. The Global
+Controller publishes the key's SHA-256 hash from its environment to Redis, and the
+CanyonOS API checks each request's bearer hash against it. No hash means no check."""
 
 import re
 

@@ -43,7 +43,7 @@ class PriceAgent(object):
                     "closes": closes,
                     "source": "yfinance",
                 }
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             print(
                 f"PriceAgent: yfinance fetch failed for {ticker} ({e}); "
                 "using synthetic prices."

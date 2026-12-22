@@ -2,14 +2,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """The `canyonos_core` subcommands that run only on Kubernetes, which `cli.main`
-registers: `build` and `apply-project` (the in-cluster build Job), `receive` (its
-upload), `run-gc` (the Global Controller's pod), and `kubernetes-plan` and
-`bundle-workspace`, which the CanyonOS API's job worker runs to start a build."""
+registers: the in-cluster build's, the Global Controller pod's, and those the
+CanyonOS API's job worker runs to start a build."""
 
 import json
 import logging
 import os
-import re
 import subprocess
 import sys
 import tarfile
@@ -19,7 +17,11 @@ from canyonos_core.cli import _checked_config, _show_result, _validate_or_exit
 from canyonos_core.controller.utils.config_env import read_dotenv
 from canyonos_core.kubernetes import registry_login
 from canyonos_core.kubernetes.api import LABEL_PROJECT, KubernetesApi
-from canyonos_core.kubernetes.names import resource_name
+from canyonos_core.kubernetes.names import (
+    env_secret_name,
+    registry_repository,
+    resource_name,
+)
 from canyonos_core.schema import (
     DEPLOYMENT_CONFIG,
     SchemaError,
@@ -35,17 +37,6 @@ logger = logging.getLogger(__name__)
 
 # The buildx builder `canyonos_core build --builder` registers for a remote BuildKit.
 REMOTE_BUILDER = "canyonos-remote"
-# A run of separators in an image name; a registry repository takes one at a time.
-_SEPARATORS = re.compile(r"[._-]{2,}")
-
-
-def _registry_repository(image_name):
-    """`image_name` as a repository any registry takes, a run of separators made one
-    `.` and none at the end: an agent's image is `<group>-<workflow>--<agent>` as
-    Docker names it, which OpenShift's registry refuses (an ImageStream's name allows
-    one separator between letters and digits), so it is pushed as
-    `<group>-<workflow>.<agent>`."""
-    return _SEPARATORS.sub(".", image_name).rstrip("._-")
 
 
 def _bake_remote(
@@ -58,11 +49,9 @@ def _bake_remote(
     tag,
     buildx_env=None,
 ):
-    """Build every image on the BuildKit daemon at `address` and push it from there to
-    `push_registry`; return {service: pull_registry/image@digest}, the digests read from
-    bake's metadata. The two registries are one registry under the names the builder
-    and the nodes reach it by (kind: kind-registry:5000 and localhost:5001).
-    `buildx_env` adds to the environment buildx pushes in."""
+    """Build every image on the BuildKit daemon at `address`, push it to `push_registry`
+    and return {service: pull_registry/image@digest}. Both name one registry, as the
+    builder and the nodes reach it. `buildx_env` adds to the environment buildx uses."""
     if not bake_targets:
         return {}
     known = subprocess.run(
@@ -123,11 +112,10 @@ def _cmd_build(args):
     manifest, config = _checked_config(workspace)
     bake_targets = generate_build_contexts(manifest, config, workspace)
     for target in bake_targets:
-        target["image_name"] = _registry_repository(target["image_name"])
+        target["image_name"] = registry_repository(target["image_name"])
     from canyonos_core.stub_generator import this_machine_platform
 
-    # The project's `kubernetes.platform`, else the nodes' own (this pod's): there is
-    # no Docker daemon here to ask, and agents run on the cluster, not a host.
+    # The project's `kubernetes.platform`, else this node's; no Docker daemon to ask.
     platform = os.environ.get("CANYONOS_DOCKER_PLATFORM") or this_machine_platform()
     push_registry = args.push_registry or args.registry
     buildx_env = registry_login.prepare(push_registry)
@@ -157,9 +145,8 @@ def _render_project(
     namespace=None,
 ):
     """The deployment's Kubernetes objects and warnings, from its folder `workspace`,
-    checked by the schema first. `api_key_hash` is the hash of the API key its endpoint
-    accepts, "" for none. `namespace` overrides `kubernetes.namespace` (the namespace the in-cluster
-    build runs in)."""
+    schema-checked first. `api_key_hash` is the endpoint's API key hash, "" for none.
+    `namespace` overrides `kubernetes.namespace` (the in-cluster build's namespace)."""
     import dataclasses
 
     from canyonos_core.kubernetes import manifests
@@ -194,10 +181,9 @@ def _read_images(path):
 
 
 def _cmd_apply_project(args):
-    """Render the project's objects and apply them in this pod's namespace, then delete
-    the CanyonAgents of agents no longer in the config. The in-cluster build runs this
-    after pushing the images, with a Role the operator gives it, and the API key hash
-    of its CanyonBuild in its environment, which the CanyonProject carries on."""
+    """Render the project's objects, apply them in this pod's namespace, and delete the
+    CanyonAgents of agents no longer configured. The in-cluster build runs this after
+    pushing the images, with its CanyonBuild's API key hash in its environment."""
     from canyonos_core.auth import api_key_hash_from_env
     from canyonos_core.kubernetes import manifests
 
@@ -206,11 +192,8 @@ def _cmd_apply_project(args):
     existing = api.canyon_agents(project)
     workspace = os.path.dirname(os.path.abspath(args.config))
     files = manifests.config_folder(workspace)
-    # An autoscaled or stopped agent keeps the count the global controller gave it: the
-    # apply sets that live count. (A /scale between this read and the apply is undone
-    # until the global controller's next decision.)
-    # By the agent's name, not its CanyonAgent's: one named as before projects shared a
-    # namespace hands its count to the one of the new name.
+    # An autoscaled or stopped agent keeps the live count the global controller gave it.
+    # By agent name, so a CanyonAgent under its older name hands its count to the new one.
     autoscaled = {
         name.removesuffix(".scaling.yaml")
         for name in files
@@ -278,9 +261,7 @@ def _refuse_another_projects(api, objects, project):
 
 def _cmd_receive(args):
     """Take one upload of the project (a gzipped tar, by HTTP PUT) into --dest, then
-    exit 0; exit 1 when none arrives within --timeout. The build Job runs this first;
-    `canyonos deploy --target kubernetes` uploads through a port-forward, so no one
-    needs exec rights on the pod."""
+    exit 0; exit 1 when none arrives within --timeout. The build Job runs this first."""
     from canyonos_core.kubernetes.receiver import receive_upload
 
     sys.exit(0 if receive_upload(args.dest, args.port, args.timeout) else 1)
@@ -298,10 +279,8 @@ def _cmd_run_gc(args):
 
 def kubernetes_plan(workspace, name):
     """Check the workflow group in `workspace`, named `name`, and return what the
-    CanyonOS API needs to build it in the cluster: its `kubernetes:` settings, the
-    Secrets to apply with the `.env` values of the group and of each workflow, its
-    project label and its workflows. Raise CommandError with every violation when the
-    schema rejects it or it has no `kubernetes:` section."""
+    CanyonOS API needs to build it in the cluster. Raise CommandError with every
+    violation when the schema rejects it or it has no `kubernetes:` section."""
     from canyonos_core.workspace_jobs import CommandError
 
     manifest, violations = check_deployment(workspace)
@@ -331,9 +310,8 @@ def kubernetes_plan(workspace, name):
     workflows = list(workflow_names(workspace))
     secrets = {}
     if not spec.env_secret:
-        # Agents get the group's .env with their workflow's on top, named as manifests.py expects.
         secrets = {
-            f"{project}-{resource_name(workflow)}-env": {
+            env_secret_name(project, workflow): {
                 **env,
                 **read_dotenv(os.path.join(workspace, workflow, ".env")),
             }
@@ -354,8 +332,7 @@ def kubernetes_plan(workspace, name):
     }
 
 
-# What the CanyonOS API keeps in a workflow group's folder for itself, such as what
-# each upload unpacked; the build has no use for it.
+# The CanyonOS API's own folder in a workflow group's folder; the build doesn't need it.
 API_FOLDER = ".canyonos"
 
 
@@ -403,7 +380,6 @@ def _cmd_bundle_workspace(args):
 
 def add_parsers(subparsers):
     """Add the Kubernetes subcommands to `canyonos_core`'s parser."""
-    # canyonos_core build: a Kubernetes deploy's images, built and pushed in the cluster
     build = subparsers.add_parser(
         "build",
         help="Build the project's images on a remote BuildKit and push them",
@@ -430,7 +406,6 @@ def add_parsers(subparsers):
     )
     build.set_defaults(func=_cmd_build)
 
-    # canyonos_core apply-project: apply the project's Kubernetes objects
     apply_project = subparsers.add_parser(
         "apply-project", help="Apply the project's Kubernetes objects here"
     )
@@ -444,7 +419,6 @@ def add_parsers(subparsers):
     )
     apply_project.set_defaults(func=_cmd_apply_project)
 
-    # canyonos_core receive: take a project upload in a build pod
     receive = subparsers.add_parser(
         "receive", help="Wait for the project's upload into --dest, then exit"
     )
@@ -453,7 +427,6 @@ def add_parsers(subparsers):
     receive.add_argument("--timeout", type=int, default=900, help="Seconds to wait")
     receive.set_defaults(func=_cmd_receive)
 
-    # canyonos_core run-gc: the Global Controller alone, as a Kubernetes pod
     run_gc = subparsers.add_parser(
         "run-gc",
         help="Run only the Global Controller, on Kubernetes (no build, no containers)",
@@ -466,7 +439,6 @@ def add_parsers(subparsers):
     )
     run_gc.set_defaults(func=_cmd_run_gc)
 
-    # canyonos_core kubernetes-plan: what the CanyonOS API builds a workflow group with
     kubernetes_plan = subparsers.add_parser(
         "kubernetes-plan",
         help="Show the workflow group's Kubernetes settings and Secrets, as JSON",
@@ -476,7 +448,6 @@ def add_parsers(subparsers):
     )
     kubernetes_plan.set_defaults(func=_cmd_kubernetes_plan)
 
-    # canyonos_core bundle-workspace: the workflow group for a build pod's upload
     bundle_workspace = subparsers.add_parser(
         "bundle-workspace",
         help="Write the workflow group without its .env files as a gzip tar, as JSON",

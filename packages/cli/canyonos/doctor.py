@@ -1,12 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""
-Logic for `canyonos doctor`: a checklist of environment checks, split into a
-pre-deploy view (no Global Controller deploy running yet) and a post-deploy
-view (one is up). Each check just reports pass/fail plus a suggested fix --
-nothing here attempts to auto-fix anything.
-"""
+"""Logic for `canyonos doctor`: environment checks, before a deploy runs or once one is
+up, each reporting pass or fail with a fix; nothing here fixes anything itself."""
 
 import shutil
 import subprocess
@@ -127,12 +123,10 @@ def _web_check():
 
 def _guard(label, check):
     """Run one post-deploy check so a raised exception becomes a failed line with
-    the error shown -- `canyonos doctor` must surface problems, never crash on
-    them (a malformed config, an unreachable GC, a missing docker binary, ...).
-    """
+    the error shown."""
     try:
         return bool(check())
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         ui.json_result.setdefault("checks", []).append(
             {"name": label, "ok": False, "detail": str(e), "fix": None}
         )
@@ -157,11 +151,7 @@ def _print_health(state):
 def _print_post_deploy(state):
     """Health-check the running deploy: the Global Controller, Redis, the workflow
     agents and the endpoint, as the CanyonOS API sees them, then on Docker the API and
-    the dashboard.
-
-    Each is guarded, so one erroring probe never hides another or aborts the
-    whole report.
-    """
+    the dashboard."""
     results = [_guard("Global Controller", lambda: _print_health(state))]
     results += target().doctor_after_deploy()
     return all(results)
@@ -173,7 +163,7 @@ def _run_checks(checks):
     for label, check, fix in checks:
         try:
             passed = bool(check())
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             passed = False
             fix = f"{fix} (error: {e})"
         if not _print_check(label, passed, None, fix):

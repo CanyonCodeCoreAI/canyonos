@@ -3,8 +3,8 @@
 
 // A confirmation modal built on @radix-ui/react-dialog (already a workspace dep, shared with
 // sheet.tsx) rather than @radix-ui/react-alert-dialog to avoid adding another primitive. The
-// alertdialog role and the intentionally omitted close affordance give it the "you must choose"
-// semantics a destructive confirmation needs.
+// alertdialog role and the missing close button give it the "you must choose" semantics a
+// destructive confirmation needs.
 
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import * as React from 'react';

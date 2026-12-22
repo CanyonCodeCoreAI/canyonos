@@ -46,8 +46,7 @@ class PlatformError(Exception):
 @dataclass(frozen=True)
 class PlatformConfig:
     """The sign-in settings the platform publishes: its OpenID Connect issuer and the
-    client the CLI and the desktop app sign in with, which an older platform does not
-    name."""
+    client the CLI and the desktop app sign in with, None from an older platform."""
 
     issuer: str
     app_client_id: str | None
@@ -108,8 +107,7 @@ def _refusal(platform: str, error: urllib.error.HTTPError) -> PlatformError:
         body = json.load(error)
     except (OSError, http.client.HTTPException, ValueError):
         body = None
-    # The platform's error envelope is {error, message}; `code` is kept for older stubs.
-    code = body.get("error", body.get("code")) if isinstance(body, dict) else None
+    code = body.get("error") if isinstance(body, dict) else None
     if isinstance(code, str) and isinstance(body.get("message"), str):
         return PlatformError(error.code, code, body["message"])
     return PlatformError(

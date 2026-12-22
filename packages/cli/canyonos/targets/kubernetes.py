@@ -1,12 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""The Kubernetes target: the CLI's way into the cluster `kubectl` points at. Every
-command reaches the cluster's CanyonOS API through a port-forward, signed in with the
-user's kubectl login, workflow calls included, and `serve` and `deploy` forward the
-dashboard, the web app on that API, to this machine. See `canyonos.targets` for what
-each interface name answers.
-"""
+"""The Kubernetes target: the CLI's way into the cluster `kubectl` points at. Commands,
+workflow calls included, reach its CanyonOS API through a port-forward signed in with
+the user's kubectl login; `serve` and `deploy` forward its dashboard here."""
 
 import json
 import os
@@ -24,17 +21,15 @@ from canyonos.api import delete_workflow_group
 from canyonos.routers import tell_routers
 from canyonos.targets import delete_each
 
-# Where the chart installs the cluster's CanyonOS API, and the dashboard beside it: its
-# api.namespace default.
+# Where the chart installs the cluster's CanyonOS API and dashboard: api.namespace.
 API_NAMESPACE = "canyonos"
 API_FORWARD = "api"
 API_SERVICE_NAME = "canyonos-api"
 API_PORT = 8080
+API_STOP_TIMEOUT_SECONDS = 15 * 60
 DASHBOARD_SERVICE_NAME = "canyonos-dashboard"
 DASHBOARD_PORT = 8080
-# Charts up to 0.2.4 installed them in canyonos-dashboard, as canyonos-dashboard-api and
-# canyonos-dashboard-web, and an upgrade with --reuse-values keeps that namespace with the
-# new names: each (namespace, Service) is tried in turn until v0.2.6.
+# (namespace, Service) pairs tried in turn: the current chart's, then older charts'.
 LEGACY_NAMESPACE = "canyonos-dashboard"
 LEGACY_API_SERVICE_NAME = "canyonos-dashboard-api"
 API_LOCATIONS = (
@@ -47,8 +42,7 @@ DASHBOARD_LOCATIONS = (
     (LEGACY_NAMESPACE, DASHBOARD_SERVICE_NAME),
     (LEGACY_NAMESPACE, "canyonos-dashboard-web"),
 )
-# Where this machine's forwards look for a free port first: the ports Docker's API and
-# dashboard take here.
+# Forwards here try these ports first: the ones Docker's API and dashboard take.
 LOCAL_API_PORT = 8080
 LOCAL_DASHBOARD_PORT = 8081
 # The fix when the cluster has no CanyonOS API there, or an older chart's.
@@ -64,7 +58,6 @@ class CanyonOSMissingError(CommandError):
     error_code = "canyonos_missing"
 
 
-# The cluster's dashboard is every workflow group's, and each one's routes take its key.
 KUBERNETES_DASHBOARD_KEY = (
     "The cluster's dashboard is shared by every workflow group: each one's workflows "
     "open with that workflow group's own API key (`canyonos deploy --api-key` sets it)."
@@ -133,12 +126,9 @@ def _token_file_token(path):
 
 
 def state():
-    """This folder's workflow group as `canyonos.api` takes it on Kubernetes: the local
-    URL of a forward to the cluster's CanyonOS API (the chart's `canyonos-api`), its
-    workflow_group_id, and the user's kubectl login, a
-    token, a token file (a pod's ServiceAccount) or a token from its login plugin, in
-    the headers every request sends, and what `canyonos.api` says of this API and how
-    long it waits for it to stop a deploy."""
+    """This folder's workflow group as `canyonos.api` takes it on Kubernetes: a local
+    forward to the cluster's CanyonOS API, its workflow_group_id, and the user's kubectl
+    token in every request's headers."""
     user = json.loads(
         kubectl(["config", "view", "--raw", "--minify", "-o", "json"]).stdout
     )["users"][0]["user"]
@@ -166,7 +156,6 @@ def state():
             shared=True,
         )
     except RuntimeError as error:
-        # An older chart has no CanyonOS API there, unless its dashboard was installed.
         if "(NotFound)" not in str(error):
             raise
         raise CanyonOSMissingError(
@@ -186,8 +175,7 @@ def state():
             "The cluster's CanyonOS API runs",
             f"Upgrade the CanyonOS operator chart to {env.VERSION}.",
         ),
-        # Longer than the API's wait of up to 15 minutes for the operator to stop it.
-        "clean_timeout": 905,
+        "clean_timeout": API_STOP_TIMEOUT_SECONDS + 5,
     }
 
 
@@ -225,8 +213,6 @@ def start_dashboard_in_background():
 
 
 def stop(refs, from_folder):
-    """`from_folder`, which spares Docker's stop the failure of a workflow group that
-    isn't deployed, changes nothing here: the cluster's API's answer stands."""
     return delete_each(refs, _delete)
 
 
@@ -245,17 +231,13 @@ def _delete():
             delete_workflow_group(state())
         ui.ok(f"Stopped {name}")
     finally:
-        # Also when the cluster can't be reached: the forwards would retry until then.
         close_forward(API_FORWARD)
         close_forward(DASHBOARD)
 
 
 def serve(port=None):
-    """Run `canyonos serve` on Kubernetes: keep the cluster's dashboard on
-    127.0.0.1 here through a port-forward in the background, on `port`, else the
-    project's `dashboard_port`, else 8081 or the next free one, until `canyonos stop`.
-    Only who may port-forward into its namespace can open it, and each workflow group's
-    workflows there open with that workflow group's API key. Returns the exit code."""
+    """Run `canyonos serve` on Kubernetes: port-forward the cluster's dashboard here in
+    the background until `canyonos stop`."""
     ui.hint(KUBERNETES_DASHBOARD_KEY)
     port = _forward_dashboard(port)
     ui.ok(f"Dashboard: http://127.0.0.1:{port} (until canyonos stop)")

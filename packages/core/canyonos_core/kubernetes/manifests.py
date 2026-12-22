@@ -3,12 +3,7 @@
 
 """The Kubernetes objects of a deployment, from its folder: a ConfigMap of its config
 files, one CanyonProject and one CanyonAgent per agent.
-
-Rendered next to the schema that checks the file, in the core image: the in-cluster
-build applies them after building the images (`canyonos_core.cli apply-project`). Pure:
-no cluster or Docker access. The `kubernetes:` settings come parsed, with their
-defaults, from schema/kubernetes_block.py.
-"""
+Applied by the in-cluster build (`apply-project`)."""
 
 import os
 
@@ -19,17 +14,22 @@ from canyonos_core.kubernetes.api import (
     LABEL_PROJECT,
     MANAGED_BY_LABEL,
 )
-from canyonos_core.kubernetes.names import agent_object_name, resource_name
+from canyonos_core.kubernetes.names import (
+    agent_object_name,
+    env_secret_name,
+    resource_name,
+)
+from canyonos_core.reconciler.providers.shared_utils.resource_limits import (
+    DEFAULT_CPU,
+    DEFAULT_MEMORY_MB,
+)
 from canyonos_core.schema import DEPLOYMENT_CONFIG, workflow_names
 from canyonos_core.schema.otel_destinations import DOCKER_HOST, is_local_api_endpoint
 
 OBJECT_API_VERSION = f"{API_GROUP}/{API_VERSION}"
-# Every apply of a project's objects owns their fields under this name, whether the
-# CLI or the in-cluster build applied them.
+# Every apply of a project's objects owns their fields under this name, whoever applies.
 MANAGED_BY = "canyonos-cli"
 FIELD_MANAGER = "canyonos-cli"
-DEFAULT_CPU = 1
-DEFAULT_MEMORY_MB = 512
 
 
 def config_folder(workspace):
@@ -50,11 +50,6 @@ def config_folder(workspace):
                 with open(path, encoding="utf-8") as f:
                     files[f"{project}.{name}"] = f.read()
     return files
-
-
-# --------------------------------------------------------------------------------
-# Rendering the Kubernetes objects
-# --------------------------------------------------------------------------------
 
 
 def _resources(agent_spec):
@@ -102,8 +97,6 @@ def _project_spec(
         if redis.storage_class:
             redis_spec["storageClassName"] = redis.storage_class
 
-    # The CanyonProject names a route's workflow_id `workflowID`, and leaves it out for
-    # a workflow that has none.
     routes = endpoint_routes(config)
     for route in routes:
         workflow_id = route.pop("workflow_id")
@@ -147,13 +140,8 @@ def render(
     live_replicas=None,
 ):
     """The Kubernetes objects for one deployment, and warnings about settings Kubernetes
-    ignores. `spec` is its parsed `kubernetes:` section; `api_key_hash` is the sha256
-    of the API key the workflow group's endpoint accepts, "" for none (open). Pure: no
-    cluster or Docker access.
-    `live_replicas` maps the agents (by their name in the config) the global
-    controller autoscales or holds stopped to their CanyonAgent's live count, which they keep: leaving the count out instead would make the
-    server-side apply delete the field it owns, and the CRD default (1) would reset
-    the agent."""
+    ignores. `api_key_hash` is the sha256 of the endpoint's API key, "" when open.
+    `live_replicas` maps autoscaled or stopped agents by name to the live counts they keep."""
     namespace = spec.namespace
     project = resource_name(project_name)
     config_map = f"{project}-config"
@@ -196,10 +184,8 @@ def render(
             "image": images[name],
             "stateful": bool(agent_spec.get("stateful", False)),
             "resources": _resources(agent_spec),
-            # Its project's .env, by the name the CanyonOS API's Kubernetes target
-            # gives it (workflow-groups.kubernetes.ts).
             "envSecretRef": spec.env_secret
-            or f"{project}-{resource_name(agent_spec['workflow'])}-env",
+            or env_secret_name(project, agent_spec["workflow"]),
         }
         if "agents" in agent_spec:
             agent["hostedAgents"] = [hosted["name"] for hosted in agent_spec["agents"]]

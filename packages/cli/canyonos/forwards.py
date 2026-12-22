@@ -1,17 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""
-Port-forwards that outlive the command that opens them. On Kubernetes, every command
-keeps the cluster's CanyonOS API, and `canyonos serve` the cluster's dashboard, on
-127.0.0.1 here until `canyonos stop`.
-
-Each one runs in a detached `canyonos` process (the CLI started again with
-FORWARD_ARGUMENT), which starts `kubectl port-forward` again whenever it ends, as it
-does when the pod behind the Service is replaced on a redeploy. Its record,
-`~/.canyonos/forwards/<name>.json`, is how it is found and stopped: the process
-touches the record while it runs, and ends once the record is gone.
-"""
+"""Port-forwards that outlive the command that opens them, each kept by a detached
+`canyonos` process that restarts `kubectl port-forward` when it ends and exits once its
+record in `~/.canyonos/forwards/` is gone."""
 
 import contextlib
 import json
@@ -112,13 +104,9 @@ def open_forward(
     dashboard_port=None,
     shared=False,
 ):
-    """Keep `service`'s `remote_port` in `namespace` on 127.0.0.1 in the background,
-    on `port` or, unless `fixed` (a port the config sets), the next one free and not
-    claimed by the rest of CanyonOS here (`ports.claimed`, with the config's
-    `dashboard_port`), and return the port. A forward of the same service and port
-    already running is kept; a `shared` one (the dashboard or the cluster's CanyonOS API,
-    which every workflow group here uses) is kept on its port whatever port is asked, as
-    Docker keeps a running dashboard."""
+    """Keep `service`'s `remote_port` in `namespace` on 127.0.0.1 in the background and
+    return the port. A `shared` forward (the dashboard or the cluster's API) stays on
+    its port whatever is asked."""
     wanted = {
         "namespace": namespace,
         "service": service,
@@ -137,10 +125,7 @@ def open_forward(
             os.remove(path)
     # The record is the forward's claim, so it is written under the ports lock.
     with ports.held():
-        # A shared forward stands in for the dashboard or the CanyonOS API, so the ports
-        # Docker's stack would take but doesn't hold aren't held against it. Free on
-        # every interface, not only 127.0.0.1: on macOS a port Docker publishes on
-        # 0.0.0.0 still binds on 127.0.0.1, and the forward would shadow it there.
+        # Free on all interfaces: on macOS Docker's 0.0.0.0 ports bind 127.0.0.1 too.
         claims = ports.claimed(dashboard_port, picking_stack=shared)
         if fixed and (port in claims or not is_port_free(port)):
             raise CommandError(
@@ -150,8 +135,7 @@ def open_forward(
         with open(_record_path(name), "w", encoding="utf-8") as f:
             json.dump(record, f)
     spawn_detached(_forward_command(_record_path(name)), cwd=forwards_dir())
-    # Ready once its own kubectl listens (its pid is written then), not once the port
-    # answers: another deploy's forward may have taken the same port meanwhile.
+    # Ready when its kubectl writes its pid; the port answering may be another forward.
     deadline = time.monotonic() + READY_TIMEOUT_SECONDS
     while time.monotonic() < deadline:
         if os.path.exists(_pid_path(name)):
@@ -174,8 +158,7 @@ def close_forward(name):
     with contextlib.suppress(OSError):
         os.remove(_record_path(name))
     if record:
-        # Its process removes the pid file once its kubectl has ended. Not the port
-        # going quiet: it does also while kubectl restarts, and kubectl comes back.
+        # Wait on the pid file, not the port: it also goes quiet while kubectl restarts.
         deadline = time.monotonic() + (CLOSE_TIMEOUT_SECONDS if running else 0)
         while os.path.exists(_pid_path(name)) and time.monotonic() < deadline:
             time.sleep(0.2)

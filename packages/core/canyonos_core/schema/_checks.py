@@ -1,17 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Field readers shared by the manifest and the agent functions schemas.
-
-Each reader takes the mapping a key lives in, records a violation when the
-value is not what the schema declares, and hands back the declared default so
-checking carries on and the caller sees every problem at once.
-
-`${VAR}` references are expanded on the way through, but only string-typed
-fields support them: the Global Controller's expansion produces text, so a
-reference in a numeric or boolean field would reach the runtime as a string
-and be silently misread. Those are rejected here instead.
-"""
+"""Field readers shared by the manifest and the agent functions schemas. Each reader
+records a violation and returns the default."""
 
 import difflib
 import math
@@ -67,11 +58,7 @@ def _resolve(raw):
 
 
 def _describe_rejected(raw, value):
-    """How to name a rejected value, as the reference it was written as if it is one.
-
-    An expansion can hide what the author typed -- an empty variable reads back
-    as `''` -- so the message quotes the reference instead.
-    """
+    """How to name a rejected value: as its reference, if it was written as one."""
     if isinstance(raw, str) and ENV_REF.search(raw):
         return f"{raw!r}{_ENV_REF_HINT}"
     return _describe(value)
@@ -157,17 +144,11 @@ def _integer(collector, node, key, prefix, default, minimum=None, maximum=None):
 
 
 def _port(collector, node, key, prefix, default):
-    """A TCP port: an integer from 1 to 65535."""
     return _integer(collector, node, key, prefix, default, 1, 65535)
 
 
 def _as_finite_float(value):
-    """`value` as a finite float, or None.
-
-    YAML spells infinity and NaN as `.inf` and `.nan`, and an integer too large
-    for a float raises OverflowError on conversion; none of them is a number
-    any field here can use.
-    """
+    """`value` as a finite float, or None."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     try:
@@ -261,8 +242,6 @@ def _string_list(collector, node, key, prefix, required=False):
         )
         return ()
     if required and not value:
-        # A required list is required to say something; `[]` is as missing as
-        # no key at all.
         collector.add(
             node, key, _field(prefix, key), "is required and must not be empty"
         )

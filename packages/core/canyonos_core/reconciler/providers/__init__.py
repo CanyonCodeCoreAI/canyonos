@@ -8,8 +8,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from canyonos_shared.ec2 import ASSIGN_PROVIDER, POOL_PROVIDER
 
-# Each provider's package, and its schema module there. ec2-pool and ec2-assign share one
-# `_provider.py` and differ in their section and how it declares their machines.
+# Each provider's package and schema module; ec2-pool and ec2-assign share one package.
 _PACKAGES = {
     "local": ("canyonos_core.reconciler.providers.Local", "_schema"),
     POOL_PROVIDER: ("canyonos_core.reconciler.providers.EC2", "_schema_pool"),
@@ -53,8 +52,7 @@ def canonical_name(name):
 
 def _resolve(name):
     """The standard name for a provider name in any casing, or for a renamed provider's
-    old name, as machine records from before the rename store it. Raises ValueError for
-    an unknown name."""
+    old name, which older machine records store. Raises ValueError for an unknown name."""
     return canonical_name(RENAMED.get(name, name))
 
 
@@ -65,11 +63,9 @@ def schema(name):
 
 
 def get(name) -> ReconcilerProvider:
-    """Return the provider module for a name in any casing, with this process's controller
-    set on it. Each provider is imported only when first asked for, so an unused one's
-    dependencies (boto3 for EC2) never load. A renamed provider's old name gives the new
-    one's module, so machines recorded before the rename can still be checked and
-    terminated. Raises ValueError for an unknown name."""
+    """The provider module for `name`, in any casing or its renamed old name, with this
+    process's controller set on it; imported on first use. Raises ValueError for an
+    unknown name."""
     canonical = _resolve(name)
     provider: Any = importlib.import_module(f"{_PACKAGES[canonical][0]}._provider")
     provider._controller = _controller

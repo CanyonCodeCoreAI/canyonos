@@ -1,14 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""
-Stub generator for CanyonOS agents.
-
-Reads the functions an agent declares in `workflow_config.yaml` and generates
-an importable Python stub file where each function returns a Future object.
-Similar in spirit to how gRPC generates *_pb2_grpc.py stub files from .proto
-definitions.
-"""
+"""Reads the functions an agent declares in `workflow_config.yaml` and writes a Python
+stub where each returns a Future."""
 
 import ast
 import fcntl
@@ -39,7 +33,7 @@ BASE_AGENT_REQUIREMENTS = [
     "redis>=3.5",
 ]
 
-# Newest major version of each base package CanyonOS is tested on; installs stay below the next major unless the app asks for newer, which only warns.
+# Newest tested major per base package; installs stay below the next unless asked.
 TESTED_MAJOR_VERSIONS = {
     "grpcio": 1,
     "protobuf": 6,
@@ -49,11 +43,10 @@ TESTED_MAJOR_VERSIONS = {
 # Published as <image>:py3.<minor>-<first 12 hex of the sha256 of agent_base/Dockerfile>.
 AGENT_BASE_IMAGE = "ghcr.io/canyoncodecoreai/canyonos-agent-base"
 
-# Only images whose app can import boto3 can call Bedrock, so only they get the gateway's Bedrock route.
+# The gateway gets boto3 for its Bedrock route only when the app can import boto3.
 GATEWAY_BEDROCK_REQUIREMENT = "boto3==1.43.91"
 
-# Every *_pb2.py checks this floor at import, which no package metadata carries,
-# so it is forced past transitive bounds rather than left to the resolver.
+# Forced: every `*_pb2.py` checks this floor at import, but no metadata carries it.
 PROTOBUF_FLOOR = Requirement(
     next(pin for pin in BASE_AGENT_REQUIREMENTS if pin.startswith("protobuf"))
 )
@@ -62,10 +55,7 @@ PROTOBUF_FLOOR = Requirement(
 UV_VERSION = "0.13.8"
 UV_IMAGE = f"ghcr.io/astral-sh/uv:{UV_VERSION}@sha256:5cc1805e2426484abca4ad46ea783bab281fdb225fd82d8ce6d66a81254bac85"
 
-# The Pythons agent images run, oldest first: a .python-version picks one, and a
-# workflow without one gets DEFAULT_IMAGE_PYTHON_VERSION. The `python` matrix of
-# .github/workflows/agent-base.yml builds a base image for each, and that of e2e.yml tests
-# each; `bun run copied-values:check` checks both against this list.
+# The Pythons agent images run, oldest first; a .python-version picks one.
 IMAGE_PYTHON_VERSIONS = ("3.10", "3.11", "3.12", "3.13", "3.14", "3.15")
 
 # A toy bundle's start script, and where it keeps uv and its packages: a volume every bundle shares.
@@ -86,7 +76,6 @@ STUB_HEADER = (
 
 
 def _build_import_nodes():
-    """Build import statements for the generated stub module."""
     return [
         ast.ImportFrom(
             module="future",
@@ -98,27 +87,9 @@ def _build_import_nodes():
 
 
 def _build_stub_method(function, agent_name):
-    """
-    Build an AST node for a single stub method.
-
-    Given a function config like:
-        name: get_stock_price
-        arguments:
-          - name: ticker
-            type: str
-        returns:
-          type: float
-
-    Generates:
-        def get_stock_price(self, ticker: str) -> Future:
-            args = {"ticker": ticker}
-            return Future(parent=inspect.stack()[1].filename, agent_name="FinanceAgent",
-                          method="get_stock_price", args=args, grpc_stub=self.stub)
-    """
     func_name = function.name
     arguments = function.arguments
 
-    # Build argument nodes: self + declared args with type annotations
     args_list = [ast.arg(arg="self")]
     for arg in arguments:
         arg_node = ast.arg(
@@ -137,7 +108,6 @@ def _build_stub_method(function, agent_name):
         defaults=[],
     )
 
-    # Build the function body
     body: list[ast.stmt] = []
 
     arg_dict_keys: list[ast.expr | None] = [
@@ -154,7 +124,7 @@ def _build_stub_method(function, agent_name):
         )
     )
 
-    # return Future(parent=..., agent_name=..., method=..., args=args)
+    # Generates: return Future(parent=..., agent_name=..., method=..., args=args)
     body.append(
         ast.Return(
             value=ast.Call(
@@ -202,7 +172,6 @@ def _build_stub_method(function, agent_name):
         )
     )
 
-    # Build the function def with -> Future return annotation
     func_def = ast.FunctionDef(
         name=func_name,
         args=func_args,
@@ -215,21 +184,10 @@ def _build_stub_method(function, agent_name):
 
 
 def _build_stub_class(agent_spec):
-    """
-    Build an AST node for the entire stub class.
-
-    Generates a class like:
-        class FinanceAgent(object):
-            def __init__(self):
-                pass
-            ...stub methods...
-    """
     # The agent's own class name; its calls name the agent `<workflow>.<agent>`.
     class_name = agent_spec.name.rsplit(".", 1)[-1]
     functions = agent_spec.functions
 
-    # __init__ method: simple pass, no gRPC setup needed.
-    # Future handles its own gRPC connections via env vars.
     init_method = ast.FunctionDef(
         name="__init__",
         args=ast.arguments(
@@ -246,13 +204,11 @@ def _build_stub_class(agent_spec):
         returns=None,
     )
 
-    # Marks the class as a stub, so rewritten agent code passes Futures to its
-    # methods unresolved (see lazy_values).
+    # Marks a stub: agent code passes Futures to its methods unresolved (lazy_values).
     marker = ast.Assign(
         targets=[ast.Name(id="__canyon_stub__")], value=ast.Constant(value=True)
     )
 
-    # Build all stub methods
     methods = [marker, init_method]
     for function in functions:
         methods.append(_build_stub_method(function, agent_spec.name))
@@ -274,7 +230,6 @@ def generate_stub(agent_spec, output_path):
     """
     class_def = _build_stub_class(agent_spec)
 
-    # Build the full module AST
     module = ast.Module(
         body=[
             *_build_import_nodes(),
@@ -283,19 +238,13 @@ def generate_stub(agent_spec, output_path):
         type_ignores=[],
     )
 
-    # Fix missing line numbers required by compile/unparse
     ast.fix_missing_locations(module)
 
-    # Unparse the AST into clean Python source
     source = ast.unparse(module)
 
-    # Use black-style formatting if available, otherwise do basic formatting
-    # Add blank lines between methods for readability
     source = _format_source(source)
-    # A stub is not agent code: it hands Futures to the call as they are.
     source = f"{STUB_HEADER}\n{source}"
 
-    # Ensure the output directory exists
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
 
     with open(output_path, "w") as f:
@@ -311,10 +260,8 @@ def _format_source(source):
     formatted = []
     for i, line in enumerate(lines):
         formatted.append(line)
-        # Add blank line after import statements
         if line.startswith("from ") or line.startswith("import "):
             formatted.append("")
-        # Add blank line before method definitions (except first in class)
         if i + 1 < len(lines) and lines[i + 1].strip().startswith("def "):
             if not line.strip().startswith("class "):
                 formatted.append("")
@@ -322,22 +269,17 @@ def _format_source(source):
     return "\n".join(formatted) + "\n"
 
 
-# What the sweep leaves out. These lists are hardcoded with no workflow override
-# because the build context is assembled by hand, so Docker's own ignore
-# mechanism never gets to run.
+# What the sweep leaves out; a workflow's `.dockerignore` is never applied.
 
 # Directories canyonos deploy itself generates inside a workflow -- never swept.
 _GENERATED_DIRS = {"docker_container", "stubs", "grpc_stubs"}
 
-# The workflow's config/ is read by the Global Controller from /workspace; agents get
-# what they need from it through Redis, so no agent image carries it.
+# The Global Controller reads config/ from /workspace; agents get it through Redis.
 _ROOT_SKIPPED_DIRS = _GENERATED_DIRS | {"config"}
 
 # A macOS virtualenv or cache is dead weight in a linux image, at best.
 _SKIPPED_DIRS = {"__pycache__", "node_modules", "venv", "site-packages"}
 
-# The generator writes these into the context itself, requirements.txt before
-# the copy runs -- a workflow file of the same name at the root would win.
 RESERVED_CONTEXT_NAMES = frozenset(
     {
         "Dockerfile",
@@ -353,12 +295,8 @@ _KEYSTORE_SUFFIXES = (".p12", ".pfx", ".jks")
 # Enough to see PEM armor past any header the tool that wrote it left.
 _KEY_ARMOR_SCAN_BYTES = 4096
 
-# Past this, say so: usually a dataset, a checkpoint, or a virtualenv under a
-# name _SKIPPED_DIRS does not know.
 _LARGE_CONTEXT_BYTES = 100 * 1024 * 1024
 
-# Hidden paths every repo has: held back like all hidden paths, but not announced on
-# every build, since a note that always fires buries the one that matters.
 _UNREMARKABLE_HIDDEN = {
     ".git",
     ".gitignore",
@@ -383,15 +321,7 @@ def _is_unremarkable_hidden(name):
 
 
 def _looks_like_private_key(path, fname):
-    """Whether this file is private key material that must not be baked into an image.
-
-    Matching on names is theater -- an OpenSSH key is called `id_rsa`, with no
-    extension at all -- so PEM material is found by its armor instead. A
-    certificate is public and ships; only a PRIVATE KEY block is held back.
-
-    Not a secret scanner: `credentials.json` still ships, because nothing can
-    recognize it. Credentials belong in the container environment either way.
-    """
+    """Whether this file is a keystore or PEM private key, kept out of images."""
     if fname.endswith(_KEYSTORE_SUFFIXES):
         return True
     try:
@@ -411,28 +341,9 @@ def _format_path_sample(paths, limit=5):
 
 
 def _sweep_workflow_files(workflow_dir, exclude_dir=None):
-    """Recursively collect (abs_src, rel_dst) for every workflow file under workflow_dir, preserving its directory structure.
-
-    Not only .py: source opens PDFs, prompts, and framework config at runtime,
-    and a file missing from the image fails only once the agent is serving.
-
-    Symlinks are never followed. A link to /etc or to a home directory would
-    copy files from outside the workflow into the image, so both the file and the
-    directory case are pruned here rather than left to `os.walk` defaulting to
-    `followlinks=False` -- a security property should not rest on a default
-    someone can flip.
-
-    Every exclusion is reported except the ones that could never have held
-    shippable content -- __pycache__, bytecode, the build's own output, and the
-    workflow's config/ folder, which the Global Controller reads and agents never
-    open. A file that silently fails to arrive is the bug this sweep exists to fix, so
-    dropping one quietly just moves it somewhere harder to find.
-
-    `exclude_dir` is the build context being assembled, which sits under the
-    workflow root. Matching it by resolved path rather than name is what keeps
-    this working for a caller that picks an output directory outside
-    `_GENERATED_DIRS`.
-    """
+    """(abs_src, rel_dst) for every workflow file under workflow_dir, never following
+    symlinks. Reports every skipped file but bytecode, build output and config/.
+    `exclude_dir` is the build context."""
     swept = []
     hidden = []
     symlinks = []
@@ -525,10 +436,7 @@ def _sweep_workflow_files(workflow_dir, exclude_dir=None):
 
 
 def _stub_destination(stub_file, stub_entrypoints):
-    """Where to copy a stub so it overwrites the real file it replaces.
-
-    Raises if the stub cannot be placed there; there is no flat fallback.
-    """
+    """Where a stub goes to overwrite the real file it replaces; raises if it can't."""
     basename = os.path.basename(stub_file)
     entrypoint = stub_entrypoints.get(basename)
     if not entrypoint:
@@ -547,8 +455,8 @@ def _stub_destination(stub_file, stub_entrypoints):
 
 
 def _copy_llm_gateway(output_dir, script_dir):
-    """Copy the canyonos_core.llm_gateway package into the build context as an importable
-    `canyonos_core` package so the in-container gateway can run via `python -m canyonos_core.llm_gateway`."""
+    """Copy the llm_gateway package into the build context as an importable
+    `canyonos_core.llm_gateway`, for `python -m canyonos_core.llm_gateway` there."""
     shutil.copytree(
         os.path.join(script_dir, "llm_gateway"),
         os.path.join(output_dir, "canyonos_core", "llm_gateway"),
@@ -642,7 +550,7 @@ def _platform_overrides(requirements):
 
 
 def _below_supported_version(spec, floor):
-    """Checks if a version specified in an agents requirements list is below the minimum required version CanyonOS requires."""
+    """Whether `spec` only allows versions below CanyonOS's `floor`."""
     try:
         if spec.operator == "==" and spec.version.endswith(".*"):
             release = Version(spec.version[:-2]).release
@@ -685,7 +593,7 @@ def too_old_requirements(requirements):
 
 
 def _above_tested_version(spec, limit):
-    """Checks if a version specified in an agents requirements list is above the newest version CanyonOS has tested."""
+    """Whether `spec` only allows versions at or above the untested `limit`."""
     try:
         if spec.operator == "==" and spec.version.endswith(".*"):
             return Version(spec.version[:-2]) >= limit
@@ -715,10 +623,8 @@ def too_new_requirements(requirements):
 
 
 def _forced_conflict_errors(forced_ranges):
-    """A sed script that turns each line where `uv pip check` reports a package needing
-    a version of a forced one outside the range the install allows it into an `error:`
-    line naming both, for example
-    `error: grpcio-status needs protobuf<6, but CanyonOS installs protobuf>=6.31.1,<7.`"""
+    """A sed script that turns each `uv pip check` line where a package needs a version of
+    a forced package outside its allowed range into an `error:` line naming both."""
     return ";".join(
         rf"s/^The package `\([^`]*\)` requires `\({canonicalize_name(Requirement(forced).name)}[^a-z0-9._-][^`]*\)`, but `[^`]*` is installed$"
         rf"/error: \1 needs \2, but CanyonOS installs {forced}./p"
@@ -871,24 +777,9 @@ def generate_docker(
     stub_entrypoints=None,
     requirements=None,
 ):
-    """
-    Generate a minimal Docker build context for an agent.
-
-    Creates a directory containing a Dockerfile, requirements.txt, and all
-    source files needed to run the agent with its own local controller, plus,
-    for a toy bundle, the script its replica starts with instead of an image.
-
-    Args:
-        agent_name:        The agent's name in the workflow group, `<workflow>.<agent>`.
-        agent_files:       {agent name: path to its real Python file} for each agent
-                           its replica runs: the agent itself, or a toy bundle's agents.
-        output_dir:        Optional output directory (default: docker_container/<AgentName>/).
-        grpc_stubs_dir:    Optional path to compiled gRPC stubs (default: <repo_root>/grpc_stubs).
-        stub_files:        Optional list of agent stub files to copy into the context.
-        workflow_dir:      Optional workflow root whose files are swept into the context.
-        stub_entrypoints:  Optional {stub_basename: entrypoint} map for exact stub placement.
-        requirements:   Optional list of extra pip packages this agent needs.
-    """
+    """Generate a Docker build context for an agent: a Dockerfile, requirements.txt and
+    the files its replica runs, and for a toy bundle the script it starts with instead
+    of an image. `agent_files` maps each agent the replica runs to its Python file."""
     script_dir = os.path.dirname(os.path.abspath(__file__))
     core_root = os.path.join(script_dir, "..")
 
@@ -900,8 +791,6 @@ def generate_docker(
 
     os.makedirs(output_dir, exist_ok=True)
 
-    # ---- requirements.txt ------------------------------------------------
-    # Base packages the shared framework files need, plus this agent's own.
     overrides = _platform_overrides(requirements or [])
     requirements_txt = (
         "\n".join(BASE_AGENT_REQUIREMENTS + list(requirements or [])) + "\n"
@@ -914,15 +803,12 @@ def generate_docker(
     if workflow_dir:
         files_to_copy += _sweep_workflow_files(workflow_dir, exclude_dir=output_dir)
 
-    # Copy general agent files
     files_to_copy += [
         (os.path.join(script_dir, *parts), destination)
         for destination, parts in FLAT_SOURCES.items()
     ]
 
-    # Copy provided agent stubs both flat (for `from price_agent import ...` style
-    # peer imports) and at their entrypoint-mirrored path (overwriting the swept
-    # real agent file there, as before), so both import styles resolve.
+    # Stubs go flat, for `from price_agent import ...`, and over the agent's own file.
     if stub_files:
         for stub_file in stub_files:
             flat_dest = os.path.basename(stub_file)
@@ -931,7 +817,6 @@ def generate_docker(
             if entrypoint_dest != flat_dest:
                 files_to_copy.append((os.path.abspath(stub_file), entrypoint_dest))
 
-    # Copy gRPC generated stubs if they exist
     if os.path.isdir(grpc_stubs_dir):
         for fname in os.listdir(grpc_stubs_dir):
             if fname.endswith(".py"):
@@ -941,7 +826,7 @@ def generate_docker(
     _copy_llm_gateway(output_dir, script_dir)
     _copy_shared(output_dir)
 
-    # After _copy_files, so they win over swept copies; a bundle's own names keep each peer's flat stub.
+    # After _copy_files, to win over swept copies; bundle names keep peers' flat stubs.
     files_in_image = {
         name: os.path.basename(path)
         if name == agent_name
@@ -953,7 +838,6 @@ def generate_docker(
             os.path.abspath(path), os.path.join(output_dir, files_in_image[name])
         )
 
-    # ---- Dockerfile ------------------------------------------------------
     base_image = agent_base_image(workflow_dir)
     dockerfile = f"""FROM {base_image}
 
@@ -974,7 +858,7 @@ CMD ["python", "canyonos_replica_output.py", "local_controller.py", "--port", "{
     with open(os.path.join(output_dir, "Dockerfile"), "w") as f:
         f.write(dockerfile)
 
-    # A toy bundle builds no image: the base image runs this script, which installs its packages once per hash of them.
+    # A toy bundle runs this on the base image; it installs each package set once.
     if agent_name not in agent_files:
         install = _app_install_command(
             overrides, requirements or [], '--python "$env/app/bin/python"'

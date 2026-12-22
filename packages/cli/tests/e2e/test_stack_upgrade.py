@@ -1,16 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""The local stack a CLI before 0.2.5 left, under its old names: the compose project
-`canyonos-dashboard`, its database container `canyonos-dashboard-db` with the data in
-an anonymous volume, and the folder `~/.canyonos/dashboard`. The first deploy moves it
-to the new names and keeps what it holds: a row written to the old database is in the
-new one's named volume, the deploy key and the Redis password encryption key are the
-same, the old containers are gone and their data volume is kept until the stack is
-removed, which removes both volumes. `canyonos stop --all` works on the old stack
-too: it moves the old stack, as every command that starts the CanyonOS API does, and
-the stack's stop alone stops a leftover old project. Each case has its own HOME, but the container names are the machine's, so every
-case removes what it made whether or not it passed."""
+"""The local stack a CLI before 0.2.5 left under its old names: the first deploy or
+`canyonos stop --all` moves it to the new names and keeps its data and keys. Container
+names are the machine's, so each case removes what it made, passed or not."""
 
 from __future__ import annotations
 
@@ -231,8 +224,7 @@ def test_a_deploy_moves_the_old_stack_and_keeps_its_data_and_keys(
         assert f"CANYONOS_DEPLOY_KEY_HASH={key_hash}" in api_env
         assert _key_check(cli_case, old_stack["deploy_key"]) == 200
 
-        # A workflow group deployed before the move reaches the api and db by their
-        # old names, until v0.2.6.
+        # A workflow group deployed earlier reaches the api and db by their old names.
         networks = json.loads(
             docker("inspect", "--format", "{{json .NetworkSettings.Networks}}", NEW_DB)
         )

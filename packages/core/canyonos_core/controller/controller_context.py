@@ -1,23 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Config, Redis clients and command execution shared by GlobalController and the reconciler.
-
-What it holds:
-- Config loading: reads the workflow group's .env, loads the YAML and fills in ${VAR} values, so
-  both processes see the same values.
-- Redis connections: the main one, plus one per machine opened when first needed.
-- The agent list from the config, by name, and a refresh from the list published to Redis.
-- Running commands locally or over SSH, and copying the env file to a remote machine.
-- Reading replica records (agent_instance:*) out of Redis, as plain functions.
-
-The reconciler runs as a separate process so that its slow, blocking provisioning (Docker,
-SSH, EC2) never stalls the Global Controller's health polling, and so that the Global
-Controller can kill and restart it when it stalls. The two share state only through Redis,
-so the reconciler does not import global_controller.py. GlobalController extends this class
-with the controller-only work; the reconciler creates one directly and hands it to the
-machine and replica provisioners.
-"""
+"""Config, Redis clients and command running shared by GlobalController, which extends
+this class, and the reconciler process."""
 
 import logging
 import os
@@ -101,11 +86,8 @@ def run_on_machine(config, cmd, host, user=None):
 
 
 def default_redis_port():
-    """This machine's Redis port when the config sets no `redis.port`: the free port
-    `canyonos deploy` picked, or Redis's own default. Read when a connection is made,
-    never on import: in a Kubernetes pod `CANYONOS_REDIS_PORT` can be a
-    `canyonos-redis` Service's `tcp://` link, and every `canyonos_core.cli` command
-    imports this module."""
+    """This machine's Redis port when the config sets none: the one `canyonos deploy`
+    picked, or 6379. Read when a connection is made, never on import."""
     return int(os.environ.get("CANYONOS_REDIS_PORT") or 6379)
 
 
@@ -125,8 +107,7 @@ def list_replicas(redis_client, agent_name=None, include_launching=False):
     else:
         keys = sorted(redis_client.scan_keys("agent_instance:*"))
 
-    # A launch that hasn't finished has a record with no address: only the final write
-    # adds it.
+    # An unfinished launch's record has no address: only the final write adds it.
     field = "replica_id" if include_launching else "address"
     return [
         replica for key in keys if (replica := redis_client.hgetall(key)).get(field)
@@ -150,8 +131,7 @@ class ControllerContext(object):
         self.poll_interval = self.config.get("poll_interval", 5)
         self._set_agent_specs(self.config.get("agents", []))
         self.redis_containers = {}  # host -> container_name
-        # The hosts whose Redis this process started, not one it reused: a failed
-        # startup removes only those.
+        # Hosts whose Redis this process started, not reused; a failed startup removes these.
         self.launched_redis = set()
         self.redis_ports = {}  # host -> published redis port
         self.machine_redis = {}  # host -> RedisClient
@@ -159,12 +139,9 @@ class ControllerContext(object):
 
     @staticmethod
     def _load_config(workspace):
-        """Load the workflow group in `workspace` (see `load_deployment_config`), and give
-        each agent spec the workflow group's `provider`, in the spelling replica records use
-        (`EC2-Pool` becomes `ec2-pool`). A workflow group without `workflow_group_id` is
-        refused: `canyonos deploy` writes one
-        before syncing. The `.env` beside `workflow_group.yaml` is imported first, as the
-        provider's credentials, such as AWS keys, come from it."""
+        """Load the workflow group in `workspace`, giving each agent the group's
+        `provider`. Loads the `.env` beside `workflow_group.yaml` first, for the
+        provider's credentials."""
         load_dotenv(os.path.join(workspace, ".env"))
         config = load_deployment_config(workspace)
         if not config.get("workflow_group_id"):
@@ -201,12 +178,8 @@ class ControllerContext(object):
         return True
 
     def env_file_of(self, agent_spec):
-        """The `.env` of the agent's workflow, or None when it has none.
-
-        Raises:
-            ValueError: the file exists but is unreadable. Deploy fails here rather
-                than start an agent with no API keys.
-        """
+        """The `.env` of the agent's workflow, or None when it has none. Raises
+        ValueError when the file exists but is unreadable."""
         return resolve_env_file(
             os.path.join(self.workspace, agent_spec["workflow"], CONFIG_PATH)
         )
@@ -215,7 +188,7 @@ class ControllerContext(object):
         """Re-read the config; keep the old one if the new config is unusable."""
         try:
             config = self._load_config(self.workspace)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning(
                 "Keeping the current config; reloading %s failed: %s",
                 self.workspace,
@@ -302,5 +275,4 @@ class ControllerContext(object):
         return stdout
 
     def _ssh_args(self, host, user=None):
-        """Return the `ssh ... target` prefix used to reach a remote host."""
         return ssh_args(self.config, host, user)

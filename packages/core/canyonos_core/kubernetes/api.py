@@ -1,16 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""A small client for the few Kubernetes API calls the Global Controller makes, as its
-pod's service account: set a CanyonAgent's replica count, and read the project's pods
-and their usage for machine metrics. Built on `requests` rather than the official client
-library, which would add its dependencies to the core image for a handful of calls.
-
-The service account token is read again at most once a minute: Kubernetes rotates the
-projected token file, and a token kept from startup stops being valid.
-CANYONOS_K8S_API points the client at another server instead, such as `kubectl proxy`
-when the Global Controller runs outside the cluster during development.
-"""
+"""A small client for the Kubernetes API calls CanyonOS makes from its pods, as each
+pod's service account."""
 
 import json
 import os
@@ -195,8 +187,7 @@ class KubernetesApi:
 
     def project_pods(self, project=None):
         """The pods the operator runs for `project`, the CanyonProject's name; for every
-        project in the namespace when None (an operator from before projects shared a
-        namespace names none)."""
+        project in the namespace when None (an older operator names none)."""
         selector = _label(MANAGED_BY_LABEL, MANAGED_BY)
         if project:
             selector += "," + _label(LABEL_PROJECT, project)

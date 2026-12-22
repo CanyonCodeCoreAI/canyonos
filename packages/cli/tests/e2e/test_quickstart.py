@@ -1,29 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""The bundled Hello World, copied out of the package the way `canyonos quickstart`
-does it and then deployed for real, from its own workflow group folder as the
-quickstart types it.
-
-The unit tests check that `_fetch` writes the right filenames. They cannot catch a
-bundling bug that keeps the files and breaks the workflow -- a truncated copy, a
-skip rule that drops a config file, an entrypoint that no longer resolves once the
-`.tmpl` suffix comes off. Only a deploy of what was written catches those, so this
-case runs the stage a first-time user reaches with no key: copy, deploy, ask, read
-the greeting back, ask again through `canyonos test`, and never launch a coding
-agent.
-
-The same deploy carries the endpoint's API key checks that need a real runtime: a
-query without the key or with another is refused, a new key refuses the old one,
-`--no-api-key` opens the deploy until a key is set again, a later deploy reuses the
-key the workflow group's record keeps, and a paused Redis is a quick 502
-`registry.controller_unreachable`, the CanyonOS API's answer for a workflow whose Redis
-it cannot reach, rather than a hang. What a deploy does with the CanyonOS API, and
-what each command does when it is gone, is `test_api_lifecycle.py`'s. Each case has its own HOME, so its records under
-`~/.canyonos/workflows` touch nobody's.
-
-Unlike the rest of this suite it owns the shared Docker names, ports and daemon,
-so it tears the deploy down whether or not it passed.
+"""The bundled Hello World, copied out of the package as `canyonos quickstart` does and
+deployed for real, plus the endpoint API key checks that need a real runtime. What a
+deploy does with the CanyonOS API is in `test_api_lifecycle.py`.
 """
 
 from __future__ import annotations
@@ -213,8 +193,7 @@ def test_a_paused_redis_is_a_quick_502_not_a_hang(deployed_workflow):
     assert _post(endpoint, "CanyonOS", API_KEY)[0] == 202
 
 
-# What stage 4 asks the user to type, by the phrase each command's prompt shows.
-# Only the part before the 80-column terminal wraps the line.
+# Prompt phrases to wait for, cut before the 80-column terminal wraps them.
 DEPLOY_STEP = "deploy the workflow"
 PROMPT = "canyonos-quickstart \\$"
 STARTER_MENU = "Select a workflow to get started"

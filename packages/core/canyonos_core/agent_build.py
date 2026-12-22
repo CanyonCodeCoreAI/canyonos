@@ -20,7 +20,6 @@ logger = logging.getLogger(__name__)
 
 
 def _get_package_dir():
-    """Return the absolute path to the canyonos package directory."""
     return os.path.dirname(os.path.abspath(__file__))
 
 
@@ -30,15 +29,8 @@ def normalize_requirements(agent_spec):
 
 
 def write_bake_file(bake_targets, bake_file_path, platform, push_to=None):
-    """Write a docker-buildx-bake JSON file describing all build targets.
-
-    Context paths are written absolute: `docker buildx bake` resolves relative
-    `context` values against the invocation cwd (not the bake file's own
-    directory), so an absolute path sidesteps that ambiguity entirely.
-
-    `push_to` is (registry, tag) for a remote builder: each image is pushed straight
-    to the registry from there, as there is no Docker daemon here to load it into.
-    """
+    """Write a docker-buildx-bake JSON file of all build targets. `push_to` is
+    (registry, tag) for a remote builder that pushes each image to the registry."""
 
     def tags(target):
         if push_to is None:
@@ -53,14 +45,12 @@ def write_bake_file(bake_targets, bake_file_path, platform, push_to=None):
                 "dockerfile": "Dockerfile",
                 "tags": tags(target),
                 "platforms": [platform],
-                # Uncompressed: these images stay in this Docker, and EC2 transfers compress their own stream.
+                # Uncompressed: kept locally, and EC2 transfers compress their own.
                 "output": [
                     "type=docker,compression=uncompressed"
                     if push_to is None
                     else "type=registry"
                 ],
-                # type=docker could be changed to tarring it up, which would be
-                # faster but skipped because that change would alter canyonos deploy
             }
             for target in bake_targets
         }
@@ -75,9 +65,6 @@ def generate_build_contexts(manifest, config, workspace):
     agent, from its own workflow's folder; return their bake targets."""
     package_dir = _get_package_dir()
 
-    # -------------------------------------------------------------- #
-    #  Step 1: Compile gRPC protobuf stubs, shared by every image     #
-    # -------------------------------------------------------------- #
     grpc_stubs_dir = os.path.join(workspace, "grpc_stubs")
     os.makedirs(grpc_stubs_dir, exist_ok=True)
 
@@ -99,8 +86,6 @@ def generate_build_contexts(manifest, config, workspace):
             check=True,
         )
 
-    # Every replica imports these, and generate_docker copies only what is here, so
-    # without them the images would build and every replica would crash on start.
     missing_grpc_stubs = [
         stub
         for stub in ("local_controller_pb2.py", "local_controller_pb2_grpc.py")
@@ -119,16 +104,11 @@ def generate_build_contexts(manifest, config, workspace):
     for workflow in workflow_names(workspace):
         workflow_dir = os.path.join(workspace, workflow)
 
-        # ---------------------------------------------------------- #
-        #  Step 2: Generate Python stubs from the agents' functions   #
-        # ---------------------------------------------------------- #
         agent_specs = [
             agent_spec
             for agent_spec in manifest.agents
             if agent_spec.workflow == workflow
         ]
-        # Keyed by the stub's own basename, which is the entrypoint's: the stub is
-        # written to `stubs/<entrypoint>` below.
         stub_entrypoints = {
             os.path.basename(agent_spec.entrypoint): agent_spec.entrypoint
             for agent_spec in agent_specs
@@ -141,16 +121,11 @@ def generate_build_contexts(manifest, config, workspace):
             generate_stub(agent_spec, output_path)
             stub_paths.append(output_path)
 
-        # ---------------------------------------------------------- #
-        #  Step 3: Generate Docker contexts                           #
-        # ---------------------------------------------------------- #
         for agent_spec in config.get("agents", []):
             if agent_spec["workflow"] != workflow:
                 continue
             agent_name = agent_spec["name"]
-            # Every key read below is one the schema requires and has checked,
-            # down to the file being on disk -- an agent that cannot be built
-            # fails the deploy rather than dropping quietly out of it.
+            # The schema has checked every key read below, down to the file on disk.
             agent_files = {
                 hosted["name"]: os.path.join(workflow_dir, hosted["entrypoint"])
                 for hosted in agent_spec.get("agents", [agent_spec])
@@ -190,8 +165,8 @@ def _run_tracked(cmd, processes, **popen_kwargs):
 
 
 def build_venvs(workspace, config, processes):
-    """Build the venv of every toy bundle `generate_build_contexts` generated a context for, then the
-    LLM gateway's, one at a time, adding each build process to `processes`."""
+    """Build the venv of every toy bundle `generate_build_contexts` made a context for,
+    then the LLM gateway's, one at a time, adding each build process to `processes`."""
     from canyonos_core.stub_generator import build_bundle_venv, build_gateway_venv
 
     run = partial(_run_tracked, processes=processes)
@@ -206,8 +181,8 @@ def build_venvs(workspace, config, processes):
 
 
 def build_images(workspace, bake_targets, platform, processes):
-    """Build every agent image `generate_build_contexts` generated a Docker context for, adding each
-    build process to `processes`; raises if any of them fails."""
+    """Build every agent image `generate_build_contexts` made a Docker context for,
+    adding each build process to `processes`; raises if any of them fails."""
     if not bake_targets:
         logger.info("No Docker images to build.")
     elif docker_available() and docker_available(("docker", "buildx", "version")):

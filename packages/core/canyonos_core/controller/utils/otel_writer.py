@@ -2,12 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """Reads telemetry from a machine's Redis, stores it in the CanyonOS API's database and
-forwards it to the collector for the external destinations.
-
-Runs inside the Global Controller. ``send_telemetry`` stores what each poll reads, so the
-CanyonOS API's data is live. ``deliver_completed_requests`` stores a request once more when it
-completes and forwards it then, so an external destination gets each request once.
-"""
+forwards each completed request once to the collector for the external destinations.
+Runs inside the Global Controller."""
 
 import collections
 import json
@@ -33,12 +29,9 @@ from canyonos_core.llm_gateway import pricing
 logger = logging.getLogger(__name__)
 
 DELIVERED_MARKER_TTL_SECONDS = 24 * 3600
-# The futures whose records deliver_completed_requests reads from a Redis in one round
-# trip. Redis holds a pipeline's replies in memory, counted toward its limit, until they
-# are read, so a backlog is read in steps of this size (as redis_memory._BATCH).
+# The futures whose records deliver_completed_requests reads from a Redis per round trip.
 _FUTURES_PER_READ = 200
-# How many of its own log rows the Global Controller keeps while the CanyonOS API's
-# database does not answer.
+# Own log rows the Global Controller keeps while the CanyonOS API's database is down.
 MAX_KEPT_ROWS = 10_000
 # Cost lookups can fail on every row of every poll, so each kind is reported once.
 _cost_failures_logged = set()
@@ -108,9 +101,6 @@ def _span_row(raw, hourly_costs, workflow_group_id):
     name = raw.get("name") or ".".join(part for part in (service, method) if part)
     result = raw.get("result")
 
-    # Cost lookups can fail independently of the telemetry itself (e.g.
-    # a malformed llm_prices.json) -- don't let that drop the whole row,
-    # just cost it at 0.
     try:
         token_cost = pricing.compute_token_cost(
             raw.get("gen_ai.request.model"),
@@ -120,13 +110,13 @@ def _span_row(raw, hourly_costs, workflow_group_id):
             cache_write_tokens,
             prefix=raw.get("price_prefix"),
         )
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         _log_cost_failure("Token cost", e)
         token_cost = 0.0
     try:
         hourly_cost = hourly_costs.get(replica_id)
         server_cost = float(hourly_cost or 0) * (finished_at - started_at) / 3600e9
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         _log_cost_failure("Server cost", e)
         server_cost = 0.0
 
@@ -174,8 +164,7 @@ def _span_row(raw, hourly_costs, workflow_group_id):
         "name": name or replica_id or "unknown_agent",
         "gen_ai.prompt": _normalize_json_text(raw.get("args")),
         "gen_ai.completion": _normalize_json_text(result),
-        # What the Global Controller removed from the call's record to free memory in
-        # Redis (redis_memory.py), so a span without its input says why.
+        # What the Global Controller dropped from the call's record to free Redis memory.
         "canyonos.redis.dropped.input_bytes": (
             int(raw.get("args_bytes") or 0) if raw.get("args_dropped") else None
         ),
@@ -190,14 +179,9 @@ def _text(value):
 
 
 def _stream_entries(redis_client, rows, log_cursors=None):
-    """The entries of each call's log stream, oldest first, as `{future_id: [(log_id,
-    entry), ...]}`, and the id of the last entry read of each, as `{future_id: stream
-    id}`. With `log_cursors`, only the entries after the one it holds for the call. The
-    caller moves `log_cursors` on only once the entries are stored.
-
-    Only calls with a `logs_bytes` field are read, since every call with a stream has
-    one, and all streams in one round trip. `log_id` is `{future_id}:{stream id}`, so an
-    entry read again yields the same id."""
+    """Each call's log stream entries, oldest first, as {future_id: [(log_id, entry)]}, and
+    the last stream id read of each; with `log_cursors`, only those after its cursor. Reads
+    calls with `logs_bytes`, in one round trip; `log_id` is `{future_id}:{stream id}`."""
     future_ids = [
         row["future_id"]
         for row in rows
@@ -229,8 +213,8 @@ def _stream_entries(redis_client, rows, log_cursors=None):
 
 
 def _field_entries(raw):
-    """The entries of a call's `logs` field, written before logs were a stream, as
-    (log_id, entry). `log_id` is `{future_id}:{sequence}` (log_entry.sequence)."""
+    """The entries of a call's `logs` field list as (log_id, entry). `log_id` is
+    `{future_id}:{sequence}` (log_entry.sequence)."""
     fid = raw.get("future_id")
     try:
         entries = json.loads(raw.get("logs") or "[]")
@@ -246,9 +230,8 @@ def _field_entries(raw):
 
 
 def _log_rows(rows, workflow_group_id, stream_entries):
-    """One log row per log entry of each future row: those in its log stream, given as
-    `stream_entries` (_stream_entries), and those in its `logs` field from before logs
-    were a stream."""
+    """One log row per log entry of each future row: those in its `logs` field and those
+    in its log stream, given as `stream_entries` (_stream_entries)."""
     log_rows = []
     for raw in rows:
         fid = raw.get("future_id")
@@ -292,12 +275,8 @@ def _log_params(
 
 
 class ProcessLogHandler(logging.Handler):
-    """Collects every INFO-and-above record of this process as log rows under one source.
-
-    For the Global Controller, which runs no futures: its logs reach the CanyonOS API under
-    `source_name` instead of a future's `logs` field. Taking WARNING and above here cannot
-    double-record a failure, since `build_failure_entry` only ever writes to futures.
-    """
+    """Collects every INFO-and-above record of the Global Controller's process as log
+    rows under `source_name`."""
 
     def __init__(self, source_name, workflow_group_id=None):
         super().__init__(level=logging.INFO)
@@ -320,7 +299,7 @@ class ProcessLogHandler(logging.Handler):
                     self._source_name,
                 )
             )
-        except Exception:
+        except Exception:  # noqa: BLE001
             self.handleError(record)
 
     def store(self):
@@ -374,10 +353,9 @@ def _output_record(replica_id, entry_id, raw, workflow_group_id, workflow_ids):
 
 
 def store_replica_output(redis_client, workflow_group_id, workflow_ids):
-    """Move the lines of every replica output stream in this Redis
-    (replica_output.KEY_PATTERN) to the CanyonOS API's database, and forward them to
-    the external destinations. Lines leave Redis only once the database took them; a
-    line stored twice keeps one row (its log_id). Returns how many lines it stored."""
+    """Move the lines of every replica output stream in this Redis to the CanyonOS API's
+    database and the external destinations, deleting them only once stored (a line stored
+    twice keeps one row). Returns how many lines it stored."""
     stored = 0
     for key in redis_client.scan_keys(replica_output.KEY_PATTERN):
         replica_id = replica_output.replica_of(key)
@@ -409,13 +387,9 @@ def store_replica_output(redis_client, workflow_group_id, workflow_ids):
 
 
 def _pull_telemetry(redis_client, finished=None):
-    """Scan a machine's Redis for per-execution future rows; each future's identity and
-    execution metrics both live at future:{future_id}.
-
-    `finished`, when given, is the set of futures already stored with `finished_at`
-    from this Redis: they are not read again, and the set is kept to what is still in
-    Redis. `finished_at` is written together with a call's outcome, success or failure.
-    """
+    """Scan a machine's Redis for future rows, skipping those in `finished` (already
+    stored with `finished_at`, written with a call's outcome) and trimming that set to
+    what is still in Redis."""
     rows = []
     present = set()
     for key in redis_client.scan_keys("future:*"):
@@ -468,11 +442,9 @@ def _hourly_costs(redis_client, replica_ids):
 
 
 def _records(rows, redis_client, workflow_group_id, workflow_ids, log_cursors=None):
-    """The span and log records of these future rows, in the shape of the CanyonOS API's
-    tables, and the log cursors past the logs read (_stream_entries): a span for each
-    finished future, and every log, or with `log_cursors` only the logs not read before.
-    Each gets its agent's workflow_id from `workflow_ids`, by workflow name, and its
-    replica's hourly cost from `redis_client`, the Redis the rows were read from."""
+    """The span and log records of these rows in the CanyonOS API's table shape, and the log
+    cursors past the logs read: a span per finished future and every log, or with
+    `log_cursors` only new ones. `redis_client` is the Redis the rows were read from."""
     for row in rows:
         # A future's service is its agent, named `<workflow>.<agent>`.
         row["workflow_id"] = workflow_ids.get(row.get("service", "").partition(".")[0])
@@ -503,19 +475,15 @@ def send_telemetry(
     redis_client, workflow_group_id, workflow_ids, finished=None, log_cursors=None
 ):
     """Pull per-execution future rows from Redis and store their spans and logs. The GC
-    calls this once per poll for each machine's Redis, keeping `finished` (see
-    _pull_telemetry) and `log_cursors` (see _stream_entries) between polls, so a poll
-    reads only the log entries written since the last one. Returns the rows it read.
-    """
+    calls this each poll for each machine's Redis, keeping `finished` (_pull_telemetry)
+    and `log_cursors` (_stream_entries) between polls. Returns the rows it read."""
     rows = _pull_telemetry(redis_client, finished)
     spans, logs, read_to = _records(
         rows, redis_client, workflow_group_id, workflow_ids, log_cursors
     )
     stored = postgres_writer.write_spans(spans)
     stored = postgres_writer.write_logs(logs) and stored
-    # Only calls whose spans and logs the database took count as finished, and only
-    # stored log entries move a cursor: the next poll sends the others again, and the
-    # memory guard drops only what is stored.
+    # Only what the database took counts as finished or moves a cursor; the rest is resent.
     if not stored:
         return rows
     if finished is not None:
@@ -531,9 +499,9 @@ def send_telemetry(
 
 
 def _on_each_machine(redis_clients, step):
-    """`step(redis_client)` on every machine's Redis at once, each in its own thread, so
-    a slow Redis does not hold up the others. Returns the results in `redis_clients`'
-    order; once every step has ended, raises the first error in that order."""
+    """Run `step(redis_client)` on every machine's Redis at once, each in its own thread.
+    Returns the results in `redis_clients`' order; once every step has ended, raises the
+    first error in that order."""
     with ThreadPoolExecutor(max_workers=len(redis_clients)) as executor:
         return list(executor.map(step, redis_clients))
 
@@ -541,25 +509,9 @@ def _on_each_machine(redis_clients, step):
 def deliver_completed_requests(
     redis_clients, request_ids, workflow_group_id, workflow_ids
 ):
-    """Store a final all-machine snapshot, forward each newly delivered request to the
-    external destinations, and mark the requests safe to clean up.
-
-    Completion is authoritative in ``request:completed``. The expected future set is
-    the union across every machine, while terminal rows are collected from every machine. A
-    marker is written to every machine only after the snapshot was stored and forwarded.
-    While the CanyonOS API's database does not answer, no request is marked, so cleanup
-    keeps every record in Redis until it is stored.
-
-    Each step reads or writes every machine's Redis at once, in a few round trips per
-    machine however many requests there are; a backlog of more than _FUTURES_PER_READ
-    futures takes a few more per _FUTURES_PER_READ.
-
-    Returns ``(delivered, gone, stored)``: ``delivered`` requests have every expected
-    future terminal and are now marked; ``gone`` requests have no futures left on any
-    machine -- already cleaned up -- so they can leave ``request:completed``; ``stored``
-    requests are those not yet marked whose calls have all finished and whose records
-    this call stored in the CanyonOS API's database (none while it does not answer).
-    """
+    """Store and forward a final all-machine snapshot of these requests, and mark them safe
+    to clean up once the database has them. Returns (delivered, gone, stored): delivered are
+    now marked, gone have no futures left, stored were unmarked, finished and stored now."""
     request_ids = set(request_ids)
     if not request_ids:
         return set(), set(), set()
@@ -576,8 +528,7 @@ def deliver_completed_requests(
                 expected[request_id] |= future_ids
         return expected
 
-    # Marked on any machine by an earlier cycle: delivered already, nothing to re-read;
-    # only whether its futures are gone yet matters.
+    # Marked earlier: delivered already, so only whether its futures are gone matters.
     ordered_request_ids = list(request_ids)
     markers = [
         f"telemetry:delivered:{request_id}" for request_id in ordered_request_ids
@@ -591,8 +542,7 @@ def deliver_completed_requests(
         )
     pending = request_ids - marked
 
-    # Only these requests' futures are read (not every future in Redis), from every
-    # machine, and written before anything is judged.
+    # Only these requests' futures, from all machines, stored before any is judged.
     wanted = list(set().union(*futures_of(pending).values())) if pending else []
     terminal_by_request = {request_id: set() for request_id in request_ids}
     spans, logs = {}, {}
@@ -620,12 +570,10 @@ def deliver_completed_requests(
             request_id = row.get("request_id")
             if request_id in pending and row.get("finished_at"):
                 terminal_by_request[request_id].add(row["future_id"])
-    # A request is marked delivered only once its records are in the CanyonOS API's
-    # database. While it does not answer, they stay in Redis and are read again.
+    # A request is marked delivered only once its records are in the CanyonOS API's database.
     stored = postgres_writer.write_spans(list(spans.values()))
     stored = postgres_writer.write_logs(list(logs.values())) and stored
-    # Read again after writing, so a future added meanwhile, unread, is still expected
-    # and holds its request back.
+    # Reread after writing, so a future added meanwhile still holds its request back.
     expected_by_request = futures_of(request_ids)
 
     gone = {
@@ -662,8 +610,7 @@ def deliver_completed_requests(
 
     if delivered:
         _on_each_machine(redis_clients, mark)
-    # Only a request whose calls have all finished counts as stored: one with a call
-    # still running has records to come.
+    # Only a request whose calls have all finished counts as stored.
     complete = {
         request_id
         for request_id in pending - gone

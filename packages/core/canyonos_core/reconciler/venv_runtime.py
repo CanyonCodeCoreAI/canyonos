@@ -49,7 +49,7 @@ def agent_builder(workspace, manifest, config):
     """Generate the agents' build contexts and return the function that, given a list to
     add its build processes to, builds their venvs and the LLM gateway's."""
     generate_build_contexts(manifest, config, workspace)
-    # The Global Controller imports these; outside the core image only the workspace has them.
+    # Outside the core image, only the workspace has these stubs.
     sys.path.append(os.path.join(workspace, "grpc_stubs"))
     return partial(build_venvs, workspace, config)
 

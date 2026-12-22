@@ -20,9 +20,7 @@ _current_function = ContextVar("canyonos_current_function", default="")
 _current_agent = ContextVar("canyonos_current_agent", default="")
 _current_metrics_key = ContextVar("canyonos_current_metrics_key", default="")
 _max_cost = ContextVar("canyonos_max_cost", default=None)
-# The token of this run of the current call while it runs again after its replica was
-# lost, "" on its first run: the calls it makes may already be recorded from an earlier
-# run (future.Future reuses them).
+# The token of the current call's run after its replica was lost; "" on its first run.
 _rerun = ContextVar("canyonos_rerun", default="")
 # Threads and worker processes receive exactly these, so a new request variable goes here too.
 REQUEST_CONTEXT: tuple[ContextVar, ...] = (
@@ -37,52 +35,42 @@ REQUEST_CONTEXT: tuple[ContextVar, ...] = (
 
 
 def set_request_id(request_id: str):
-    """Set the current request ID."""
     _request_id.set(request_id)
 
 
 def get_request_id() -> str:
-    """Get the current request ID, or an empty string if not set."""
     return _request_id.get()
 
 
 def set_current_future_id(future_id: str):
-    """Set the future_id currently executing."""
     _current_future_id.set(future_id)
 
 
 def get_current_future_id() -> str:
-    """Get the future_id currently executing, or an empty string if not set."""
     return _current_future_id.get()
 
 
 def set_current_function(function: str):
-    """Set the agent function currently executing."""
     _current_function.set(function)
 
 
 def get_current_function() -> str:
-    """Get the agent function currently executing, or an empty string if not set."""
     return _current_function.get()
 
 
 def set_current_agent(agent_name: str):
-    """Set the agent currently executing."""
     _current_agent.set(agent_name)
 
 
 def get_current_agent() -> str:
-    """Get the agent currently executing, or an empty string if not set."""
     return _current_agent.get()
 
 
 def set_current_metrics_key(metrics_key: str):
-    """Set the Redis metrics-hash key of the replica currently executing."""
     _current_metrics_key.set(metrics_key)
 
 
 def get_current_metrics_key() -> str:
-    """Get the current metrics-hash key, or an empty string if not set."""
     return _current_metrics_key.get()
 
 
@@ -144,7 +132,7 @@ def _binding_func(method):
 
 
 def _binding_run(start):
-    # Binding run rather than the low-level thread start also covers 3.14+, which runs each thread in a fresh context.
+    # Binding run also covers Python 3.14+, which runs each thread in a fresh context.
     @functools.wraps(start)
     def start_with_bound_run(self):
         self.run = bind(self.run)

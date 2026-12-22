@@ -1,13 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""The key of the shared session in the OS keychain, in the entry the CanyonOS
-desktop app writes through go-keyring v0.2.8: service `canyonos`, account
-`session-key`, password the key in base64. Each OS is reached the way go-keyring
-reaches it, with the standard library only: `security` on macOS, `secret-tool` (the
-Secret Service) on Linux, the Credential Manager on Windows. A keychain that is
-missing, locked, refuses or takes longer than a few seconds counts as no keychain:
-the session store then keeps the key in a file."""
+"""The shared session's key in the OS keychain entry the CanyonOS desktop app writes
+with go-keyring. A missing, locked or slow keychain counts as none, and the session
+store keeps the key in a file."""
 
 import base64
 import binascii
@@ -43,7 +39,7 @@ def _within_timeout(call: Callable[[], _Result]) -> _Result | None:
     def run() -> None:
         try:
             outcome.append(call())
-        except Exception:  # noqa: BLE001 - any keychain failure means "no keychain"
+        except (OSError, subprocess.SubprocessError, ValueError):
             pass
 
     worker = threading.Thread(target=run, daemon=True)

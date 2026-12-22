@@ -1,18 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Registry access for the in-cluster build, by the registry's host: the CA buildx
-trusts it by, when a cluster's own CA signs its certificate, and the credentials it
-pushes with, for a registry that takes the build pod's own identity instead of a
-docker-registry Secret. A cloud's registry (ECR, Artifact Registry, ACR) is another
-entry in _REGISTRIES.
-
-buildx reads the docker config in $HOME/.docker, which `prepare` writes: the build's
-registry Secret, when it has one (the operator mounts it at $CANYONOS_REGISTRY_AUTH),
-and a credential helper for a registry that takes the pod's identity and the Secret
-does not name. buildx runs that helper (this module, `get`) each time it needs the
-credentials, so they are read when it pushes, not when the build starts: a service
-account token is replaced while a long build runs."""
+"""Registry access for the in-cluster build: the CA buildx trusts and the credentials it
+pushes with. `prepare` writes buildx's docker config from the registry Secret, plus a
+credential helper (`get`) that buildx runs at each push."""
 
 import json
 import logging
@@ -52,9 +43,7 @@ class _Registry:
     ca_file: str | None = None
 
 
-# The first entry whose pattern matches the registry's host applies. OpenShift's service
-# CA, which OpenShift mounts beside the token, signs its registry's certificate; buildx
-# asks the registry for its push token itself, so it must trust that CA too.
+# OpenShift's service CA signs its registry; buildx must trust it to get a push token.
 _REGISTRIES = (
     _Registry(
         OPENSHIFT_REGISTRY,
@@ -90,15 +79,14 @@ def _install_helper():
 
 
 def prepare(registry):
-    """Get buildx ready to push to `registry`; return the environment variables it
-    needs for that. Writes its docker config from the build's registry Secret, if any,
-    plus the registry's own login when it has one the Secret doesn't override, and has
-    buildx trust the registry's CA, whichever credentials it pushes with."""
+    """Get buildx ready to push to `registry`; return the environment it needs. Writes
+    its docker config from the build's registry Secret, if any, plus the registry's own
+    login unless the Secret overrides it, and has buildx trust the registry's CA."""
     host = _host(registry)
     known = _known(host)
     config_path = os.path.join(_docker_config_dir(), "config.json")
     if os.path.exists(config_path):
-        # An operator before CANYONOS_REGISTRY_AUTH mounts the Secret here, read-only.
+        # An operator without CANYONOS_REGISTRY_AUTH mounts the Secret here, read-only.
         config = None
     else:
         config = {}
@@ -111,8 +99,7 @@ def prepare(registry):
         config is not None
         and known
         and known.login
-        # A Secret's key may carry a scheme or path, as `kubectl create secret
-        # docker-registry --docker-server=https://...` writes it.
+        # `kubectl create secret` may write a Secret's key with a scheme or path.
         and host not in {_host(server) for server in config.get("auths", {})}
     ):
         config.setdefault("credHelpers", {})[host] = HELPER

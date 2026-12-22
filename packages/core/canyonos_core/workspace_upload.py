@@ -1,8 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Read a workflow archive the CLI uploads to the server's
-`PUT /v1/workflow-groups/<workflow_group_id>/workflows/<workflow_id>`: list and fingerprint
+"""Read a workflow archive the CLI uploads to the CanyonOS API: list and fingerprint
 its entries, and remove from the workspace what the previous upload had and this one
 lacks."""
 
@@ -49,10 +48,9 @@ def archive_digests(archive, members):
 
 
 def fingerprints(digests):
-    """Return SHA-256 digests over the files in `digests`: `config` for
-    `workflow_group.yaml`, the `.env` files and each workflow's `config/` files, which a
-    reload applies (replicas it starts read the new `.env`), and `code` for the rest,
-    which needs a redeploy."""
+    """SHA-256 digests over `digests`: `config` for `workflow_group.yaml`, `.env` files
+    and each workflow's `config/` files, which a reload applies, and `code` for the
+    rest, which needs a redeploy."""
     parts = {"code": hashlib.sha256(), "config": hashlib.sha256()}
     for path, digest in sorted(digests.items()):
         is_config = (
@@ -66,8 +64,8 @@ def fingerprints(digests):
 
 def workspace_digests(workspace):
     """Return the SHA-256 of each file a deploy puts in `workspace`, by path:
-    `workflow_group.yaml`, the group's `.env` and each workflow's files. The folders the
-    build writes into a workflow, such as `stubs/`, are left out: a restart rewrites them."""
+    `workflow_group.yaml`, the group's `.env` and each workflow's files, less the
+    folders the build writes, such as `stubs/`."""
     digests = {}
     for name in (DEPLOYMENT_CONFIG, ".env"):
         path = os.path.join(workspace, name)
@@ -112,10 +110,9 @@ def code_fingerprints(workspace, digests):
 
 
 def remove_stale_entries(root, previous, current):
-    """Delete from `root` the entries in `previous` that `current` lacks or has as the
-    other kind, deepest first. A directory goes only when empty and a file never where
-    a directory now is, so files the container generated stay. Raises ValueError for a
-    path whose parent crosses a symlink."""
+    """Delete from `root`, deepest first, the entries in `previous` that `current`
+    lacks or has as the other kind, leaving non-empty directories. Raise ValueError
+    for a path whose parent crosses a symlink."""
     root = os.path.realpath(root)
     stale = [path for path, kind in previous.items() if current.get(path) != kind]
     for relative in sorted(stale, key=lambda path: path.count("/"), reverse=True):

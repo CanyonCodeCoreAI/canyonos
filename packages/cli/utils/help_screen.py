@@ -1,10 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Custom help screen for the canyonos CLI.
-
-To run type: canyonos -h
-"""
+"""The custom help screen `canyonos -h` shows."""
 
 from rich.panel import Panel
 from rich.table import Table
@@ -91,8 +88,6 @@ _ALL_COMMANDS = CORE_COMMANDS + UTIL_COMMANDS + CONTACT_COMMANDS
 DESCRIPTIONS = dict(_ALL_COMMANDS)
 
 
-# Both columns are sized from the widest entry across all tables, so the sections
-# line up with each other instead of each shrinking to fit its own rows.
 _NAME_WIDTH = max(len(name) for name, _ in _ALL_COMMANDS)
 _DESCRIPTION_WIDTH = max(len(description) for _, description in _ALL_COMMANDS)
 
@@ -107,7 +102,6 @@ def _command_table(commands):
 
 
 def print_custom_help():
-    """Print a custom, visually appealing help screen."""
     title = Text("CanyonOS CLI", style=f"bold {GREEN}")
     subtitle = Text(
         "\nBuild, deploy, and manage agentic workflows with ease", style="dim"

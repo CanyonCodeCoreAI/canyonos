@@ -1,9 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""`KubernetesOrchestrator`: the Global Controller's orchestrator on Kubernetes, where
-the operator and Kubernetes run the pods (see controller/orchestrator.py for what an
-orchestrator owes the Global Controller)."""
+"""`KubernetesOrchestrator`: the Global Controller's orchestrator on Kubernetes (see
+controller/orchestrator.py for what an orchestrator owes it)."""
 
 import logging
 import os
@@ -20,20 +19,16 @@ from canyonos_core.kubernetes.names import agent_object_name, resource_name
 
 logger = logging.getLogger(__name__)
 
-# The CanyonProject this Global Controller runs, as the operator names it; unset by an
-# operator from before projects shared a namespace, whose CanyonAgents are named by
-# their agent alone.
+# The CanyonProject this Global Controller runs; an older operator leaves it unset.
 PROJECT_ENV = "CANYONOS_CANYON_PROJECT"
 
 
 class KubernetesOrchestrator:
-    """Kubernetes: the operator turns each CanyonAgent into a StatefulSet and Kubernetes
-    keeps its pods running. The Global Controller only changes replica counts, through
-    each CanyonAgent's /scale subresource. It starts nothing and removes nothing: when
-    it stops the agents keep running, and removing a project is the operator's job."""
+    """Kubernetes: the operator turns each CanyonAgent into a StatefulSet, and the
+    Global Controller only sets replica counts through each CanyonAgent's /scale. It
+    starts and removes nothing: agents outlive it; the operator removes a project."""
 
-    # The dashboard gets telemetry only through the collector, so a request keeps its
-    # result in Redis until its telemetry is delivered.
+    # Telemetry reaches the CanyonOS API only through the collector.
     telemetry_only_through_collector = True
 
     def __init__(self, gc, api=None, project=None):
@@ -78,20 +73,17 @@ class KubernetesOrchestrator:
         try:
             self.api.scale_canyon_agent(self._canyon_agent(agent_name), count)
         except KubernetesError as e:
-            # A CanyonAgent of the name it had before projects shared a namespace, which
-            # keeps it until the workflow group is deployed again.
+            # A CanyonAgent keeps its older agent-only name until the group is redeployed.
             if e.status != 404 or not self.project:
                 raise
             self.api.scale_canyon_agent(resource_name(agent_name), count)
         return count
 
     def apply_configured_replicas(self, counts):
-        """Nothing: each CanyonAgent already carries its configured count (the CLI
-        applies it from the same file), and resetting it here would undo live scaling
-        on every restart and fight GitOps tools."""
+        """Nothing: `apply-project` already sets each CanyonAgent's configured count."""
 
     def forget_removed_agents(self, removed):
-        """Nothing: the CLI removes CanyonAgents that are no longer configured."""
+        """Nothing: `apply-project` removes CanyonAgents no longer configured."""
 
     def can_reach(self, url):
         """Whether the Global Controller's pod can reach `url`, an address the config

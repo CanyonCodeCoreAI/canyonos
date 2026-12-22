@@ -5,6 +5,11 @@
 
 import json
 
+from canyonos_core.reconciler.providers.shared_utils.resource_limits import (
+    DEFAULT_CPU,
+    DEFAULT_MEMORY_MB,
+)
+
 # A JSON list of names, not a set: an empty list still exists, so it reads as [] not None.
 ACTIVE_AGENTS_KEY = "agents:active"
 
@@ -36,8 +41,8 @@ def write_config_specs(agent_specs, redis_client):
         redis_client.hset_multiple(
             f"agent:{name}:resources",
             {
-                "cpu": str(resources.get("cpu", 1)),
-                "memory": str(resources.get("memory", 512)),
+                "cpu": str(resources.get("cpu", DEFAULT_CPU)),
+                "memory": str(resources.get("memory", DEFAULT_MEMORY_MB)),
                 "replicas": json.dumps(replicas),
             },
         )

@@ -1,49 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""The job worker the CanyonOS API's `core` sidecar runs on Kubernetes
-(`canyonos_core.cli job-worker --queue /workspace/.canyonos/jobs`): it runs the
-`canyonos_core.cli` commands the API asks for, each against one workflow group's folder
-in the workspace shared with the API, the current folder (`/workspace`). The API and
-this worker share only files, so no exec rights, network listener or cluster rights
-are needed.
-
-A request is a JSON file `<id>.json` in the queue folder, `<id>` made of letters,
-digits, `-` and `_`. The API writes it under another name (for example
-`<id>.json.tmp`) and renames it, so the worker never reads half of one:
-
-    {"id": "<id>", "workflow_group_id": "<uuid>", "timeout_seconds": 300,
-     "command": ["put-workflow", "hello",
-                 "--archive", "/workspace/.canyonos/uploads/<id>.tar.gz"]}
-
-- `id`: optional; when given, it must be the file's `<id>`.
-- `workflow_group_id`: the group's uuid (8-4-4-4-12 hex digits). The command runs with
-  `/workspace/<workflow_group_id>` as its current folder, created when missing.
-- `command`: the subcommand and its arguments: `put-workflow`, `remove-workflows`,
-  `kubernetes-plan` or `bundle-workspace`. Paths outside the group's folder, such as
-  uploads and bundles, are given absolute.
-- `timeout_seconds`: optional, default 300. The command is killed after that long.
-
-The answer is `<id>.out.json` in the same folder, written as `<id>.out.json.tmp` and
-renamed, after which the request is removed:
-
-    {"exit_code": 0, "stdout": {...}, "stderr_tail": "..."}
-
-- `exit_code`: the command's exit code; 124 when it timed out, 128 + N when signal N
-  killed it, 1 for a bad request.
-- `stdout`: the one JSON object the command shows on stdout. When there is none (a bad
-  request, a timeout, a crash), `{"error": <why>, "code": "bad_request" | "timeout" |
-  "no_output"}`.
-- `stderr_tail`: the last 8000 characters of the command's log.
-
-The API reads and removes the answer. When it gives up on a request, it removes the
-request: a job still running then writes no answer. The oldest requests run first, up
-to three at once; the API runs one job at a time per workflow group. Requests left in
-the queue when the worker stopped are run again when it starts (every command may be
-run twice). On start the worker writes this core's version to
-`/workspace/.canyonos/core-version`, which the API reports as the deploy's version. On
-SIGTERM it stops its running commands and exits, leaving their requests for the next
-start."""
+"""The job worker the CanyonOS API's `core` sidecar runs on Kubernetes: it runs the
+`canyonos_core.cli` commands the API queues as `<id>.json` files, each in
+`/workspace/<workflow_group_id>`, and writes each answer as `<id>.out.json`."""
 
 import json
 import logging
@@ -159,8 +119,7 @@ class JobWorker:
         # Running jobs by request id, and their command once it started.
         self._threads = {}
         self._processes = {}
-        # Requests whose answer could not be written or which could not be removed:
-        # not run again until the worker restarts, so one never loops.
+        # Requests whose answer or removal failed; skipped until restart so none loops.
         self._abandoned = set()
 
     def run(self):

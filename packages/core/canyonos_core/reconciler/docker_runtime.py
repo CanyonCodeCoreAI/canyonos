@@ -80,10 +80,9 @@ def agent_builder(workspace, manifest, config):
 
 
 def _refuse_other_workflow_groups_container(controller, container, host, user):
-    """Raise instead of replacing a running container that has this replica's name
-    but belongs to another workflow group. Workflow groups `my` with agent `app-worker`
-    and `my-app` with agent `worker` both name a replica `canyonos-my-app-worker-0`; a
-    container with no group label predates workflow groups and is replaced as before."""
+    """Raise if a running container with this name is another workflow group's, as when
+    group `my` with agent `app-worker` and `my-app` with `worker` both name a replica
+    `canyonos-my-app-worker-0`. A container with no group label is replaced."""
     labels = controller._run_cmd(
         [
             "docker",
@@ -112,9 +111,8 @@ def _refuse_other_workflow_groups_container(controller, container, host, user):
 
 
 def publishes_port(machine):
-    """Whether a replica's container port is published on its machine. Only callers on
-    other machines need it, so only a replica on another machine publishes it. A replica
-    on this machine is reached by name on the workflow group's network."""
+    """Whether a replica's port is published on its machine: only a remote replica's,
+    as local ones are reached by name on the workflow group's network."""
     return not _is_local_host(machine["private_host"])
 
 
@@ -128,18 +126,15 @@ def launch(
     gateway_port=GATEWAY_PORT,
     proxy_port=PROXY_PORT,
 ):
-    """Start a replica's container on its machine, publishing it on `host_port` or the
-    next free port when `publishes_port` says so (replacing a leftover one with the same
-    name), and return the replica's record. An agent's own image must already be on the machine.
-    Starts another machine's Redis first if it isn't running. Used by the provisioner for
-    every launch."""
+    """Start a replica's container on its machine and return its record, published on
+    `host_port` or the next free port when `publishes_port` says so. The agent's image
+    must already be there; another machine's Redis is started first if needed."""
     agent_name = agent_spec["name"]
     image = image_name(agent_name)
     host = machine["private_host"]
     user = machine.get("user")
     container = container_name(replica_id)
-    # What the workflow group's network calls the replica: its container name, which
-    # carries the workflow group too, can pass DNS's 63-character limit.
+    # Name on the group network: the container name can exceed DNS's 63-character limit.
     network_name = docker_name(replica_id)
     is_local = _is_local_host(host)
     # A remote machine has no workflow group network, so reach its Redis via the host.
@@ -162,8 +157,7 @@ def launch(
     # Bound to the private IP other machines call, not to every interface it has.
     bind_ip = None if is_local else host
     for attempt in range(MAX_PORT_ATTEMPTS):
-        # Other machines can't resolve container names, so they reach a replica on
-        # another machine at its host, on its published port.
+        # Other machines can't resolve container names; they call the published port.
         if is_local:
             agent_host, agent_port = network_name, CONTAINER_PORT
         else:
@@ -198,8 +192,7 @@ def launch(
             ),
             "--name",
             container,
-            # Docker Desktop resolves this automatically; native Linux Docker
-            # (e.g. an EC2 test box) does not unless told to.
+            # Docker Desktop maps this name itself; native Linux Docker needs it added.
             "--add-host",
             "host.docker.internal:host-gateway",
             *(_publish_args(bind_ip, host_port, CONTAINER_PORT) if publish else []),
@@ -225,8 +218,7 @@ def launch(
         if result.returncode == 0:
             break
         if is_port_conflict(result.stderr):
-            # A failed port bind leaves a `Created` container under this name; remove it
-            # so the retry doesn't hit a name conflict instead of the port conflict.
+            # A failed bind leaves a `Created` container of this name behind.
             controller._run_cmd(["docker", "rm", "-f", "-v", container], host, user)
             host_port += 1
             continue
@@ -266,10 +258,8 @@ def _publish_args(bind_ip, host_port, container_port):
 
 @contextmanager
 def _image_args(controller, agent_spec, image, host, user):
-    """Yield the `docker run` args that end the command and pick what runs: the agent's
-    own image with its workflow's `.env`. Explicit -e flags before it still win, so a
-    stray CANYONOS_* line in someone's .env cannot break agent wiring.
-    """
+    """Yield the trailing `docker run` args: the agent's own image and its workflow's
+    `.env`, whose lines never override the -e flags before it."""
     with env_file_args(
         controller,
         controller.env_file_of(agent_spec),

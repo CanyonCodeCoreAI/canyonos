@@ -14,7 +14,7 @@ export const nodeColorToken: Readonly<Record<FlowNodeKind, string>> = {
 
 // One width for every design card, so a row reads as a row and a node sitting under its caller
 // lines up on x alone — the graph layout places top-left corners and knows nothing about widths.
-// Height is intentionally left to the content.
+// Height follows the content.
 export const nodeWidthToken = '14rem';
 
 export const chipColorToken: Readonly<Record<ChipKind, string>> = {

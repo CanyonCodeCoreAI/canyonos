@@ -20,9 +20,7 @@ except ImportError:
     from log_entry import build_log_entry, append_log_entry
 
 
-# The loggers of the HTTP and model clients an agent calls models with. They write a line per
-# model call, which a call that runs for days turns into most of its logs. Kept only when
-# CANYONOS_MODEL_CALL_LOGS is true.
+# HTTP and model client loggers, dropped unless CANYONOS_MODEL_CALL_LOGS is true.
 MODEL_CALL_LOGGERS = ("httpx", "httpcore", "openai", "anthropic", "litellm", "urllib3")
 
 
@@ -34,12 +32,7 @@ def _is_model_call_logger(name):
 
 
 class LogHandler(logging.Handler):
-    """Streams DEBUG/INFO log records onto the currently-executing future's log stream.
-
-    Deliberately never captures WARNING and above -- those are always recorded by
-    `_mark_future_failed`/`Future._submit_request` via `build_failure_entry` instead, so
-    widening this handler's range would double-record the same failure.
-    """
+    """Streams DEBUG/INFO log records onto the currently-executing future's log stream."""
 
     def __init__(self, redis_client, replica_id=None, agent_name=None, address=None):
         super().__init__(level=logging.DEBUG)
@@ -52,7 +45,6 @@ class LogHandler(logging.Handler):
         )
 
     def emit(self, record):
-        # Skips logging if log is above a warning as its considered an error and handled elsewhere, this prevents duplicate error logging
         """Append an info/debug record to the log of the future running on this thread;
         warnings and errors are skipped, as failures are recorded elsewhere."""
         if record.levelno >= logging.WARNING:
@@ -75,5 +67,5 @@ class LogHandler(logging.Handler):
                 future_id,
                 entry,
             )
-        except Exception:
+        except Exception:  # noqa: BLE001
             self.handleError(record)

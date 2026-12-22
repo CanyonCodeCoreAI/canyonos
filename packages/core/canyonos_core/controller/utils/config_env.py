@@ -1,14 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""The `.env` import and `${VAR}` expansion the config goes through before it is read.
-
-Shared so the manifest schema checks exactly the values the Global Controller
-will act on. Expansion is textual: `${API_PORT}` becomes the variable's text
-and stays a string, whatever it holds. That is why the schema supports
-references in string-typed fields only -- a reference in a numeric one would
-pass here and be misread at runtime.
-"""
+"""The `.env` import and `${VAR}` expansion the config goes through before it is read,
+also used by the manifest schema."""
 
 import os
 import re
@@ -26,9 +20,7 @@ def read_dotenv(path):
     values = {}
     if not os.path.isfile(path):
         return values
-    # utf-8-sig drops the byte-order mark some Windows editors (Notepad) save in front
-    # of the first key, which would otherwise become part of its name; a file without
-    # one reads exactly as with utf-8.
+    # utf-8-sig drops a byte-order mark Windows editors may save before the first key.
     with open(path, encoding="utf-8-sig") as f:
         for line in f:
             line = line.strip()
@@ -83,15 +75,9 @@ def expand_env_value(value, env=None):
 
 
 def resolve_env_file(config_path):
-    """
-    Return the absolute path of the `.env` of the workflow whose config is at
-    `config_path`, or None when there is none: the one beside a `.canyon` root, else
-    the root's own. The root is the folder above `config_path`'s.
-
-    Raises:
-        ValueError: the file exists but is unreadable. Deploy should fail here
-            rather than start a fleet of agents with no API keys.
-    """
+    """Absolute path of the `.env` for the config at `config_path`, or None: the one
+    beside a `.canyon` root, else the root's own. The root is the folder above the
+    config's. Raises ValueError when the file exists but is unreadable."""
     root = os.path.dirname(os.path.dirname(os.path.abspath(config_path)))
     candidates = [os.path.join(root, ".env")]
     if os.path.basename(root) == CANYON_DIR:

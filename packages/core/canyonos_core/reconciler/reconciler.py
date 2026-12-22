@@ -3,7 +3,6 @@
 
 """The reconciler process: starts and removes replicas until each agent runs the count
 recorded in Redis."""
-# Level-triggered process converging running replicas onto desired replica counts in Redis.
 
 import argparse
 import json
@@ -70,17 +69,11 @@ class Reconciler(object):
         self.startup_grace = max(30, 3 * self.context.poll_interval)
 
         self._seen_healthy = set()  # replica_id, once it has answered at least once
-        # Address -> when this reconciler first saw that replica's heartbeat stale, so it
-        # counts as stale only after it stays so for stale_after. Right after a Redis
-        # outage every heartbeat is old until its replica writes the next one.
+        # Address -> when this reconciler first saw that replica's heartbeat stale.
         self._stale_since = {}
 
         # Agent -> (replicas to run, machines to keep) while it has replicas on old code.
         self._rollouts = {}
-
-    # ------------------------------------------------------------------ #
-    #  Reconcile                                                         #
-    # ------------------------------------------------------------------ #
 
     def _reconcile(self, agent_names=None):
         """Converge the named agents, or every configured agent when agent_names is None,
@@ -99,7 +92,7 @@ class Reconciler(object):
                     self.replica_provisioner.forget_replicas_on(dead)
                 )
                 self.machine_provisioner.terminate(dead)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning("Could not check for dead machines: %s", e)
         # desired_agent_specs falls back to the configured count, so a fill would undo the stop.
         if state.is_stopping(self.context.redis):
@@ -110,7 +103,7 @@ class Reconciler(object):
             try:
                 self.machine_provisioner.restart_dead_redis()
                 self.machine_provisioner.restart_dead_collectors()
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 logger.warning("Could not restart dead Redis or collectors: %s", e)
             # Before the removals: a replacement it asks for is drained in this pass.
             try:
@@ -127,17 +120,17 @@ class Reconciler(object):
         for name in names:
             try:
                 checked |= self._remove_unwanted(name)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 logger.warning("Failed to remove unwanted replicas of %s: %s", name, e)
         if agent_names is None:
             try:
                 self._remove_replicas_of_removed_agents()
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 logger.warning("Failed to remove replicas of removed agents: %s", e)
 
         try:
             self.replica_provisioner.remove_unfinished()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning("Failed to remove unfinished launches: %s", e)
         # Before provisioning, which can take minutes on EC2: liveness must not wait on it.
         self._publish_up_agents()
@@ -177,12 +170,8 @@ class Reconciler(object):
                 self.replica_provisioner.ensure_replicas(
                     agent_specs, machines, only=agent_names
                 )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning("Failed to provision missing replicas: %s", e)
-
-    # ------------------------------------------------------------------ #
-    #  Removal                                                           #
-    # ------------------------------------------------------------------ #
 
     def _remove_unwanted(self, agent_name):
         """Remove an agent's unhealthy replicas and drain its surplus ones. Moves it onto new
@@ -210,9 +199,7 @@ class Reconciler(object):
             (replica for replica in replicas if "draining_at" not in replica),
             key=lambda replica: float(replica["created_at"]),
         )
-        # Old: started from other code than the last build's, or, while a Redis password
-        # rotation replaces containers, with an old password (redis_rotation). Both roll
-        # onto new replicas the same way.
+        # Old: started from other code than the last build's, or with an old Redis password.
         passwords_before = state.old_redis_passwords_before(redis_client)
 
         def is_old(replica):
@@ -270,10 +257,9 @@ class Reconciler(object):
         return None
 
     def _remove_without_draining(self, replica_id, replica, reason):
-        """Remove a replica that can't drain, an unhealthy one or any of a toy workflow
-        group's, at once, first copying an unhealthy one's last output into this log.
-        One still exiting on its own (_is_exiting) is left until it has exited, since
-        `docker rm -f` would kill it mid-exit. Returns True once removed."""
+        """Remove a replica without draining, first copying an unhealthy one's last output
+        into this log. One still exiting on its own (_is_exiting) is left until it has
+        exited. Returns True once removed."""
         if self._is_exiting(replica):
             logger.info(
                 "Replica %s stopped itself; removing it once it exits", replica_id
@@ -293,7 +279,7 @@ class Reconciler(object):
     def _record_failure(self, replica, replica_id):
         """Add an unhealthy replica's failure to its agent's list in this Redis, which
         the CanyonOS API reads: the reason the replica recorded in its machine's Redis,
-        else that it stopped reporting. Best effort: removing it matters more."""
+        else that it stopped reporting. Best effort."""
         agent_name = replica["agent_name"]
         machine_redis = self.context.machine_redis_for_replica(replica)
         try:
@@ -353,17 +339,13 @@ class Reconciler(object):
                 for key in self.context.redis.scan_keys("agent_instance:*")
             }
             self.machine_provisioner.terminate(launch_ids, keep=occupied)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning("Failed to terminate machines: %s", e)
 
-    # ------------------------------------------------------------------ #
-    #  Draining                                                          #
-    # ------------------------------------------------------------------ #
-
     def _drain_replica(self, replica_id, replica, reason):
-        """Advance one step towards removing a replica, draining it first. One that stopped
-        answering, and any of a toy workflow group's, is removed without a drain, and if it
-        stopped itself, only once it has exited. Returns True once removed."""
+        """Take one step towards removing a replica, draining it first unless it is unhealthy
+        or a toy group's; one that stopped itself goes only once it has exited. Returns True
+        once removed."""
         if self.context.config["deploy_mode"] == "toy":
             return self._remove_without_draining(replica_id, replica, reason)
         # One that stopped answering has no requests left to finish.
@@ -378,10 +360,6 @@ class Reconciler(object):
         self._seen_healthy.discard(replica_id)
         self._stale_since.pop(replica.get("address"), None)
         return True
-
-    # ------------------------------------------------------------------ #
-    #  Health checks                                                     #
-    # ------------------------------------------------------------------ #
 
     def _is_healthy(self, replica, replica_id):
         """Return True if the replica answers on its port and reports fresh metrics, or
@@ -408,10 +386,9 @@ class Reconciler(object):
             return False
 
     def _reports_are_fresh(self, replica):
-        """Whether the replica's metrics heartbeat is recent, or went stale less than
-        stale_after ago by this reconciler's clock. Judged from when it was first seen
-        stale, not from the heartbeat's own time, so a Redis outage, when no replica can
-        report, does not make every replica look dead once Redis is back."""
+        """Whether the replica's metrics heartbeat is recent, or was first seen stale less
+        than stale_after ago by this reconciler's clock; after a Redis outage every
+        heartbeat is old until its replica writes the next one."""
         machine_redis = self.context.machine_redis_for_replica(replica)
         # The agent writes this key from its own env, under its address.
         key = f"controller:{replica['address']}:metrics"
@@ -433,9 +410,9 @@ class Reconciler(object):
         return time.monotonic() - stale_since < self.stale_after
 
     def _publish_up_agents(self):
-        """Publish, to every machine's Redis, the agents with a replica up: a routed one,
-        not draining, that reports `healthy` with a fresh heartbeat. Every agent's,
-        whichever were reconciled, so the set follows liveness on every pass."""
+        """Publish to each machine's Redis every agent with a replica up: not draining
+        and reporting `healthy` with a fresh heartbeat. Covers every agent, not only
+        those reconciled this pass."""
         try:
             up = set()
             for replica in list_replicas(self.context.redis):
@@ -446,17 +423,16 @@ class Reconciler(object):
                         for spec in [agent_spec, *agent_spec.get("agents", [])]
                     }
             publish_up_agents(up, self.context.redis, self.context.machine_redis)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning("Failed to publish the agents up: %s", e)
 
     def _is_up(self, replica):
         return self._status(replica) == "healthy" and self._reports_are_fresh(replica)
 
     def _is_exiting(self, replica):
-        """Whether the replica stopped itself and its container still runs, exiting: as
-        after the drain `docker stop` starts, when it has closed its port but may take a
-        while to exit. Only while its heartbeat is fresh, so one stuck exiting is still
-        removed."""
+        """Whether the replica stopped itself and its container is still exiting, as after
+        a drain's `docker stop`. Only while its heartbeat is fresh, so one stuck exiting is
+        still removed."""
         return (
             self._status(replica) == "stopped"
             and self._reports_are_fresh(replica)
@@ -473,7 +449,6 @@ class Reconciler(object):
             return None
 
     def _may_still_be_booting(self, replica):
-        """Whether the replica was created within the startup grace period."""
         created_at = replica.get("created_at")
         if not created_at:
             return False
@@ -481,10 +456,6 @@ class Reconciler(object):
             return time.time() - float(created_at) <= self.startup_grace
         except (TypeError, ValueError):
             return False
-
-    # ------------------------------------------------------------------ #
-    #  Loop                                                              #
-    # ------------------------------------------------------------------ #
 
     def run(self):
         """Reconcile at startup, then whenever the Global Controller signals a change,
@@ -504,7 +475,7 @@ class Reconciler(object):
                 signals = state.wait_for_wake_signals(
                     self.context.redis, timeout=WAKE_TIMEOUT_SECONDS
                 )
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 logger.warning("Failed to read the wake queue: %s", e)
                 time.sleep(WAKE_TIMEOUT_SECONDS)
                 continue
@@ -514,19 +485,19 @@ class Reconciler(object):
                 self.context.refresh_config()
                 try:
                     self._reconcile()
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001
                     logger.warning("Failed to reconcile all agents: %s", e)
                 last_sweep = time.time()
             elif signals:
                 try:
                     self._reconcile(sorted(signals))
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001
                     logger.warning("Failed to reconcile %s: %s", sorted(signals), e)
 
             if time.time() - last_sweep >= self.sweep_interval:
                 try:
                     self._reconcile()
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001
                     logger.warning("Failed to sweep all agents: %s", e)
                 last_sweep = time.time()
 

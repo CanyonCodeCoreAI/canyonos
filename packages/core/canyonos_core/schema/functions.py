@@ -1,13 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""The agent functions schema: the `functions` a stub is generated from.
-
-The stub generator builds from an agent entry's `functions`, so every name
-here becomes Python source: the agent is a class, each function a method
-and each argument a parameter. An argument's `type` becomes its annotation,
-and the stub imports nothing, so a type may only be built from builtins.
-"""
+"""The agent functions schema: the `functions` a stub is generated from."""
 
 import ast
 import builtins
@@ -42,8 +36,7 @@ BUILTIN_TYPE_NAMES = frozenset(
 
 _BUILTIN_TYPES = {name: getattr(builtins, name) for name in BUILTIN_TYPE_NAMES}
 
-# Nodes an annotation may be built from: `list[str]`, `dict[str, int]`,
-# `tuple[int, ...]`, `int | None`.
+# Nodes an annotation may use, as in `dict[str, int]`, `tuple[int, ...]`, `int | None`.
 _ANNOTATION_NODES = (
     ast.Expression,
     ast.Name,
@@ -54,8 +47,7 @@ _ANNOTATION_NODES = (
     ast.BitOr,
 )
 
-# Module-level names every generated method body reads; an agent class or an
-# argument by one of these names would shadow it.
+# Globals each generated method reads; a class or argument so named would shadow one.
 STUB_GLOBAL_NAMES = frozenset({"Future", "inspect", "isinstance"})
 
 _FUNCTION_KEYS = frozenset({"name", "arguments", "returns"})
@@ -89,8 +81,6 @@ class FunctionDecl:
 
 def _is_builtin_annotation(type_name):
     """True when `type_name` evaluates with nothing imported."""
-    # A type nested or chained deeply enough overflows the parser or the
-    # compiler; the stub would fail the same way, so it is not a builtin type.
     try:
         tree = ast.parse(type_name, mode="eval")
     except (SyntaxError, RecursionError):
@@ -103,8 +93,7 @@ def _is_builtin_annotation(type_name):
             return False
         elif isinstance(node, ast.Name) and node.id not in BUILTIN_TYPE_NAMES:
             return False
-    # Only builtin type names reach here, so evaluating is safe; it rejects
-    # what parses but fails when the stub's `def` runs, such as `int[str]`.
+    # Only builtin names get here; eval rejects what parses but fails, like `int[str]`.
     try:
         eval(compile(tree, "<annotation>", "eval"), {"__builtins__": _BUILTIN_TYPES})
     except (TypeError, RecursionError):

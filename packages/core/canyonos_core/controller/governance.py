@@ -3,12 +3,7 @@
 
 """Every governance decision: which calls to an agent are refused, which wait for a
 person's review, and which model its LLM calls switch to, from `policy.yaml`'s rules
-and the `governance:config` edited through the CanyonOS API.
-
-Replica images import this file flat, beside `local_controller.py`, so it imports
-nothing from `canyonos_core`; what it shares comes from `canyonos_shared`, which they
-carry whole.
-"""
+and the `governance:config` edited through the CanyonOS API."""
 
 import json
 import logging
@@ -28,38 +23,30 @@ POLICY_RULES_KEY = "policy:rules"
 CONFIG_KEY = "governance:config"
 SPEND_KEY = "governance:spend"
 ACTION_KINDS = ("switch_model", "deny", "pause")
-# A review gate's bounds: how long a reviewer has to answer, and its group's name. The
-# CanyonOS API checks the dashboard's edits against copies of these four
-# (packages/api/src/modules/governance/governance.types.ts), which
-# `bun run copied-values:check` checks.
+# A review gate's bounds: how long a reviewer has to answer, and its group's name.
 REVIEW_TIMEOUT_DEFAULT_SECONDS = 3600
 REVIEW_TIMEOUT_MIN_SECONDS = 60
 REVIEW_TIMEOUT_MAX_SECONDS = 3600
 REVIEWERS_MAX_LENGTH = 100
 
-# Each workflow's request limits, by workflow name, from the `limits:` of its
-# policy.yaml. A workflow that sets none gets the default.
+# Each workflow's request limits, by workflow name, from its policy.yaml `limits:`.
 MAX_INPUT_BYTES_KEY = "limits:max_input_bytes"
 MAX_RUNNING_SECONDS_KEY = "limits:max_running_seconds"
 MAX_WAITING_SECONDS_KEY = "limits:max_waiting_seconds"
-# How many times a call its replica could not finish runs again on another replica.
-# Not set: such a call fails (REPLICA_REMOVED_ERROR).
+# How many times a call its replica could not finish reruns elsewhere; unset, it fails.
 MAX_RERUNS_KEY = "limits:max_reruns"
 DEFAULT_MAX_INPUT_BYTES = 20 * 1024 * 1024
-# The largest `max_input_mb` a workflow may set. A call travels between controllers in one
-# gRPC message, which is capped at grpc_options.MAX_MESSAGE_BYTES (64 MB).
+# The largest `max_input_mb` a workflow may set, below the 64 MB gRPC message cap.
 MAX_INPUT_MB_CEILING = 50
 DEFAULT_MAX_RUNNING_SECONDS = 3600
 DEFAULT_MAX_WAITING_SECONDS = 7 * 24 * 3600
-# Each `limits:` setting: its Redis hash and what one unit of the setting is in bytes or
-# seconds.
+# Each `limits:` setting: its Redis hash and its unit in bytes or seconds.
 LIMIT_SETTINGS = {
     "max_input_mb": (MAX_INPUT_BYTES_KEY, 1024 * 1024),
     "max_running_seconds": (MAX_RUNNING_SECONDS_KEY, 1),
     "max_waiting_seconds": (MAX_WAITING_SECONDS_KEY, 1),
     "max_reruns": (MAX_RERUNS_KEY, 1),
 }
-# The settings that count something, so take whole numbers only.
 WHOLE_NUMBER_LIMITS = ("max_reruns",)
 
 logger = logging.getLogger(__name__)
@@ -107,7 +94,7 @@ def workflow_limit(redis, key, workflow, default):
 
 def size_text(size_bytes):
     """A size in megabytes as a person reads it, rounded up to a tenth: `20 MB`,
-    `20.1 MB`. Rounding up keeps a size just over a limit from reading as the limit."""
+    `20.1 MB`."""
     tenths = -(-size_bytes * 10 // (1024 * 1024))
     megabytes = f"{tenths / 10:.1f}".rstrip("0").rstrip(".")
     return f"{megabytes} MB"
@@ -126,7 +113,7 @@ def duration_text(seconds):
 def input_refusal(redis, agent, args):
     """A Refusal when the arguments of a request's root call to `agent` are larger than
     its workflow's max input size; None otherwise. `redis` is a redis-py client."""
-    # Measured as the CanyonOS API measures it (runtime.requests.ts): compact UTF-8 JSON.
+    # Compact UTF-8 JSON, as the CanyonOS API measures it.
     size_bytes = len(
         json.dumps(args, separators=(",", ":"), ensure_ascii=False).encode()
     )
@@ -341,14 +328,9 @@ def _agents(raw, previous):
 
 
 def load(redis, previous=None):
-    """One snapshot of every rule, the published spend, and the agents with a replica
-    up (`routing_table:up`; one missing from it is down), from a redis-py client. An
-    unreadable `governance:config` keeps `previous`'s agent rules; an unreadable
-    `policy:rules` raises ValueError, and the caller keeps its previous snapshot.
-
-    A missing `governance:spend` keeps `previous`'s spend. The CanyonOS API rebuilds the
-    key from the span costs in its database on its next tick, so a Redis that lost its
-    data does not reset spend rules in between."""
+    """One snapshot of every rule, the published spend and the agents with a replica up,
+    from a redis-py client. An unreadable `policy:rules` raises ValueError; a missing
+    `governance:spend` keeps `previous`'s spend."""
     pipe = redis.pipeline(transaction=False)
     pipe.get(POLICY_RULES_KEY)
     pipe.get(CONFIG_KEY)

@@ -1,15 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Machine-level metrics poller.
-
-Samples CPU, GPU, disk, memory, and uptime on a fixed interval and writes them to this
-machine's Redis metrics hash (``machine:{host}:metrics``). GlobalController
-reads that hash on its own poll tick and persists a time-series metrics row.
-
-Best-effort by design: a bad poll tick is logged and skipped, never fatal; the process is
-not restarted if it dies (self-healing is a later concern).
-"""
+"""Samples this machine's resource usage every interval into its Redis metrics hash
+(``machine:{host}:metrics``) for the GlobalController. A failed poll is logged and
+skipped; the process is not restarted if it dies."""
 
 from __future__ import annotations
 
@@ -21,7 +15,7 @@ import time
 try:
     from canyonos_core.controller.utils.redis_client import RedisClient
     from canyonos_core.controller.utils.gpu_metrics import read_gpu_metrics
-except ImportError:  # standalone in-container layout (flat modules at context root)
+except ImportError:
     from redis_client import RedisClient
     from gpu_metrics import read_gpu_metrics
 
@@ -33,40 +27,23 @@ DEFAULT_POLL_INTERVAL = 1.0
 # Sleep in small slices between polls so SIGTERM stays responsive.
 _SLEEP_SLICE_SECONDS = 0.5
 
-# The collector container mounts the host root at /host, so disk usage reads the real
-# machine, not the overlay fs ("/" when run directly). Other counters come from
-# host-global /proc via --pid=host/--network=host and need no remap.
+# The collector container mounts the host root at /host so disk usage reads the machine.
 HOST_ROOT = "/host" if os.path.isdir("/host") else "/"
 
 
 class MachineMetricsPoller:
-    """Polls machine-level metrics and writes them to a Redis metrics hash."""
-
     def __init__(self, redis_client, metrics_key, interval=DEFAULT_POLL_INTERVAL):
         self.redis = redis_client
         self.metrics_key = metrics_key
         self.interval = interval
         self._running = True
-        # Previous cumulative IO counters as (values, timestamp), for computing
-        # throughput rates across successive polls. None until the first sample.
         self._prev_disk_io = None
         self._prev_net_io = None
-        # Prime cpu_percent so the first real reading isn't 0.0 -- psutil measures
-        # utilization between successive calls.
+        # psutil measures CPU between calls; primed so the first reading isn't 0.0.
         psutil.cpu_percent(interval=None)
 
     def _collect(self):
-        """Snapshot this machine's metrics.
-
-        This process is one-per-machine, so it only reports machine-level signals plus
-        the box's total capacity -- per-agent/per-replica state (queue length, request
-        counters, resource requirements) stays in each LocalController's own hash.
-
-        ``observed_at`` is stamped here, at the producer, so a sample's timestamp is its
-        measurement time rather than whenever GlobalController later reads the hash.
-        Every group is independently guarded so one failing source (e.g. no GPU, no
-        /proc/pressure) never drops the rest of the sample.
-        """
+        """Snapshot this machine's metrics and total capacity."""
         sample = {"observed_at": str(time.time())}
         for section in (
             self._cpu,
@@ -78,11 +55,9 @@ class MachineMetricsPoller:
         ):
             try:
                 sample.update(section())
-            except Exception as e:  # best-effort per section
+            except Exception as e:  # noqa: BLE001
                 logger.warning("metrics section %s failed: %s", section.__name__, e)
         return sample
-
-    # -- machine-level sections --------------------------------------------- #
 
     def _cpu(self):
         utilization = psutil.cpu_percent(interval=None)
@@ -140,15 +115,12 @@ class MachineMetricsPoller:
         }
 
     def _capacity(self):
-        """Total physical capacity of this box (machine-level, so it belongs here rather
-        than in any single agent's hash)."""
+        """Total physical capacity of this machine."""
         return {
             "canyonos.machine.cpu.count": str(psutil.cpu_count()),
             "canyonos.machine.memory.total": str(psutil.virtual_memory().total),
             "canyonos.machine.disk.total": str(psutil.disk_usage(HOST_ROOT).total),
         }
-
-    # -- helpers ------------------------------------------------------------ #
 
     def _pressure(self, resource):
         """Linux PSI 'some' avg10 for cpu/memory, as a percent. Falls back to a
@@ -171,10 +143,7 @@ class MachineMetricsPoller:
         return 0.0
 
     def _io_rate(self, prev_attr, counters, field_names):
-        """Compute (rate_a, rate_b) bytes/sec for two cumulative counters since the last
-        poll. Each counter tracks its own timestamp (disk and network are sampled in the
-        same tick, so a shared clock would zero out the second one). Returns (0.0, 0.0)
-        on the first sample or when counters are unavailable."""
+        """(a, b) bytes/sec of two cumulative counters since the last poll."""
         now = time.time()
         if counters is None or field_names is None:
             return 0.0, 0.0
@@ -210,7 +179,7 @@ class MachineMetricsPoller:
         while self._running:
             try:
                 self._write_once()
-            except Exception as e:  # best-effort: never crash the process on a bad tick
+            except Exception as e:  # noqa: BLE001
                 logger.warning("Machine metrics poll failed (non-fatal): %s", e)
             slept = 0.0
             while self._running and slept < self.interval:

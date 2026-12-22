@@ -1,39 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""How full a workflow group's Redis is, and how the Global Controller makes room in it.
-
-Redis has a memory limit, `maxmemory` (redis_container.MAXMEMORY on Docker and EC2, the
-operator's RedisMaxMemory on Kubernetes). At that limit Redis refuses writes and calls
-fail. The Global Controller acts well before that, as the `controller` user, the only
-one allowed to run INFO:
-
-- Every poll it reads INFO memory and writes MEMORY_KEY. The CanyonOS API reads it.
-- At CLEANUP_RATIO (80%) it logs a warning and drops data that is already stored
-  elsewhere, in the order below, until Redis is under TARGET_RATIO.
-- At REFUSE_RATIO (85%) the CanyonOS API refuses new calls with 503
-  (packages/api/src/modules/runtime/runtime.requests.ts). Running calls and the calls
-  they make are never refused.
-
-What it drops, in this order. It keeps every other field (status, error, times, sizes)
-and notes the drop in the record:
-
-1. The result of a request already cleaned up (`request:<id>:result`). Its result is in
-   the CanyonOS API's database, which `GET /status` reads instead.
-2. The input (`args`) of a finished call whose span is already stored.
-3. The oldest log lines of a finished call past LOG_LINES_PER_CALL, once stored, trimmed
-   from its log stream `future:<id>:logs`. The others keep their stream ids, and so
-   their ids in the dashboard.
-4. The model responses a call keeps so a run after its replica is lost need not pay
-   for them again (`future:<id>:model`, llm_gateway/replay.py). They are stored nowhere
-   else: a run after the drop calls the model again.
-5. Requests past their deadline: nothing here. The Global Controller ends such a
-   request (controller/request_deadlines.py), and its keys leave by the usual cleanup
-   or expire 24 hours after their first write (_drop_requests_past_deadline).
-
-It never drops anything of a request with a question waiting on a person
-(`request:<id>:waiting` not empty). It only uses SCAN, never KEYS.
-"""
+"""How full a workflow group's Redis is, and how the Global Controller makes room in it:
+each poll writes MEMORY_KEY, and from CLEANUP_RATIO it drops data already stored
+elsewhere until under TARGET_RATIO, sparing requests that wait on a person."""
 
 import logging
 import time
@@ -44,10 +14,7 @@ from canyonos_core.controller.utils import redis_users
 
 logger = logging.getLogger(__name__)
 
-# The hash the Global Controller writes every poll: `used` and `max` in bytes, `ratio`
-# (absent when Redis has no limit), `observed_at` in epoch seconds, `poll_interval` in
-# seconds, and counters: `refused_calls` (the CanyonOS API adds to it), `dropped_results`,
-# `dropped_inputs`, `dropped_log_lines`, `dropped_model_responses` and `dropped_bytes`.
+# The hash written every poll: memory used, its limit and ratio, and the drop counters.
 MEMORY_KEY = "redis:memory"
 # The counters in MEMORY_KEY, and their metric names.
 _COUNTER_METRICS = {
@@ -60,24 +27,19 @@ _COUNTER_METRICS = {
 }
 # From this share of the limit the Global Controller drops data.
 CLEANUP_RATIO = 0.80
-# From this share the CanyonOS API refuses new calls. Kept here for the logs; the API
-# has its own copy.
+# From this share the CanyonOS API refuses new calls.
 REFUSE_RATIO = 0.85
 # Dropping stops once Redis is under this share.
 TARGET_RATIO = 0.75
 # The log lines a finished call keeps in Redis when room is needed.
 LOG_LINES_PER_CALL = 100
-# A log line takes at least this many bytes, so a call with fewer bytes of logs
-# (`logs_bytes`) is never read.
+# The fewest bytes a log line takes, to skip calls with too few `logs_bytes` to trim.
 _MIN_LOG_LINE_BYTES = 64
 # Keys looked at between two reads of INFO.
 _BATCH = 200
 _SCAN_COUNT = 500
 
-# Drops field ARGV[1] of hash KEYS[1] and notes its size in `<field>_bytes`, unless the
-# request's waiting list KEYS[2] holds a question or the hash lacks field ARGV[2] (when
-# given). Returns the bytes dropped. allow-oom: it must run when Redis is full, and the
-# note is written before the drop, so a reader never finds the field gone with no note.
+# Drops KEYS[1]'s field ARGV[1] unless KEYS[2] has a question or KEYS[1] lacks ARGV[2].
 _DROP_FIELD_SCRIPT = """#!lua flags=allow-oom
 if redis.call('LLEN', KEYS[2]) > 0 then return 0 end
 if ARGV[2] ~= '' and redis.call('HEXISTS', KEYS[1], ARGV[2]) == 0 then return 0 end
@@ -87,8 +49,7 @@ redis.call('HSET', KEYS[1], ARGV[1] .. '_dropped', '1', ARGV[1] .. '_bytes', siz
 redis.call('HDEL', KEYS[1], ARGV[1])
 return size
 """
-# Writes the field-value pairs in ARGV to hash KEYS[1], and deletes its `ratio` when
-# ARGV holds none. allow-oom: the reading must keep updating when Redis is full.
+# Writes ARGV's pairs to hash KEYS[1], deleting its `ratio` when ARGV has none.
 _PUBLISH_SCRIPT = """#!lua flags=allow-oom
 redis.call('HSET', KEYS[1], unpack(ARGV))
 local has_ratio = false
@@ -98,8 +59,7 @@ end
 if not has_ratio then redis.call('HDEL', KEYS[1], 'ratio') end
 return 1
 """
-# Deletes the kept model responses KEYS[1] unless the request's waiting list KEYS[2]
-# holds a question. Returns the bytes they took, from their `bytes` field.
+# Deletes model responses KEYS[1] unless KEYS[2] has a question; returns their bytes.
 _DROP_MODEL_RESPONSES_SCRIPT = """#!lua flags=allow-oom
 if redis.call('LLEN', KEYS[2]) > 0 then return 0 end
 local size = tonumber(redis.call('HGET', KEYS[1], 'bytes') or '0') or 0
@@ -121,12 +81,9 @@ def _waiting_key(request_id):
 
 
 class RedisMemoryGuard:
-    """Watches one Redis's memory for the Global Controller and makes room in it.
-
-    `redis_client` is a RedisClient signed in as the controller user. `stored_futures`,
-    when given, returns the ids of the finished calls whose spans and logs are already in
-    the CanyonOS API's database; without it, only a delivered request's calls count as
-    stored."""
+    """Watches one Redis's memory for the Global Controller, as its controller user, and
+    makes room in it. `stored_futures` returns the ids of finished calls already in the
+    CanyonOS API's database; without it, only a delivered request's calls count."""
 
     def __init__(self, name, redis_client, poll_interval, stored_futures=None):
         self.name = name
@@ -264,12 +221,8 @@ class RedisMemoryGuard:
             )
         self._above = above
 
-    # ------------------------------------------------------------------ #
-    #  Making room                                                        #
-    # ------------------------------------------------------------------ #
-
     def make_room(self, limit):
-        """Drop what may be dropped, in the module's order, until Redis is under
+        """Drop what may be dropped, step by step, until Redis is under
         TARGET_RATIO of `limit`. Returns the counts it added, by MEMORY_KEY counter."""
         dropped = {
             "dropped_results": 0,
@@ -292,8 +245,7 @@ class RedisMemoryGuard:
                 dropped["dropped_bytes"] += size
                 memory = self._read()
                 if memory:
-                    # Keeps the reading fresh, so the API keeps refusing calls while a
-                    # long cleanup runs.
+                    # Keeps the API refusing calls while a long cleanup runs.
                     self._publish(*memory)
                 if memory and memory[0] < TARGET_RATIO * limit:
                     under = True
@@ -348,10 +300,9 @@ class RedisMemoryGuard:
             yield sum(1 for size in sizes if size), sum(sizes)
 
     def _finished_calls(self, field, min_bytes, counted=False):
-        """Batches of (future key, request id) of the finished calls whose `field` holds
-        at least `min_bytes`, or with `counted` is a number of at least `min_bytes`, and
-        is already stored: the call's span is in the CanyonOS API's database
-        (stored_futures), or its request is delivered."""
+        """Batches of (future key, request id) of finished calls whose `field` holds at
+        least `min_bytes` (with `counted`, as a number) and whose span is stored in the
+        CanyonOS API's database (stored_futures) or whose request is delivered."""
         for keys in self._scan("future:*"):
             # A call's hash, not its `:children` or `:consumers`.
             keys = [key for key in keys if key.count(":") == 1]
@@ -411,10 +362,9 @@ class RedisMemoryGuard:
                 yield count, size
 
     def _trim_logs(self, key, request_id):
-        """Trim the log stream of call `key` to its newest LOG_LINES_PER_CALL entries,
-        take their bytes off its `logs_bytes` and add how many to its `logs_dropped`.
-        Skipped when its request waits on a person, or when the call or its stream
-        changes meanwhile. Returns (lines, bytes) dropped."""
+        """Trim call `key`'s log stream to its newest LOG_LINES_PER_CALL entries and
+        update its `logs_bytes` and `logs_dropped`, unless its request waits on a person
+        or the call changes meanwhile. Returns (lines, bytes) dropped."""
         waiting_key = _waiting_key(request_id)
         stream = f"{key}:logs"
         with self._client.pipeline(transaction=True) as pipe:
@@ -457,10 +407,5 @@ class RedisMemoryGuard:
             yield sum(1 for size in sizes if size), sum(sizes)
 
     def _drop_requests_past_deadline(self):
-        """Step 5: the keys of requests past their deadline. Nothing to drop: the
-        Global Controller ends a request past its deadline (request_deadlines.py),
-        which fails its root call and closes its questions. Its keys then leave by the
-        usual cleanup, once its telemetry is stored, and every key a request writes
-        expires 24 hours after its first write. Dropping them here as well would lose
-        telemetry that is not stored yet."""
+        """Step 5: nothing; request_deadlines.py ends requests past their deadline."""
         return iter(())

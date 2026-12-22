@@ -3,7 +3,6 @@
 
 """The reconciler's state in Redis: what each agent should be running, and the signals
 that drive it."""
-# The durable reconciliation schema in Redis: plain functions over a RedisClient.
 
 import logging
 
@@ -31,20 +30,13 @@ IMAGES_READY_KEY = "reconciler:images_ready"
 
 # Agents stopped through the CanyonOS API, which writes them; the Global Controller holds them at 0.
 STOPPED_AGENTS_KEY = "agents:stopped"
-# A Redis password rotation: `requested` by the API, the rest the reconciler's
-# (redis_rotation.py).
+# A Redis password rotation's state: `requested` by the API, the rest by the reconciler.
 REDIS_PASSWORD_ROTATION_KEY = "reconciler:redis_password_rotation"
 # The rotation's phase while it replaces the containers that hold an old password.
 ROTATION_REPLACING = "replacing"
 
 
-# ------------------------------------------------------------------ #
-#  Desired replica counts                                            #
-# ------------------------------------------------------------------ #
-
-
 def desired_key(agent_name):
-    """Return the Redis key holding an agent's desired replica count."""
     return f"agent:{agent_name}:desired_replicas"
 
 
@@ -63,7 +55,6 @@ def get_desired(redis_client, agent_name, default=0):
 
 
 def set_desired(redis_client, agent_name, count):
-    """Set an agent's desired replica count outright."""
     count = max(0, int(count))
     redis_client.set(desired_key(agent_name), count)
     return count
@@ -80,11 +71,6 @@ def desired_agent_specs(redis_client, agent_specs):
         }
         for agent_spec in agent_specs
     ]
-
-
-# ------------------------------------------------------------------ #
-#  Wake queue                                                        #
-# ------------------------------------------------------------------ #
 
 
 def old_redis_passwords_before(redis_client):
@@ -116,11 +102,6 @@ def wait_for_wake_signals(redis_client, timeout=1):
     return signals
 
 
-# ------------------------------------------------------------------ #
-#  Stopping                                                          #
-# ------------------------------------------------------------------ #
-
-
 def set_stopping(redis_client):
     """Hold every agent at zero replicas while the controller tears the fleet down."""
     redis_client.set(STOPPING_KEY, 1)
@@ -136,11 +117,6 @@ def is_stopping(redis_client):
     """Return True while the Global Controller is tearing the fleet down, during which
     every agent is held at zero replicas."""
     return redis_client.get(STOPPING_KEY) is not None
-
-
-# ------------------------------------------------------------------ #
-#  Images                                                            #
-# ------------------------------------------------------------------ #
 
 
 def set_images_ready(redis_client):

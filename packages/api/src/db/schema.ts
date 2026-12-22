@@ -22,8 +22,6 @@ export const workflows = pgTable('workflows', {
     .primaryKey()
     .$defaultFn(() => Bun.randomUUIDv7()),
   name: text('name').notNull(),
-  // Temporary: applied now so multi-workflow dashboards work without blocking the flow; revisit
-  // with the workflow-key design in CAN-521 (the api should not hold per-workflow Redis addresses).
   redis_host: text('redis_host'),
   redis_port: integer('redis_port'),
   // The Redis user the api signs in as (`dashboard`), with redis_password; null for none.

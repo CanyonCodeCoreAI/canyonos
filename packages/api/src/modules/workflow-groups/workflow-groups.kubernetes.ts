@@ -52,7 +52,7 @@ import type {
 const k8s_logger = logger.child({ domain: LOG_DOMAINS.WORKFLOW_GROUPS });
 
 const STARTUP_TIMEOUT_MINUTES = 30;
-// As long as `canyonos stop` used to wait for a project's agents to drain.
+// As long as `canyonos stop` waits for a workflow group's agents to drain.
 const STOP_TIMEOUT_MINUTES = 15;
 const POLL_MS = 2_000;
 // Where a build pod takes the upload (the operator's builders.UploadPort).

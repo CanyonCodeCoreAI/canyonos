@@ -1,11 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Logic for canyonos clean: stop each workflow group it is given or picks (see
-selection.py) if it is deployed, then remove its record under `~/.canyonos/workflows/`,
-its settings included, and agent images, and the `.canyon` and CanyonOS skills of the
-folder it runs from; with --all, everything CanyonOS put
-on this machine."""
+"""Logic for `canyonos clean`: stop a workflow group, then remove its record, agent
+images and its folder's `.canyon` and CanyonOS skills; with --all, everything CanyonOS
+put on this machine."""
 
 import os
 import shutil
@@ -22,8 +20,7 @@ from canyonos.stop import (
     stopper,
 )
 
-# What `canyonos clean` removes from a workflow's folder: its port and the skill
-# `canyonos convert` installs there for each coding agent, leaving global installs.
+# What clean removes from a workflow folder: its port and `convert`'s skills there.
 _SKILL_DIRS = tuple(spec["skill_dirs"]["local"] for spec in convert.AGENTS.values())
 _LOCAL_FILES = (CANYON_DIR, *_SKILL_DIRS)
 
@@ -66,8 +63,7 @@ def _remove_records(name):
     `workflow_group.yaml` and its Redis password among them; False when it stayed."""
     records = deployment.state_dir(name)
     if os.path.realpath(os.getcwd()) == os.path.realpath(records):
-        # Run from it (see records.enter): what runs after, `docker compose` among
-        # it, needs a folder that is still there.
+        # Leave it: what runs next, like `docker compose`, needs a folder that exists.
         os.chdir(deployment.deployments_dir())
     try:
         shutil.rmtree(records)
@@ -81,10 +77,9 @@ def _remove_records(name):
 
 
 def _clean_deployment(target, stop):
-    """Stop `target` with `stop` if it is deployed, then remove the skills `convert`
-    installed in its workflow folders (or, for a folder no workflow group records, its
-    `.canyon` too), its record under `~/.canyonos` and its agents' images; False when
-    any of it stayed."""
+    """Stop `target` with `stop` if it is deployed, then remove the skills `convert` put
+    in its workflow folders (and `.canyon` for a folder no group records), its record
+    under `~/.canyonos` and its agents' images; False when any of it stayed."""
     # Docker won't remove the image of a container that still runs.
     if target.state is not None and stop(target.state, target.name):
         ui.fail(f"{target.name} could not be stopped, so nothing of it was cleaned.")
@@ -121,11 +116,8 @@ def _candidates():
 
 
 def run_clean(all_deployments=False, yes=False, refs=()):
-    """Run `canyonos clean` on the workflow groups `refs` name or `selection.choose` picks:
-    stop each that is deployed, then remove its `.canyon`, CanyonOS skills, records
-    and agents' images. With `all_deployments`, `stop_all(remove_everything=True)`,
-    asked first unless `yes`. Returns False if a workflow group wasn't found or any could
-    not be removed."""
+    """Run `canyonos clean` on the workflow groups `refs` name or `selection.choose`
+    picks; False when one wasn't found or couldn't be fully removed."""
     if all_deployments:
         if not yes and not confirm_clean_all():
             return False

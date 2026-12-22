@@ -2,10 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """
-Your usage reporting choice, kept in `~/.canyonos/usage/settings.json`. The file is
-written when the first usage event is recorded, right after its notice, or when you run
-`canyonos contact`; until then nothing has been recorded. Every file here is private to
-you and replaced in one step, so an interrupted write never leaves half a file behind.
+Your usage reporting choice, in `~/.canyonos/usage/settings.json`, written with the
+first usage event or by `canyonos contact`. Every file here is private to you and
+replaced in one step.
 """
 
 import json

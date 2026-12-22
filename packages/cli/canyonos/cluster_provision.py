@@ -1,29 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""
-What every cluster provisioner of `canyonos provision` shares: the folder each cluster
-keeps on this machine, Terraform run on the cluster's module there, the kubectl context
-it gets, CanyonOS installed on it, and the two parts of making and deleting one.
-
-A cluster platform (ROSA, EKS, ...) is a `Platform`: how to sign in to its accounts, the
-questions for its settings, its Terraform module's inputs and how kubectl signs in to
-what the module made. Provisioning is then two parts:
-
-- Part A asks: `Platform.sign_in` and `Platform.ask`, in menus, give the accounts and
-  the settings.
-- Part B makes: `make(platform, settings, accounts)` makes the cluster those settings
-  describe and returns it as a `ProvisionedCluster`, asking nothing, so a command with
-  flags or JSON, or the MCP server, can call it with settings of its own.
-  `destroy(platform, cluster, accounts)` deletes one the same way.
-
-`run_provision` and `run_teardown` join the two for `canyonos provision`'s menus.
-
-A cluster's folder, ~/.canyonos/clusters/<name>, holds its record, a copy of the module
-it was made with and the Terraform state, so tearing it down later uses the same
-module even after the CLI is upgraded. It is readable only by you: the state holds the
-cluster's admin password.
-"""
+"""What every cluster provisioner of `canyonos provision` shares. `make` and `destroy`
+ask nothing, so flags, JSON or the MCP server can call them. ~/.canyonos/clusters/<name>
+keeps a cluster's record, the module it was made with and its Terraform state."""
 
 import contextlib
 import json
@@ -88,10 +68,9 @@ def get_platform(name):
 
 
 class Progress:
-    """Where Part B says how it is going: in the terminal (a spinner for each step,
-    then a line when it is done), or, given `report`, a function that takes one line,
-    to that function alone, for a caller with no terminal of its own (the MCP server
-    talks over stdout, so nothing may be printed there)."""
+    """Where Part B says how it is going: a spinner per step in the terminal, or only
+    `report`, a function taking one line, for a caller with no terminal, like the MCP
+    server, which talks over stdout."""
 
     def __init__(self, report=None):
         self.report = report
@@ -191,11 +170,8 @@ class Terraform:
         }
 
     def run(self, args, message, progress=None):
-        """Run `terraform <args>` as a step of `progress` (the terminal's spinner by
-        default) showing `message` and Terraform's latest step, every line kept in the
-        folder's log. Raises RuntimeError with the log's last lines when it fails. On
-        Ctrl+C, Terraform stops cleanly itself and keeps its state; this waits for
-        that, then raises KeyboardInterrupt."""
+        """Run `terraform <args>` as a step of `progress`, logging every line. On Ctrl+C
+        this waits for Terraform to stop cleanly and keep its state, then re-raises."""
         program = tools.path(tools.TERRAFORM)
         log_path = self.dir / LOG_FILE
         tail = []
@@ -319,7 +295,7 @@ def empty_cluster(cluster):
             timeout=60,
         )
         return reachable.returncode == 0
-    # canyonos-dashboard: the API's up to 0.2.4, which an upgrade keeps (until v0.2.6).
+    # canyonos-dashboard: the API's namespace up to 0.2.4, which an upgrade keeps.
     namespaces = sorted(set(found.stdout.split()) | {"canyonos", "canyonos-dashboard"})
     kubectl(
         ["--context", cluster.context, "delete", "namespace", *namespaces,
@@ -350,9 +326,6 @@ def forget(cluster):
     """Remove what this machine keeps of a cluster that is gone."""
     remove_context(cluster)
     _remove_folder(cluster.dir)
-
-
-# --- Platforms, and the two parts of provisioning ---------------------------------
 
 
 @dataclass
@@ -492,8 +465,7 @@ def check_account(cluster, accounts):
 def make(platform, settings, accounts, report=None):
     """Part B: make the cluster `settings` describe, sign kubectl in to it and, if the
     settings say so, install CanyonOS, asking nothing. Returns a `ProvisionedCluster`.
-    What a run that fails partway made is recorded, for `destroy` to remove. Progress
-    goes to the terminal, or only to `report` (a function taking a line) when given."""
+    A run that fails partway records what it made, for `destroy` to remove."""
     progress = Progress(report)
     require_kubectl()
     settings = platform.complete(settings, accounts)
@@ -594,8 +566,7 @@ def run_provision(platform):
     try:
         require_kubectl()
         accounts = platform.sign_in()
-        # What the answers imply (e.g. an existing network's zones), for the check
-        # and the summary as for make().
+        # Fill in what the answers imply, as make() does, before the check and summary.
         settings = platform.complete(platform.ask(accounts), accounts)
         with ui.status("Checking the account allows it..."):
             platform.check(settings, accounts)

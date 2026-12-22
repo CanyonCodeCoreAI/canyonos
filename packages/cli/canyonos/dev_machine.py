@@ -1,16 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""
-Put this checkout's CanyonOS on a machine `canyonos provision` launched, for when it
-runs from a development CLI and you choose the dev version over the official release.
-
-The Global Controller image and the CanyonOS API image, which runs it, are built here
-for the machine's platform and streamed to it over SSH; the checkout is copied with
-rsync and the CLI installed from it with uv, in development mode, so `canyonos deploy`
-on the machine uses those images. Nothing here depends on which cloud the machine is
-in.
-"""
+"""Put this checkout's CanyonOS on a machine `canyonos provision` launched, when a
+development CLI picks the dev version: build the core and API images here, stream them
+over SSH, and install the CLI there from the copied checkout."""
 
 import shlex
 import shutil
@@ -21,12 +14,9 @@ from canyonos import env
 from canyonos_shared.ec2 import MACHINE_PLATFORM
 from canyonos_shared.workflow_files import CANYON_DIR
 
-# Tags of their own here, so this machine's `canyonos-core:dev` and `canyonos-api:dev`
-# (often arm64) are kept.
+# Own tags so the amd64 builds don't replace this machine's dev images, often arm64.
 BUILD_TAG = f"{env.LOCAL_CORE_IMAGE}-amd64"
 API_BUILD_TAG = f"{env.LOCAL_API_IMAGE}-amd64"
-# Each image shipped: the tag it is built under here, its build context and Dockerfile
-# in the checkout, and the dev tag the machine's CLI uses.
 IMAGES = (
     (BUILD_TAG, "packages/core", "packages/core/Dockerfile", env.LOCAL_CORE_IMAGE),
     (API_BUILD_TAG, ".", "packages/api/Dockerfile", env.LOCAL_API_IMAGE),
@@ -47,8 +37,7 @@ SYNC_EXCLUDES = (
     "build",
     "packages/cli/.env",
 )
-# The machine's CLI uses the shipped images; the dashboard and the skill
-# fall back to the ones this version pins, since only those two images are shipped.
+# Only the core and API images are shipped; the dashboard and skill use this version's.
 REMOTE_ENV = f"""CANYONOS_ENV={env.DEVELOPMENT}
 CANYONOS_CORE_IMAGE={env.LOCAL}
 CANYONOS_API_IMAGE={env.LOCAL}
@@ -180,8 +169,8 @@ def _run(args, step, **kwargs):
 
 
 def install_on(key_path, address, user, status):
-    """Copy this checkout to the machine, ship the built image to it, and install the
-    CLI there. `status` shows a spinner with a message while a step runs."""
+    """Copy this checkout to the machine and install the CLI there. `status` shows a
+    spinner with a message while a step runs."""
     ssh = ssh_command(key_path, address, user)
     with status("Waiting for the machine to finish booting"):
         wait_for_boot(ssh)

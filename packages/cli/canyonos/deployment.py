@@ -1,24 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""
-The workflow group a CanyonOS command acts on: the one started from the folder it runs
-from.
-
-Every Docker resource a workflow group starts (its Global Controller, Redis, agent
-replicas and images, its workspace volume) carries the workflow group in its name and
-in the `com.docker.compose.project` label, so two workflow groups run side by side on
-one machine and Docker Desktop shows each as its own group. Its settings and
-the CLI's own records for it live in `~/.canyonos/workflows/<workflow group>/` (see
-records.py).
-
-Where the workflow group runs is its `target`: Docker on this machine, or the Kubernetes
-cluster `kubectl` points at. Its `workflow_group.yaml` says it once, so every command
-in its folder goes there.
-
-The container, image and volume names the Global Controller uses too come from
-`canyonos_shared.docker_names`.
-"""
+"""The workflow group a CanyonOS command acts on: the one started from its folder. Its
+Docker resources carry its name and compose label, with names from
+`canyonos_shared.docker_names`."""
 
 import os
 import re
@@ -50,15 +35,12 @@ NETWORK_ROLE = "deployment-network"
 
 MAX_NAME_LENGTH = 24
 DEFAULT_NAME = "default"
-# A workflow group named after the stack's compose project (`stack`, or `dashboard` before
-# 0.2.5) would share its group, and taking the stack down would take the workflow group
-# with it; one named after a stack container (`canyonos-api`) would be mistaken for it.
+# The stack's compose project and container names, which a workflow group can't share.
 RESERVED_NAMES = {
     name: f"{name}-deployment" for name in ("dashboard", "stack", "api", "db", "https")
 }
-# A workflow's name is its folder's, cut to this, then `-` and the start of its
-# workflow_id, so it is at most MAX_NAME_LENGTH long, as Docker names need.
-WORKFLOW_NAME_LENGTH = MAX_NAME_LENGTH - 9
+ID_PREFIX_LENGTH = 8
+WORKFLOW_NAME_LENGTH = MAX_NAME_LENGTH - 1 - ID_PREFIX_LENGTH
 
 
 def folder_name():
@@ -100,7 +82,7 @@ def deployment_name():
         return os.path.basename(os.getcwd())
     name = normalise(folder_name())
     deployment_id = read_config(deployment_config_path()).get("workflow_group_id")
-    return f"{name}-{deployment_id[:8]}" if deployment_id else name
+    return f"{name}-{deployment_id[:ID_PREFIX_LENGTH]}" if deployment_id else name
 
 
 def set_target(target, config_path=None):
@@ -120,18 +102,20 @@ def set_target(target, config_path=None):
 
 
 def workflow_ids(folders, new=True, add=()):
-    """Map the workflow_id of each workflow from `folders` to its folder: those the
-    workflow group's `workflows:` keeps for its path, else a new random one when `new`,
-    as also for each folder in `add` (the deploy saves them, see save_workflows), so
-    redeploying a folder keeps its ids and each copy of it has its own. Without `new`,
-    a folder the workflow group has none for raises."""
+    """Map the workflow_id of each workflow from `folders` to its folder: the ones
+    `workflows:` keeps for its path, else with `new`, and for each folder in `add`, a
+    fresh one that `save_workflows` saves; without `new`, a folder with no id raises."""
     workflows = read_config(deployment_config_path()).get("workflows") or {}
     saved = {}
     for entry in workflows.values():
         saved.setdefault(os.path.abspath(entry["path"]), []).append(
             entry["workflow_id"]
         )
-    taken = {workflow_id[:8] for kept in saved.values() for workflow_id in kept}
+    taken = {
+        workflow_id[:ID_PREFIX_LENGTH]
+        for kept in saved.values()
+        for workflow_id in kept
+    }
     ids = {}
     for folder in folders:
         path = os.path.abspath(folder)
@@ -144,24 +128,19 @@ def workflow_ids(folders, new=True, add=()):
                 "`canyonos deploy` first."
             )
         # Names carry the id's start, so no two may share one.
-        while (workflow_id := str(uuid.uuid4()))[:8] in taken:
+        while (workflow_id := str(uuid.uuid4()))[:ID_PREFIX_LENGTH] in taken:
             pass
-        taken.add(workflow_id[:8])
+        taken.add(workflow_id[:ID_PREFIX_LENGTH])
         ids[workflow_id] = path
     return ids
 
 
 def _workflow_name(folder, workflow_id):
-    """A workflow's name: its folder's, as Docker accepts names, and the start of its
-    workflow_id, so two folders of the same name, or two copies of one, are two."""
     base = _docker_safe(os.path.basename(os.path.abspath(folder)))
-    return f"{base[:WORKFLOW_NAME_LENGTH].rstrip('-')}-{workflow_id[:8]}"
+    return f"{base[:WORKFLOW_NAME_LENGTH].rstrip('-')}-{workflow_id[:ID_PREFIX_LENGTH]}"
 
 
 def workflow_folders(ids):
-    """Map each workflow in `ids` (see workflow_ids) to its folder, by its name. Raises
-    when a folder holds no `config/workflow_config.yaml` and the workflow group's
-    record keeps no `config/` for it."""
     named = {}
     for workflow_id, folder in ids.items():
         name = _workflow_name(folder, workflow_id)
@@ -200,10 +179,9 @@ def workflow_names_by_id():
 
 
 def configured_target(config_path=None):
-    """The `target` in this workflow group's config, lowercased, or `default_target` of its
-    `provider` without one, or docker without a config, as outside any workflow group.
-    Any other value, or a config that is not valid YAML, is refused here, before a
-    command acts on it: a Kubernetes workflow group must not pass for a Docker one."""
+    """The config's `target`, lowercased, else its `provider`'s default target, or docker
+    without a config. Raises CommandError for any other value or invalid YAML, before a
+    command acts."""
     config_path = config_path or deployment_config_path()
     try:
         with open(config_path, encoding="utf-8") as f:
@@ -260,7 +238,6 @@ def redis_container_name():
 
 
 def gc_container_name():
-    """Return the name of this workflow group's Global Controller container."""
     return f"{deployment_group()}-global-controller"
 
 
@@ -288,8 +265,7 @@ def deployments_dir():
 
 
 def legacy_deployments_dir():
-    """Return where an older CLI kept each workflow group's records: a deploy moves them
-    into the workflow group's record (see records.py)."""
+    """Return the old records folder, which a deploy moves into each group's record."""
     return os.path.join(os.path.expanduser("~/.canyonos"), "deployments")
 
 
@@ -306,11 +282,8 @@ def state_path(name=None):
 
 
 def other_global_controllers_running(own_container_id, env=None):
-    """Return True when a Global Controller other than `own_container_id` (any, when
-    None) is running on this Docker engine, from any workflow group, or created by a
-    deploy that has yet to have the CanyonOS API start it. Also True when Docker can't
-    answer, so the shared stack is never taken down from under another workflow
-    group."""
+    """Whether a Global Controller other than `own_container_id` runs, or waits for the
+    CanyonOS API to start it, on this Docker engine; True when Docker can't answer."""
     try:
         result = run_docker(
             [

@@ -24,7 +24,6 @@ dependencies = [
     "pyyaml",
     "rich",
     "ruamel.yaml",
-    # Standard library only, so it adds nothing more to an install.
     "canyonos-shared==0.2.4",
     # The standard library's tomllib, before Python 3.11.
     "tomli>=2.2.1 ; python_full_version < '3.11'",
@@ -84,7 +83,7 @@ extend = "../../pyproject.toml"
 # cp1252 on Windows, which mangles UTF-8 files.
 preview = true
 explicit-preview-rules = true
-extend-select = ["TID251", "PLW1514"]
+extend-select = ["TID251", "PLW1514", "T20"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "fcntl".msg = "Unix only: use canyonos.os_support (file_lock)."
@@ -106,6 +105,10 @@ extend-select = ["TID251", "PLW1514"]
 "os.getpgid".msg = "Unix only."
 "os.O_NOFOLLOW".msg = "Unix only: use canyonos.os_support (file_lock)."
 "select.select".msg = "Only sockets on Windows: use canyonos.os_support for terminal input."
+"rich.live".msg = "Draw interactive screens through utils.tui."
+"rich.console.Console".msg = "Write output through canyonos.ui."
+"sys.stdout.write".msg = "Write output through canyonos.ui."
+"sys.stderr.write".msg = "Write output through canyonos.ui."
 "canyonos.targets.docker".msg = "Use canyonos.targets.target()."
 "canyonos.targets.kubernetes".msg = "Use canyonos.targets.target()."
 "canyonos.targets.venv".msg = "Use canyonos.targets.target()."
@@ -114,7 +117,9 @@ extend-select = ["TID251", "PLW1514"]
 # The one place each OS's own modules may be used.
 "canyonos/os_support/_posix.py" = ["TID251"]
 "canyonos/os_support/_windows.py" = ["TID251"]
+"utils/tui.py" = ["TID251"]
+"canyonos/ui.py" = ["TID251"]
 # The one place each target's module may be imported.
 "canyonos/targets/__init__.py" = ["TID251"]
-# Tests may exercise one OS's behaviour, skipped elsewhere with the posix_only marker.
-"tests/**" = ["TID251"]
+# Tests may exercise one OS's behaviour, skipped elsewhere with the posix_only marker, and may print.
+"tests/**" = ["TID251", "T20"]

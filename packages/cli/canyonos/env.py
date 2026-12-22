@@ -1,25 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Where every dev-only knob in this CLI is resolved.
-
-One variable decides the mode -- `CANYONOS_ENV`, read once, here -- and no
-other module reads the environment itself. Each artifact the CLI pulls from
-outside the repo (the Global Controller image, the porting skill, the API and
-dashboard images) gets a small pure resolver below, so the rules are unit-testable and
-live in one place.
-
-Every artifact variable takes the same three forms:
-
-    unset / `prod`   the production artifact, i.e. exactly what a released CLI uses
-    `local`          the artifact from this checkout
-    anything else    taken literally (an image tag, a directory, a git ref)
-
-Overrides are a development affordance: in `production` anything but
-unset/`prod` raises rather than quietly shipping a dev artifact to a user.
-Developers opt in through `packages/cli/.env`;
-shell variables win over that file, and no `.env` at all means production.
-"""
+"""Where every dev-only knob is resolved: `CANYONOS_ENV` picks the mode, and each
+artifact variable takes unset or `prod` (the release), `local` (this checkout) or a
+literal, the last two raising in production. `packages/cli/.env` opts in; shell wins."""
 
 from __future__ import annotations
 
@@ -48,24 +32,17 @@ API_IMAGE_VAR = "CANYONOS_API_IMAGE"
 WEB_IMAGE_VAR = "CANYONOS_WEB_IMAGE"
 USAGE_URL_VAR = "CANYONOS_USAGE_URL"
 
-# This file is packages/cli/canyonos/env.py, so `packages/cli/` is two levels up
-# and the workspace root is two above that -- the same walk as from
-# packages/cli/cli.py. Only `.env` loading and the `local` artifacts use these,
-# both development-only: an installed CLI has no checkout above it, and
-# production refuses those overrides anyway.
+# Only `.env` loading and `local` artifacts use these, both development-only.
 CLI_DIR = Path(__file__).resolve().parent.parent
 REPO_ROOT = CLI_DIR.parent.parent
 ENV_PATH = CLI_DIR / ".env"
 
-# Production artifacts: what a released CLI uses, unchanged by anything here.
-# Every image is published from the same release as this CLI, under its version.
+# Production artifacts: what a released CLI uses, all published under its version.
 VERSION = importlib.metadata.version("canyonos")
 PROD_CORE_IMAGE = f"ghcr.io/canyoncodecoreai/canyonos-core:{VERSION}"
 PROD_API_IMAGE = f"ghcr.io/canyoncodecoreai/canyonos-api:{VERSION}"
 PROD_WEB_IMAGE = f"ghcr.io/canyoncodecoreai/canyonos-web:{VERSION}"
-# The operator's Helm chart takes only SemVer, so a release candidate's 1.0.0rc1 is
-# published as 1.0.0-rc1, and a development release's 1.0.0.dev1 as 1.0.0-dev1
-# (scripts/release-version.ts writes them that way).
+# The Helm chart takes only SemVer: 1.0.0rc1 is published as 1.0.0-rc1, .dev1 as -dev1.
 PROD_CHART_VERSION = re.sub(r"(\d)\.?(rc\d+|dev\d+)$", r"\1-\2", VERSION)
 PROD_SKILL_REF = f"v{VERSION}"
 PROD_USAGE_URL = "https://d23tpmlxh0fxet.cloudfront.net"
@@ -76,10 +53,7 @@ LOCAL_SKILL_DIR = str(REPO_ROOT / "skills" / "converting-to-canyonos")
 LOCAL_API_IMAGE = "canyonos-api:dev"
 LOCAL_WEB_IMAGE = "canyonos-web:dev"
 
-# Only the CLI's own file, never the current directory: a workflow the CLI is
-# pointed at may have a `.env` of its own, and that belongs to the workflow,
-# not to this CLI. `override=False` keeps a shell
-# variable ahead of the file.
+# The CLI's own `.env`, never the cwd's, which belongs to the workflow.
 load_dotenv(ENV_PATH, override=False)
 
 
@@ -133,7 +107,6 @@ def _resolve_skill_source(environment, value):
 
 
 def _resolve_stack_image(environment, value, prod_image, local_image, variable):
-    """One image of the stack: the CanyonOS API's or the dashboard's."""
     return _resolve_artifact(environment, value, variable, prod_image, local_image)
 
 
@@ -159,11 +132,8 @@ LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
 def _resolve_usage_url(environment, value):
-    """The usage API that `CANYONOS_USAGE_URL` points at, without a trailing slash, or
-    None when it is explicitly empty, not a URL (`off`, which also works on Windows,
-    where a variable can't be empty) or unsafe: anything but https, or plain http to a
-    host other than this machine. An unset value uses the production API only in a
-    released CLI; development and test environments have no remote default."""
+    """The usage API URL `CANYONOS_USAGE_URL` sets, or None when it is empty, not a URL
+    such as `off`, or not https, except plain http to this machine."""
     if value is None and environment == PRODUCTION:
         value = PROD_USAGE_URL
     setting = (value or "").strip().rstrip("/")

@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """
-The CLI's one output surface: every user-facing line goes through here so the
-whole tool speaks with the same palette, symbols and spinner.
+Everything the CLI writes to the terminal, in one palette, set of symbols and spinner.
 
 Messages are emitted as literal text, never as rich markup, so a path or an
 error containing square brackets can't be swallowed as a style tag.
@@ -20,12 +19,11 @@ from rich.text import Text
 from canyonos.os_support import is_terminal
 from canyonos.theme import GRADIENT, GREEN, WHITE
 
-# Off a terminal Rich wraps at 80 columns; this keeps a piped line, such as a curl command, whole.
+# Rich wraps piped output at 80 columns; this keeps a long line, like a curl, whole.
 _PIPED_WIDTH = 1000
 
 console = Console(width=None if is_terminal(sys.stdout) else _PIPED_WIDTH)
-# For notices that are not the command's result, so `--json` output on stdout
-# stays a single parseable object.
+# For notices that aren't the result, so `--json` stdout stays one JSON object.
 err_console = Console(
     stderr=True, width=None if is_terminal(sys.stderr) else _PIPED_WIDTH
 )
@@ -37,7 +35,7 @@ json_result = {}
 
 
 def set_quiet(quiet):
-    """Silence every helper here, so `canyonos test --json` emits only its payload."""
+    """Silence every helper here, so a `--json` command emits only its payload."""
     console.quiet = err_console.quiet = quiet
 
 
@@ -59,6 +57,14 @@ def result(text):
     console.print(Text(str(text)), soft_wrap=True)
 
 
+def write(text, stderr=False):
+    """Write `text` exactly as given, even when quiet: a `--json` result, log lines
+    passed through, or terminal control codes."""
+    stream = sys.stderr if stderr else sys.stdout
+    stream.write(text)
+    stream.flush()
+
+
 def _emit(message, style, symbol=None, target=None):
     parts = [(f"{symbol} ", style)] if symbol else []
     parts.append((str(message), WHITE if symbol else style))
@@ -71,11 +77,7 @@ def say(message):
 
 
 def heading(message):
-    """Show a section heading in the terminal, in bold.
-
-    The weight is what makes a section findable when scrolling back through
-    the screen or more that a deploy or a checklist prints under it.
-    """
+    """Show a section heading in the terminal, in bold."""
     _emit(message, f"bold {GREEN}")
 
 
@@ -85,9 +87,8 @@ def ok(message):
 
 
 def note(message):
-    """Show a success message on stderr, marked with a green ✓, even while the
-    helpers are quiet: `canyonos test --json` keeps stdout for its payload and still
-    says what it did."""
+    """Show a success message on stderr, marked with a green ✓, even while the helpers
+    are quiet, so a `--json` command still says what it did."""
     quiet, err_console.quiet = err_console.quiet, False
     try:
         _emit(message, GREEN, "✓", err_console)
@@ -131,7 +132,6 @@ def command(text):
 
 
 def blank():
-    """Show an empty line in the terminal."""
     _messages.print()
 
 
@@ -149,16 +149,7 @@ def panel(renderable):
 
 
 def ask(question, default="", suffix=": "):
-    """Read one line of typed text from the terminal.
-
-    Returns `default` without asking when there is no terminal to read from, so
-    a piped run falls through instead of blocking forever on stdin, and so does
-    an end of input -- Ctrl-D is an answer, not a crash.
-
-    The default is never shown. Rich would print it in brackets after the
-    question, which for the empty default here is a bare `()` -- a thing on
-    screen that means nothing to the person reading it.
-    """
+    """Read one line of typed text from the terminal."""
     if not sys.stdin.isatty():
         return default
     prompt = Prompt(
@@ -174,9 +165,7 @@ def ask(question, default="", suffix=": "):
 def secret(question):
     """Ask for a value that must not be echoed, such as an API key.
 
-    Returns "" without asking when there is no terminal to read from. Callers
-    reject an empty value anyway, so a piped run fails saying which key it
-    needed rather than hanging on stdin.
+    Returns "" without asking when there is no terminal to read from.
     """
     if not sys.stdin.isatty():
         return ""

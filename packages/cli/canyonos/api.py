@@ -1,19 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""
-The CanyonOS API's `/v1/workflow-groups` routes, and the `/status/<request_id>` route a
-request sent to a workflow is read at (`await_request` polls it for `test` and
-`quickstart`), so the commands that deploy, stop, read or call a workflow group don't
-each restate the same routes, payloads and failure modes.
-
-On Docker the API is the local stack's (`stack`), on 127.0.0.1 at its host
-port, and every call sends this machine's deploy key, which opens every workflow
-group's routes here and is the only key that creates one; the API runs each workflow
-group's Global Controller container through Docker. Another target's API is elsewhere,
-at the URL and with the headers its `state()` gives (`canyonos.targets`). All answer the
-same routes and shapes, and an error is `{error, message, findings?, warnings?}`.
-"""
+"""Calls to the CanyonOS API's `/v1/workflow-groups` routes and the request status
+route `await_request` polls. On Docker each call sends this machine's deploy key, which
+opens every workflow group's routes and alone can create one."""
 
 import json
 import os
@@ -29,57 +19,43 @@ from canyonos.init import load_state
 
 REQUEST_TIMEOUT_SECONDS = 60
 STATUS_TIMEOUT_SECONDS = 5
-# Longer than this machine's API's wait for the deploy to stop, which drains every
-# replica first.
-CLEAN_REQUEST_TIMEOUT_SECONDS = 270
-# Longer than one log read on a replica's machine, which may take up to 180s over SSH.
+API_STOP_TIMEOUT_SECONDS = 255
+CLEAN_REQUEST_TIMEOUT_SECONDS = API_STOP_TIMEOUT_SECONDS + 15
+# Longer than the SSH timeout of one log read on a replica's machine.
 LOGS_REQUEST_TIMEOUT_SECONDS = 200
 # The API stores a registration without reaching the workflow group's Redis.
 REGISTRATION_TIMEOUT_SECONDS = 10
-# How long a just-started API may take to connect to and migrate its database, which
-# it does after it starts listening.
+# How long a just-started API may take to migrate its database.
 READY_TIMEOUT_SECONDS = 60
 READY_POLL_SECONDS = 1
-# `await_request` reads a request's status every REQUEST_STATUS_POLL_SECONDS, each
-# read waiting up to REQUEST_STATUS_READ_TIMEOUT_SECONDS for its answer.
 REQUEST_STATUS_POLL_SECONDS = 2
 REQUEST_STATUS_READ_TIMEOUT_SECONDS = 10
-# The HTTP error codes such a read is tried again after: a proxy's 502 and 504 while
-# the API behind it restarts, and the API's 503 while its database is not ready. Any
-# other ends the wait.
+# A restarting proxy's 502 and 504, and the API's 503 while its database is not ready.
 REQUEST_STATUS_RETRIED_HTTP_CODES = (502, 503, 504)
 
 PREFIX = "/v1/workflow-groups"
-# The CanyonOS API names its errors `workflow_groups.<code>`.
 ERROR_PREFIX = "workflow_groups."
 UNKNOWN_WORKFLOW_GROUP = "unknown_workflow_group"
-# What an older API elsewhere answers: no route there (a release before the /v1
-# routes), or the /v1 routes of an API that drives only Docker, without Docker or the
-# control key those releases asked for.
+# Errors from an older API elsewhere: no /v1 routes, or ones needing Docker or a key.
 OLDER_API_ERRORS = {
     404: (None, "not_found"),
     503: ("docker.disabled",),
     401: ("auth.control_key_unset",),
 }
 
-# What the API answers a /v1/workflow-groups call that sends neither its deploy key nor
-# the workflow group's own key.
 API_KEY_REFUSALS = (
     "auth.missing_key",
     "auth.invalid_key",
 )
 DATABASE_UNAVAILABLE = "database.unavailable"
 
-# Where the CanyonOS API answers on this machine, found once per command: the
-# commands that start it (`serve.ensure_api`) forget it, since it may move.
 _docker_url = None
 
 
 class ApiError(CommandError):
-    """A failed CanyonOS API request, carrying a message fit to print, the HTTP
-    `status` the API answered (None when it could not be reached), its error `code`
-    without the `workflow_groups.` prefix and, for a rejected workflow, its `findings`
-    and `warnings`."""
+    """A failed CanyonOS API request: a printable message, the HTTP `status` (None when
+    unreachable), its error `code` without the `workflow_groups.` prefix and, for a
+    rejected workflow, its `findings` and `warnings`."""
 
     def __init__(self, message, status=None, code=None, findings=(), warnings=()):
         super().__init__(message)
@@ -106,7 +82,6 @@ def docker_api_url():
     publishes, else the one it starts on next."""
     global _docker_url
     if _docker_url is None:
-        # Imported here: the stack's module reads ports this one has no need of.
         from canyonos.stack import running_api_port, service_ports
 
         _docker_url = f"http://127.0.0.1:{running_api_port() or service_ports()['api']}"
@@ -127,7 +102,6 @@ def _api_elsewhere(state):
 
 def docker_api_headers():
     """The headers every call to this machine's CanyonOS API sends: its deploy key."""
-    # Imported here: the stack's module reads ports this one has no need of.
     from canyonos.stack import deploy_key
 
     return bearer_header(deploy_key())
@@ -143,10 +117,6 @@ def _connection(state):
 
 
 def error_detail(body, status):
-    """The error object of an answer's `body`, raw bytes, as `{error, code, findings,
-    warnings}`, `error` its message and `code` its code without the prefix, from the
-    CanyonOS API's `{error: code, message}`; each check that is not ok as `error` for
-    `/v1/readyz`'s answer, and the raw body as `error` when it is neither."""
     text = body.decode(errors="replace").strip()
     try:
         parsed = json.loads(text)
@@ -189,8 +159,6 @@ def _next_step(state, code):
     if _api_elsewhere(state):
         return ""
     if code in API_KEY_REFUSALS:
-        # deploy, sync and stop restart an API on another deploy key themselves
-        # (`serve.ensure_api`).
         return (
             f" This workflow group's API key is in {api_key_path()}; "
             "`canyonos deploy --api-key <key>` sets it. `canyonos serve` restarts the "
@@ -305,10 +273,8 @@ def require_state():
 
 
 def start_api_for(state):
-    """Start the CanyonOS API when it is down and the Global Controller container
-    `state` records is on this machine, so a command that only reads can ask it. A
-    running API is left as it is, and one that won't start is left to the request that
-    follows to report."""
+    """Start this machine's CanyonOS API when it is down; a start that fails is left for
+    the next request to report."""
     if _api_elsewhere(state):
         return
     # Imported here: serve imports this module.
@@ -342,10 +308,8 @@ def list_workflow_groups(state=None):
 
 
 def _wait_until_ready(state=None):
-    """Wait up to READY_TIMEOUT_SECONDS for the API to answer `/v1/readyz`: it listens
-    before its database is ready, and its `/v1/workflow-groups` routes answer 503 until then. An older
-    API without `/v1/readyz` is not waited for. Raises ApiError with its last answer when
-    it is still not ready: its database, the one thing `/v1/readyz` waits on, is not."""
+    """Wait up to READY_TIMEOUT_SECONDS for the API's `/v1/readyz`, which waits on its
+    database. Raises ApiError when it is still not ready."""
     deadline = time.monotonic() + READY_TIMEOUT_SECONDS
     while True:
         try:
@@ -425,13 +389,9 @@ def wait_for_router_listing(state, key):
 
 
 def put_workflow_group(state, config, env_text, workflows=None, api_key_hash=None):
-    """Upload the workflow group's name, the text `config` of its `workflow_group.yaml`
-    and the text `env_text` of the `.env` beside it (None when there is none); with
-    `workflows`, a list of workflow_ids, the API removes the uploaded workflows not
-    among them; with
-    `api_key_hash`, the SHA-256 of this workflow group's API key ("" for none), it keeps
-    that as its key, which only this workflow group's routes and endpoint take. Return the new generation and the upload's warnings. Raises
-    ApiError on failure."""
+    """Upload the group's name, `workflow_group.yaml` and `.env` text; the API drops
+    uploaded workflows not in `workflows` and keeps `api_key_hash` (SHA-256, "" for
+    none) as its key. Returns the new generation and the upload's warnings."""
     body = {
         "name": deployment.folder_name(),
         "config": config,
@@ -443,10 +403,9 @@ def put_workflow_group(state, config, env_text, workflows=None, api_key_hash=Non
 
 
 def put_workflow(state, workflow_id, archive):
-    """Make `archive`, an open gzip tar file of the workflow's folder, that workflow's
-    files in the Global Controller's workspace and return the new generation and the
-    upload's warnings. Raises ApiError on failure, with the `findings` `canyonos
-    validate` would print when the workflow breaks the contract."""
+    """Upload `archive`, an open gzip tar of the workflow's folder, as that workflow's
+    files in the Global Controller's workspace; return the new generation and warnings.
+    Raises ApiError, with `canyonos validate`'s `findings` for a broken contract."""
     return _request(
         state,
         "PUT",
@@ -457,10 +416,9 @@ def put_workflow(state, workflow_id, archive):
 
 
 def put_registration(state, registration):
-    """Register the workflow group with the CanyonOS API: `registration` names each of
-    its workflows by workflow_id and the Redis its Global Controller uses, which the API
-    reads them from. Returns the API's `{workflow_id, name}` of each workflow under
-    `workflows`. Raises ApiError on failure."""
+    """Register the workflow group with the CanyonOS API: `registration` names each
+    workflow by workflow_id and the Global Controller's Redis, which the API reads them
+    from. Returns each `{workflow_id, name}` under `workflows`; raises ApiError."""
     return _request(
         state,
         "PUT",
@@ -487,10 +445,9 @@ def delete_workflow_group(state):
 
 
 def workflow_group_status(state):
-    """The workflow group's status: whether its deploy runs, its phase, progress,
-    verdict, endpoint, agents and what the last apply did; None when the API knows no
-    such workflow group. Raises ApiError when the API can't say, and when the Global
-    Controller runs another CanyonOS release than this CLI, outside development."""
+    """The workflow group's status (deploy running, phase, progress, verdict, endpoint,
+    agents, last apply); None for a group the API doesn't know. Raises ApiError when the
+    API can't say, or outside development for another release's Global Controller."""
     try:
         status = _request(
             state,
@@ -507,7 +464,6 @@ def workflow_group_status(state):
     # A checkout's CLI runs whatever core image it is pointed at.
     # A Global Controller that has not reported yet has no version to compare.
     if not env.is_development and version is not None and version != env.VERSION:
-        # Elsewhere it is that API's own release, which a deploy keeps.
         if _api_elsewhere(state):
             runs, fix = state["other_release"]
         else:
@@ -552,11 +508,8 @@ def deployed_endpoint(state):
 
 
 def reachable_endpoint(state, endpoint):
-    """`endpoint`, a workflow group's `routes` (each with its `workflow`,
-    `workflow_id`, `agent`, `method`, `arguments` and the `url` it is called at),
-    `webhooks` and the `status_url` a request's status is read under, as the CanyonOS
-    API reports them, with every URL reachable from here: on Kubernetes the ones that
-    name the cluster's in-cluster API Service point at this machine's forward to it."""
+    """`endpoint` with every URL reachable from here: on Kubernetes, URLs naming the
+    cluster's in-cluster API Service point at this machine's forward to it."""
     # Imported here: the targets import this module.
     from canyonos.targets import target
 
@@ -594,19 +547,14 @@ def request_status_url(route_url, request_id):
 
 
 def await_request(status_url, sign, until, timeout):
-    """Read the request status at `status_url`, each time with the header `sign`
-    returns, until its status is one of `until`, and return that answer; return
-    `{"status": "timeout"}` when `timeout` seconds pass first. A read that gets no
-    answer, an unreadable one or one of REQUEST_STATUS_RETRIED_HTTP_CODES is tried
-    again; any other HTTP error answer raises ApiError at once, with the API's
-    message."""
+    """Poll the request status at `status_url`, signed by `sign()`, until its status is
+    in `until` and return that answer, or `{"status": "timeout"}` after `timeout`
+    seconds. An HTTP error not in REQUEST_STATUS_RETRIED_HTTP_CODES raises ApiError."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         request = urllib.request.Request(status_url, headers=sign())
         try:
-            # The URL is the status URL the CanyonOS API reports, never a caller's
-            # scheme, which the rule cannot see.
-            # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
+            # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected  # noqa: ERA001
             with urllib.request.urlopen(
                 request, timeout=REQUEST_STATUS_READ_TIMEOUT_SECONDS
             ) as answer:
@@ -621,8 +569,7 @@ def await_request(status_url, sign, until, timeout):
                     status=e.code,
                 ) from None
         except (OSError, ValueError):
-            # A network blip or a half-written body while the workflow is busy; the
-            # deadline ends this loop, not one failed read.
+            # A network blip or half-written body; only the deadline stops the polling.
             pass
         time.sleep(REQUEST_STATUS_POLL_SECONDS)
     return {"status": "timeout"}
@@ -667,10 +614,9 @@ def deploy_health(state):
 
 
 def rotate_redis_password(state):
-    """Ask for new Redis passwords for the running deploy, and return the rotation it
-    started: `requested`, `state` and `message`, as the status's
-    `redis_password_rotation` then reports it. Raises ApiError when it is refused: on
-    an external Redis, while a rotation runs, or when the deploy isn't running."""
+    """Ask for new Redis passwords for the running deploy; return the rotation it
+    started (`requested`, `state`, `message`). Raises ApiError when refused: on an
+    external Redis, while a rotation runs, or when the deploy isn't running."""
     return _request(
         state, "POST", _group_path(state, "/redis-password/rotate"), "Rotate"
     )
@@ -698,11 +644,9 @@ def controller_log(state, tail="all", follow=False):
 
 
 def deployed_logs(state, agent_id, tail):
-    """Return the last `tail` lines of each running replica of the agent whose ID is
-    `agent_id`, or of the one replica whose ID it is, and the stored last lines of its
-    replicas that stopped, each keyed by replica ID; raise ApiError when the API can't
-    say, naming the agents when it is neither. An API from before stored output gives no
-    stopped replicas."""
+    """The last `tail` lines of each running replica of agent `agent_id` (or of that
+    one replica) and the stored last lines of its stopped replicas, keyed by replica ID.
+    Raises ApiError when the API can't say, naming the agents when it is neither."""
     query = urllib.parse.urlencode({"tail": tail})
     answer = _request(
         state,

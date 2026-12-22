@@ -2,9 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """The venv target: the workflow group runs as processes on this machine, with no
-Docker or web dashboard. The CLI runs the CanyonOS API, from this checkout or else from
-this CLI's release, and the API starts the Global Controller with the env file the CLI
-writes for it."""
+Docker or web dashboard. The CLI runs the CanyonOS API from this checkout or its
+release, and the API starts the Global Controller with the env file the CLI writes."""
 
 import contextlib
 import importlib.util
@@ -124,7 +123,7 @@ def _api_command():
     if not release.exists():
         partial = release.with_name(release.name + ".partial")
         archive = io.BytesIO(_release_archive("canyonos-api"))
-        # nosemgrep: trailofbits.python.tarfile-extractall-traversal.tarfile-extractall-traversal
+        # nosemgrep: trailofbits.python.tarfile-extractall-traversal.tarfile-extractall-traversal  # noqa: ERA001
         with tarfile.open(fileobj=archive, mode="r:gz") as files:
             files.extractall(partial, filter="data")
         os.replace(partial, release)

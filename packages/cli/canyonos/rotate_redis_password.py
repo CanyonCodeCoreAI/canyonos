@@ -18,9 +18,8 @@ POLL_SECONDS = 3
 
 def run_rotate_redis_password():
     """Run `canyonos rotate-redis-password`: ask the CanyonOS API for new Redis
-    passwords, then report the rotation until it is done. Redis takes the old and the
-    new ones while the agents move to the new ones. Returns True once nothing uses an
-    old password; raises when the API refuses the rotation."""
+    passwords, then report the rotation until it is done. Returns True once nothing uses
+    an old password; raises when the API refuses the rotation."""
     state = require_state()
     requested = rotate_redis_password(state)["requested"]
     ui.say(

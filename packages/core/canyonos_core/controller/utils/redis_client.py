@@ -26,13 +26,11 @@ except ImportError:
 
 _ENABLED = {"1", "true", "yes", "on"}
 
-# How long a connect or a command may take. Without it, a command sent to a Redis that
-# moved to another node waits for the kernel to give up, about 15 minutes.
+# How long a connect or a command may take before it fails.
 SOCKET_TIMEOUT_SECONDS = 5
 # A pooled connection idle this long is pinged before it is used again.
 HEALTH_CHECK_SECONDS = 15
-# How long a patient client waits out a Redis outage, counted from when Redis stopped
-# answering it. Covers a restart and a spot reclaim of Redis's node.
+# How long a patient client waits out a Redis outage, from when Redis stopped answering.
 OUTAGE_WAIT_SECONDS = 180
 # Tries after the first for a client that is not patient.
 SHORT_RETRIES = 2
@@ -64,11 +62,9 @@ def impatient():
 
 
 class _OutageRetry(Retry):
-    """Retry a command that could not reach Redis, with jittered backoff. A patient
-    client keeps trying for up to OUTAGE_WAIT_SECONDS from when Redis stopped answering;
-    once that has passed, each command gets one try until Redis answers again. Other
-    clients get SHORT_RETRIES, and threads marked impatient none. A refused login is
-    never retried."""
+    """Retry a command that could not reach Redis, with jittered backoff: a patient client
+    for OUTAGE_WAIT_SECONDS from when Redis stopped answering, then once per command; others
+    SHORT_RETRIES times. Impatient threads and refused logins are never retried."""
 
     def __init__(self, patient):
         super().__init__(
@@ -79,13 +75,11 @@ class _OutageRetry(Retry):
         self._failing_since = None
 
     def __deepcopy__(self, memo):
-        # redis-py copies the retry into each connection. One object keeps one outage clock.
+        # One object for every connection redis-py copies it into, so one outage clock.
         return self
 
     def call_with_retry(self, do, fail, is_retryable=None, with_failure_count=False):
-        # redis-py calls the retry again inside a command, to connect and to check a
-        # pooled connection. Only the outer call retries and resets the outage clock, so
-        # a reconnect that works does not restart the clock of a command that keeps failing.
+        # Only the outermost call, not redis-py's nested ones, retries and resets the clock.
         depth = getattr(_impatient, "depth", 0)
         _impatient.depth = depth + 1
         try:
@@ -174,35 +168,26 @@ class _PasswordFile(CredentialProvider):
         return (self.username, password) if self.username else (password,)
 
 
-# How long a key a request writes lives at most, counted from its first write. Cleanup
-# deletes the keys long before; this only stops a key from living forever when cleanup
-# never runs. While a question waits on a person, the Global Controller renews it
-# (controller/request_deadlines.py).
+# How long a key a request writes lives at most, from its first write, if cleanup never runs.
 REQUEST_KEY_TTL_SECONDS = 24 * 3600
-# How long cleanup's lock on a request blocks late writes. A write after that still gets
-# REQUEST_KEY_TTL_SECONDS, so it cannot live forever either.
+# How long cleanup's lock on a request blocks late writes.
 REQUEST_LOCK_SECONDS = 3600
 
 
 # Every request that has not finished, scored by when it was sent in epoch milliseconds.
-# The CanyonOS API adds a request when it sends it; the Global Controller removes it once
-# its root call has an outcome, and cleanup removes it too.
 OPEN_REQUESTS_KEY = "request:open"
-# The field a root call's hash gets when the Global Controller ended its request, so a
-# result that arrives later does not replace the failure.
+# Set on a root call's hash once the Global Controller ended its request: its failure stays.
 REQUEST_ENDED_FIELD = "request_ended"
 
 
-# The replica metric that counts results and failures dropped because cleanup had
-# locked their request, and the error a caller gets for a dropped result.
+# The metric of outcomes dropped because cleanup locked their request, and their error.
 RESULTS_DROPPED_METRIC = "canyonos.agent.results.dropped"
 RESULT_DROPPED_MESSAGE = "Request already finished, so this call's result was dropped"
 
 
 def count_dropped(client, metrics_key, request_id, future_id):
     """Add 1 to RESULTS_DROPPED_METRIC in `metrics_key` for `future_id`, once per
-    Redis: the replica that ran the call and the one that sent it may share a Redis,
-    and both see the same drop."""
+    Redis."""
     if client.set(
         f"request:{request_id}:dropped:{future_id}",
         "1",
@@ -219,22 +204,15 @@ def request_clock_key(request_id):
     return f"request:{request_id}:clock"
 
 
-# How long write_unless_locked remembers a write it was given a `once_key` for: longer
-# than the LLM gateway keeps a write Redis did not take (llm_gateway/ledger.py).
+# How long write_unless_locked remembers a write it was given a `once_key` for.
 WRITE_ONCE_SECONDS = 900
-# The most bytes one value written through FUNCTION_LIBRARY may hold: 64 MB, the largest
-# message a controller takes (grpc_options.MAX_MESSAGE_BYTES), so any input a workflow
-# allows fits. A write with a larger value is refused with an error.
+# The most bytes one value written through FUNCTION_LIBRARY may hold: the 64 MB gRPC cap.
 MAX_VALUE_BYTES = 64 * 1024 * 1024
 # The start of the error Redis returns for a value over MAX_VALUE_BYTES.
 VALUE_TOO_LARGE = "VALUE_TOO_LARGE"
-# The Redis function library every agent and gateway write that must be atomic runs as.
-# Agents may call its functions (FCALL) but never load their own code or run EVAL, so
-# customer code can't run a script that never ends and blocks Redis for the whole
-# workflow group. The Global Controller loads it (load_functions).
+# The Redis function library every atomic agent and gateway write runs as (load_functions).
 FUNCTION_LIBRARY = "canyonos"
-# How long a call waits for the Global Controller to load FUNCTION_LIBRARY into a Redis
-# that lacks it, such as one that started before the Global Controller.
+# How long a call waits for the Global Controller to load FUNCTION_LIBRARY into Redis.
 FUNCTION_WAIT_SECONDS = 60
 _FUNCTION_LIBRARY_CODE = """#!lua name=canyonos
 
@@ -438,9 +416,8 @@ def holds_functions(client):
 
 def load_functions(client):
     """Load FUNCTION_LIBRARY into the Redis of the redis-py `client` unless it already
-    holds this exact code. Only the controller user may: run it from the Global
-    Controller and the reconciler, before replicas start and after a Redis comes back
-    without it. True when it loaded the library."""
+    holds this exact code; only the controller user may, so the Global Controller and the
+    reconciler run it. True when it loaded the library."""
     if _loaded_library_code(client) == _FUNCTION_LIBRARY_CODE:
         return False
     client.execute_command("FUNCTION", "LOAD", "REPLACE", _FUNCTION_LIBRARY_CODE)
@@ -464,13 +441,9 @@ def call_function(client, name, keys, args):
 
 
 def connection_options(environ=None, patient=False) -> dict[str, Any]:
-    """Timeouts and retry (timeout_options), plus the password, username and TLS for a
-    Redis that requires them, from the CANYONOS_REDIS_* variables. On Docker, EC2
-    included, and on Kubernetes the container's own certificate (`internal_tls`) sets
-    them: TLS with the workflow group's CA and a client certificate. A managed Redis can
-    set them directly. None set means a plain connection. The LLM gateway
-    (llm_gateway/hooks.py, budget.py) uses the same rules, and is never patient.
-    """
+    """Timeouts and retry (timeout_options), plus password, username and TLS for Redis from
+    the CANYONOS_REDIS_* variables; none set means a plain connection. The LLM gateway uses
+    it too, never patient."""
     if environ is None:
         internal_tls.export_files()
     env = os.environ if environ is None else environ
@@ -508,9 +481,8 @@ REPLICA_FAILURES_TTL_SECONDS = 86400
 
 def replica_failures_key(agent_name):
     """The list of an agent's replica failures, newest first, each a JSON object with
-    `at` (epoch seconds), `replica_id` and `reason`. The replica writes its own reason
-    when it gives up; the reconciler adds one for a replica that stopped reporting
-    without one. The CanyonOS API reads it (workflow-groups.runtime.ts)."""
+    `at` (epoch seconds), `replica_id` and `reason`, written by the replica or the
+    reconciler and read by the CanyonOS API."""
     return f"replica_failures:{agent_name}"
 
 
@@ -537,16 +509,9 @@ REQUEST_ENDED_REPLY = "request ended"
 def write_unless_locked(
     client, request_id, *commands, once_key=None, unless_ended=None
 ):
-    """Run `commands`, each a tuple of name, key and arguments (a dict for HSET's fields),
-    as one step on the redis-py `client` unless cleanup has locked `request_id`. None
-    when it has, so nothing was written; otherwise the last command's reply. Each key it
-    writes expires REQUEST_KEY_TTL_SECONDS after its first write. With `once_key`, a key
-    unique to this write, a second send of it writes nothing, so a write retried after a
-    lost reply is not counted twice. With `unless_ended`, a root call's future hash,
-    nothing is written when the Global Controller already ended the request
-    (REQUEST_ENDED_FIELD): returns REQUEST_ENDED_REPLY. The check and the write are one
-    step. Raises redis.ResponseError, writing nothing, when a value is over
-    MAX_VALUE_BYTES."""
+    """Run `commands`, each a (name, key, *arguments) tuple, as one step on the redis-py
+    `client`: None when cleanup locked `request_id`, else the last reply. With `once_key`
+    a resend writes nothing; with `unless_ended`, an ended request gets REQUEST_ENDED_REPLY."""
     args = [REQUEST_KEY_TTL_SECONDS]
     for name, key, *rest in commands:
         if rest and isinstance(rest[0], dict):
@@ -563,8 +528,6 @@ def write_unless_locked(
 
 
 class RedisClient(object):
-    """Redis utility for connecting to localhost with support for strings, hashes, and sets."""
-
     def __init__(self, host="localhost", port=6379, db=0, timeout=None, patient=False):
         """A `patient` client waits out a Redis outage of up to OUTAGE_WAIT_SECONDS: use
         it for work a caller waits on. With `timeout` seconds instead, a command that
@@ -609,14 +572,10 @@ class RedisClient(object):
             )
         return self._blocking[block_seconds]
 
-    # --- String operations ---
-
     def set(self, key, value, nx=False, ex=None):
-        """Set a key-value pair in Redis. With nx, returns False if the key already exists."""
         return self.client.set(key, value, nx=nx, ex=ex)
 
     def get(self, key):
-        """Get a value by key from Redis. Returns None if key does not exist."""
         value = self.client.get(key)
         if value is not None:
             return self._decode(value)
@@ -630,102 +589,78 @@ class RedisClient(object):
         ]
 
     def delete(self, *keys):
-        """Delete one or more keys from Redis."""
         self.client.delete(*keys)
 
     def setnx(self, key, value):
-        """Set key to value only if it does not already exist. Returns True if set, False otherwise."""
         return self.client.setnx(key, value)
 
     def lock(self, name, timeout):
-        """A Redis mutex, usable as a context manager, that expires after timeout seconds."""
         return self.client.lock(name, timeout=timeout, blocking_timeout=timeout)
 
     def expire(self, key, seconds, nx=False):
-        """Set a TTL (in seconds) on a key. No-op if the key does not exist."""
         # Raw command because redis-py only takes nx= from 4.2.
         return self.client.execute_command(
             "EXPIRE", key, seconds, *(["NX"] if nx else [])
         )
 
     def ttl(self, key):
-        """Seconds left before a key expires: -1 when it never does, -2 when it is gone."""
         return self.client.ttl(key)
 
-    # --- List operations ---
-
     def lpush(self, key, *values):
-        """Push one or more values onto the head of a list."""
         self.client.lpush(key, *values)
 
     def lrem(self, key, count, value):
-        """Remove up to `count` copies of `value` from a list (all of them with 0);
-        returns how many it removed."""
         return self.client.lrem(key, count, value)
 
     def rpop(self, key):
-        """Pop one value off the tail of a list. Returns None if the list is empty."""
         value = self._once_client().rpop(key)
         if isinstance(value, (bytes, str)):
             return self._decode(value)
         return None
 
     def brpop(self, key, timeout=0):
-        """Pop off the tail of a list, blocking up to timeout seconds. None on timeout."""
         result = self._blocking_client(timeout).brpop(key, timeout=timeout)
         if result is not None:
             return self._decode(result[1])
         return None
 
-    # --- Hash operations ---
-
     def hset(self, name, field, value):
-        """Set a single field in a hash."""
         self.client.hset(name, field, value)
 
     def hset_multiple(self, name, mapping):
-        """Set multiple fields in a hash at once."""
         self.client.hset(name, mapping=mapping)
 
     def replace_hash(self, name, mapping):
-        """Make hash `name` hold exactly `mapping`, in one transaction, so no field of
-        an earlier value survives."""
         pipe = self.client.pipeline(transaction=True)
         pipe.delete(name)
         pipe.hset(name, mapping=mapping)
         pipe.execute()
 
     def set_with_hash(self, key, value, name, mapping):
-        """Set a string key and hash fields together in one transaction."""
         pipe = self.client.pipeline(transaction=True)
         pipe.set(key, value)
         pipe.hset(name, mapping=mapping)
         pipe.execute()
 
     def hdel(self, name, *fields):
-        """Remove one or more fields from a hash."""
         self.client.hdel(name, *fields)
 
     def hincrby(self, name, field, amount=1):
-        """Atomically increment a hash field by the given amount."""
         return self.client.hincrby(name, field, amount)
 
     def hget(self, name, field):
-        """Get a single field from a hash. Returns None if field does not exist."""
         value = self.client.hget(name, field)
         if value is not None:
             return self._decode(value)
         return None
 
     def hgetall(self, name):
-        """Get all fields and values from a hash."""
         data = self.client.hgetall(name)
         return {self._decode(k): self._decode(v) for k, v in data.items()}
 
     def hashes(self, names):
         """Every hash in `names`, each read whole, in one round trip; a missing one
-        reads as empty. Redis holds every reply in memory until all are read, so keep
-        `names` to a batch."""
+        reads as empty. Keep `names` to a batch."""
         pipe = self.client.pipeline(transaction=False)
         for name in names:
             pipe.hgetall(name)
@@ -734,18 +669,13 @@ class RedisClient(object):
             for data in pipe.execute()
         ]
 
-    # --- Set operations ---
-
     def sadd(self, name, *values):
-        """Add one or more members to a set."""
         self.client.sadd(name, *values)
 
     def srem(self, name, *values):
-        """Remove one or more members from a set."""
         self.client.srem(name, *values)
 
     def smembers(self, name):
-        """Get all members of a set."""
         return {self._decode(v) for v in self.client.smembers(name)}
 
     def sets(self, names):
@@ -756,10 +686,7 @@ class RedisClient(object):
             pipe.smembers(name)
         return [{self._decode(v) for v in members} for members in pipe.execute()]
 
-    # --- List operations ---
-
     def push_capped(self, name, value, max_length):
-        """Prepend a value to a list and drop everything past max_length, in one round trip."""
         pipe = self.client.pipeline()
         pipe.lpush(name, value)
         pipe.ltrim(name, 0, max_length - 1)
@@ -769,10 +696,7 @@ class RedisClient(object):
         """Get a range of list values, newest first for lists written by push_capped."""
         return [self._decode(v) for v in self.client.lrange(name, start, end)]
 
-    # --- Scan operations ---
-
     def scan_keys(self, pattern):
-        """Scan for keys matching a glob pattern. Returns a list of matching key strings."""
         keys = []
         cursor = 0
         while True:
@@ -781,8 +705,6 @@ class RedisClient(object):
             if cursor == 0:
                 break
         return keys
-
-    # --- Helper ---
 
     def _decode(self, value: bytes | str) -> str:
         if isinstance(value, bytes):

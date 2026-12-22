@@ -25,7 +25,7 @@ def refresh_llms(redis) -> None:
     try:
         raw = redis.get(LLMS_CONFIG_KEY)
         llms_by_model_id = index_llms(json.loads(raw) if raw else {})
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         log.warning(
             "Failed to refresh %s; keeping the last config: %s", LLMS_CONFIG_KEY, e
         )

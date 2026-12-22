@@ -7,7 +7,7 @@ from __future__ import annotations
 
 try:
     from canyonos_core.machine_metrics_poller.poller import main
-except ImportError:  # standalone in-container layout (flat modules at context root)
+except ImportError:
     from poller import main
 
 

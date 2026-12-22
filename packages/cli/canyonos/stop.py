@@ -2,14 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """
-Logic for `canyonos stop`: tear down the deploys of the workflow groups it is given or picks
-(see selection.py), or of every workflow group with --all, found by label whether or not its
-folder still exists.
-The CanyonOS API stops a workflow group's Global Controller, so on Docker it comes up
-first. Its containers, /workspace and Redis volumes and network go; its images and `.canyon` stay
-for a fast redeploy, and the shared stack is stopped with its history kept once no
-other workflow group's Global Controller runs. `canyonos deploy` and `canyonos clean`
-reuse it.
+Logic for `canyonos stop`: tear down the deploys of the workflow groups it is given or
+picks, or every one with --all, keeping images and `.canyon`. `canyonos deploy` and
+`canyonos clean` reuse it.
 """
 
 import os
@@ -47,12 +42,7 @@ from utils.tui import select_menu
 
 
 def _container_state(container_id, env):
-    """(exists, running), as far as Docker will say.
-
-    An inspect Docker can't answer at all reads as a container that is still
-    there and still up, so teardown attempts every removal instead of skipping
-    to deleting the state that records what to remove.
-    """
+    """(exists, running) as Docker reports it; (True, True) when Docker can't answer."""
     try:
         result = run_docker(
             ["docker", "inspect", "--format", "{{.State.Running}}", container_id],
@@ -93,19 +83,10 @@ def _delete(state):
 
 def stop_deployment(state, name=None):
     """Stop workflow group `name`, by default this folder's: unregister it from its
-    routers, have the CanyonOS API stop its Global Controller, then remove the
-    container, its network and volume; when its deploy was not running, remove every
-    container, volume and network labelled with the workflow group. The stack is left. Returns what it couldn't remove; the
-    state file stays whenever something is left, so the stop can be retried. When the
-    API can't be asked, nothing is removed.
-
-    It decides nothing: whether a workflow group may be stopped is `stop_if_safe`'s call.
-    Teardown reports rather than raises, since it is also a step of `canyonos deploy`.
-    """
+    routers, have the API stop it, and remove its containers, networks and volumes,
+    keeping the state file while anything is left. Returns what it couldn't remove."""
     name = name or deployment.deployment_name()
     tell_routers("/unregister", name)
-    # The exact engine this deploy's container was created on, not whatever
-    # context is active now -- they can differ (see docker_env).
     env = docker_env(state)
     with ui.status(f"Tearing down {name}..."):
         try:
@@ -113,8 +94,7 @@ def stop_deployment(state, name=None):
         except ApiError as e:
             failures = [str(e)]
         else:
-            # Always first: it stops a running deploy, and forgets the workflow group
-            # either way.
+            # First: it stops a running deploy and forgets the group either way.
             failure = _delete(state)
             failures = [failure] if failure else []
             if status is not None and status["running"]:
@@ -135,11 +115,9 @@ def stop_deployment(state, name=None):
 
 
 def _safe_to_stop(state, status):
-    """True when the CanyonOS API's `status` says the workflow group's deploy runs, so
-    its stop removes what it started, or its Global Controller container `state`
-    records is still there and never started, or ended and cleaned up after itself;
-    False when the API knows no such workflow group, the container is gone, or it
-    exited without finishing, so what it started may still be there."""
+    """True when the API says the deploy runs, or its Global Controller container is
+    still there and never started or ended cleanly; False when what it started may
+    still be left behind."""
     if status is None:
         return False
     if status["running"]:
@@ -150,9 +128,8 @@ def _safe_to_stop(state, status):
 
 def stop_if_safe(state, name=None):
     """`stop_deployment` for workflow group `name`, by default this folder's, unless its
-    Global Controller is gone or exited without finishing: why is unknown, so what it
-    started is removed only when the user names the workflow group. Returns what it
-    couldn't stop."""
+    Global Controller is gone or exited without finishing: then only naming the group
+    stops it. Returns what it couldn't stop."""
     name = name or deployment.deployment_name()
     try:
         status = _status(state)
@@ -181,10 +158,7 @@ def _tear_down(name, state, env):
     files; returns what it couldn't."""
     container_id = state["container_id"]
     failures = []
-    # The API stopped the deploy first, so the replica and Redis containers it
-    # spawned via docker-outside-of-docker are torn down too. Removing the GC
-    # container itself doesn't touch them -- they're sibling containers on the host,
-    # not nested inside it.
+    # The API's stop already removed the replica and Redis containers beside the GC.
     failure = cleanup_docker(
         ["docker", "stop", container_id],
         action=f"Stopping Global Controller {container_id[:12]}",
@@ -217,9 +191,7 @@ def _tear_down(name, state, env):
     if failure:
         failures.append(failure)
 
-    # Remove the workspace and Redis login volumes only after the container is gone
-    # (docker refuses to remove a volume still in use). A missing volume is already
-    # the desired end state; every other failure remains retryable.
+    # Only after the container is gone: Docker refuses to remove a volume still in use.
     for volume, what in (
         (deployment.workspace_volume(name), "workspace volume"),
         (deployment.redis_login_volume(name), "Redis login volume"),
@@ -235,7 +207,7 @@ def _tear_down(name, state, env):
             failures.append(failure)
 
     if not failures:
-        # The controller's gone; state.json goes last so a failed removal can be retried.
+        # state.json goes last so a failed removal can be retried.
         path = deployment.state_path(name)
         try:
             os.remove(path)
@@ -274,10 +246,9 @@ def _recorded_ids(deployments):
 
 
 def _stop_listed_deployments(deployments):
-    """Have the CanyonOS API stop every workflow group it holds or finds a Global
-    Controller of, as `stop` does, so what each started elsewhere (EC2 machines) goes
-    too. Returns what it couldn't stop, and those of `deployments` it couldn't stop,
-    which are left as they are: all of them when the API could not list them."""
+    """Have the CanyonOS API stop every workflow group it holds, with what each started
+    elsewhere (EC2 machines). Returns (failures, those of `deployments` it couldn't
+    stop): all of them when the API could not list them."""
     try:
         listed = list_workflow_groups()
     except ApiError as e:
@@ -300,15 +271,13 @@ _DEPLOYMENT_RESOURCES = (
     (["docker", "volume", "ls"], "Name", ["docker", "volume", "rm"], "volumes"),
     (["docker", "network", "ls"], "Name", ["docker", "network", "rm"], "networks"),
 )
-# The network every workflow group shared before each got its own; it carries no label.
+# The unlabelled network older CLIs shared across workflow groups.
 LEGACY_NETWORK = "canyonos-local"
 
 
 def _remove_deployment_resources(deployments, env=None):
-    """Remove every container, volume and network labelled with one of `deployments`,
-    whether or not its folder still exists, on the Docker engine `env` points at;
-    returns what it couldn't. Matched against CanyonOS's records, since another
-    Compose stack can also be named `canyonos-...`."""
+    """Remove every container, volume and network labelled with one of `deployments`
+    on the Docker engine `env` points at; returns what it couldn't."""
     groups = {f"canyonos-{name}" for name in deployments}
     failures = []
     for listing, field, remove, kind in _DEPLOYMENT_RESOURCES:
@@ -334,8 +303,7 @@ def _remove_deployment_resources(deployments, env=None):
             and line.split()[1] not in {COMPOSE_PROJECT, LEGACY_COMPOSE_PROJECT}
         ]
         if kind == "networks":
-            # The stack's api and db keep their place on each workflow group's
-            # network, and a stopped api would not start again on one that is gone.
+            # Else the stack's API, on this network, won't restart once it's gone.
             for network in names:
                 leave_deployment_network(network)
         if names:
@@ -353,9 +321,7 @@ def _remove_deployment_resources(deployments, env=None):
 
 def _remove_state_files(deployments):
     """Delete the state files of each of `deployments` whose Global Controller is gone
-    from the Docker engine it was deployed on; returns what it couldn't. One still there
-    runs on an engine this run didn't reach, and its state file is what can still stop
-    it."""
+    from the Docker engine it was deployed on; returns what it couldn't."""
     failures = []
     for name in deployments:
         state_path = os.path.join(deployment.deployments_dir(), name, "state.json")
@@ -372,7 +338,6 @@ def _remove_state_files(deployments):
                 "engine the active one and run this again."
             )
             continue
-        # state.json goes last so a failed removal can be retried.
         try:
             os.remove(state_path)
         except FileNotFoundError:
@@ -383,8 +348,8 @@ def _remove_state_files(deployments):
 
 
 def _unlabelled_leftovers():
-    """Names of containers an older CLI started before workflow groups were labelled. They
-    are only reported: a name alone can't tell them from someone else's."""
+    """Names of unlabelled `canyonos-` containers, as older CLIs started. They are only
+    reported: a name alone can't tell them from someone else's."""
     listed = _list_docker(
         [
             "docker",
@@ -450,8 +415,7 @@ def remove_images(references):
 
 
 def _remove_home():
-    """Delete `~/.canyonos`: every workflow group's records, the stack's, and the usage
-    settings; returns what it couldn't."""
+    """Delete `~/.canyonos`; returns what it couldn't."""
     home = os.path.dirname(deployment.deployments_dir())
     try:
         shutil.rmtree(home)
@@ -494,13 +458,8 @@ def _stop_stack(remove_everything):
 
 
 def stop_all(remove_everything=False):
-    """`canyonos stop --all`: tear down every CanyonOS workflow group on this machine, from
-    any folder, each unregistered from its routers first, and stop the stack, keeping
-    its database. With `remove_everything`, for `canyonos clean --all`, also remove the
-    stack and its data, CanyonOS's images and `~/.canyonos`, leaving only the CLI to
-    uninstall. The CanyonOS API stops each Global Controller, so the stack goes last,
-    and stays when one could not be stopped. Returns True when everything was
-    removed."""
+    """`canyonos stop --all`, or `canyonos clean --all` with `remove_everything`: tear
+    down every workflow group on this machine; True when everything was removed."""
     try:
         deployments = os.listdir(deployment.deployments_dir())
     except FileNotFoundError:
@@ -525,8 +484,6 @@ def stop_all(remove_everything=False):
             failures.append(failure)
         if not failures:
             failures += _remove_state_files(deployments)
-        # Last, since the API stopped the workflow groups; one it couldn't stop still
-        # needs it.
         if not stack_needed:
             failures += _stop_stack(remove_everything)
         if remove_everything and not failures:
@@ -537,7 +494,6 @@ def stop_all(remove_everything=False):
             if isinstance(listed, str):
                 failures.append(listed)
             else:
-                # Every volume CanyonOS makes is named canyonos-...
                 for volume in [name for name in listed if name.startswith("canyonos")]:
                     failure = cleanup_docker(
                         ["docker", "volume", "rm", volume],
@@ -601,11 +557,9 @@ def stop_deployments(choice):
 
 
 def run_stop(all_deployments=False, refs=(), from_folder=False):
-    """Run `canyonos stop`: `stop_deployments` on the workflow groups `refs` name or
-    `selection.choose` picks, or `stop_all` with `all_deployments`. Returns True when
-    each was found and nothing of it is left running. A workflow group named that is
-    not deployed is a failure, unless `from_folder`: it is the one of the folder the
-    command runs from, which has nothing to stop."""
+    """Run `canyonos stop` on the groups `refs` name or `selection.choose` picks, or all
+    with `all_deployments`. True when each was found and stopped; a named group not
+    deployed fails, unless `from_folder` (it is this folder's, with nothing to stop)."""
     if all_deployments:
         return stop_all()
     recorded = selection.recorded_deployments()

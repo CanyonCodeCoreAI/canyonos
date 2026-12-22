@@ -52,8 +52,7 @@ from canyonos_core.reconciler.providers.shared_utils.resource_limits import (
 
 logger = logging.getLogger(__name__)
 
-# How long a draining replica may keep running before it is removed anyway, and so
-# its grace period from SIGTERM to the kill, as a pod's is on Kubernetes.
+# How long a draining replica runs before removal, and its SIGTERM-to-kill grace period.
 DRAIN_TIMEOUT_SECONDS = 180
 HOST_GATEWAY = "host.docker.internal"
 # On venv: a folder per process, with its pid and output.log.
@@ -156,7 +155,6 @@ def replica_env(
             else {}
         ),
         "CANYONOS_POLL_INTERVAL": str(controller.config.get("poll_interval", 5)),
-        # Route the agent's LLM SDK calls through the in-container gateway for telemetry.
         **_llm_gateway_env_vars(gateway_port, proxy_port, proxy_ca_bundle),
         "CANYONOS_LOGS_ENABLED": str(bool(controller.config.get("logs", True))).lower(),
     }
@@ -192,8 +190,7 @@ def finish_launch(
         "public_host": machine["public_host"],
         "host_port": str(host_port),
         "container_port": str(container_port),
-        # An unpublished replica's only address is the one on the workflow group's network, as a
-        # pod's is on Kubernetes.
+        # An unpublished replica's only address is on the workflow group's network.
         "published_address": f"{host}:{host_port}" if publish else address,
         "address": address,
         "redis_host": redis_host,
@@ -263,8 +260,7 @@ def start_redis(controller, host, user):
                 f"workflow group (or `docker rm -f -v {name}` on {host}), then deploy again."
             ) from error
         return
-    # No -f: a Redis the inspect only failed to see running is never removed. Its data
-    # volume stays, for the new one.
+    # No -f: a Redis the inspect only failed to see running is never removed; its data stays.
     controller._run_cmd(["docker", "rm", "-v", name], host, user)
     run_args = redis_run_args(host, lambda cmd: controller._run_cmd(cmd, host, user))
     remote = _remote(controller, host, user)
@@ -375,7 +371,6 @@ def start_metrics_collector(controller, host, user, image, redis_port, wants_gpu
         if container_running(controller, name, host, user):
             logger.debug("Metrics collector already running on %s; reusing.", host)
             return name
-        # Clear any stale (stopped) container of the same name before recreating.
         controller._run_cmd(["docker", "rm", "-f", name], host, user)
         cmd = [
             "docker",
@@ -395,8 +390,7 @@ def start_metrics_collector(controller, host, user, image, redis_port, wants_gpu
         if wants_gpu:
             cmd += ["--gpus", "all"]
         cmd += [
-            # With --network=host the collector reaches the machine's published Redis
-            # port on loopback.
+            # With --network=host, the machine's published Redis port is on loopback.
             "-e",
             "CANYONOS_REDIS_HOST=localhost",
             "-e",
@@ -414,8 +408,7 @@ def start_metrics_collector(controller, host, user, image, redis_port, wants_gpu
             cmd += [
                 *certificate_args,
                 *login_args,
-                # The controller image's entrypoint launches the GC; override it to
-                # run the collector instead.
+                # The controller image's entrypoint launches the GC, not the collector.
                 "--entrypoint",
                 "python",
                 image,
@@ -438,7 +431,7 @@ def start_metrics_collector(controller, host, user, image, redis_port, wants_gpu
             machine_metrics_key(host),
         )
         return name
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning("Failed to start metrics collector on %s: %s", host, e)
         return None
 
@@ -467,8 +460,7 @@ def private_ip_for_other_machines(controller):
     None when its provider runs every agent on this machine, or when the CLI found no
     private IP."""
     provider = controller.config.get("provider", providers.DEFAULT)
-    # A provider that declares no machines, as a pool or one per replica, has one
-    # machine: this one.
+    # A provider that declares no machines has one machine: this one.
     schema = providers.schema(provider)
     if not (schema.MACHINE_TYPES or schema.MACHINE_PER_REPLICA):
         return None
@@ -476,15 +468,7 @@ def private_ip_for_other_machines(controller):
 
 
 def _clear_stale_status(machine_redis, host, address, container):
-    """Delete the status and drain keys the container about to start will own.
-
-    The keys have no TTL and the address is derived from the container name, so
-    whatever the last container at this address said -- in this run or one
-    that crashed -- is still there, and the readiness wait would read it as the
-    new container's. Fails closed: a launch that cannot clear them must not
-    proceed, or a stale "healthy" passes for a container that never came up, and
-    a stale drain flag has the new container turn requests away.
-    """
+    """Delete the status and drain keys the container about to start will own."""
     try:
         machine_redis.delete(
             f"controller:{address}:status", f"controller:{address}:draining"

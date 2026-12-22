@@ -2,11 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """The `canyonos_core` commands the core image runs. On Docker, the Global Controller
-container runs `run-deploy`, which runs `deploy`; the CanyonOS API runs the commands that
-read the running deploy inside that container and the ones that change its workspace in
-a one-off container, each showing one JSON object on stdout and logging to stderr. On
-Kubernetes, the CanyonOS API pod's `core` container runs `job-worker`, which runs those
-that change a workspace, and the Kubernetes ones, for the API."""
+container runs `run-deploy` and the CanyonOS API runs the rest there or in a one-off
+container; on Kubernetes, the API pod's `core` container runs them with `job-worker`."""
 
 import argparse
 import json
@@ -37,11 +34,6 @@ logger = logging.getLogger("canyonos_core")
 BUILD_FAILED = "Could not build the agent images; the build output above says why."
 
 
-# ------------------------------------------------------------------ #
-#  Helpers                                                             #
-# ------------------------------------------------------------------ #
-
-
 def _reject(violations, summary):
     """Log each violation on its own line, then exit.
 
@@ -65,17 +57,10 @@ def _validate_or_exit(workspace):
     return manifest
 
 
-# ------------------------------------------------------------------ #
-#  Image build (run by canyonos deploy)                              #
-# ------------------------------------------------------------------ #
-
-
 def _checked_config(workspace):
     """The parsed manifest and the loaded config, once the schema accepts the workflow group
     and every agent's requirements are ones CanyonOS supports; exits otherwise."""
-    # Nothing below runs against a workflow group the schema rejects. Validate before
-    # loading so non-YAML files render as violations too, and so an agent with missing
-    # code fails here instead of being skipped from a "successful" deploy.
+    # Validate first so non-YAML files show as violations and missing code fails here.
     manifest = _validate_or_exit(workspace)
 
     config = load_deployment_config(workspace)
@@ -107,21 +92,10 @@ def _checked_config(workspace):
 
 
 def _run_build(workspace):
-    """
-    Generate stubs, compile gRPC protos and generate Docker contexts. Returns a
-    function that, given a list to add its build processes to, builds the agent
-    images, or on venv the agents' venvs, so `canyonos deploy` can start the Global
-    Controller while they build.
-
-    Invoked as the first phase of `canyonos deploy`.
-    """
+    """Generate the stubs, protos and Docker contexts. Return a function that, given a
+    list for its build processes, builds the agent images, or on venv the agents' venvs."""
     manifest, config = _checked_config(workspace)
     return runtime().agent_builder(workspace, manifest, config)
-
-
-# ------------------------------------------------------------------ #
-#  canyonos deploy                                                       #
-# ------------------------------------------------------------------ #
 
 
 def _mark_images_ready(controller):
@@ -132,8 +106,8 @@ def _mark_images_ready(controller):
 
 
 def _restart_on_failure(controller):
-    """Have Docker start this Global Controller's container again when it crashes. Set
-    once the deploy is live, so a deploy that fails to start is not retried forever."""
+    """Have Docker start this Global Controller's container again when it crashes;
+    called once the deploy is live."""
     # Docker names a container's host after its ID.
     container = socket.gethostname()
     result = controller._run_cmd(
@@ -147,10 +121,7 @@ def _restart_on_failure(controller):
 
 
 def _cmd_deploy(args):
-    """
-    Launch the Global Controller, which starts Redis containers,
-    agent containers, and enters the health-monitoring loop.
-    """
+    """Launch the Global Controller while the agent images build."""
     import signal
     import atexit
 
@@ -178,8 +149,6 @@ def _cmd_deploy(args):
 
     config = load_deployment_config(workspace)
 
-    # Fail here rather than after a fleet of containers is already up without
-    # the API keys they need.
     try:
         for workflow in workflow_names(workspace):
             resolve_env_file(os.path.join(workspace, workflow, CONFIG_PATH))
@@ -197,7 +166,7 @@ def _cmd_deploy(args):
             build_images(build_processes)
         except subprocess.CalledProcessError:
             build_failures.append(BUILD_FAILED)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             build_failures.append(str(e))
 
     # Stopped at exit, so an abandoned build never tags images over the next deploy's.
@@ -220,7 +189,6 @@ def _cmd_deploy(args):
         logger.critical("%s", e)
         sys.exit(1)
 
-    # Graceful shutdown on Ctrl+C / SIGTERM
     def _signal_handler(sig, frame):
         logger.info("Received signal %s, shutting down...", signal.Signals(sig).name)
         controller.cleanup()
@@ -230,9 +198,7 @@ def _cmd_deploy(args):
     signal.signal(signal.SIGTERM, _signal_handler)
     atexit.register(controller.cleanup)
 
-    # SIGHUP reloads config in place without tearing down any agent. SIGUSR1 also
-    # builds the images first, then the reconciler replaces the replicas of the
-    # workflows whose code changed; the others keep running.
+    # SIGHUP reloads config; SIGUSR1 also rebuilds and replaces changed workflows' replicas.
     def _reload(rebuild):
         try:
             if rebuild:
@@ -243,7 +209,7 @@ def _cmd_deploy(args):
             logger.info("Config reloaded.")
         except subprocess.CalledProcessError:
             logger.error("Reload failed: %s", BUILD_FAILED)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.error("Reload failed: %s", e)
 
     def _reload_handler(sig, frame):
@@ -270,20 +236,12 @@ def _cmd_deploy(args):
     try:
         controller._wait_for_healthy()
     except RuntimeError as e:
-        # One CRITICAL line, not a traceback: `canyonos deploy` reports the line
-        # that tripped the failure as the root cause, and the cause itself sits in
-        # the container logs dumped just above it.
         logger.critical("%s", e)
         controller.cleanup()
         sys.exit(1)
     if runtime().RESTARTS_ON_FAILURE:
         _restart_on_failure(controller)
     controller.run()
-
-
-# ------------------------------------------------------------------ #
-#  canyonos clean                                                        #
-# ------------------------------------------------------------------ #
 
 
 def _cmd_clean(args):
@@ -309,11 +267,6 @@ def _cmd_clean(args):
                 os.remove(path)
 
     logger.info("Clean complete.")
-
-
-# ------------------------------------------------------------------ #
-#  Commands the CanyonOS API runs on Docker                            #
-# ------------------------------------------------------------------ #
 
 
 def _cmd_run_deploy(args):
@@ -380,11 +333,6 @@ def _cmd_job_worker(args):
     sys.exit(job_worker.run(os.getcwd(), args.queue))
 
 
-# ------------------------------------------------------------------ #
-#  Main entry point                                                    #
-# ------------------------------------------------------------------ #
-
-
 def main():
     """Run the core command given on the command line: a deploy, a command the CanyonOS
     API runs on Docker, a cleanup, or one of the Kubernetes commands."""
@@ -394,20 +342,17 @@ def main():
     )
     subparsers = parser.add_subparsers(dest="command", help="Available commands")
 
-    # canyonos deploy
     deploy = subparsers.add_parser(
         "deploy",
         help="Build stubs/images, then launch agents via the Global Controller",
     )
     deploy.set_defaults(func=_cmd_deploy)
 
-    # The Kubernetes-only subcommands: build, apply-project, receive, run-gc. Imported
-    # here, as that module imports from this one.
+    # Imported here, as that module imports from this one.
     from canyonos_core.kubernetes import commands as kubernetes_commands
 
     kubernetes_commands.add_parsers(subparsers)
 
-    # canyonos clean
     clean = subparsers.add_parser(
         "clean",
         help="Remove generated stubs, compiled protos, and Docker contexts",

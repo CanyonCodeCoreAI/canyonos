@@ -163,10 +163,9 @@ def dashboard_url():
 
 
 def upload_warnings(config_text):
-    """Machines other than this one run their metrics collector from the official
-    release image; warn when this deploy's Global Controller runs another core image,
-    such as a dev build, and `config_text`, the workflow group's config, puts agents
-    on such machines."""
+    """Warn when this deploy's Global Controller runs a core image other than the
+    release's and `config_text` puts agents on other machines, which run their metrics
+    collector from the release image."""
     if env.core_image == env.PROD_CORE_IMAGE:
         return []
     try:

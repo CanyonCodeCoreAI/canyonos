@@ -154,7 +154,7 @@ def test_unknown_request_is_not_found(recorder, deployed):
 
 @pytest.mark.trait("text-query")
 def test_hex_argument_is_not_a_future(recorder, deployed, check):
-    """A 16-hex-character argument is text, not a Future id to wait for (CAN-452)."""
+    """A 16-hex-character argument is text, not a Future id to wait for."""
     request_id = submit(recorder, deployed.endpoint, HEX_QUERY)
     timeout = deployed.workflow.timeout
     status = finished(recorder, deployed.endpoint, request_id, timeout=timeout)

@@ -2,13 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """`canyonos_core.cli run-gc`: the Global Controller on its own, as a Kubernetes pod.
-
-No image build and no wait for replicas: the operator and Kubernetes run the pods. It
-serves its health checks first, waits for the project's Redis (no crash loop while it
-starts), then runs the Global Controller and watches its config: the config is a
-mounted ConfigMap, laid out again as the deployment's folder, and a change to its files
-reloads it in place. SIGTERM stops the Global Controller and leaves the agents running.
-"""
+SIGTERM leaves the agents running."""
 
 import hashlib
 import logging
@@ -93,7 +87,7 @@ def watch_config(controller, config_dir, stop, interval=CONFIG_WATCH_SECONDS):
         try:
             lay_out_workspace(config_dir, controller.workspace)
             controller.reload_config()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.error("Reload failed; keeping the running config: %s", e)
 
 
@@ -112,13 +106,11 @@ def run(config_path):
         )
     redis_host = os.environ.get("CANYONOS_REDIS_HOST")
     if not redis_host:
-        # Waiting on a default host would wait forever; the operator always sets it.
         raise SystemExit(
             "CANYONOS_REDIS_HOST is unset: the operator names the project's Redis there."
         )
 
-    # Started and ready once the Global Controller runs; alive while this process
-    # answers, since a Global Controller that crashes exits.
+    # Alive while this process answers: a Global Controller that crashes exits.
     running = threading.Event()
 
     def check_running():

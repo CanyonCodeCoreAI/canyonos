@@ -20,9 +20,7 @@ TIMEOUT_SECONDS = 10
 def tell_routers(path, name=None, *, registration_state=None, **message):
     """POST to `path` on the router of each workflow of workflow group `name`, by
     default the one this command acts on, as its record's configs name them: its
-    workflow_group_id, its API key and `message`, waiting for each to answer. One that
-    doesn't only warns: the LLM gateway sends calls as written without it.
-    For registration, wait until the cluster API lists `registration_state`'s group."""
+    workflow_group_id, its API key and `message`, waiting for each to answer."""
     record = deployment.state_dir(name)
     config = read_config(os.path.join(record, DEPLOYMENT_CONFIG))
     routers = {

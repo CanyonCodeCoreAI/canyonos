@@ -9,22 +9,12 @@ import time
 WINDOW_LENGTH = 4
 
 
-# ------------------------------------------------------------------ #
-#  Keys                                                              #
-# ------------------------------------------------------------------ #
-
-
 def replica_key(replica_id):
     return f"{replica_id}:samples"
 
 
 def agent_key(agent_name):
     return f"agent:{agent_name}:samples"
-
-
-# ------------------------------------------------------------------ #
-#  Samples                                                           #
-# ------------------------------------------------------------------ #
 
 
 def replica_sample(
@@ -70,7 +60,6 @@ def agent_sample(
     observed_at,
 ):
     """One agent's load at a point in time; the only sample a scaling policy reads."""
-    # Queue time rising means more replicas would help; execution time rising alone means they would not.
     return {
         "replicas_running": replicas_running,
         "replicas_expected": replicas_expected,
@@ -86,11 +75,6 @@ def agent_sample(
 
 def now():
     return time.time()
-
-
-# ------------------------------------------------------------------ #
-#  Read and write                                                    #
-# ------------------------------------------------------------------ #
 
 
 def push(redis_client, key, sample, length=WINDOW_LENGTH):

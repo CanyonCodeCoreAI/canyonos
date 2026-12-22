@@ -2,11 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """The commands of a `target: venv` workflow group start the CanyonOS API from this
-checkout and reach it on this machine, through the installed command, each case in its
-own HOME. The stand-in for `redis-server` on PATH only needs to be found, so none is
-downloaded; the one for `bun` records how it was started and serves the API itself on
-`$PORT`, answering a deploy as applied and recording each request, so no Docker, Bun,
-Redis or Postgres is needed. A stand-in `docker` reports nothing."""
+checkout and reach it through the installed command, each case in its own HOME. Stand-in
+`redis-server`, `bun` (serving the API on `$PORT`) and `docker` replace real ones."""
 
 from __future__ import annotations
 

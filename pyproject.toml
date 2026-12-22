@@ -49,13 +49,20 @@ extend-exclude = ["*.md", "packages/cli/canyonos/starters"]
 # Preserve the documented Ruff default baseline; broader rules need an
 # intentional adoption pass rather than becoming CI requirements on upgrade.
 select = ["E4", "E7", "E9", "F"]
-# The controller modules import the generated grpc stubs below other code, and
-# the tests that load them put the stubs on sys.path before importing them.
+extend-select = ["S110", "ERA001", "FIX001", "FIX002", "FIX003", "FIX004", "PGH004", "RUF100"]
+# The controller modules and their tests import the generated grpc stubs below other code.
 ignore = ["E402"]
+# BLE001 is off until the remaining catch-alls are fixed; this keeps their `noqa`s valid.
+external = ["BLE001"]
+
+[tool.ruff.lint.per-file-ignores]
+# Sample workflows show curl commands and sample data in comments.
+"examples/**" = ["ERA001"]
+"tests/e2e/workflows/**" = ["ERA001"]
 
 [tool.ty.environment]
 python = ".venv"
-# canyonos_shared, which the CLI and core both import: ty cannot follow its editable install.
+# Lets ty resolve canyonos_shared, which the CLI and core both import.
 root = [".", "packages/core/shared"]
 
 [tool.ty.src]
@@ -66,7 +73,7 @@ include = [
 ]
 exclude = [
     "packages/cli/tests",
-    # ty errors from before the CLI was checked: fix a file's, then take it off this list.
+    # CLI files with ty errors still to fix.
     "packages/cli/canyonos/aws_provision.py",
     "packages/cli/canyonos/clean.py",
     "packages/cli/canyonos/cluster_provision.py",

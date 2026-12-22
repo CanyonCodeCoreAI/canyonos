@@ -1,10 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Shared helpers for the canyonos CLI.
-
-Config/data layer. Holds shared values and parsing helpers"""
-
 import codecs
 import os
 import urllib.error
@@ -15,7 +11,6 @@ from ruamel.yaml import YAML
 from ruamel.yaml.error import MarkedYAMLError
 
 from canyonos.errors import CommandError
-from canyonos_shared.port_utils import is_port_free
 from canyonos_shared.workflow_files import CANYON_DIR, DEPLOYMENT_CONFIG
 
 DEFAULT_REDIS_PORT = 6379
@@ -29,8 +24,7 @@ _EC2_PRIVATE_IP_URL = "http://169.254.169.254/latest/meta-data/local-ipv4"
 _metadata_cache = {}
 
 
-# What a workflow group's config, DEPLOYMENT_CONFIG, was called before; see
-# deployment_config_path.
+# The old name of DEPLOYMENT_CONFIG, refused with a rename hint.
 OLD_DEPLOYMENT_CONFIG = "deployment.yaml"
 
 
@@ -105,14 +99,8 @@ def read_config(config_path):
 
 
 def public_ip(timeout=0.3):
-    """This machine's public IP via the EC2 IMDSv2 metadata service, or None.
-
-    Only meaningful on an EC2 machine -- a laptop or any other host simply
-    fails to reach the link-local metadata address and gets None back. Kept to
-    a short timeout and cached for the life of the process so a non-EC2 host
-    doesn't pay a network-timeout tax on every call site that wants a display
-    host (deploy summary, `status`, etc).
-    """
+    """This machine's public IP from the EC2 IMDSv2 metadata service, or None off EC2;
+    cached per process."""
     return _ec2_metadata(_EC2_PUBLIC_IP_URL, timeout)
 
 
@@ -161,16 +149,6 @@ def local_redis_port(config_path):
     return port if isinstance(port, int) and not isinstance(port, bool) else None
 
 
-def port_in_use(port):
-    """True if this host port is already taken (cannot be bound).
-
-    Bind-based, matching `port_utils.is_port_free`, so "in use" here means the
-    same thing a container launcher will hit when it tries to publish the port --
-    not merely "something is actively accepting connections".
-    """
-    return not is_port_free(port)
-
-
 def dashboard_port(config_path):
     """The `dashboard_port` the config sets, or None."""
     return read_config(config_path).get("dashboard_port")
@@ -195,10 +173,8 @@ def container_path(relative):
 
 
 def write_config(config_path, data, yaml_rt):
-    """Write `data`, loaded with `yaml_rt` (round_trip_yaml), back to the user's YAML
-    file at `config_path`: UTF-8, with the line endings and the byte-order mark the
-    file already has (a Windows checkout's CRLF stays CRLF, LF stays LF), so only
-    what changed shows in git."""
+    """Write `data` (from `round_trip_yaml`) back to `config_path`, keeping the file's
+    byte-order mark and line endings."""
     encoding, newline = _text_layout(config_path)
     with open(config_path, "w", encoding=encoding, newline=newline) as f:
         yaml_rt.dump(data, f)
@@ -217,11 +193,8 @@ def _text_layout(path):
 
 
 def round_trip_yaml():
-    """Loader that preserves comments, key order, quoting and ${ENV} refs.
-
-    The indent settings match the config files' YAML style, so edits don't reflow
-    list indentation: block sequences stay indented under their key.
-    """
+    """Loader that keeps comments, key order, quoting and ${ENV} refs, indented like the
+    config files."""
     yaml_rt = YAML()
     yaml_rt.preserve_quotes = True
     yaml_rt.indent(mapping=2, sequence=4, offset=2)

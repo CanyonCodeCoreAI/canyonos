@@ -1,20 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Build the OTel Log Data Model-shaped records of a call's logs, and append them to its log
-stream in Redis, `future:{id}:logs`.
-
-`build_failure_entry` and `build_log_entry` are a matched pair with a fixed boundary between
-them: `build_failure_entry` covers every WARNING-and-above failure and is always invoked by
-`_mark_future_failed`/`Future._submit_request`, regardless of any feature flag. `build_log_entry`
-covers ambient DEBUG/INFO records only, captured by `LogHandler` and gated by a config flag off
-by default. Nothing may widen `LogHandler` to WARNING-and-above -- that range is exclusively
-`build_failure_entry`'s, and overlap means the same event gets recorded twice.
-
-A line is appended with one stream entry, so writing it costs the same however long the
-call has run. A call written before its logs were a stream keeps them in its hash's `logs`
-field, a JSON list; the Global Controller still reads that field.
-"""
+"""Builds a call's OTel log records and appends them to its Redis stream `future:{id}:logs`.
+`build_failure_entry` covers WARNING and above, always; `build_log_entry` only DEBUG/INFO
+from `LogHandler`, which must not take WARNING and above, or events get recorded twice."""
 
 import json
 import logging
@@ -29,9 +18,7 @@ try:
 except ImportError:
     from redis_client import REQUEST_KEY_TTL_SECONDS, call_function
 
-# A call keeps at most this many log entries and this many bytes of them in Redis, its
-# newest. The Global Controller stores the new entries of a running call at every poll, so
-# it has most dropped lines already.
+# A call keeps at most this many of its newest log entries, and bytes of them, in Redis.
 MAX_LOG_ENTRIES = 1000
 MAX_LOG_BYTES = 512 * 1024
 # One entry's message is cut to this many characters.
@@ -141,8 +128,8 @@ def log_stream_key(future_id):
 
 
 def sequence(entry, index):
-    """An entry's sequence number in a call's `logs` field, from before logs were a
-    stream: the one it was given, or its place in the list."""
+    """An entry's sequence number in a future's `logs` field list: the one it was given,
+    or its place in the list."""
     number = entry.get("Sequence") if isinstance(entry, dict) else None
     return number if isinstance(number, int) else index
 
@@ -161,9 +148,8 @@ def entry_text(entry):
 
 
 def log_commands(future_id, entry):
-    """The write_unless_locked commands that append `entry` to a call's log stream. For
-    a call's failure, written in the same step as the failure itself. It is one entry,
-    so these skip the cap."""
+    """The write_unless_locked commands that append `entry` to a call's log stream,
+    without the cap; a call's failure is written with them in the same step."""
     text = entry_text(entry)
     return [
         ("XADD", log_stream_key(future_id), "*", ENTRY_FIELD, text),
@@ -172,11 +158,9 @@ def log_commands(future_id, entry):
 
 
 def append_log_entry(redis_client, request_id, future_id, entry):
-    """Append `entry` to the call's log stream, keeping it within MAX_LOG_ENTRIES and
-    MAX_LOG_BYTES and counting dropped entries in the future's `logs_dropped` field. The
-    newest are kept: a call's last lines say most about how it ended. Nothing is written
-    once cleanup has locked the request. Runs as the `append_log` function of the
-    `canyonos` Redis function library (redis_client.FUNCTION_LIBRARY)."""
+    """Append `entry` to the call's log stream with the `append_log` Redis function, keeping
+    its newest MAX_LOG_ENTRIES and MAX_LOG_BYTES and counting dropped entries in the
+    future's `logs_dropped` field. Writes nothing once cleanup has locked the request."""
     call_function(
         redis_client.client,
         "append_log",

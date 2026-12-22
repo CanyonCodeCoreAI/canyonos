@@ -7,8 +7,7 @@ import os
 import subprocess
 import time
 
-# Where a container sees the Docker engine it is handed, and the alias a host without
-# a unix socket of its own (Docker Desktop's named pipe on Windows) still serves.
+# A container's path to its Docker engine; Docker Desktop serves it on Windows too.
 DOCKER_SOCKET = "/var/run/docker.sock"
 
 DOCKER_QUICK_TIMEOUT = 15
@@ -20,11 +19,9 @@ DOCKER_RETRY_DELAY = 0.5
 
 
 def run_docker(argv, *, timeout, action, check=False, env=None, input=None):
-    """Run Docker with a bounded wait and a user-facing failure message. Docker writes
-    UTF-8 whatever the console's code page is, so its output is read as that. `input`
-    goes to its standard input: the way to hand a container a secret, which `ps` never
-    shows, unlike an argument. It is sent as UTF-8 bytes, as written: a text-mode pipe
-    on Windows would turn each newline into CRLF, which a shell script fails on."""
+    """Run Docker with a bounded wait and a user-facing failure message, reading its
+    output as UTF-8. `input`, such as a secret, goes to its standard input as UTF-8
+    bytes, so Windows keeps each newline as it is."""
     try:
         if input is None:
             result = subprocess.run(
@@ -67,11 +64,8 @@ def run_docker(argv, *, timeout, action, check=False, env=None, input=None):
 def cleanup_docker(
     argv, *, action, missing_text=None, timeout=DOCKER_CLEANUP_TIMEOUT, env=None
 ):
-    """Run a cleanup command, retrying once and returning its final result.
-
-    A missing resource is already clean. Other failures are returned so callers
-    can continue cleaning independent resources and report them together.
-    """
+    """Run a cleanup command, retrying once, and return its final result. A missing
+    resource counts as clean; other failures are returned for the caller to report."""
     last_error = None
     for attempt in range(DOCKER_CLEANUP_RETRIES + 1):
         try:
@@ -131,8 +125,6 @@ def active_docker_socket():
 
 
 def mounted_docker_socket():
-    """The socket a container is handed at `DOCKER_SOCKET` to reach the engine plain
-    `docker` calls reach here: the real one behind the active context, not the alias,
-    which another app can point at a different engine; the alias itself when this
-    machine has no unix socket to name."""
+    """The socket a container gets at `DOCKER_SOCKET`: the real one behind the active
+    context, else the alias itself."""
     return active_docker_socket() or DOCKER_SOCKET

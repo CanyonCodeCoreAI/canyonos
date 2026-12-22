@@ -1,22 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""
-Which agents each agent of a workflow can call, read from its code without running
-it. `put-workflow` (workspace_jobs.py) reads it from each upload, and the CanyonOS API
-keeps it with the workflow and answers it at
-`GET /v1/workflow-groups/<workflow_group_id>/workflows/<workflow_id>/graph`.
-
-Why reading is enough: in every agent's image, `canyonos deploy` overwrites each
-other agent's entrypoint with a generated stub of the same class name
-(`canyonos_core.stub_generator`). So an agent reaches another only by importing
-that agent's class from its entrypoint module, and every such import is in the
-code. What reading can't tell is whether a call runs (a branch not taken), how
-many times (a fan-out), or the order beyond one call taking another's result:
-those are what a request's trace shows.
-
-Pure standard library and the config's YAML: it never imports the workflow's code.
-"""
+"""Which agents each workflow agent can call, read from its code without running it.
+`put-workflow` reads it from each upload, and the CanyonOS API serves it at
+`GET /v1/workflow-groups/<workflow_group_id>/workflows/<workflow_id>/graph`."""
 
 import ast
 import os
@@ -30,8 +17,7 @@ from canyonos_core.schema import CONFIG_PATH
 GRAPH_VERSION = 1
 # Calls that load modules by name: what they reach only running the code can tell.
 _DYNAMIC_IMPORTS = {"__import__", "import_module"}
-# Calls with which agent code asks the person who sent the request and waits for the
-# answer (controller/utils/human_input.py): `input()` is the builtin's own name.
+# Calls that ask the requester and wait for the answer, besides the builtin `input()`.
 _ASKING_CALLS = {"interrupt", "ask_human"}
 # `try` statements: `try ... except*` is its own node from Python 3.11.
 _TRY_STATEMENTS = (ast.Try, getattr(ast, "TryStar", ast.Try))
@@ -208,8 +194,7 @@ class _Reader:
         imports, to read next."""
         # Local names bound to an agent's class, and to a module (as its dotted parts).
         classes, modules, next_files, libraries = {}, {}, [], set()
-        # Names of the workflow's own functions and classes: their modules are
-        # rewritten too, so a call to one passes an agent's result on unresolved.
+        # The workflow's own functions and classes, which get agent results unresolved.
         own = {
             node.name
             for node in ast.walk(tree)
@@ -231,8 +216,7 @@ class _Reader:
                     if agent is not None:
                         classes[local] = agent
                         continue
-                    # `from agents import review_agent`: a module, read through
-                    # its attributes.
+                    # `from agents import review_agent`: a module, read by attribute.
                     submodule = _module_file(self.root, parts + [alias.name])
                     if submodule is not None:
                         modules[local] = parts + [alias.name]
@@ -247,8 +231,7 @@ class _Reader:
                         continue
                     if module not in self.stubs:
                         next_files.append(module)
-                    # `import agents.review` binds `agents`; the rest is read from
-                    # the attribute chain.
+                    # `import agents.review` binds `agents`; read the rest by attribute.
                     if alias.asname:
                         modules[alias.asname] = parts
                     else:
@@ -286,8 +269,7 @@ class _Reader:
                     return self._agent_named(module, chain[-1])
             return None
 
-        # Names and `self.<name>` attributes set to an agent's object anywhere in
-        # the file: read once, whatever the order, the way a reader would.
+        # Names and `self.<name>`s set to an agent's object anywhere in the file.
         objects = {}
         for node in ast.walk(tree):
             if isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(
@@ -330,21 +312,10 @@ class _Reader:
         return next_files
 
     def _read_calls(self, path, function, callee_of, own, libraries):
-        """Each call in `function` to another agent, with the earlier calls it
-        can't start before:
-
-        - `waits_on`: those whose results it takes as an argument, as the Future
-          itself or as anything made from it (`load(future.value())`, a field
-          of that, a name set to it).
-        - `after`: those whose results this function already used before making
-          it, so it runs after them even when it takes none of their results.
-          CanyonOS waits for a result at the first line that uses it (an index,
-          an attribute such as `.value()`, an operator or comparison, an `if`,
-          `for` or f-string, a library call), and passes it on unresolved to an
-          agent or the workflow's own functions (RUNTIME_CONTRACT.md). Read in
-          source order: a use in a branch not taken counts as waited on."""
-        # The calls whose results each name (or `self.<name>`) holds, the call
-        # each agent call node is, and the calls waited on so far.
+        """Each call in `function` to another agent and the earlier calls it waits for:
+        `waits_on`, whose results it takes in any form, and `after`, whose results this
+        function used before it, read in source order with every branch counted."""
+        # Results each name holds, each agent call's id, and calls waited on so far.
         results, call_ids, waited = {}, {}, set()
         conditional = _conditional_nodes(function)
 
@@ -400,9 +371,7 @@ class _Reader:
             if isinstance(node, ast.Call):
                 callee = callee_of(node)
                 if callee is None:
-                    # A library call (`print(x)`, `json.dumps(x)`) gets the results,
-                    # inside its arguments too. The workflow's own functions, and a
-                    # method on an object (`results.append(x)`), get them unresolved.
+                    # Library calls get the results; own functions and methods don't.
                     func = node.func
                     root = func
                     while isinstance(root, ast.Attribute):
@@ -473,11 +442,8 @@ def _object_key(target):
 
 
 def _conditional_nodes(function):
-    """The ids of the nodes in `function`'s own body that run only on some paths: the
-    branches of an `if`, a conditional expression or a `match`, a loop's body and
-    `else`, an `except` handler or a `try`'s `else`, the operands of `and`/`or` after
-    the first, and a comprehension's elements. Functions defined inside it are read on
-    their own."""
+    """The ids of the nodes in `function`'s own body that run only on some paths.
+    Functions defined inside it are read on their own."""
     found = set()
 
     def mark(nodes):

@@ -1,13 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Shapes spans, metric samples and logs into records of the CanyonOS API's database tables
-and writes them there.
-
-The database is optional, so a write never raises: a database that cannot be reached
-is reported once and tried again later. Each write returns whether its records are
-stored, so a caller can keep them until they are.
-"""
+"""Shapes spans, metric samples and logs into records of the CanyonOS API's database
+tables and writes them there. A write never raises: an unreachable database is
+reported once and tried again later. Each write returns whether its records are stored."""
 
 import logging
 import os
@@ -32,8 +28,7 @@ logger = logging.getLogger(__name__)
 API_DATABASE_URL = os.environ.get("DATABASE_URL")
 # How long a database that did not answer is left alone before the next attempt.
 RETRY_SECONDS = 30
-# Errors that pass once the API finishes an upgrade or a failover: a missing table or
-# column, a missing grant, or a read-only database. Records are kept for these.
+# Errors that pass once the CanyonOS API finishes an upgrade or a failover; records are kept.
 _NOT_READY_ERRORS = (
     psycopg.errors.UndefinedTable,
     psycopg.errors.UndefinedColumn,
@@ -163,17 +158,11 @@ _last_sample_time = {}
 
 
 def _write(records, *statements):
-    """Run each SQL statement with the JSON array of `records` as its one parameter, all
-    in one transaction on the shared connection, for one caller at a time. A database
-    that does not answer is tried three times, then left alone for RETRY_SECONDS.
-
-    Returns False when the database did not answer, so the records are not stored and
-    the caller still has them. Returns True when they are stored, when there is no
-    database to store them in, and when the database refused them: sending the same
-    records again would be refused again."""
+    """Run each SQL statement with the JSON array of `records` as its one parameter, in one
+    transaction, one caller at a time; a database that does not answer is tried three
+    times. False when it did not answer or is not ready yet: the caller keeps the records."""
     global _connection, _reachable, _retry_at
-    # No address means no CanyonOS API database to write to: the operator sets it empty on
-    # Kubernetes, whose CanyonOS API gets telemetry from the collector over OTLP.
+    # Empty on Kubernetes, where the CanyonOS API gets telemetry from the collector.
     if not API_DATABASE_URL:
         return True
     with _lock:
@@ -183,9 +172,7 @@ def _write(records, *statements):
         for attempts_left in (2, 1, 0):
             try:
                 if _connection is None or _connection.closed:
-                    # A database that stops answering mid-connection fails a write
-                    # within about 10 s, instead of holding the Global Controller's
-                    # poll loop for the kernel's 15 minutes.
+                    # A write fails within about 10 s when the database stops answering.
                     _connection = psycopg.connect(
                         API_DATABASE_URL,
                         connect_timeout=2,
@@ -194,7 +181,7 @@ def _write(records, *statements):
                         keepalives_interval=5,
                         keepalives_count=3,
                         tcp_user_timeout=10_000,
-                        # PGlite runs every connection on one session, where other Global Controllers' prepared statement names clash.
+                        # PGlite shares one session, where prepared statement names clash.
                         prepare_threshold=None,
                     )
                 with _connection.transaction():
@@ -213,8 +200,6 @@ def _write(records, *statements):
                 _reachable = False
                 stored = False
             except _NOT_READY_ERRORS as error:
-                # The table is missing or read-only for now, as during an upgrade or
-                # a failover. The records stay in Redis and are sent again later.
                 _retry_at = time.monotonic() + RETRY_SECONDS
                 logger.warning(
                     "The CanyonOS API's database can't take telemetry yet. Spans and "

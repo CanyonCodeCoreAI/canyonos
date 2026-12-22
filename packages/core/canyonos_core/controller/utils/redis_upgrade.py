@@ -1,15 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""A Redis an older CanyonOS started on this machine, before Redis users
-(redis_users.py): it has one password, for its default user, and no ACL file. The
-Global Controller replaces it with a Redis that has users, and moves its keys over
-(global_controller.py, _take_down_old_redis).
-
-Its keys are copied by type, not with DUMP and RESTORE or its RDB file: an older
-CanyonOS ran `redis:alpine`, which may be a newer Redis than REDIS_IMAGE, whose data
-files and DUMP payloads REDIS_IMAGE can't read.
-"""
+"""A Redis an older CanyonOS started on this machine, with one password and no ACL file,
+which the Global Controller replaces with one that has users. Its keys are copied by
+type, as REDIS_IMAGE may not read a newer Redis's DUMP payloads."""
 
 import json
 from typing import NamedTuple, Optional
@@ -77,8 +71,7 @@ def client(old, host):
 
 def read_keys(source):
     """Every key of the redis-py client `source`'s Redis, as (key, type, value,
-    milliseconds left or -1): a string's bytes, a hash's or a sorted set's dict, a list's
-    or a set's list. A key that expires while it is read is left out. Raises
+    milliseconds left or -1); a key that expires meanwhile is left out. Raises
     RuntimeError for a type it can't copy."""
     keys = []
     for batch in _batches(source.scan_iter(count=_BATCH)):

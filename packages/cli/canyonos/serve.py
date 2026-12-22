@@ -39,14 +39,8 @@ from .stack import (
 
 def register_with_api(state: dict, *, required: bool = False) -> None:
     """Register the workflow group `state` records with the CanyonOS API, whether or not
-    its Global Controller runs yet, and say so in the terminal. `canyonos deploy` needs
-    it (`required`): the status, `canyonos curl` and the dashboard read the workflow
-    group's Redis through the API, so a failure raises RuntimeError. Otherwise, as for
-    `canyonos serve`'s registration again, a failure only warns.
-
-    Temporary: revisit with the workflow-key design in CAN-521 (the api should not hold
-    per-workflow Redis addresses).
-    """
+    its Global Controller runs yet. A failure raises RuntimeError when `required`, else
+    only warns."""
     try:
         registered = register_workflows(state)
     except RegistrationError as e:
@@ -64,10 +58,9 @@ def register_with_api(state: dict, *, required: bool = False) -> None:
 
 
 def _register_running_workflows() -> None:
-    """Register this folder's workflow group with the CanyonOS API again when its deploy
-    runs, for `canyonos serve`, whose new API container must join its network again.
-    A folder with no readable deploy state or no running deploy has nothing to
-    register, so it is skipped without a word."""
+    """Register this folder's running workflow group with the CanyonOS API again, for
+    `canyonos serve`, whose new API container must rejoin its network. Does nothing
+    without a readable deploy state or a running deploy."""
     try:
         state = load_state()
     except (FileNotFoundError, RuntimeError):
@@ -102,11 +95,7 @@ def serve_stack(
 ) -> ServeResult:
     """Bring `services` of the local stack up, reporting progress, with the `renewed`
     services in new containers and the API serving HTTPS when `https`. Returns the
-    stack's result.
-
-    Phases drive the spinner while the stack comes up; the trace itself is
-    only printed when something fails and the user needs to see how far it got.
-    """
+    stack's result."""
     trace = []
     configured_port = dashboard_port(deployment_config_path())
     starting = (
@@ -181,13 +170,9 @@ def _start_api(renewed: tuple[str, ...], https: bool) -> None:
 
 
 def ensure_api(https: bool) -> bool:
-    """Bring up the database and the CanyonOS API for a command that runs or stops a
-    deploy on Docker: one running on this machine's deploy key and the image this CLI
-    uses, serving HTTPS when `https` and only then, is kept, else it starts in a new
-    container, so it restarts only after an upgrade or for a deploy that turns HTTPS on
-    or off, never for a workflow group's key. Then check it answers `/v1`. Returns
-    whether the API was down; raises RuntimeError when it can't start or answers no
-    `/v1`."""
+    """Start the database and CanyonOS API for a Docker deploy command, unless one runs
+    with this machine's deploy key, this CLI's image and HTTPS only if `https`. Returns
+    whether it was down; raises RuntimeError when it can't start or answer `/v1`."""
     try:
         with stack_lock():
             api_up = running_api_port() is not None
@@ -225,9 +210,7 @@ def _controller_exists(state: dict) -> bool:
 def start_api_if_down(state: dict) -> None:
     """For a command that only reads a deploy: start the CanyonOS API, as it was last
     started, when it is down and the Global Controller container `state` records is
-    on this machine; a running API is never replaced, since another command may be
-    using it. One that won't start only warns: the request that follows says it can't
-    reach it."""
+    on this machine."""
     try:
         with stack_lock():
             if running_api_port() is not None or not _controller_exists(state):

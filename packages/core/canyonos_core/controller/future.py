@@ -55,8 +55,7 @@ try:
 except ImportError:
     import canyonos_request_end as request_end
 
-# How often a wait reads Redis anyway, for a value written by another process. A value
-# this process's local controller writes wakes it at once (notify_result).
+# How often a wait rereads Redis; this process's local controller wakes it at once.
 RESULT_RECHECK_SECONDS = 1.0
 # How often a wait that counts running time reads its request's clock.
 CLOCK_RECHECK_SECONDS = 30.0
@@ -169,15 +168,9 @@ def _request_clock(redis_client, request_id):
 def wait_for_result(
     redis_client, future_id, request_id, timeout=None, running_time=False
 ):
-    """Wait for a future's result in Redis and return it. Raises AgentCallError with the
-    future's error once it failed, or once cleanup has locked `request_id` with no result
-    written, and TimeoutError after `timeout` seconds (None: no limit). Reads Redis when
-    woken and once every RESULT_RECHECK_SECONDS otherwise. While Redis cannot be reached,
-    it keeps waiting until `timeout`, so an outage alone fails no call.
-
-    With `running_time`, `timeout` counts only the request's running time: time its
-    request spends waiting on a person, by the Global Controller's clock, is added back,
-    and it never times out while a question waits."""
+    """Wait for a future's result in Redis and return it. Raises AgentCallError once it
+    failed or cleanup locked `request_id` with no result, and TimeoutError after `timeout`
+    seconds; with `running_time`, time spent waiting on a person does not count."""
     key = f"future:{future_id}"
     # Registered before the first read, so a value written in between still wakes it.
     arrived = threading.Event()
@@ -192,8 +185,7 @@ def wait_for_result(
         unreachable = False
         while True:
             try:
-                # With a deadline, each read is tried once, so an outage cannot hold a
-                # read past the deadline. The loop itself waits the outage out.
+                # With a deadline, each read is tried once; the loop waits an outage out.
                 with impatient() if deadline is not None else nullcontext():
                     error = redis_client.hget(key, "error")
                     failed = str(redis_client.hget(key, "failed")) == "1"
@@ -278,22 +270,18 @@ import local_controller_pb2_grpc
 
 logger = logging.getLogger(__name__)
 
-# Every Future this process holds. While it is empty, rewritten agent code skips
-# looking through call arguments for Futures (see lazy_values).
+# Every Future this process holds; while it's empty, lazy_values skips looking for them.
 LIVE_FUTURES = weakref.WeakSet()
 
 _NOT_RESOLVED = object()
 
-# How many numbers a call tries for its ID before it takes a random one. Two identical
-# calls from the same parent in different processes can both try the same number.
+# How many numbers a call tries for its ID before it takes a random one.
 CALL_ID_TRIES = 64
-# How many parents' call numbers a process keeps; the oldest are dropped past it. Worker
-# processes the agent starts never hear that a parent finished (forget_calls_of).
+# How many parents' call numbers a process keeps; the oldest are dropped past it.
 MAX_TRACKED_PARENTS = 10_000
 # How long a workflow's max_reruns is used before it is read again.
 RERUN_LIMIT_CACHE_SECONDS = 30
-# The failures of a call that ran on a replica that was lost, or found none running. A
-# run of its parent after the first sends such a call again instead of reusing them.
+# Failures from a lost replica or none running; a parent's rerun sends such a call again.
 LOST_REPLICA_ERRORS = frozenset({REPLICA_REMOVED_ERROR, NO_RUNNING_REPLICA})
 
 # By parent future, oldest first: the next number of each call it makes (call_digest).
@@ -329,9 +317,8 @@ def max_reruns(client, agent_name):
 
 
 def call_digest(agent_name, method, args_json):
-    """What makes two calls the same call: the agent, the method and the arguments. A
-    question leaves out its `timeout_seconds`, since a review asks with the time it has
-    left, which differs when its call runs again."""
+    """What makes two calls the same call: a hash of the agent, the method and the
+    arguments, leaving out a question's `timeout_seconds`."""
     if agent_name == PERSON_AGENT_NAME:
         try:
             args = json.loads(args_json)
@@ -344,9 +331,8 @@ def call_digest(agent_name, method, args_json):
 
 
 def call_id(parent, digest, number):
-    """The ID of the `number`th call `digest` that `parent` makes. The same in every
-    run of `parent`, so a run after its replica was lost finds the calls the earlier
-    run made. 64-bit, as an OTel span_id."""
+    """The ID of the `number`th call `digest` that `parent` makes, the same in every run
+    of `parent`. 64-bit, as an OTel span_id."""
     return hashlib.sha256(f"{parent}\0{digest}\0{number}".encode()).hexdigest()[:16]
 
 
@@ -369,10 +355,9 @@ def forget_calls_of(parent):
 
 
 def future_refs(args, is_future):
-    """Find every Future in a call's arguments, at any depth of dicts, lists and
-    tuples. Return the arguments as JSON can carry them, with each Future replaced by
-    its id, and one entry per Future: its path from the argument name down and its
-    declared return type."""
+    """Find each Future in a call's args, at any depth of dicts, lists and tuples.
+    Return the args with each Future as its id, and per Future its path from the
+    argument name down and its declared return type."""
     refs = []
 
     def encode(value, path):
@@ -402,7 +387,6 @@ def _json_key(key):
         return key
 
 
-# defines the future object which will be returned by each function call
 class Future(object):
     """Handle to an agent call running in the background; `value()` blocks until its
     result is in Redis. Pass it to another agent call and that call waits for it."""
@@ -413,12 +397,6 @@ class Future(object):
         patient=True,
     )
 
-    # Defaults for a Future rebuilt without __init__, such as by a test.
-    returns = None
-    _typed = _NOT_RESOLVED
-    waited_at = None
-
-    # Single local controller connection, shared across all futures
     _lc_host = os.environ.get("CANYONOS_LC_HOST", "localhost")
     _lc_port = os.environ.get("CANYONOS_LC_PORT", "50051")
     _channel = None
@@ -435,19 +413,11 @@ class Future(object):
         return cls._stub
 
     def __init__(self, parent, agent_name, method, args=None, returns=None):
-        """
-        parent: parent future
-        agent_name: agent to be called
-        method: method to be called on that agent
-        args: arguments to be passed to the method
-        returns: the method's declared return type, such as "dict", which the
-            result is turned back into when it's used (see `resolved`)
-        """
+        """`returns`: the method's declared return type, such as "dict", which
+        `resolved` turns the result back into."""
 
-        # The request_id of the call this code runs in, from the thread-local context
         self.request_id = canyonos_context.get_request_id()
 
-        # this provides the funtionality we need to execute
         self.funtionality = None
         self.executor = None
         self.result = None
@@ -456,6 +426,7 @@ class Future(object):
         self.method = method
         self.returns = returns
         self._typed = _NOT_RESOLVED
+        self.waited_at = None
         args = args or {}
         # Send each Future arg, at any depth, as its id, with where it sits for the
         # controller to put its result back. future_args keeps the top-level names.
@@ -476,15 +447,12 @@ class Future(object):
                     ) from None
             raise
         self.children = []
-        # The value goes back to the caller and to every consumer: each replica this
-        # future was passed to as an argument (see LocalController._fan_out_to_consumers).
+        # The replicas this future was passed to as an argument, which also get its value.
         self.consumers = []
-        # If a future is calculated, this flag will be true
         self.calculated = False
         # Why the local controller refused the call instead of queueing it, if it did.
         self.refusal = None
-        # The record of this same call from an earlier run of its parent, when the
-        # parent runs again after its replica was lost and this call was made before.
+        # This call's record from an earlier run of its parent, when that run made it too.
         self.reused = None
         # Only a call whose own run may run again needs an ID its next run finds.
         if (
@@ -497,14 +465,12 @@ class Future(object):
         ):
             self.id, self.reused = self._claim_id(args_json)
         else:
-            # 64-bit because this id doubles as the OTel span_id.
+            # 64-bit: this id is also the OTel span_id, which is 64-bit.
             self.id = secrets.token_hex(8)
         LIVE_FUTURES.add(self)
         if self.reused is not None:
             self._reuse(self.reused)
             return
-        # Store scalar fields in a Redis Hash: future:<id>, and register it under its
-        # request so the Global Controller deletes it when it cleans up the request.
         fields = {
             "id": self.id,
             "request_id": self.request_id or "",
@@ -519,13 +485,9 @@ class Future(object):
         self._submit_request(fields=fields)
 
     def _reuse(self, record):
-        """Use `record`, this same call made by an earlier run of the parent:
-        - finished: value() reads its outcome, and nothing is called again;
-        - failed only because its replica was lost or none ran: it is sent again,
-          within its workflow's max_reruns;
-        - still open: it is sent again, and the Local Controller follows it where it
-          runs when that replica is still up, takes a waiting question over, or runs
-          it again when its replica was lost (LocalController._follow_running_call)."""
+        """Use `record`, this call as an earlier run of the parent made it: reuse its
+        outcome once finished; send it again when still open, or when it failed only for
+        a lost replica and is within max_reruns (LocalController._follow_running_call)."""
         failed = str(record.get("failed")) == "1"
         lost = failed and record.get("error_name") in LOST_REPLICA_ERRORS
         if record.get("result") is not None or (failed and not lost):
@@ -547,8 +509,7 @@ class Future(object):
                     reruns + 1,
                 )
                 return
-            # Open again before it is sent, so value() waits for the new run instead
-            # of reading the old failure.
+            # Reopened before it is sent, so value() waits for the new run.
             reopened = write_unless_locked(
                 self.redis.client,
                 self.request_id,
@@ -579,10 +540,9 @@ class Future(object):
         self._submit_request(rerun=True)
 
     def _claim_id(self, args_json):
-        """This call's ID, the same in every run of its parent (call_id), claimed in
-        Redis so no other call takes it, and the earlier run's record of the same call
-        when the parent runs again and made it before; None otherwise. Raises
-        AgentCallError when the request already finished."""
+        """This call's ID, the same in every run of its parent (call_id) and claimed in
+        Redis, and the earlier run's record of the call when that run made it too, else
+        None. Raises AgentCallError when the request already finished."""
         digest = call_digest(self.agent_name, self.method, args_json)
         run = canyonos_context.get_run()
         for _ in range(CALL_ID_TRIES):
@@ -604,15 +564,13 @@ class Future(object):
                 return future_id, None
             if run:
                 record = self.redis.hgetall(f"future:{future_id}")
-                # The ID is made from the arguments, so the same agent and method mean
-                # the same call, even once the Global Controller dropped its `args`.
+                # The ID comes from the arguments: the same agent and method mean the same call.
                 if (record.get("service"), record.get("method")) == (
                     self.agent_name,
                     self.method,
                 ) and self._claim_for_run(future_id, run):
                     return future_id, record
-            # Taken by the same call made at once in another process, or by an earlier
-            # run's call this run never wrote fully: the next number is free.
+            # Taken by the same call in another process, or not one to reuse: try the next.
         logger.warning(
             "%s.%s took a random ID: the first %d were taken",
             self.agent_name,
@@ -638,9 +596,8 @@ class Future(object):
         return int(claimed) == 1
 
     def _submit_request(self, fields=None, rerun=False):
-        """Write this call's record, `fields`, and send the call to the local
-        controller. With `rerun`, the call was made by an earlier run of its parent and
-        is still open: its record stays, and the call is sent again as it is. Raises
+        """Write this call's record, `fields`, and send the call to the local controller;
+        with `rerun`, send an earlier run's still-open call again as it is. Raises
         AgentCallError when the request already finished."""
         stub = self._get_stub()
         if fields is not None:
@@ -656,8 +613,6 @@ class Future(object):
                     f"{self.agent_name}.{self.method} was not called."
                 )
 
-        # Send the whole future hash as the request payload -- args and the id/method fields
-        # are overridden below since the hash stores args are JSON-encoded (the executor needs the real dict)
         request_data = dict(self.redis.hgetall(self._key()))
         request_data["future_id"] = request_data.pop("id")
         request_data["function"] = request_data.pop("method")
@@ -665,9 +620,7 @@ class Future(object):
         request_data["future_args"] = self.future_args
         request_data["future_refs"] = self.future_refs
         if rerun:
-            # The call's own calls may be recorded too, so it reuses them (_claim_id).
-            # A new token per send: the replica's duplicate check drops only a resend
-            # of this same send, not this send after an earlier one of the call.
+            # A new token per send, so the replica's duplicate check drops only its resends.
             request_data["rerun"] = secrets.token_hex(4)
 
         request = local_controller_pb2.JsonResponse(response=json.dumps(request_data))
@@ -711,8 +664,7 @@ class Future(object):
                 # A root call that was never sent still needs its request cleaned up.
                 if self.request_id and not self.parent:
                     self.redis.sadd("request:completed", self.request_id)
-            except Exception as record_error:
-                # Never let the failure-recording path itself raise out of the constructor.
+            except Exception as record_error:  # noqa: BLE001
                 logger.error(
                     "Failed to record submission failure for future %s: %s",
                     self.id,
@@ -727,15 +679,12 @@ class Future(object):
             self.refusal = reply.get("refused")
 
     def _key(self):
-        """Redis key for this future's hash."""
         return f"future:{self.id}"
 
     def _children_key(self):
-        """Redis key for this future's children set."""
         return f"future:{self.id}:children"
 
     def _consumers_key(self):
-        """Redis key for this future's consumers set."""
         return f"future:{self.id}:consumers"
 
     def _poll_redis(self):
@@ -750,13 +699,8 @@ class Future(object):
         return self.result
 
     def value(self, timeout=None, running_time=False):
-        """
-        This method will block until the value is computed or the timeout is reached.
-        Returns immediately if the result is already available locally.
-        Waits for the result in Redis (see wait_for_result, which also says what
-        `running_time` does). The first call records its time on the parent's record,
-        as `waited:<id>`, for the parent's span.
-        """
+        """Block until the result is in or `timeout` passes (see wait_for_result). The
+        first call records its time on the parent's record, for the parent's span."""
         if self.parent and self.waited_at is None:
             self.waited_at = time.time_ns()
             write_unless_locked(
@@ -782,17 +726,12 @@ class Future(object):
                 f"{self.agent_name}.{self.method} did not finish within {timeout} seconds"
             ) from None
         self.calculated = True
-
-        # Note: consumer fan-out is handled entirely by the local controllers at
-        # result-write time (see LocalController._fan_out_to_consumers). value()
-        # is now purely a top-level pull for whoever holds the root future.
         return self.result
 
     def resolved(self, timeout=None, running_time=False):
-        """Wait like `value()`, but return the result as its declared type: a `dict`
-        for a function declared to return `dict`, not its JSON text. Agent code reaches
-        this without calling it: CanyonOS rewrites agent modules so any line that uses
-        a Future uses this instead (see lazy_values)."""
+        """Wait like `value()`, but return the result as its declared type, such as a
+        `dict` rather than its JSON text. Rewritten agent code calls this wherever it
+        uses a Future (see lazy_values)."""
         if self._typed is _NOT_RESOLVED:
             self._typed = convert_result(
                 self.value(timeout=timeout, running_time=running_time), self.returns
@@ -809,18 +748,10 @@ class Future(object):
         call = f"{getattr(self, 'agent_name', '?')}.{getattr(self, 'method', '?')}"
         return f"<Future {call} {getattr(self, 'id', '?')}>"
 
-    # def __call__(self, timeout=None):
-    #     """Allow calling the future directly to get the value, e.g. future()."""
-    #     return self.value(timeout)
-
     def is_available(self):
-        """
-        This method will return True if the value is computed, False otherwise.
-        """
         return self.result is not None
 
     def _get_consumers(self):
-        """Return the list of consumers from Redis."""
         return self.redis.smembers(self._consumers_key())
 
     def _notify_consumers(self):
@@ -853,19 +784,16 @@ class Future(object):
                 )
 
     def _add_consumer(self, consumer):
-        """Add a consumer."""
         self.consumers.append(consumer)
         self.redis.sadd(self._consumers_key(), consumer)
 
     def _remove_consumer(self, consumer):
-        """Remove a consumer."""
         self.consumers.remove(consumer)
         self.redis.srem(self._consumers_key(), consumer)
 
 
 def _reset_after_fork():
-    # The parent's channel may be mid-call on another thread, and its Redis pool lock may
-    # have been copied while held, which deadlocks the child's first write.
+    # A channel or Redis lock copied mid-use from the parent can deadlock the child.
     Future._stub = None
     Future.redis = RedisClient(
         host=os.environ.get("CANYONOS_REDIS_HOST", "localhost"),

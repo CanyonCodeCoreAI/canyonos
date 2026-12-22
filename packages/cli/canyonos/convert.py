@@ -1,16 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""
-Logic for `canyonos convert`: install the CanyonOS skill on a coding agent,
-then launch that agent with a prompt to apply it to the current workflow.
-
---agent/--scope/-y replace the two menus, so the command also runs where there
-is no tty, and -y is the unattended form whether or not one is attached. The
-command's exit status is the port's: the agent can end its session having asked
-a question nobody answered, so what the port produced is checked here with
-`canyonos validate` rather than taken on trust.
-"""
+"""Logic for `canyonos convert`: install the CanyonOS skill on a coding agent, run it on
+this workflow, then check the result with `canyonos validate`."""
 
 import os
 import shutil
@@ -32,8 +24,7 @@ SKILL_REF = env.PROD_SKILL_REF
 SKILL_NAME = "converting-to-canyonos"
 SKILL_PATH = f"skills/{SKILL_NAME}"
 
-# Where the skill comes from: the ref above for a released CLI, or a directory
-# in a developer's checkout.
+# The skill's source: the ref above for a released CLI, or a checkout's directory.
 SKILL_SOURCE = env.skill_source
 
 REPO_URL = f"https://github.com/{SKILL_OWNER}/{SKILL_REPO}"
@@ -45,8 +36,7 @@ def _tree_url(ref):
 
 
 def _tarball_url(ref):
-    # Bare ref, not refs/heads/<ref>: codeload resolves a branch, a tag or a
-    # commit from this form, where the refs/heads/ one 404s for a tag.
+    # A bare ref: codeload resolves a branch, tag or commit; refs/heads/ 404s for a tag.
     return f"https://codeload.github.com/{SKILL_OWNER}/{SKILL_REPO}/tar.gz/{ref}"
 
 
@@ -309,10 +299,6 @@ def _fetch_with_git(dest, ref):
 
 
 def _fetch_with_tarball(dest, ref):
-    """Stdlib-only fallback: pull the ref's tarball and keep the skill members.
-
-    Needs no external tool at all, at the cost of downloading the whole repo.
-    """
     prefix = f"{SKILL_PATH}/"
     with tempfile.TemporaryDirectory() as tmp:
         archive = os.path.join(tmp, "repo.tar.gz")
@@ -327,8 +313,7 @@ def _fetch_with_tarball(dest, ref):
         found = False
         with tarfile.open(archive, "r:gz") as tar:
             for member in tar.getmembers():
-                # Drop the archive's own top-level directory, whose name
-                # depends on how GitHub mangles the ref.
+                # Drop the archive's top folder, named by how GitHub mangles the ref.
                 _, _, path = member.name.partition("/")
                 if not path.startswith(prefix) or not member.isfile():
                     continue
@@ -380,14 +365,11 @@ FETCH_STRATEGIES = (
 def _install_skill(dest, source=SKILL_SOURCE):
     """Install the skill into `dest` from `source` -- an existing directory to
     copy, otherwise a git ref to fetch. Returns True on success."""
-    # `isdir` alone would read the production ref as a path in any workflow that
-    # happens to have a directory of that name next to it.
+    # Not `isdir` alone: a workflow may have a folder named like the production ref.
     if source != SKILL_REF and os.path.isdir(source):
         try:
             _copy_from_directory(source, dest)
         except OSError as error:
-            # An explicit local source is not something to quietly fall back
-            # from: the fetch strategies would install a different skill.
             ui.fail(f"Could not copy the CanyonOS skill from {source} to {dest}.")
             ui.hint(str(error))
             return False
@@ -410,13 +392,6 @@ def _install_skill(dest, source=SKILL_SOURCE):
 
 
 def _launch_agent(agent: str, prompt: str, log_path: str | None) -> int | None:
-    """Run the agent over `prompt`. Returns its exit status, or None if
-    there was no agent to run.
-
-    Without `log_path`, the agent owns the screen with its own TUI. With one it runs
-    unattended, writing its transcript to `log_path` since nobody is watching, and is
-    told as much in the prompt so it stops posing questions into an empty room.
-    """
     spec = AGENTS[agent]
     if not shutil.which(spec["cli"]):
         ui.fail(f"`{spec['cli']}` not found on PATH; install {spec['label']} first.")
@@ -425,8 +400,6 @@ def _launch_agent(agent: str, prompt: str, log_path: str | None) -> int | None:
     if log_path:
         prompt += UNATTENDED_NOTE
     argv = [spec["cli"], *spec["unattended" if log_path else "attended"], prompt]
-    # No check=True: the agent exiting non-zero (including the user quitting it)
-    # is an ordinary outcome, not something to raise a traceback over.
     if not log_path:
         return subprocess.run(argv, check=False).returncode
     os.makedirs(os.path.dirname(log_path), exist_ok=True)
@@ -436,15 +409,6 @@ def _launch_agent(agent: str, prompt: str, log_path: str | None) -> int | None:
 
 
 def _report_port() -> bool:
-    """Say whether the port landed, and answer True only when it did.
-
-    The verdict is the skill's own step 4 -- `canyonos validate` exiting 0 over
-    the `.canyon` in this directory -- so a session that stopped early fails here
-    instead of passing for having exited cleanly. Unverifiable is a failure too,
-    since convert cannot call a port complete on evidence it never saw, but it is
-    reported as one: the validator has already said why it could not run, and
-    there are no findings to go looking for.
-    """
     if not os.path.isdir(CANYON_DIR):
         ui.fail(f"Conversion incomplete: no {CANYON_DIR}/ was produced.")
         return False
@@ -467,13 +431,6 @@ def run_convert(
     yes: bool = False,
     install_only: bool = False,
 ) -> bool:
-    """Install the skill, hand the port to a coding agent, then check its work.
-
-    True only if the agent ran to completion and the `.canyon` it left validates.
-    A session that died says nothing about a `.canyon` an earlier run may have left
-    in the directory, so it fails without consulting it. With `install_only`, stop
-    once the skill is installed.
-    """
     if not yes and (agent is None or scope is None) and not can_prompt():
         ui.fail("`canyonos convert` needs a terminal for the agent and scope menus.")
         ui.hint(

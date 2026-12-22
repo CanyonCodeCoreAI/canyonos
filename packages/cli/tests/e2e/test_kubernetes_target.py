@@ -2,14 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """The commands of a `target: kubernetes` workflow group reach the cluster's CanyonOS
-API, through the installed command, each case in its own HOME. A stand-in `kubectl` on
-PATH signs in with a token, records the port-forward it is asked for and serves the
-"forwarded" API itself on the local port, answering what the case sets and keeping the
-last archive uploaded for each workflow; a stand-in `docker` reports nothing, so no
-cluster and no Docker are needed. That makes a deploy to the cluster the one deploy
-that runs here in full, so it is where the upload of each workflow is checked: the
-config its workflow group's record keeps, the local files it leaves out, and the hash
-of the API key the workflow group's record keeps."""
+API through the installed command and a stand-in `kubectl`, with no cluster or Docker.
+It is the one deploy run here in full, so each workflow's upload is checked here."""
 
 from __future__ import annotations
 
@@ -139,8 +133,7 @@ def _said(result: subprocess.CompletedProcess[str]) -> str:
     return " ".join((result.stdout + result.stderr).split())
 
 
-# The Services the chart installs, as [namespace, name]: this release's, and an older
-# chart's (up to 0.2.4), which the CLI still finds until v0.2.6.
+# The Services the chart installs, as [namespace, name]: this release's, then 0.2.4's.
 CHART_SERVICES = [["canyonos", "canyonos-api"], ["canyonos", "canyonos-dashboard"]]
 OLDER_CHART_SERVICES = [
     ["canyonos-dashboard", "canyonos-dashboard-api"],
@@ -154,11 +147,9 @@ def _kubernetes_group(
     user: dict | None = None,
     services: list[list[str]] = CHART_SERVICES,
 ) -> tuple[dict[str, str], Path]:
-    """Write a `target: kubernetes` workflow group in the case's folder and the
-    stand-in `kubectl` and `docker`, the API answering `answers` (by method, a status
-    and a JSON body) and the kubeconfig's user signing in as `user` (a token by
-    default) and the cluster holding the chart's `services`; return the environment
-    that puts them on PATH and the folder the stand-in records into."""
+    """Write a `target: kubernetes` workflow group and stand-in `kubectl` and `docker`:
+    the API answers `answers`, the kubeconfig signs in as `user` and the cluster holds
+    `services`. Returns the env that puts them on PATH and the stand-in's records."""
     (case.cwd / "workflow_group.yaml").write_text(
         f"workflow_group_id: {WORKFLOW_GROUP_ID}\n"
         "target: kubernetes\n"
@@ -279,7 +270,7 @@ def test_a_cluster_on_an_older_chart_is_reached_by_its_old_names(
 ):
     """A cluster whose chart is up to 0.2.4 runs the API as canyonos-dashboard-api and
     the dashboard as canyonos-dashboard-web, in canyonos-dashboard: the CLI still
-    forwards to them (until v0.2.6)."""
+    forwards to them."""
     environment, records = _kubernetes_group(
         cli_case, UNKNOWN_GROUP, services=OLDER_CHART_SERVICES
     )
@@ -559,15 +550,9 @@ def _uploaded(records: Path, config: Path) -> dict[str, str]:
 def test_a_deploy_uploads_the_config_the_workflow_group_s_record_keeps(
     cli_case: CliCase, close_forwards
 ):
-    """A workflow's first deploy copies its folder's `config/` into the workflow
-    group's record, and the resource picker fills in that copy, leaving the folder's
-    as written. From then on a deploy or sync uploads the record's copy with the
-    folder's code and `.env`: a change made in the record is uploaded, one made only
-    in the folder is warned of and left out (an untouched folder is not, though the
-    picker filled in the record's copy), until a deploy of the folder replaces the
-    workflow, which copies it again; once the folder's `config/` is gone a redeploy
-    still uploads the record's. Adding a workflow to the workflow group keeps
-    the copy of the one it has."""
+    """A workflow's first deploy copies its folder's `config/` into the group's record;
+    later uploads send that copy and warn of folder-only edits until a deploy of the
+    folder copies them, and work once `config/` is gone; adding a workflow keeps it."""
     environment, records = _kubernetes_group(
         cli_case, {"GET": [200, APPLIED], "PUT": [200, UPLOADED]}
     )
@@ -824,10 +809,9 @@ def test_a_deploy_that_is_up_waits_for_its_endpoint(cli_case: CliCase, close_for
 def test_test_polls_through_a_503_and_stops_at_an_http_error(
     cli_case: CliCase, close_forwards
 ):
-    """`canyonos test` reads its request's status again after a 503, which the API
-    answers while its database is not ready, and stops at once at an HTTP error answer
-    other than a 502, 503 or 504, such as a 401, naming it, rather than polling on
-    until its timeout. Each read sends the workflow group's key."""
+    """`canyonos test` reads its request's status again after a 503, as while the API's
+    database is not ready, and stops at once at an HTTP error other than 502, 503 or
+    504, such as a 401, naming it. Each read sends the workflow group's key."""
     in_cluster = "http://canyonos-api.canyonos.svc:8080"
     endpoint = {
         "routes": [
@@ -1074,9 +1058,9 @@ def test_stop_by_name_lists_every_cluster_workflow_group_it_stopped(
 def test_stop_by_name_stops_the_others_when_one_names_no_known_target(
     cli_case: CliCase,
 ):
-    """A record whose `target:` CanyonOS doesn't know is stopped on this machine, as
-    any named workflow group was before targets: here it isn't deployed, which is
-    reported, and the cluster workflow group named after it is still stopped."""
+    """A record whose `target:` CanyonOS doesn't know is stopped on this machine: here
+    it isn't deployed, which is reported, and the cluster workflow group named after it
+    is still stopped."""
     environment, records = _kubernetes_group(
         cli_case, {"DELETE": [200, {"workflow_group_id": WORKFLOW_GROUP_ID}]}
     )

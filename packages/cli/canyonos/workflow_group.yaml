@@ -1,8 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-# The settings every workflow of the workflow group shares. `canyonos deploy` writes this
-# file in the folder it runs from when there is none. Each workflow's agents and
+# The settings every workflow of the workflow group shares. Each workflow's agents and
 # routes are in its own config/workflow_config.yaml.
 
 # Where the deployment runs: `docker` is Docker on this machine; `venv` is this machine

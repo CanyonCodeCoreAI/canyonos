@@ -12,8 +12,7 @@ logger = logging.getLogger(__name__)
 
 LITELLM_PRICING_URL = "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json"
 OPENROUTER_URL = "https://openrouter.ai/api/v1"
-# Each model's provider list is its own request: they go out side by side, and startup
-# waits at most this long for them.
+# One provider-list request per model, sent in parallel; startup waits this long.
 OPENROUTER_WORKERS = 16
 OPENROUTER_DEADLINE_SECONDS = 15
 REQUEST_TIMEOUT_SECONDS = 5
@@ -51,7 +50,7 @@ def litellm_prices(source_url=LITELLM_PRICING_URL):
                 costs["max_output_tokens"] = remote["max_output_tokens"]
             models[model_id] = costs
         return models
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning("LLM price fetch from %s failed: %s", source_url, e)
         return {}
 
@@ -78,10 +77,9 @@ def _openrouter_costs(price, max_output_tokens):
 
 
 def _provider_prices(model_id, base_url):
-    """What each provider OpenRouter sends model_id to charges, keyed
-    `openrouter/<provider>/<model_id>` under the name OpenRouter's replies give it. A
-    provider whose standard endpoints differ in price is left out, since a reply doesn't
-    say which one answered."""
+    """What each provider OpenRouter sends model_id to charges, by the provider name
+    its replies give. A provider whose standard endpoints differ in price is left
+    out, since a reply doesn't say which one answered."""
     response = requests.get(
         f"{base_url}/models/{model_id}/endpoints", timeout=REQUEST_TIMEOUT_SECONDS
     )
@@ -110,15 +108,14 @@ def _provider_prices(model_id, base_url):
 
 
 def openrouter_prices(base_url=OPENROUTER_URL):
-    """OpenRouter's prices, in llm_prices.json's `models:` shape: `openrouter/<model>` for
-    each model, and `openrouter/<provider>/<model>` for each provider it sends the model
-    to, as far as they were fetched in time. Returns {} when the model list fails, since
-    it runs on every global controller startup."""
+    """OpenRouter's prices in llm_prices.json's `models:` shape: `openrouter/<model>`
+    per model and `openrouter/<provider>/<model>` per provider it sends the model to,
+    as far as fetched in time."""
     try:
         response = requests.get(f"{base_url}/models", timeout=REQUEST_TIMEOUT_SECONDS)
         response.raise_for_status()
         models = response.json()["data"]
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning("LLM price fetch from %s failed: %s", base_url, e)
         return {}
     prices = {}

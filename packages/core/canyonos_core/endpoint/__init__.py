@@ -2,12 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """The routes a workflow group serves, and the Redis records that tell the CanyonOS API
-about them.
-
-The CanyonOS API serves every route over HTTP (`POST /<workflow_id>`,
-`GET /status/<request_id>`, answers, questions and webhooks). It sends each call
-straight to a replica of the route's agent.
-"""
+about them. The API serves every route over HTTP and sends each call straight to a
+replica of the route's agent."""
 
 import json
 
@@ -19,13 +15,10 @@ ADDRESS_KEY = "endpoint:address"
 # The Global Controller writes every webhook, secret included, here for the API.
 WEBHOOKS_KEY = "endpoint:webhooks"
 
-# Set while the workflow group finishes its open requests and takes no new ones. The
-# CanyonOS API sets it; the Global Controller clears it when it applies a deploy.
+# The CanyonOS API sets it while the group finishes open requests; a new deploy clears it.
 FINISHING_KEY = "workflow_group:finishing"
 
-# The deploy the Global Controller last applied: a digest of the workspace's files and
-# the API key hash. A start that applies the same one is a restart, which keeps
-# FINISHING_KEY.
+# Digest of the last applied deploy; a start with the same one keeps FINISHING_KEY.
 APPLIED_DEPLOY_KEY = "workflow_group:applied_deploy"
 
 

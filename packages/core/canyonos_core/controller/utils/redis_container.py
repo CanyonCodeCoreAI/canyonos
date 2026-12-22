@@ -12,22 +12,13 @@ from canyonos_core.controller.utils.container_names import (
 )
 from canyonos_core.controller.utils.redis_users import ACL_ENV
 
-# The image of every Redis container, as on Kubernetes (packages/operator/internal/
-# builders/redis.go): pinned, since a rotation's `CLIENT KILL ... MAXAGE` needs Redis 7.4,
-# and `docker run` would take an older `redis:alpine` the machine has cached.
+# Pinned: a rotation's `CLIENT KILL ... MAXAGE` needs Redis 7.4.
 REDIS_IMAGE = "redis:7.4-alpine"
-# Where a Redis container keeps its data: its data volume.
 DATA_DIR = "/data"
-# Its users (redis_users.py), on its data volume.
 ACL_FILE = f"{DATA_DIR}/users.acl"
-# The container that wrote ACL_FILE from its ACL_ENV, by its hostname: Docker's
-# container ID.
+# The hostname, Docker's container ID, of the container that wrote ACL_FILE.
 ACL_WRITER_FILE = f"{DATA_DIR}/users.acl.written-by"
-# Redis's own memory limit: 60% of its container's 512 MiB (resource_limit_args gives
-# every container 512 MiB, Redis included), as on Kubernetes. The rest is headroom for
-# the copy Redis makes when it rewrites its AOF. At this limit Redis refuses writes and
-# never evicts a key (noeviction): a future or a route must never be dropped to make room.
-# The Global Controller frees memory well before that (redis_memory.py).
+# 60% of the container's 512 MiB; the rest is headroom for AOF rewrites.
 MAXMEMORY = "300mb"
 # Where it keeps the certificate it was given.
 SERVER_TLS_DIR = "/tmp/canyonos-tls"
@@ -39,11 +30,9 @@ _SERVER_TLS_FILES = (
 
 
 def redis_run_args(host, run):
-    """The `docker run` flags of the Redis container on `host` that keep its data: its
-    data volume, made first with the workflow group's label (so `canyonos stop` finds
-    it), and a restart setting, so Redis comes back with its machine or after a crash.
-    `run(cmd)` runs a command on that machine. Raises RuntimeError when the volume can't
-    be made."""
+    """The `docker run` flags that keep the data of the Redis container on `host`: its
+    data volume, made first with the workflow group's label, and a restart policy. `run`
+    runs a command there; raises RuntimeError when the volume can't be made."""
     volume = redis_data_volume(host)
     result = run(["docker", "volume", "create", *docker_group_label_args(), volume])
     if result.returncode != 0:
@@ -65,14 +54,9 @@ def remove_redis_volume(host, run):
 
 
 def redis_server_command(port, tls=False):
-    """The command a Redis container runs on `port`, through the image's entrypoint, which
-    starts Redis as its own user, not root. Its users and their passwords come from
-    ACL_FILE (_acl_setup); none is ever on its command line. Every write is appended to
-    its disk (as on Kubernetes), so a restart loses nothing. Its memory is limited to
-    MAXMEMORY, with no eviction.
-
-    With `tls`, Redis serves `port` over TLS alone and takes only clients with a
-    certificate the workflow group's CA signed (_tls_setup)."""
+    """The command a Redis container runs on `port`, as its own user: users from
+    ACL_FILE, every write appended to disk, memory capped at MAXMEMORY with no eviction,
+    and with `tls`, TLS alone for clients the workflow group's CA signed."""
     command = ["redis-server", "--appendonly", "yes", "--dir", DATA_DIR]
     command += ["--maxmemory", MAXMEMORY, "--maxmemory-policy", "noeviction"]
     command += ["--aclfile", ACL_FILE]
@@ -118,15 +102,9 @@ def _tls_setup():
 
 
 def _acl_setup():
-    """Shell steps that give Redis its ACL_FILE. A new container writes it from the
-    ACL_ENV its env file holds (redis_users.acl_env_file_args), even over one an earlier
-    Redis of the workflow group left on the volume. A container Docker starts again keeps
-    the file, which ACL SAVE rewrote with a rotation's passwords that its env does not
-    have. A new container given no users fails to start: an empty ACL file would let
-    anyone in as Redis's default user.
-
-    Then the file goes to Redis's user, who rewrites it on ACL SAVE: Redis 8's
-    entrypoint leaves a data volume holding a file it does not know as it is."""
+    """Shell steps that give Redis's user its ACL_FILE: a new container writes it from
+    its ACL_ENV, and fails to start without one; a container Docker restarts keeps the
+    file, which ACL SAVE may have rewritten with a rotation's passwords."""
     written_here = f'[ "$(cat {ACL_WRITER_FILE} 2>/dev/null)" = "$(hostname)" ]'
     write = (
         f'[ -n "${ACL_ENV}" ] && printf %s "${ACL_ENV}" | base64 -d > {ACL_FILE} '

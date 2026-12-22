@@ -2,19 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """
-Logic for `canyonos validate`: check the workflow root against the CanyonOS contract.
-
-The checks themselves live in `canyonos_core.validate`, beside the schema, the
-platform pins and the Dockerfile templates they are about -- this command only
-runs them and renders what comes back. Two ways in, in this order:
-
-- imported here, when `canyonos_core` is installed alongside the CLI (a dev
-  checkout, or the CLI running inside the Global Controller image)
-- otherwise the same module inside the core image, over a read-only bind mount
-  of the root itself
-
-Exit 0 when nothing is found, 1 when something is, and 2 when the check could
-not run at all -- so a caller can tell a broken workflow from one nobody looked at.
+Logic for `canyonos validate`: check the workflow root against the CanyonOS contract,
+with `canyonos_core.validate` run in process when core is installed beside the CLI (a
+dev checkout or the Global Controller image), else inside the core image.
 """
 
 import json
@@ -37,7 +27,6 @@ from canyonos.init import docker_running
 UNCHECKED = 2
 CORE_MODULE = "canyonos_core.validate"
 WORKSPACE = "/workspace"
-# Wide enough for a mechanism paragraph, narrow enough to stay readable.
 WRAP_WIDTH = 78
 # What the renderer reads out of a finding, and the type it reads it as.
 FINDING_FIELDS = {
@@ -50,11 +39,7 @@ FINDING_FIELDS = {
 
 
 def _import_validate_root():
-    """Core's validator, or None when core is not installed beside this CLI.
-
-    The released CLI is a single binary with none of core in it, so this is
-    expected to miss and fall through to the image.
-    """
+    """Core's validator, or None when core isn't installed, as in the released CLI."""
     try:
         from canyonos_core.validate import validate_root
     except ImportError:
@@ -94,14 +79,8 @@ def _mounts(root):
 
 
 def _docker_argv(root, name):
-    """The `docker run` that validates `root` inside the core image.
-
-    The root and the workflow's `.env` are the mounts, so the container sees no
-    more of the host than the artifact being checked, and every path in the
-    findings is already relative to the root. The image's own entrypoint starts
-    the server, so it is replaced. The name is what finds the container again if
-    the run has to be abandoned.
-    """
+    """The `docker run` that validates `root` in the core image, replacing the image's
+    entrypoint, which starts the server."""
     mounts, workdir = _mounts(root)
     return [
         "docker",
@@ -166,8 +145,7 @@ def _in_image(root):
             timeout=DOCKER_PULL_TIMEOUT,
         )
     except subprocess.TimeoutExpired:
-        # Killing the client leaves the container running; this run started
-        # it, so this run removes it.
+        # Killing `docker run` leaves the container up, so this run removes it.
         failure = cleanup_docker(
             ["docker", "rm", "-f", name],
             action=f"Removing validator container {name}",
@@ -192,11 +170,6 @@ def collect_findings(root):
     installed, else inside the core image. Raises RuntimeError when it can't be checked."""
     findings = _in_process(root)
     return _in_image(root) if findings is None else findings
-
-
-# ------------------------------------------------------------------ #
-#  Output                                                             #
-# ------------------------------------------------------------------ #
 
 
 def _say_wrapped(text, indent):
@@ -239,12 +212,8 @@ def run_validate(root=None, as_json=False):
                 raise RuntimeError(f"{root} is not a directory.")
             findings = collect_findings(root)
         except RuntimeError as e:
-            # Nothing was checked, so the reason goes where the findings would
-            # have, rather than an empty run that reads as a pass.
             if as_json:
-                # The same keys as a run that happened, so a reader keying on
-                # `errors` gets an explicit null rather than a KeyError.
-                print(
+                ui.write(
                     json.dumps(
                         {
                             "root": os.path.abspath(root),
@@ -254,13 +223,14 @@ def run_validate(root=None, as_json=False):
                         },
                         indent=2,
                     )
+                    + "\n"
                 )
             else:
                 ui.fail(str(e))
             return UNCHECKED
 
         if as_json:
-            print(
+            ui.write(
                 json.dumps(
                     {
                         "root": os.path.abspath(root),
@@ -269,6 +239,7 @@ def run_validate(root=None, as_json=False):
                     },
                     indent=2,
                 )
+                + "\n"
             )
         else:
             _print_findings(findings, root)

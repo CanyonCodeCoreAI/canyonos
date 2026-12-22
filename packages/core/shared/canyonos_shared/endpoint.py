@@ -7,7 +7,5 @@ that the Global Controller, the replicas and their LLM gateway share."""
 # The Global Controller writes the workflow group's id and its workflows here.
 IDENTITY_KEY = "controller:identity"
 
-# The name a question to the person who made the request is sent to, as if to an agent.
-# Agents are named `<workflow>.<agent>`, so none can take it. The Local Controller of the
-# replica that asks keeps the question itself, and no governance rule applies to it.
+# Where a question to the person who made the request is sent, as if to an agent.
 PERSON_AGENT_NAME = "person"

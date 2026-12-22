@@ -1,8 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-# Docker publishes no checksum files for its static builds, so these are pinned from the
-# downloaded archives.
+# Docker publishes no checksums for its static builds, so these come from the archives.
 FROM --platform=$BUILDPLATFORM alpine:3.23.6 AS docker-cli
 ARG TARGETARCH
 ARG DOCKER_VERSION=29.9.0
@@ -32,8 +31,7 @@ RUN case "$TARGETARCH" in \
     && echo "$sha256  /tmp/otelcol.tgz" | sha256sum -c - \
     && tar -xzf /tmp/otelcol.tgz -C /usr/local/bin otelcol-otlp
 
-# Built from source so buildx links golang.org/x/net and github.com/moby/go-archive releases
-# with CVE fixes instead of the vulnerable versions v0.38.0 pins.
+# Built from source to link the patched golang.org/x/net and moby/go-archive below.
 FROM --platform=$BUILDPLATFORM golang:1.26.9-alpine3.23 AS buildx
 ARG TARGETOS
 ARG TARGETARCH
@@ -63,11 +61,9 @@ COPY --from=otelcol /usr/local/bin/otelcol-otlp /usr/local/bin/otelcol-otlp
 # The base image's setuptools vendors wheel and jaraco.context releases with high CVEs.
 RUN pip install --no-cache-dir setuptools==84.0.0
 
-# canyonos-shared first, from this checkout: core pins its exact version, which PyPI
-# only has once that version is released.
+# Installs canyonos-shared from this checkout; core pins a version PyPI may not have yet.
 COPY shared /src/shared
 RUN pip install --no-cache-dir --no-deps /src/shared
-# Installs dependencies from pyproject.toml alone so source edits don't reinstall them.
 COPY pyproject.toml /src/
 RUN --mount=type=cache,target=/root/.cache/pip pip install /src
 COPY . /src
@@ -80,11 +76,9 @@ RUN python -m grpc_tools.protoc \
     --grpc_python_out=/usr/local/lib/python3.11/site-packages \
     /src/canyonos_core/controller/proto/local_controller.proto
 
-# The CLI mounts the workflow group's volume here and the CanyonOS API uploads into it;
-# every command below runs against it, the deploy too.
+# The CLI mounts the workflow group's volume here; the CanyonOS API uploads into it.
 WORKDIR /workspace
 
-# The Global Controller container runs the deploy; the CanyonOS API runs the other
-# `canyonos_core.cli` commands in it, or in a one-off container of this image.
+# The Global Controller runs the deploy; the CanyonOS API runs the other commands.
 ENTRYPOINT ["python", "-m", "canyonos_core.cli"]
 CMD ["run-deploy"]

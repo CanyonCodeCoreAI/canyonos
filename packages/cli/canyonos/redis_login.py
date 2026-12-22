@@ -1,15 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""The workflow group's Redis passwords on Docker and EC2: one per Redis user, in the
-workflow group's login volume (`deployment.redis_login_volume()`), which the Global
-Controller mounts at LOGIN_DIR. The users and LOGIN_DIR are in
-canyonos_shared/redis_users.py; core's controller/utils/redis_users.py says what each
-user may do. The first deploy makes the passwords; a later one keeps them, as does a
-rotation, which the Global Controller writes there. Read and written by a short-lived
-container of the Global Controller's image, the passwords on its standard input or
-output, never in an argument. `canyonos stop` removes the volume.
-"""
+"""The workflow group's Redis passwords on Docker and EC2, one per Redis user, in its
+login volume, which the Global Controller mounts at LOGIN_DIR. A short-lived container
+of its image reads and writes them over standard input and output, never arguments."""
 
 import secrets
 
@@ -77,8 +71,7 @@ def ensure_passwords(image):
     passwords = read_passwords(image, volume)
     missing = {user: secrets.token_hex(32) for user in USERS if user not in passwords}
     if missing:
-        # Hex, so safe in a here-document; written beside, then renamed: the Global
-        # Controller never reads half a file.
+        # Hex is safe in a here-document; the rename keeps half a file from being read.
         script = "set -e\numask 077\n" + "".join(
             f"cat > /s/.{user} <<'EOF'\n{password}\nEOF\nmv /s/.{user} /s/{user}\n"
             for user, password in missing.items()

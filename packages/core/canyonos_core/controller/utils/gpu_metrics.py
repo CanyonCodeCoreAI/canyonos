@@ -2,9 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """GPU utilization reporting via nvidia-smi."""
-# Disclaimer, only works for NVIDIA (obviously but wanted to make note)
 # NVIDIA-smi is inaccurate, will need to change it in the future
-# Currently, read_gpu_percent() is meant for LC to read the GPU that it is taking up, while read_gpu_metrics() is meant for the machine metrics collector for the GPU util by the whole machine.
 
 import subprocess
 
@@ -14,8 +12,7 @@ _MIB_TO_BYTES = 1024 * 1024
 def read_gpu_metrics():
     """Return (utilization_percent, memory_used_bytes, memory_free_bytes) for GPU 0.
 
-    All zero if nvidia-smi is unavailable or errors. Only the first GPU is read -- this
-    is a deliberately basic single-GPU reporter.
+    All zero if nvidia-smi is unavailable or errors.
     """
     try:
         result = subprocess.run(

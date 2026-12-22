@@ -21,11 +21,8 @@ class SchemaViolation(NamedTuple):
 
 
 def render_violation(violation):
-    """Render a violation as `path:line: field: message`, on one line.
-
-    The line is left out when it is not known, and so is the field when the
-    problem is the file as a whole rather than one key in it.
-    """
+    """Render a violation as `path:line: field: message` on one line, leaving out the
+    line when unknown and the field when the problem is the whole file."""
     location = violation.path
     if location and violation.line:
         location = f"{location}:{violation.line}"
@@ -35,7 +32,7 @@ def render_violation(violation):
 
 
 class SchemaError(Exception):
-    """Every violation found in one file, raised once instead of one at a time."""
+    """Every violation found, raised once instead of one at a time."""
 
     def __init__(self, violations):
         self.violations = tuple(violations)

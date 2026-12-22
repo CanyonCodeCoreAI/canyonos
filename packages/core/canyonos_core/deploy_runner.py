@@ -3,8 +3,7 @@
 
 """`run-deploy`, the Global Controller container's main process on Docker: run the
 deploy in a child process, copy its output to the container's log, and keep its
-progress in a file the CanyonOS API reads from the container. Imports only the
-standard library and `deploy_progress`, so it starts before anything else can fail."""
+progress in a file the CanyonOS API reads from the container."""
 
 import importlib.metadata
 import json
@@ -31,8 +30,7 @@ SELF_STOP_SECONDS = 30
 WRITE_INTERVAL_SECONDS = 0.5
 # How long the output of the deploy's own children is still read after it exited.
 DRAIN_SECONDS = 5
-# Signals passed on to the deploy: SIGTERM and SIGINT stop it, SIGHUP reloads its config,
-# SIGUSR1 also rebuilds its images.
+# SIGTERM and SIGINT stop the deploy, SIGHUP reloads its config, SIGUSR1 also rebuilds images.
 _STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT)
 
 
@@ -63,8 +61,7 @@ class _Runner:
         for sig in (*_STOP_SIGNALS, signal.SIGHUP, signal.SIGUSR1):
             signal.signal(sig, self._forward)
         self._write()
-        # Build then launch the Global Controller, with cwd as the workspace so build
-        # outputs land beside the workflows; unbuffered, so each line comes as printed.
+        # cwd is the workspace so build outputs land beside the workflows.
         self.process = subprocess.Popen(
             [sys.executable, "-m", "canyonos_core.cli", "deploy"],
             cwd=self.workspace,
@@ -127,8 +124,8 @@ class _Runner:
             self.progress.add_line(line)
 
     def _watch(self):
-        """Fail the deploy when it is not up within 30 minutes, and stop it once it has
-        failed and has not stopped itself within 30 seconds."""
+        """Fail the deploy when it is not up within STARTUP_TIMEOUT_SECONDS, and stop it
+        once it has failed and not stopped itself within SELF_STOP_SECONDS."""
         if self.stop_sent:
             return
         progress, now = self.progress, time.monotonic()
@@ -186,7 +183,7 @@ class _Runner:
 
     def _write_if_due(self):
         """Rewrite the progress file when anything but the output changed, or when new
-        lines came and it was not written in the last half second."""
+        lines came and it was not written within WRITE_INTERVAL_SECONDS."""
         record, line_count = self._record()
         if _settled(record) != self.written or (
             line_count != self.written_lines

@@ -1,11 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""What `workflow_config.yaml` may set for ec2-pool: the `ec2-pool:` section.
-
-Only `machine_type` is required: `region`, `subnet_id` and `security_group_ids` default
-to the deploying machine's own when it is an EC2 machine, such as one made by
-`canyonos provision`."""
+"""What `workflow_config.yaml` may set in its `ec2-pool:` section. `region`, `subnet_id`
+and `security_group_ids` default to the deploying EC2 machine's own."""
 
 from canyonos_shared.ec2 import POOL_PROVIDER
 
@@ -22,7 +19,7 @@ SECTION_KEYS = {
     "public_ip_timeout": (int, False),
     "controller_health_timeout": (int, False),
 }
-# Keys the section used to take, each with the message saying where it went.
+# Keys from older configs, each with the message saying what to use instead.
 RETIRED_KEYS = {
     "ssh_private_key_path": "moved to the top-level ssh_private_key_path",
 }

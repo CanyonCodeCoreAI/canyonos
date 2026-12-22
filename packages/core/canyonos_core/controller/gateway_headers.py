@@ -1,10 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Adds the running future's ID and the agent and function making the call to every LLM
-call an agent sends through the LLM gateway, so the gateway can record that call's tokens
-on the future, apply the agent's rules and send the function's live prompt. The Local
-Controller calls `install` once at startup."""
+"""Adds the running future's ID, agent and function to each LLM call an agent sends
+through the LLM gateway, which uses them to record tokens, apply the agent's rules and
+send the live prompt. The Local Controller calls `install` once at startup."""
 
 import asyncio
 import importlib
@@ -36,15 +35,9 @@ def install(
     after_failed_send,
     get_run=None,
 ):
-    """Add the future-id, function, agent and request-id headers, read from the four
-    getters, to Bedrock calls when boto3 is installed and to every POST to an
-    OpenAI-format or Anthropic LLM path, which the proxy sends to the gateway when it
-    names a model.
-    `before_call` runs first on each of those calls, given its headers to add to, its URL
-    and its body, and returns why it is refused, or None to send it.
-    `after_failed_send` runs, given its headers, on each of those calls that failed to send.
-    `get_run`, when given, reads the token of the call's run, sent in RUN_HEADER on a run
-    after the first."""
+    """Add the future, function, agent, request id and run (`get_run`) headers to Bedrock
+    calls and LLM-path POSTs. `before_call(headers, url, body)` runs first and returns why a
+    call is refused, or None; `after_failed_send(headers)` runs when one fails to send."""
 
     def add_header(headers):
         future_id = get_future_id()

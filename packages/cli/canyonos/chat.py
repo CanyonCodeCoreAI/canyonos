@@ -1,19 +1,12 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""
-Logic for `canyonos chat`: call running workflows from one terminal session. Each
-call is a box per argument of the workflow; `/add <curl command>` remembers a new
-workflow and `/switch` picks or deletes one; run from a workflow group's folder, its
-running workflows are added first. The questions a workflow asks are answered in
-boxes as they come, and `/recent` shows the result of one of the last requests again.
-"""
+"""Logic for `canyonos chat`: call running workflows from one terminal session."""
 
 import json
 import math
 import shlex
 import shutil
-import sys
 import time
 import urllib.error
 import urllib.request
@@ -161,10 +154,6 @@ def _grid(rows, padding=(0, 2, 0, 0)):
 
 
 def _styled(value):
-    """Return how to show `value`, a workflow's result or part of one: text with line
-    breaks as Markdown, other text white, numbers cyan, and true, false, null and empty
-    lists yellow, like `jq`; a dict as dim keys beside their values; a list of dicts as
-    cards a blank line apart; any other list one item per line."""
     if isinstance(value, str):
         return Markdown(value) if "\n" in value else Text(value, WHITE)
     if isinstance(value, bool) or value in (None, [], {}):
@@ -272,10 +261,9 @@ def _show_recent(workflow, sign):
 
 
 def _call(workflow, values, workflow_group):
-    """Call `workflow` of `workflow_group`, recorded here or None, with `values`, typed
-    in its argument boxes in order, each request with that workflow group's API key,
-    answer the questions it asks, and show its result or error, then its request ID and
-    how long it took."""
+    """Call `workflow` of `workflow_group` (recorded here, or None) with `values` from
+    its argument boxes, sending that group's API key; answer the questions it asks, then
+    show its result or error, its request ID and how long it took."""
     arguments = workflow["arguments"].items()
     body = {
         name: _parse_answer(value, kind)
@@ -306,14 +294,15 @@ def _call(workflow, values, workflow_group):
 
 
 def _open(workflow):
-    """Clear the terminal and show the banner, then the workflow, agent, method and URL
-    of the workflow the boxes call."""
+    """Clear the terminal and show the banner, then the workflow and URL of the
+    workflow the boxes call."""
     ui.console.clear()
     size = shutil.get_terminal_size()
     boxes = (len(workflow["arguments"]) or 1) if workflow else 1
-    # The banner is 75 columns by 6 rows; it shows only with room left for the boxes.
-    if size.columns > 75 and size.lines >= 20 + 3 * boxes:
-        ui.gradient(figlet_format("CANYON OS", font="ansi_shadow", width=200))
+    banner = figlet_format("CANYON OS", font="ansi_shadow", width=200).rstrip()
+    rows = banner.splitlines()
+    if size.columns > max(map(len, rows)) and size.lines >= len(rows) + 14 + 3 * boxes:
+        ui.gradient(banner)
     about = "No workflow yet: type /add <its curl command>"
     if workflow:
         url = workflow["url"]
@@ -382,4 +371,4 @@ def run_chat():
                 _call(workflow, values, _workflow_group_of(workflow))
     finally:
         # Give the whole screen back to the shell, with its prompt under the boxes.
-        sys.stderr.write(f"\x1b[r\x1b[{shutil.get_terminal_size().lines};1H\n")
+        ui.write(f"\x1b[r\x1b[{shutil.get_terminal_size().lines};1H\n", stderr=True)

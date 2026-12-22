@@ -1,20 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Contracts a workflow has to keep that the schema alone cannot see.
-
-`check_workflow` reads the workflow's config. What it cannot read is the Python
-beside it: a class the controller loads by name, or a method the executor calls
-without awaiting. Each of those survives a green build and fails inside a
-container, or on its first request, so they are checked here against the same
-parsed model the deploy uses -- never against a second copy of the pins, the
-image Python or the runtime's module names.
-
-    python -m canyonos_core.validate <root> [--json]
-
-Exit 0 when the workflow is clean, 1 when anything was found, and 2 when it could
-not be checked because `config/workflow_config.yaml` is missing.
-"""
+"""Checks the Python beside a workflow's config that the schema can't read: a class the
+controller loads by name, or a method the executor calls without awaiting."""
 
 import argparse
 import ast
@@ -28,7 +16,6 @@ from canyonos_core.schema import CONFIG_PATH, check_workflow
 from canyonos_shared.agent_image import FLAT_FILES
 
 UNCHECKED = 2
-# Wide enough for a mechanism paragraph, narrow enough to stay readable.
 WRAP_WIDTH = 78
 
 
@@ -46,17 +33,8 @@ class Finding(NamedTuple):
     mechanism: str
 
 
-# ------------------------------------------------------------------ #
-#  Python source                                                       #
-# ------------------------------------------------------------------ #
-
-
 def _parse(path):
-    """`(AST, None)` or `(None, error)`, without importing the file.
-
-    Decoded the way the runtime decodes it. An import honours the coding
-    cookie, so the bytes go to the parser.
-    """
+    """`(AST, None)` or `(None, error)`, without importing the file."""
     try:
         with open(path, "rb") as handle:
             source = handle.read()
@@ -81,11 +59,8 @@ def _parameter_names(node):
 
 
 def _positional_only(node, sent):
-    """Parameters before `/` that a call passing `sent` by keyword breaks.
-
-    A required one is never filled. A sent name aimed at one raises TypeError,
-    or with `**kwargs` lands there instead and the parameter keeps its default.
-    """
+    """Parameters before `/` that a call passing `sent` by keyword breaks: a required
+    one is never filled; a name sent to one raises TypeError or goes to `**kwargs`."""
     names = [arg.arg for arg in node.args.posonlyargs]
     if names and names[0] in ("self", "cls"):
         names = names[1:]
@@ -110,18 +85,9 @@ def _required_parameters(node):
 
 
 def _module_path(entrypoint):
-    """The dotted module name an entrypoint has inside the container.
-
-    Normalized first: `./agents/x.py` is the same module as `agents/x.py`, and
-    the schema accepts both.
-    """
+    """The dotted module name an entrypoint has inside the container."""
     normalized = os.path.normpath(entrypoint.replace("\\", "/"))
     return os.path.splitext(normalized)[0].replace(os.sep, "/").replace("/", ".")
-
-
-# ------------------------------------------------------------------ #
-#  Checks                                                              #
-# ------------------------------------------------------------------ #
 
 
 class _Class(NamedTuple):
@@ -132,8 +98,7 @@ class _Class(NamedTuple):
     tree: ast.Module
 
 
-# A name bound by something that only running the module could follow: a call,
-# an installed package, a star import, a conditional definition.
+# A name only running the module could resolve: a call, package, star import or branch.
 _UNREADABLE = "unreadable"
 
 
@@ -182,12 +147,8 @@ def _imported_file(root, path, node):
 
 
 def _resolve_class(root, path, tree, name, seen=frozenset()):
-    """What `name` is at module level: a `_Class`, None, or `_UNREADABLE`.
-
-    Follows what the controller's getattr(module, name) would reach without
-    running anything: a class statement, an alias of another name, and a
-    `from ... import` of a module in the workflow.
-    """
+    """What `name` is at module level, as the controller's getattr(module, name) finds
+    it: a `_Class`, None, or `_UNREADABLE`."""
     if (path, name) in seen:
         return _UNREADABLE
     seen = seen | {(path, name)}
@@ -229,12 +190,7 @@ def _resolve_class(root, path, tree, name, seen=frozenset()):
 
 
 def _methods(root, cls, seen=frozenset()):
-    """`({name: (node, path) or None}, complete)` for a class and its bases.
-
-    None is an attribute bound some other way than `def`, which only running
-    the class would read. Incomplete when a base cannot be read, or the class
-    answers any name through `__getattr__`: either may supply anything.
-    """
+    """`({name: (node, path) or None}, complete)` for a class and its bases."""
     methods = {}
     for node in cls.node.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -425,12 +381,7 @@ def _check_flat_collisions(report, root):
 
 
 def _check_package_reexport(report, root, agent_spec):
-    """The entrypoint's package must not import from the entrypoint itself.
-
-    Python runs a package's `__init__.py` before any of its submodules, and in
-    every image except this agent's own the module at the entrypoint is the
-    generated stub, which defines the agent class and nothing else.
-    """
+    """The entrypoint's package must not import from the entrypoint itself."""
     package, _, module = _module_path(agent_spec.entrypoint).rpartition(".")
     if not package:
         return
@@ -469,11 +420,6 @@ def _check_package_reexport(report, root, agent_spec):
         return
 
 
-# ------------------------------------------------------------------ #
-#  Driver                                                              #
-# ------------------------------------------------------------------ #
-
-
 class _Report:
     """The findings so far, with every path written relative to the workflow root."""
 
@@ -498,13 +444,7 @@ class _Report:
 
 def validate_root(root, keys_in_secret=False):
     """Every violation in the workflow at `root`, schema first, contracts after.
-    `keys_in_secret` is `check_workflow`'s.
-
-    Raise `ManifestNotFound` when `root` holds no manifest; otherwise never raise,
-    and leave the caller to decide how to report. Schema violations come back
-    as `CANYON-SCHEMA` findings, and when the manifest itself does not parse they
-    are all there is -- the rest of the checks have no model to run over.
-    """
+    `keys_in_secret` is `check_workflow`'s."""
     root = os.path.abspath(root)
     if not os.path.isfile(os.path.join(root, CONFIG_PATH)):
         raise ManifestNotFound(
@@ -544,11 +484,6 @@ def _sorted(findings):
     return sorted(
         findings, key=lambda finding: (finding.code, finding.path, finding.line)
     )
-
-
-# ------------------------------------------------------------------ #
-#  Entry point                                                         #
-# ------------------------------------------------------------------ #
 
 
 def payload(root, findings):

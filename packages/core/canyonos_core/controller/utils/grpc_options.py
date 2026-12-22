@@ -1,16 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-# Keepalive options for gRPC channels/servers so idle connections get detected instead of stalling
-
-"""
-grpc.keepalive_time_ms (int) - time period sender pings the server.
-grpc.keepalive_timeout_ms (int) - time server waits for the ping before erroring
-grpc.keepalive_permit_without_calls (bool) - allows for sender to send requests even when no active stream is open
-grpc.http2.max_pings_without_data (int) - allows sender to send # of pings in a row without sending real data, putting it at 0 removes the limit
-grpc.http2.min_ping_interval_without_data_ms (int) - the period of time the server would accept pings without blocking the sender (default: 5 minutes)
-"""
-
 import logging
 import time
 
@@ -23,10 +13,7 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
-# The largest message a controller sends or takes. gRPC's default is 4 MB, which failed
-# any call with a larger input as unsent. It sits above the largest input a workflow may
-# allow (governance.MAX_INPUT_MB_CEILING), with room for the call's other fields. The
-# CanyonOS API's channel (runtime.grpc.ts) uses the same size.
+# Above the largest input a workflow may allow (governance.MAX_INPUT_MB_CEILING).
 MAX_MESSAGE_BYTES = 64 * 1024 * 1024
 _MESSAGE_SIZE_OPTIONS = [
     ("grpc.max_receive_message_length", MAX_MESSAGE_BYTES),

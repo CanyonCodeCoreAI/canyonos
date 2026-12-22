@@ -1,15 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""`canyonos list`, `canyonos context --set-group`, `canyonos clean` and the commands that act
-on the workflow group of the folder they run from or on the selected one, through the
-installed command, each case in its own HOME. The workflow groups are records
-`canyonos deploy` would write under `~/.canyonos/workflows/`, whose Global Controller
-container is on no Docker engine, and the CanyonOS API that would say whether they run
-is on a port that answers nothing; a command that would start that API runs with
-DOCKER_HOST pointing at nothing, so no Docker is needed and none is started.
-`canyonos dashboard` finds the dashboard through a stand-in `docker` that reports its
-web container's port, and prints the link it would open."""
+"""`canyonos list`, `canyonos context --set-group`, `canyonos clean` and the commands
+that act on the workflow group of the folder they run from or on the selected one,
+through the installed command, each case in its own HOME."""
 
 from __future__ import annotations
 

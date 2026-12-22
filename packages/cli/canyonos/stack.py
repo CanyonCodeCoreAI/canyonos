@@ -49,8 +49,7 @@ from canyonos_shared.port_utils import (
 )
 
 COMPOSE_PROJECT = "canyonos-stack"
-# The name `docker network connect` and every workflow group's containers reach each
-# service's container by.
+# Each service's container name, which workflow groups' containers reach it by.
 CONTAINER_NAMES = {
     "api": "canyonos-api",
     "db": "canyonos-db",
@@ -59,16 +58,13 @@ CONTAINER_NAMES = {
 }
 # The volume the stack's own Postgres keeps its data in.
 DB_VOLUME = "canyonos-db-data"
-# The stack as a CLI before 0.2.5 started it: its compose project, folder and database
-# container. `canyonos serve` moves its data and folder over, and `stop` and `clean` act
-# on it too, until v0.2.6.
+# The pre-0.2.5 stack's names, which `serve` moves over and `stop` and `clean` act on.
 LEGACY_COMPOSE_PROJECT = "canyonos-dashboard"
 LEGACY_STATE_DIR_NAME = "dashboard"
 LEGACY_DB_CONTAINER = "canyonos-dashboard-db"
 # Where that stack's database data stayed after the move, kept until `clean --all`.
 LEGACY_DB_VOLUME_FILE = "legacy-db-volume"
-# The names the containers of a workflow group deployed before 0.2.5 reach the api and
-# db by, given as network aliases until v0.2.6.
+# Network aliases: the names pre-0.2.5 workflow groups reach the api and db by.
 LEGACY_NETWORK_ALIASES = {
     "api": "canyonos-dashboard-api",
     "db": "canyonos-dashboard-db",
@@ -83,34 +79,23 @@ SERVICE_IMAGES = {
 LOCK_WAIT_MESSAGE = (
     "waiting for another canyonos command to finish with the CanyonOS stack"
 )
-# Made once per machine and kept in the stack's `.env`: the API encrypts each workflow's
-# Redis password in its database with it.
+# Made once per machine and kept in `.env`; the API encrypts Redis passwords with it.
 SECRET_KEYS = ("CANYONOS_REDIS_PASSWORD_ENCRYPTION_KEY",)
-# The machine's deploy key, made once and kept raw beside the stack's `.env`: every
-# `/v1/workflow-groups` call the CLI makes sends it, and only it lets a call create a
-# workflow group. The API gets its SHA-256 in DEPLOY_KEY_HASH_ENV.
+# Machine deploy key, sent on every CLI API call; only it can create a workflow group.
 DEPLOY_KEY_FILE = "deploy_key"
 DEPLOY_KEY_HASH_ENV = "CANYONOS_DEPLOY_KEY_HASH"
 # In the stack's `.env`: "1" while the API serves HTTPS, which `https.compose.yml` adds.
 HTTPS_ENV = "CANYONOS_HTTPS"
-# Also there while it does: the folder Caddy keeps its certificate in, and the user and
-# group it runs as, yours, so what it writes there is yours to remove.
+# Also there with HTTPS on: Caddy's certificate folder, and your user and group for it.
 HTTPS_DIR_ENV = "CANYONOS_HTTPS_DIR"
 HTTPS_USER_ENV = "CANYONOS_HTTPS_USER"
-# The Postgres the CanyonOS API and every Global Controller use: a URL of yours, set once
-# in the shell and then kept in the stack's `.env`, or else the stack's own `db`, by the
-# name workflow groups' containers reach it at.
+# Postgres for the API and every Global Controller: your URL, kept in `.env`, else `db`.
 DATABASE_URL_ENV = "DATABASE_URL"
 LOCAL_DATABASE_URL = "postgresql://canyonos:canyonos@canyonos-db:5432/canyonos"
-# LOCAL_DATABASE_URL before 0.2.5, which a stack's `.env` may keep: counted as the
-# stack's own `db` until v0.2.6.
+# The pre-0.2.5 LOCAL_DATABASE_URL a stack's `.env` may keep, also the stack's own `db`.
 LEGACY_LOCAL_DATABASE_URL = (
     "postgresql://canyonos:canyonos@canyonos-dashboard-db:5432/canyonos"
 )
-# The services the stack publishes on the host, each with the port it listens on
-# in its container, the host port it starts from, and its name in a warning: the web
-# app (none, as the CLI prints its address itself) and the CanyonOS API, which the CLI
-# and every workflow call reach.
 SERVICE_PORTS = {
     "web": (8080, DEFAULT_DASHBOARD_PORT, None),
     "api": (8080, DEFAULT_API_PORT, "the CanyonOS API"),
@@ -178,9 +163,8 @@ def _run(
 
 
 def _state_dir() -> Path:
-    """The stack's folder, holding the deploy key and the Redis password encryption key,
-    which must never be made again: the folder a CLI before 0.2.5 kept, moved here the
-    first time it is needed, with a link left at the old path until v0.2.6."""
+    """The stack's folder, holding the deploy key and the Redis password encryption key.
+    The first call moves the pre-0.2.5 folder here and leaves a link at its old path."""
     home = Path.home() / ".canyonos"
     state_dir = home / "stack"
     legacy = home / LEGACY_STATE_DIR_NAME
@@ -196,14 +180,8 @@ def _state_dir() -> Path:
 
 @contextmanager
 def stack_lock(on_wait: Callable[[], None] | None = None) -> Iterator[None]:
-    """Hold the machine-wide stack lock for the duration of the block.
-
-    Every command that starts, stops, or removes the shared stack takes it, so
-    two workflow folders never interleave their compose calls, port choice, or
-    secrets. Blocks until the lock is free, calling `on_wait` first when
-    another command holds it. Raises PhaseFailure("validate", ...) when the
-    lock file cannot be opened or locked.
-    """
+    """Hold the machine-wide stack lock that every command starting, stopping or
+    removing the shared stack takes, calling `on_wait` if another command holds it."""
     state_dir = _state_dir()
     try:
         state_dir.mkdir(parents=True, exist_ok=True)
@@ -246,16 +224,13 @@ def _container_name(service: str) -> str:
 
 
 def join_deployment_network(network: str) -> str | None:
-    """Connect the stack's api and database to a workflow group's network: the api
-    reaches that workflow group's Redis by name, and the workflow group's telemetry and
-    endpoint reach them by theirs. Returns why it couldn't, or None once connected,
-    already or now."""
+    """Connect the stack's api and database to a workflow group's network, so the
+    api reaches its Redis, and its telemetry and endpoint reach them, by name. Returns
+    why it couldn't, or None once connected, already or now."""
     for service in NETWORK_SERVICES:
         container = _container_name(service)
         alias = ["--alias", LEGACY_NETWORK_ALIASES[service]]
-        # Lowest gateway priority: a network that sorts before the stack's own would
-        # otherwise take the container's default gateway and its published ports, cutting
-        # every connection through them. A Docker CLI before 28 has no such flag.
+        # -1: else a network sorting first takes the default gateway and its ports.
         command = [
             "docker",
             "network",
@@ -285,25 +260,26 @@ def join_deployment_network(network: str) -> str | None:
     return None
 
 
-def leave_deployment_network(network: str) -> None:
+def leave_deployment_network(network: str) -> str | None:
     """Disconnect the stack's api and database from a workflow group's network, so the
-    network can go; one not connected, or a Docker that doesn't answer in time, is left
-    to the network removal that follows to report."""
+    network can go. Returns why it couldn't, or None once neither is connected."""
     for service in NETWORK_SERVICES:
+        container = _container_name(service)
         try:
-            _run(
-                [
-                    "docker",
-                    "network",
-                    "disconnect",
-                    "--force",
-                    network,
-                    _container_name(service),
-                ],
+            result = _run(
+                ["docker", "network", "disconnect", "--force", network, container],
                 timeout=DOCKER_CLEANUP_TIMEOUT,
             )
         except subprocess.TimeoutExpired:
-            pass
+            return f"disconnecting {container} from the network {network} timed out"
+        detail = (result.stderr or result.stdout).strip()
+        if result.returncode != 0 and not (
+            "is not connected to" in detail or "not found" in detail
+        ):
+            return (
+                f"disconnecting {container} from the network {network} failed: {detail}"
+            )
+    return None
 
 
 def _deployment_networks() -> list[str]:
@@ -323,12 +299,12 @@ def _deployment_networks() -> list[str]:
 
 
 def _leave_deployment_networks() -> None:
-    """Disconnect a stopped stack from every workflow group's network before it starts.
-    Docker Desktop publishes the api's port through one of the networks the container
-    starts on, and loses it for the host once that network is disconnected, so the api
-    must start on its own network only and join the workflow groups' afterwards."""
+    """Disconnect a stopped stack from every workflow group's network before it
+    starts: Docker Desktop drops the api's published port when a network it started on
+    is disconnected."""
     for network in _deployment_networks():
-        leave_deployment_network(network)
+        if failure := leave_deployment_network(network):
+            raise PhaseFailure("start", failure)
 
 
 def _join_deployment_networks() -> None:
@@ -339,9 +315,8 @@ def _join_deployment_networks() -> None:
 
 
 def running_web_port() -> int | None:
-    """The host port an already-running `web` container (the dashboard) owns, if any
-    -- so re-running `canyonos serve` reconnects to the same stack instead of
-    picking a new port out from under it."""
+    """The host port the running dashboard `web` container owns, if any; `canyonos
+    serve` reuses it."""
     return _published_port("web", SERVICE_PORTS["web"][0])
 
 
@@ -462,13 +437,8 @@ def pick_service_ports(
     dashboard_port: int | None = None,
     services: tuple[str, ...] = tuple(SERVICE_PORTS),
 ) -> dict[str, int]:
-    """Pick and save the host ports the stack's `services` start on, under
-    `ports.held()`: a running stack's, else `dashboard_port` for `web` as it is
-    (`_validate` refuses it when taken), else the defaults when they are free and not
-    in `claims` (by default, what the rest of CanyonOS here claims), else the next
-    port that is. A service not among `services` keeps the port it has, or the one it
-    starts on next, without a pick, so bringing up the API alone never moves the web
-    app's port."""
+    """Pick and save the host ports the stack's `services` start on; call it under
+    `ports.held()`."""
     claims = dict(ports.claimed(picking_stack=True) if claims is None else claims)
     saved = _saved_service_ports()
     pinned = _pinned(dashboard_port)
@@ -487,10 +457,9 @@ def pick_service_ports(
 
 
 def _validate(configured_port: int | None, services: tuple[str, ...]) -> Stack:
-    """Checks docker is usable and the state dir is writable, then returns a
-    Stack on the running stack's ports, else on the ones
-    `pick_service_ports` picks, with `configured_port` for the web (failing when it
-    is taken and the web app is among `services`)."""
+    """Check Docker works and the state dir is writable, then return a Stack on the
+    running stack's ports, else picked ones with `configured_port` for the web, failing
+    when that is taken and the web app is among `services`."""
     if shutil.which("docker") is None:
         raise PhaseFailure("validate", "docker is not on PATH")
 
@@ -512,8 +481,7 @@ def _validate(configured_port: int | None, services: tuple[str, ...]) -> Stack:
     except OSError:
         raise PhaseFailure("validate", "the stack's state directory is not writable")
 
-    # Past the ports the rest of CanyonOS here holds or picked, such as an endpoint's
-    # that Docker publishes only once its deploy gets that far.
+    # Past ports CanyonOS holds or picked here, such as an endpoint's not yet published.
     with ports.held():
         claims = ports.claimed(picking_stack=True)
         if (
@@ -559,7 +527,7 @@ def _read_existing_secret(env_path: Path, key: str) -> str | None:
 
 def api_deploy_key_hash() -> str | None:
     """The hash of the deploy key the CanyonOS API was last started with, or None when
-    it was never started here or was started by a CLI before deploy keys."""
+    it was never started here or was started by an older CLI."""
     return _read_existing_secret(_state_dir() / ".env", DEPLOY_KEY_HASH_ENV)
 
 
@@ -668,14 +636,12 @@ def _prepare(
                 f"CANYONOS_{service.upper()}_PORT": str(port)
                 for service, port in stack.host_ports.items()
             },
-            # Where callers reach the API, which it reports workflow URLs under: this
-            # machine's public IP on EC2, else loopback, as the web app's address.
+            # The API's address for its workflow URLs: EC2's public IP, else loopback.
             "CANYONOS_PUBLIC_HOST": public_ip() or "127.0.0.1",
             **_https_env(https),
             DATABASE_URL_ENV: database_url,
             DEPLOY_KEY_HASH_ENV: hash_api_key(deploy_key()),
-            # The API runs each workflow group's Global Controller through the same
-            # engine the CLI created that container on.
+            # The API runs each Global Controller on the engine the CLI created it on.
             "CANYONOS_DOCKER_SOCKET": mounted_docker_socket(),
         }
         write_private_file(
@@ -725,8 +691,7 @@ def _start_failure_message(
 
 
 def _compose_env(managed_env: dict[str, str]) -> dict[str, str]:
-    # Compose prefers the process environment over --env-file, so a shell's
-    # CANYONOS_API_IMAGE=local would beat the resolved image ref we wrote.
+    # Compose prefers the process env to --env-file, so ours go over the shell's here.
     return {**os.environ, **managed_env}
 
 
@@ -835,12 +800,6 @@ def _start(
     movable: bool,
     https: bool,
 ) -> tuple[Stack, dict[str, str]]:
-    """Run `docker compose up` for `services`, with what they depend on, and return the
-    stack and env it started with. A port
-    Docker refuses moves to the next one the rest of CanyonOS here doesn't claim, the
-    web port only when `movable` (no `dashboard_port`), so only a port Docker holds
-    is chosen. A container of a service the compose files no longer hold, as Caddy's
-    once HTTPS is off, is removed."""
     others = frozenset(ports.claimed(picking_stack=True))
     for _ in range(DEFAULT_MAX_PORT_ATTEMPTS):
         try:
@@ -970,8 +929,7 @@ def _capture_failure_logs(
 
 
 def _cleanup(stack: Stack, manifest: Path) -> None:
-    """Remove the containers a failed first start made, never the database's volume,
-    which may hold the data `_adopt_legacy_stack` just moved."""
+    """Remove the containers a failed first start made, not the database's volume."""
     try:
         _run([*_compose_argv(stack, manifest), "down"])
     except OSError:
@@ -1069,11 +1027,9 @@ def _keep_legacy_volume(volume: str) -> None:
 
 
 def _adopt_legacy_stack(local_database: bool) -> None:
-    """Move the stack a CLI before 0.2.5 started to this one's names, once, until
-    v0.2.6. With this stack's own database, copy the old database's data into
-    DB_VOLUME while that holds nothing yet, then remove the old containers, which hold
-    this stack's ports. The old data stays in its volume until `clean --all`. Raises
-    PhaseFailure("migrate", ...), leaving the old stack stopped and whole."""
+    """Move the stack a CLI before 0.2.5 started to this one's names: with this stack's
+    own database, copy the old data into an empty DB_VOLUME, then remove the old
+    containers. Raises PhaseFailure("migrate", ...), leaving the old stack whole."""
     containers = _legacy_containers()
     if not containers:
         return
@@ -1105,13 +1061,8 @@ def _adopt_legacy_stack(local_database: bool) -> None:
 def _stack_compose_command(
     command: list[str], *leftover_flags: str, project: str = COMPOSE_PROJECT
 ) -> bool:
-    """Run `docker compose <command>` on the stack's project, then confirm it worked.
-
-    Compose finds the project's containers by their labels, so this needs
-    neither the project's `.env` nor the manifest. True only when `ps` with
-    `leftover_flags` lists none of them afterward; a missing stack is
-    already the desired end state.
-    """
+    """Run `docker compose <command>` on `project`, found by its labels; True when `ps`
+    then lists none of its containers."""
     try:
         if _run([*_project_argv(project), *command]).returncode != 0:
             return False
@@ -1122,8 +1073,8 @@ def _stack_compose_command(
 
 
 def _locked_stack_compose_command(command: list[str], *leftover_flags: str) -> bool:
-    """`_stack_compose_command` under the stack lock, on the stack and on the one a CLI
-    before 0.2.5 left (until v0.2.6); False when the lock or either fails."""
+    """`_stack_compose_command` under the stack lock, on the stack and the pre-0.2.5
+    one; False when the lock or either fails."""
     try:
         with stack_lock():
             return all(
@@ -1175,19 +1126,9 @@ def run_stack(
     *,
     https: bool,
 ) -> ServeResult:
-    """Start `services` of the local stack, with what they depend on, for `canyonos
-    serve` and `canyonos deploy`, reporting each step; on failure, save the logs and
-    remove what this run started. Its API takes this machine's deploy key, made here
-    the first time, on its `/v1/workflow-groups` routes; each workflow group's own key
-    is its Global Controller's and the API's database's, never the stack's. The
-    `renewed` services start in new containers even when they run, as the api does for
-    `canyonos serve` and for a deploy whose API runs another image or deploy key. The
-    result's URL is the dashboard's when `services` hold the web app. With `https`,
-    Caddy starts beside the API and serves the workflow calls on 443.
-
-    The whole run holds the stack lock, so a concurrent serve, stop, or clean
-    from another workflow folder waits for it rather than racing it.
-    """
+    """Start `services` of the local stack for `canyonos serve` and `canyonos deploy`,
+    with Caddy on 443 when `https`, under the stack lock; `renewed` ones get new
+    containers even when running. On failure, save logs and remove what it started."""
 
     def report(result: ServeResult) -> None:
         if phase_reporter is not None:
@@ -1196,8 +1137,6 @@ def run_stack(
     stack: Stack | None = None
     managed_env: dict[str, str] | None = None
     manifest: Path | None = None
-    # Whether the stack predates this serve, so a failure only tears down what
-    # this run brought up. Read once, before anything here can change it.
     had_containers = False
     with ExitStack() as resources:
         try:
@@ -1230,9 +1169,7 @@ def run_stack(
                 ServeResult(True, "pull", _pull(stack, manifest, managed_env, services))
             )
 
-            # Only an api that starts here must start off the workflow groups' networks.
-            # A running one keeps them: it reads each running workflow group's Redis over
-            # them, and a deploy reads its status through it while the web app starts.
+            # A running api keeps its networks to reach each workflow group's Redis.
             if "api" in renewed or running_api_port() is None:
                 _leave_deployment_networks()
             _remove(stack, manifest, managed_env, renewed)

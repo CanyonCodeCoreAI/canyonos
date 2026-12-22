@@ -2,11 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """
-The command-line tools `canyonos provision` runs to make a cluster, Terraform and Helm,
-and the OpenTelemetry Collector the venv target runs, at the versions pinned here. Each
-is downloaded once from its publisher into ~/.canyonos/tools and used only if its
-archive matches the SHA256 pinned here, so every machine runs the same build and
-nothing needs installing by hand.
+Terraform and Helm for `canyonos provision`, and the OpenTelemetry Collector the venv
+target runs, at the versions and SHA256s pinned here. Each is downloaded once from its
+publisher into ~/.canyonos/tools and used only if its archive matches.
 """
 
 import hashlib
@@ -48,8 +46,7 @@ TERRAFORM = Tool(
         "windows-amd64": "2244b7a379ea8c4b224a2eab411b7288f41ef36316fca27ae4b51b1cf2a53024",
     },
 )
-# The Helm that `canyonos provision` runs: the version in the image `canyonos cluster up`
-# (kubernetes_local.HELM_IMAGE) and the release workflow run it from.
+# Same version as `canyonos cluster up`'s Helm image and the release workflow's.
 HELM_VERSION = "3.17.3"
 HELM = Tool(
     "helm",
@@ -64,8 +61,7 @@ HELM = Tool(
         "windows-amd64": "8ea93e2f6285e649dede583ac90ff8cdb938ca53ec6cf5fe909f2303fbc22d96",
     },
 )
-# Forwards a venv workflow group's telemetry to its external destinations; the version
-# packages/core/Dockerfile ships.
+# Forwards a venv workflow group's telemetry to its external destinations.
 OTELCOL = Tool(
     "otelcol-otlp",
     "0.165.0",

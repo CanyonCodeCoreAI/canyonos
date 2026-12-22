@@ -1,37 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""A Redis password rotation on Docker and EC2, as the operator runs one on Kubernetes
-(packages/operator/internal/controller/rotation.go): every user of every machine's Redis
-gets a new password, and nothing restarts Redis.
-
-`POST /v1/workflow-groups/:id/redis-password/rotate` asks for one: it writes when, as
-`requested` in state.REDIS_PASSWORD_ROTATION_KEY. The reconciler owns the rest of that
-hash, and takes the rotation a step further on each full pass:
-
-- `answering`: the request the running or last rotation answers. A `requested` that
-  differs from it starts a new rotation once none runs.
-- `phase`, while one runs: starting, replacing, then finishing.
-- `promoted_at`: when the new passwords became current.
-- `state` and `message`, which the status reports: rotating; stalled while an agent
-  cannot get its replicas back to replace one; failed while a step that failed is tried
-  again; rotated once the old passwords no longer work.
-
-The steps:
-
-1. Starting: each user gets a new password, `<user>.next` in the login volume, which
-   every machine's Redis takes beside the current one. Then the new one becomes current,
-   the old one `<user>.previous`: the Global Controller signs in with the new one from
-   its next connection on, and each new container gets it.
-2. Replacing: the containers that hold the old one in their env are replaced: every
-   machine's metrics collector at once, and each agent's replicas one at a time, each
-   drained once its replacement is up, as the reconciler moves replicas onto new code
-   (reconciler._remove_unwanted, state.old_redis_passwords_before).
-3. Finishing: every Redis takes only the new passwords, and drops the connections opened
-   before they became current, and every dashboard connection: the dashboard signs in
-   with its old password until Redis first refuses it, then reads its new one from the
-   login volume.
-"""
+"""A Redis password rotation on Docker and EC2, a step further on each full reconcile
+pass: every user gets a new password (starting), the containers holding an old one are
+replaced (replacing), then every Redis drops the old passwords (finishing)."""
 
 import logging
 import time
@@ -77,8 +49,7 @@ class RedisPasswordRotation(object):
                 KEY, {"answering": requested, "phase": phase, "state": "rotating"}
             )
             self.redis.hdel(KEY, "message")
-        # A machine that is starting reads the passwords its Redis takes once, and is not
-        # up for this rotation to change them until it ends: no step runs meanwhile.
+        # A starting machine reads its Redis passwords once, so no step runs meanwhile.
         if self.machine_provisioner.any_starting():
             self._report("rotating", "Waiting for the machines that are starting")
             return
@@ -101,10 +72,6 @@ class RedisPasswordRotation(object):
         except Exception as e:
             logger.warning("The Redis password rotation will try again: %s", e)
             self._report("failed", str(e))
-
-    # ------------------------------------------------------------------ #
-    #  Steps                                                             #
-    # ------------------------------------------------------------------ #
 
     def _start(self):
         """Step 1; returns when the new passwords became current. Again after a crash
@@ -186,7 +153,7 @@ class RedisPasswordRotation(object):
                 client.client.execute_command(
                     "CLIENT", "KILL", "USER", user, "MAXAGE", max_age
                 )
-            # The dashboard's since then too, signed in with its old password.
+            # The CanyonOS API's too, signed in with its old password.
             client.client.execute_command(
                 "CLIENT", "KILL", "USER", redis_users.DASHBOARD
             )
@@ -195,10 +162,6 @@ class RedisPasswordRotation(object):
         self._report("rotated", "The old passwords no longer work")
         self.redis.hdel(KEY, "phase", "promoted_at")
         logger.info("Redis password rotation done: the old passwords no longer work")
-
-    # ------------------------------------------------------------------ #
-    #  Helpers                                                           #
-    # ------------------------------------------------------------------ #
 
     def _machines(self):
         """Every machine that is up, {host: ssh user}, this one first."""

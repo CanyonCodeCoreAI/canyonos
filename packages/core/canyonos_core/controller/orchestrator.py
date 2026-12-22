@@ -1,49 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""The orchestrator: what starts, replaces and removes a workflow group's replicas, behind
-the one object the Global Controller asks.
-
-The Global Controller decides: config, policies, how many replicas each agent should
-have, cleanup, telemetry. Running those replicas -- starting them, replacing them,
-reading their machines, removing them on teardown -- goes through `gc.orchestrator`, so no
-other Global Controller code needs to know where it runs.
-
-`CanyonOrchestrator` (canyon_orchestrator.py) is CanyonOS running them itself, on Docker and EC2: Redis and
-machine-metrics containers, and the reconciler process with its providers. The
-methods it calls stay on GlobalController, unchanged.
-
-`KubernetesOrchestrator` (kubernetes/orchestrator.py) is Kubernetes: the operator and
-Kubernetes run the pods, and the Global Controller only sets each CanyonAgent's replica
-count.
-
-`VenvOrchestrator` (canyon_orchestrator.py) is `CanyonOrchestrator` on venv: Redis and
-each replica run as processes on this machine, and the reconciler and the collector as
-threads of the Global Controller.
-
-`orchestrator_for` picks the implementation once, from CANYONOS_TARGET; unset means
-the reconciler. `runtime` picks, the same way, how the reconciler's replicas run: as Docker
-containers built into images (reconciler/docker_runtime.py) or as processes from venvs
-(reconciler/venv_runtime.py).
-
-The methods are only half of what an orchestrator owes the Global Controller. The
-other half is in the workflow group's Redis, which the Global Controller reads directly
-(`state.get_desired`, `list_replicas`), so every orchestrator must keep these up to
-date in the reconciler's format:
-
-- `agent:<agent>:desired_replicas`: each agent's desired replica count.
-- `agent_instance:<replica_id>`: one hash per running replica. `address` is written
-  last: a record without it is a replica still starting.
-
-Each orchestrator also says, as `telemetry_only_through_collector`, whether the
-dashboard gets telemetry only through the OTel Collector. Then a request whose telemetry
-is not delivered keeps its result in Redis until it is.
-
-On Docker and EC2 the reconciler writes them; on Kubernetes the operator does. Which
-fields a record has, the replica's ID, and the env each replica starts with are the
-replica contract, replica_contract.json beside this file; the E2E suites check both
-targets against it (tests/e2e/replica_contract.py).
-"""
+"""Picks what starts, replaces and removes a workflow group's replicas, and how they run.
+Every orchestrator must keep `agent:<agent>:desired_replicas` and
+`agent_instance:<replica_id>` (`address` written last) current in Redis for the GC."""
 
 import importlib
 import os

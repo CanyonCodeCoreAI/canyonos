@@ -1,17 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""The workflow group's certificate authority, as the Global Controller container holds it.
-
-`canyonos deploy` makes the CA on a workflow group's first deploy, keeps it under
-`~/.canyonos/deployments/<workflow group>/ca/` and hands it to the Global Controller
-container in `CANYONOS_TLS_CA_CERT` and `CANYONOS_TLS_CA_KEY`. The Global Controller and
-the reconciler sign a certificate for every container they start (Redis, the metrics
-collector, each replica), on this machine or another one, and hand it over as an env
-file, so the CA's key never leaves this container. On Kubernetes the operator holds
-the CA instead and signs every pod's certificate itself, so no CA is in the
-environment there.
-"""
+"""The workflow group's certificate authority, which `canyonos deploy` hands the Global
+Controller in env vars. The Global Controller and reconciler sign each container's
+certificate with it, on any machine; on Kubernetes, the operator holds the CA instead."""
 
 import base64
 import datetime
@@ -28,8 +20,7 @@ from canyonos_core.controller.utils import internal_tls
 from canyonos_core.controller.utils.env_file import values_env_file_args
 from canyonos_shared.internal_tls import CA_KEY_ENV
 
-# Every certificate also names this container's loopback, which a container's own
-# processes dial (an agent's Future reaches its controller at localhost).
+# Every certificate also names loopback, which a container's own processes dial.
 LOOPBACK_NAMES = ("localhost",)
 LOOPBACK_IPS = ("127.0.0.1", "::1")
 # Long enough that a Redis kept across redeploys outlives no certificate of its own.
@@ -145,11 +136,9 @@ def certificate_env(names):
 
 @contextmanager
 def certificate_env_file_args(names, remote=None):
-    """Yield the `docker run` flags that hand a container its certificate for `names`
-    in a private env file, deleted once the `with` body ends, by when `docker run` has
-    read it; no flags without a CA. A container on another machine, `remote` as
-    `(controller, host, user)`, gets a copy there, as its `.env` does. Keep the body
-    tight around `docker run`. The values stay off the command line."""
+    """Yield `docker run` flags giving a container its certificate for `names` in a
+    private env file, deleted when the `with` body ends: keep that body tight around
+    `docker run`. With `remote` as `(controller, host, user)`, the file is copied there."""
     if not available():
         yield []
         return

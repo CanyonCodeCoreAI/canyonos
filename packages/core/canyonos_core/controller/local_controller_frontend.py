@@ -3,8 +3,6 @@
 
 """The Local Controller's gRPC server: accepts Execute requests and results from other
 controllers and hands them to the Local Controller."""
-# Local Controller Frontend - gRPC Server
-# Accepts incoming Execute requests and pushes them into a Python queue for processing.
 
 import grpc
 from collections.abc import Callable
@@ -90,10 +88,7 @@ def root_taken_key(future_id, rerun=None):
 STARTED_AT_METADATA = "canyonos-started-at"
 
 
-# The Local Controller's callbacks, which the servicer has before it takes a call.
-# Fans a result that arrived out to this machine's consumers: (future_id, request_id,
-# result, failed, error_message, relay), where relay is False for a value this Redis
-# already held.
+# Sends an arrived result to this machine's consumers; `relay` is False for a repeat.
 OnResult = Callable[[str, str | None, str | None, int, str, bool], None]
 # Finishes a request whose root call ended here: (future_id, request_id).
 OnRequestDone = Callable[[str, str], None]
@@ -115,10 +110,7 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
     ):
         self.request_queue = queue.Queue()
         self.my_address = my_address
-        # This process's start time, sent back with every Execute answer so the sender
-        # can tell when this replica later restarts (LocalController._note_started_at).
         self.started_at = started_at
-        # Redis client for writing results back to local Redis
         redis_host = os.environ.get("CANYONOS_REDIS_HOST", "localhost")
         redis_port = int(os.environ.get("CANYONOS_REDIS_PORT", 6379))
         try:
@@ -126,13 +118,11 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
         except ImportError:
             from redis_client import RedisClient
         self.redis = RedisClient(host=redis_host, port=redis_port, patient=True)
-        # For Execute's duplicate check, which must answer within the sender's forward
-        # timeout (2 s), so it never waits out a Redis outage: it queues the call instead.
+        # For Execute's duplicate check, which must answer within the sender's 2 s timeout.
         self._dedup_redis = RedisClient(
             host=redis_host, port=redis_port, timeout=DEDUP_TIMEOUT_SECONDS
         )
-        # The main machine's Redis, where a root call's record is: one replica in the
-        # workflow group takes each root call (_take_root_call). As LocalController.main_redis.
+        # The main machine's Redis, which holds each root call's record (_take_root_call).
         main_address = os.environ.get("CANYONOS_BUDGET_REDIS")
         if main_address:
             main_host, _, main_port = main_address.rpartition(":")
@@ -143,8 +133,6 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
             host=main_host, port=main_port, timeout=TAKE_TIMEOUT_SECONDS
         )
         # The root calls this process took and queued, by root_taken_key, with when.
-        # Tells a retry of a send whose record went through but whose queueing did not
-        # from a retry of one already queued.
         self._taken_here = {}
         self._taken_here_lock = threading.Lock()
         self.on_result = on_result
@@ -152,11 +140,9 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
         self.admit = admit
         # Set by LocalController while a stateless replica drains: forwarded work is refused.
         self.refusing = False
-        # Set by LocalController while this replica drains, stateful or not: a new
-        # request's root call is refused.
+        # Set by LocalController while this replica drains: a new request's root call is refused.
         self.draining = False
-        # Requests with calls bound here by affinity, until the Global Controller's
-        # cleanup locks them (LocalController._release_cleaned_requests).
+        # Requests with calls bound here by affinity, until cleanup locks them.
         self.open_requests = set()
         # Set by LocalController: the replica's metrics hash, where a dropped result is counted.
         self.metrics_key = None
@@ -171,9 +157,7 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
         except ValueError:
             payload = None
         forwarded = isinstance(payload, dict) and "route_to" in payload
-        # Pinned to another replica whose address now reaches this one, as a removed
-        # container's IP given to its replacement does: never queued, so the sender's
-        # retry routes it again.
+        # For a replica whose IP this one reused; the sender's retry routes it again.
         if forwarded and payload["route_to"] != self.my_address:
             context.abort(
                 grpc.StatusCode.UNAVAILABLE,
@@ -201,8 +185,7 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
                 logger.info("Execute: root call already taken, skipping.")
                 return local_controller_pb2.JsonResponse(response=QUEUED)
         else:
-            # Only forwarded work and new requests are turned away; this replica's own
-            # calls still run. A call it already accepted is not turned away.
+            # Only forwarded work and new requests not accepted yet are turned away.
             refused = (self.refusing and forwarded) or (self.draining and root)
             if self._already_accepted(request.response, take=not refused):
                 logger.info(
@@ -230,15 +213,9 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
         return local_controller_pb2.JsonResponse(response=QUEUED)
 
     def _take_root_call(self, payload):
-        """Record, in the main Redis, that this replica takes a root call, unless a
-        replica already took this send of it. RUN when this replica queues it now,
-        TAKEN when a replica already did, REFUSED when this replica drains and nothing
-        took it. Raises when the main Redis does not answer.
-
-        The record is one step (write_unless_locked with root_taken_key as its once
-        key): it sets the root call's taken_by and taken_started_at, which the Global
-        Controller checks (lost_root_calls), and marks the send taken for every replica.
-        So a send retried after a lost reply, to this replica or another, runs once."""
+        """Record in the main Redis that this replica takes a root call, once per send.
+        Returns RUN when this replica queues it now, TAKEN when a replica already did,
+        REFUSED when it drains and nothing took it. Raises when the main Redis is down."""
         future_id = payload.get("future_id")
         request_id = payload.get("request_id")
         if not future_id:
@@ -251,8 +228,7 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
             with self._taken_here_lock:
                 if key in self._taken_here:
                     return TAKEN
-                # Listed before the write, so a copy of this send arriving meanwhile
-                # does not queue it too.
+                # Listed before the write, so a copy arriving meanwhile is not queued too.
                 self._taken_here[key] = time.monotonic()
             try:
                 if self.draining:
@@ -280,8 +256,7 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
                     return TAKEN
                 if _text(reply) != "already written":
                     return RUN
-                # A send already took it. This process may be the one, from a try whose
-                # record went through but whose answer was lost: then it runs here now.
+                # Taken already: run it only if this process took it and its answer was lost.
                 taken_by, taken_started_at = (
                     _text(value)
                     for value in client.hmget(
@@ -308,9 +283,8 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
                 del self._taken_here[stale]
 
     def _already_accepted(self, payload, take=True):
-        """Tells Execute whether this replica has already accepted a given call, so a
-        call delivered twice isn't run twice. With `take`, a call not accepted yet is
-        marked accepted now."""
+        """Whether this replica already took the call, so a redelivery runs once; with
+        `take`, a call not taken yet is marked taken now."""
         # The sender retries on UNAVAILABLE, which can follow a delivery whose reply was lost.
         try:
             future_id = json.loads(payload).get("future_id")
@@ -318,8 +292,7 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
             return False
         if not future_id:
             return False
-        # A call sent again after its replica was lost carries a token of its own
-        # (`rerun`): a replica that kept its address takes it again.
+        # A call rerun after its replica was lost has its own `rerun` token, and key.
         rerun = json.loads(payload).get("rerun")
         attempt = f"{future_id}:{rerun}" if rerun else future_id
         key = f"execute:{self.my_address}:{attempt}:accepted"
@@ -352,21 +325,16 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
                 )
 
             if future_id:
-                # Replicas sharing a Redis share each future's consumers, so a value
-                # this Redis already holds has been sent to all of them. Relaying it
-                # again would bounce it between two consumers of the same future.
+                # A value already in this Redis was sent to all its consumers.
                 repeat = _already_holds(self.redis, future_id, result, failed)
                 request_id = data.get("request_id")
-                # On a consumer's machine this record is a copy of a future made
-                # elsewhere. Listing it under its request, in the same step, lets this
-                # machine's cleanup delete it with the rest of the request (CAN-1006).
+                # Listed under its request, so this machine's cleanup deletes this copy too.
                 listed = (
                     [("SADD", f"request:{request_id}:futures", future_id)]
                     if request_id
                     else []
                 )
-                # The check for a request the Global Controller ended is part of the
-                # write, so a result arriving as it ends the request cannot replace it.
+                # In the same write: a request the Global Controller ended keeps its failure.
                 written = write_unless_locked(
                     self.redis.client,
                     request_id,
@@ -381,8 +349,7 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
                     )
                     return local_controller_pb2.JsonResponse(response="Result written")
                 if written is None:
-                    # Cleanup locked the request: nothing was stored, and a consumer
-                    # still waiting gets the failure instead of a value no record holds.
+                    # Cleanup locked the request: nothing was stored, so consumers get a failure.
                     logger.warning(
                         "WriteResult: request %s already finished, so the %s of future "
                         "%s was dropped",
@@ -411,9 +378,6 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
                         future_id,
                         result,
                     )
-                # Relay the just-arrived value to any consumers registered on
-                # this machine (the origin is where consumer sets live). This is
-                # what walks the value hop-by-hop through the graph.
                 self.on_result(
                     future_id,
                     data.get("request_id"),
@@ -432,7 +396,7 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
                     ).start()
             else:
                 logger.error("WriteResult: missing future_id in %s", data)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.error("WriteResult failed: %s", e)
         return local_controller_pb2.JsonResponse(response="Result written")
 
@@ -446,8 +410,7 @@ def start_server(
     my_address="unknown",
     started_at=None,
 ):
-    """Start the gRPC server, with the Local Controller's callbacks in place before it
-    takes its first call."""
+    """Start the gRPC server with the Local Controller's callbacks set before its first call."""
     try:
         from canyonos_core.controller.utils.grpc_options import (
             GRPC_SERVER_OPTIONS,

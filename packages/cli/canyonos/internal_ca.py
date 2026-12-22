@@ -1,20 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""The certificate authority of a workflow group on Docker, which secures its internal
-traffic with mutual TLS.
-
-The first deploy makes it under `~/.canyonos/workflows/<workflow group>/ca/`, readable
-only by you, and every later deploy reuses it. The deploy hands it to the Global
-Controller container, which signs a certificate for every container it starts:
-Redis takes only TLS clients whose certificate this CA signed, and the controllers'
-gRPC calls work the same way, on this machine and on EC2 machines alike. On Kubernetes
-the operator makes and holds each project's CA instead.
-
-`packages/core/canyonos_core/controller/utils/internal_ca.py` signs the containers'
-certificates and `internal_tls.py` reads them, from the variables both take from
-`canyonos_shared.internal_tls`.
-"""
+"""The certificate authority of a Docker workflow group, which secures its internal
+traffic with mutual TLS, made on its first deploy."""
 
 import base64
 import datetime
@@ -132,10 +120,9 @@ def ensure_ca(name=None):
 
 
 def gc_env():
-    """The variables that hand the Global Controller container this workflow group's CA,
-    made on the first deploy, and its own client certificate, for its Redis clients.
-    The docker command copies them from its environment, so they stay off the command
-    line."""
+    """The variables that hand the Global Controller container this group's CA and its
+    own Redis client certificate. The docker command reads them from its environment,
+    keeping them off the command line."""
     ca_cert, ca_key = ensure_ca()
     own = client_certificate("global-controller")
     return {
@@ -147,10 +134,9 @@ def gc_env():
 
 
 def client_certificate(common_name, name=None):
-    """A client certificate the CA of workflow group `name` signs, for a process outside
-    the workflow group that reads its Redis, such as the CanyonOS API: `{ca, cert, key}` as
-    PEM text, or None when it has no CA yet. It also names 127.0.0.1 and localhost, the
-    Redis a host process reaches."""
+    """A client certificate the CA of workflow group `name` signs for a host process
+    that reads its Redis, such as the CanyonOS API, naming 127.0.0.1 and localhost:
+    `{ca, cert, key}` as PEM text, or None before the CA exists."""
     cert_path, key_path = ca_paths(name)
     if not os.path.isfile(cert_path):
         return None

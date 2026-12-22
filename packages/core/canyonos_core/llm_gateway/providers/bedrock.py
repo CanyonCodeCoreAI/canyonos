@@ -1,21 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Bedrock adapter.
-
-TLDR: User code calls boto3 which requires certain format, but sends requests to llm-gateway, which has its own boto3 that makes/recieves requests. But being a middleman, we need to decrypt the messages to get contents, and then re-encrypt so the users boto3 call receives the correct format.
-
-Rather than re-sign the caller's SigV4 request (fiddly once model IDs contain
-``:`` and ``/``), we re-issue the call through the gateway's own boto3 client,
-which handles signing and URL-encoding correctly by construction.
-
-``converse-stream`` and ``invoke-with-response-stream`` are both supported:
-boto3 already decodes the upstream AWS event-stream response into plain
-dicts for either, so we re-encode those back into the same
-``application/vnd.amazon.eventstream`` wire format so the caller's own boto3
-client (pointed at us via ``AWS_ENDPOINT_URL_BEDROCK_RUNTIME``) can decode it
-exactly as if it had hit Bedrock directly.
-"""
+"""Bedrock adapter: re-issues each call through the gateway's own boto3 client, and
+re-encodes streamed replies as the AWS event stream the caller's boto3 decodes."""
 
 from __future__ import annotations
 
@@ -43,7 +30,7 @@ _SUPPORTED_OPS = {
     "converse-stream",
 }
 
-# Header value type ID for "string" from the AWS event-stream binary format spec (the only type Bedrock's headers use).
+# AWS event-stream header value type for strings, the only type Bedrock's headers use.
 _HEADER_TYPE_STRING = 7
 
 
@@ -74,7 +61,7 @@ def _encode_event(headers: dict, payload: bytes) -> bytes:
 
 
 def _jsonify_blobs(body: dict) -> dict:
-    """Base64-encode any raw ``bytes`` values (e.g. InvokeModelWithResponseStream's chunk payload) so the body is JSON-serializable, matching how AWS's blob type is represented on the wire."""
+    """Base64-encode the body's raw bytes values, as AWS writes blobs in JSON."""
     return {
         k: base64.b64encode(v).decode("ascii")
         if isinstance(v, (bytes, bytearray))
@@ -94,7 +81,8 @@ def _event_frame(event_type: str, body: dict) -> bytes:
 
 
 def _exception_frame(error_code: str, message: str) -> bytes:
-    """Encode a mid-stream error frame using the generic error-code/error-message headers (botocore falls back to these unless the code exactly matches one of the operation's named exception shapes, e.g. "validationException")."""
+    """Encode a mid-stream error frame; botocore reads it as a generic error unless
+    `error_code` names one of the operation's exceptions."""
     headers = {
         ":error-code": error_code,
         ":error-message": message,
@@ -118,11 +106,9 @@ class BedrockProvider(Provider):
         """The gateway's Bedrock client, made on the first Bedrock call."""
         with self._client_lock:
             if self._client is None:
-                # Imported here so a gateway that never calls Bedrock doesn't hold it in memory.
                 import boto3
 
-                # Explicitly set endpoint_url to bypass AWS_ENDPOINT_URL_BEDROCK_RUNTIME
-                # environment variable that points to this gateway (would create infinite loop)
+                # endpoint_url overrides AWS_ENDPOINT_URL_BEDROCK_RUNTIME, which points here.
                 self._client = boto3.client(
                     "bedrock-runtime",
                     region_name=self.cfg.bedrock_region,
@@ -144,7 +130,6 @@ class BedrockProvider(Provider):
                     contentType=req.headers.get("Content-Type", "application/json"),
                     accept=req.headers.get("Accept", "application/json"),
                 )
-                # For invoke, return raw response body
                 payload = resp["body"].read()
                 status = resp.get("ResponseMetadata", {}).get("HTTPStatusCode", 200)
                 headers = [
@@ -157,13 +142,11 @@ class BedrockProvider(Provider):
                 params["modelId"] = model_id
                 resp = self._bedrock().converse(**params)
 
-                # Return response as JSON
                 response_data = {
                     "output": resp.get("output", {}),
                     "stopReason": resp.get("stopReason"),
                     "usage": resp.get("usage", {}),
                 }
-                # Include optional fields if present
                 for field in ["metrics", "trace", "additionalModelResponseFields"]:
                     if field in resp:
                         response_data[field] = resp[field]
@@ -218,18 +201,8 @@ class BedrockProvider(Provider):
 
     @staticmethod
     def _encode_event_stream(events, pr: GatewayResponse):
-        """Re-frame boto3's already-decoded events (ConverseStream's
-        ``{"messageStart": {...}}``, ..., ``{"metadata": {"usage": {...}}}``,
-        or InvokeModelWithResponseStream's ``{"chunk": {"bytes": ...}}``) back
-        into the AWS event-stream wire format the caller's own boto3 client
-        expects. Shared by both streaming ops since neither's framing depends
-        on which operation produced the events.
-
-        Also captures usage off a trailing ConverseStream "metadata" event
-        onto ``pr`` (a no-op for InvokeModelWithResponseStream, which has no
-        such event) and turns any mid-stream failure into a single exception
-        frame instead of dropping the connection.
-        """
+        """Re-encode boto3's decoded ConverseStream or InvokeModelWithResponseStream
+        events into the AWS event-stream format the caller's boto3 expects."""
         try:
             for event in events:
                 event_type, event_body = next(iter(event.items()))
@@ -243,7 +216,7 @@ class BedrockProvider(Provider):
                 err.get("Code", "InternalServerException"),
                 err.get("Message", str(exc)),
             )
-        except Exception as exc:  # noqa: BLE001 - surface any mid-stream failure as an exception frame instead of truncating silently
+        except Exception as exc:  # noqa: BLE001
             pr.stream_error = True
             yield _exception_frame(type(exc).__name__, str(exc))
 
@@ -269,7 +242,7 @@ class BedrockProvider(Provider):
 
     def usage(self, subpath, resp):
         """Converse's usage schema, or Anthropic's for invoke on an anthropic.* model,
-        whose body Bedrock returns unchanged; other invoke models' are unknown so far."""
+        whose body Bedrock returns unchanged; other invoke models' usage is unknown."""
         model_id, op = bedrock_paths.model_and_op(subpath)
         if (
             resp.stream is None
@@ -302,9 +275,6 @@ class BedrockProvider(Provider):
 
     @staticmethod
     def _error_response(exc: ClientError) -> GatewayResponse:
-        # boto3 raises on 4xx/5xx; reconstruct a JSON error body carrying the
-        # real status + message. (Byte-for-byte error passthrough is a property
-        # only the HTTP providers have; this is the cost of re-issuing via boto3.)
         """Turn a boto3 error into a JSON error with Bedrock's status and message."""
         meta = exc.response.get("ResponseMetadata", {})
         err = exc.response.get("Error", {})

@@ -1,18 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""The ports CanyonOS holds on this machine, and the one rule a command picks a port by.
-
-A port the config sets (`dashboard_port`, a forward's fixed port) is used as it is,
-or refused when it is taken: what reads it back would otherwise look for it where it
-isn't. Any other port starts at the one it had last time, or its default, and moves to
-the next one that is free on every interface (`port_utils.is_port_free`) and claimed by
-nothing else of CanyonOS here: another workflow group's Redis (its state.json), a
-running port-forward (its record), the CanyonOS API and the dashboard, or a process
-that may not have bound its port yet (`port_utils.claimed_ports`).
-
-A command picks its ports and writes them down under `held()`, so two commands at
-the same moment never pick the same one.
+"""The ports CanyonOS holds on this machine, and how a command picks one: a port the
+config sets is used, or refused when taken; any other starts at its last or default
+port and moves to the next one that is free and no other part of CanyonOS here claims.
 """
 
 import contextlib
@@ -42,11 +33,9 @@ def held():
 
 
 def claimed(dashboard_port=None, picking_stack=False):
-    """The ports CanyonOS holds here or has picked to, each with what holds it: the
-    stack's (the CanyonOS API and the dashboard) are the running one's, else the ones
-    it starts on next (`stack.service_ports`, with `dashboard_port`, the config's).
-    When `picking_stack`, the stack's own ports are being picked, so only the ones
-    its running services publish hold: a port it merely picked to is its to take."""
+    """Map each port CanyonOS holds or has picked here to what holds it. The stack's
+    (the CanyonOS API and the dashboard) are its running ports, else the ones it starts
+    on next; with `picking_stack`, only its running ones."""
     # Imported here: both pick their own ports through this module.
     from canyonos.stack import (
         running_api_port,
@@ -82,7 +71,6 @@ def pick(preferred, what, claims):
     try:
         port = find_free_port(preferred, skip=frozenset(claims))
     except RuntimeError as error:
-        # port_utils stays byte for byte core's copy, so it can't raise CommandError.
         raise CommandError(str(error)) from None
     if port != preferred and what:
         why = f"is {STACK}'s" if claims.get(preferred) == STACK else "is taken"

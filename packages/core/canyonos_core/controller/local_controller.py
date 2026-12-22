@@ -3,9 +3,6 @@
 
 """The Local Controller: runs inside each agent replica's container, takes requests from
 the queue, and runs them on the agent or forwards them to another controller."""
-# Local Controller
-# Starts the gRPC frontend server and polls the request queue for incoming requests.
-# Routes requests to the correct agent — either locally or by forwarding to another controller.
 
 import argparse
 import ctypes
@@ -70,7 +67,10 @@ try:
         build_failure_entry,
         log_commands,
     )
-    from canyonos_core.controller.utils.worker_controller import WorkerLimit
+    from canyonos_core.controller.utils.worker_controller import (
+        MAX_WORKERS,
+        WorkerLimit,
+    )
 except ImportError:
     import canyonos_governance as governance
     import gateway_headers
@@ -96,7 +96,7 @@ except ImportError:
     import canyonos_request_end as request_end
     from grpc_options import call_with_retry, open_channel
     from log_entry import build_failure_entry, log_commands
-    from worker_controller import WorkerLimit
+    from worker_controller import MAX_WORKERS, WorkerLimit
 
 try:
     import canyonos_core.controller.canyonos_context as canyonos_context
@@ -166,8 +166,7 @@ CANYONOS_FILES = {
     sys.modules[Future.__module__].__file__,
 }
 
-# Redis errors that pass with time: an outage, a restart's load, a full memory or a
-# failover. _retry_redis waits these out.
+# Redis errors that pass with time: an outage, a restart, full memory or a failover.
 _PASSING_REDIS_ERRORS = (
     redis.ConnectionError,
     redis.TimeoutError,
@@ -177,12 +176,11 @@ _PASSING_REDIS_ERRORS = (
     redis.exceptions.TryAgainError,
 )
 
-# Each budget question is published here, in the main machine's Redis, as it is asked,
-# for the CanyonOS API.
+# Budget questions are published here, in the main machine's Redis, for the CanyonOS API.
 REQUEST_EVENTS_CHANNEL = "request:events"
 EXECUTOR_SHUTDOWN_TIMEOUT_SECONDS = 5
 CGROUP = Path("/sys/fs/cgroup")
-# Set only on a venv replica; Docker images have no psutil, so it is imported only then.
+# Set only on a venv replica, the only kind with psutil.
 MEMORY_LIMIT_MB = os.environ.get("CANYONOS_MEMORY_LIMIT_MB")
 if MEMORY_LIMIT_MB:
     import psutil
@@ -195,34 +193,24 @@ def _phys_footprint(pid):
     return info[9]
 
 
-# A replica only queues a request forwarded to it, so one slower than this to
-# accept it is stuck.
+# A replica only queues a forward, so one slower than this to accept it is stuck.
 FORWARD_TIMEOUT_SECONDS = 2
-# How long routing skips a replica after forwarding a request to it failed; the
-# reconciler replaces it meanwhile.
 REPLICA_DOWN_SECONDS = 30
 FORWARD_RETRIES = 8
 HEARTBEAT_MISSED_LIMIT = request_end.HEARTBEAT_MISSED_LIMIT
-# A replica whose heartbeat loop has not finished a pass for this long is stuck, so it
-# fails its liveness check and is restarted. A pass that ends in a Redis error still
-# counts as finished, so a Redis outage alone restarts nothing.
+# A heartbeat loop that has not finished a pass for this long fails the liveness check.
 HEARTBEAT_STUCK_SECONDS = 60
-# How long one send of a result to its caller may take. The caller stores it in its own
-# Redis, which may wait out an outage of up to OUTAGE_WAIT_SECONDS first.
+# How long one send of a result may take, its caller's Redis outage wait included.
 RESULT_SEND_TIMEOUT_SECONDS = OUTAGE_WAIT_SECONDS + 30
-# Threads that fail calls for the heartbeat loop (lost replicas, a drain's leftovers),
-# so a slow caller or Redis never holds up the heartbeat.
+# Threads that fail calls for the heartbeat loop (lost replicas, a drain's leftovers).
 FAILURE_SENDERS = 4
 # How long a channel to a restarted replica stays open for the calls still on it.
 RETIRED_CHANNEL_CLOSE_SECONDS = 60
-# How much longer than its workflow's max running time a call waits on another call's
-# result, so the Global Controller ends the request first. Time the request spends
-# waiting on a person does not count (wait_for_result's `running_time`).
+# How much longer than its workflow's max running time a call waits on another's result.
 RESULT_WAIT_MARGIN_SECONDS = 300
 ENDPOINT_LOG_SOURCE = "Endpoint"
-# Every outbound call goes through the gateway, so a gateway that keeps dying fails the replica.
 MAX_GATEWAY_RESTARTS = 3
-# A gateway that ran this long before exiting was not dying in a loop: its restarts start over.
+# A gateway that ran this long before exiting starts its restart count over.
 GATEWAY_STABLE_SECONDS = 600
 # Put on the request queue once a drain started by drain_until is over; run() then stops.
 _DRAINED = object()
@@ -243,8 +231,7 @@ def log_source_name(agent_name):
 
 def _future_refs(data):
     """The Futures among a request's arguments, each as its path from the argument
-    name down and its declared return type. A request from a caller that predates
-    nested Futures lists only top-level argument names, with no type."""
+    name down and its declared return type. Reads `future_args` from older callers."""
     refs = data.get("future_refs")
     if refs is None:
         refs = [{"path": [key]} for key in data.get("future_args", [])]
@@ -330,20 +317,15 @@ class LocalController(object):
         # The endpoint's controller runs no agent: it only forwards calls.
         runs_agent = bool(self.agent_files)
 
-        # Public port is how the routing table and other machines know us;
-        # internally the gRPC server binds to `port` (50051 inside Docker).
+        # The port the routing table and other machines know us by.
         self.public_port = os.environ.get("CANYONOS_AGENT_PORT", str(port))
 
         self._my_address = f"{self.agent_host}:{self.public_port}"
 
-        # Connect to Redis. Readiness is published only after a configured
-        # agent has loaded successfully.
         redis_host = os.environ.get("CANYONOS_REDIS_HOST", "localhost")
         redis_port = int(os.environ.get("CANYONOS_REDIS_PORT", 6379))
         self.redis = RedisClient(host=redis_host, port=redis_port, patient=True)
-        # The main machine's Redis, which the CanyonOS API reads: a root call's outcome
-        # and the questions a request waits on go there. It is this replica's own Redis,
-        # except on another machine, where CANYONOS_BUDGET_REDIS names it.
+        # The main machine's Redis, where the CanyonOS API reads outcomes and questions.
         main_address = os.environ.get("CANYONOS_BUDGET_REDIS")
         if main_address:
             main_host, _, main_port = main_address.rpartition(":")
@@ -379,11 +361,8 @@ class LocalController(object):
             get_run=canyonos_context.get_run,
         )
 
-        # The server admits calls from here on, so what failing a refused one touches
-        # (its failure entry, the fan-out to its consumers) exists before it starts;
-        # the replica id is read further down.
         self.replica_id = None
-        # self._forwarded is how a replica remembers which replica is running each call it handed off, so it can fail those calls if that replica disappears.
+        # Which replica runs each forwarded call, to fail it if that replica goes away.
         self._forwarded = {}
         # The start time of the process that took each call in _forwarded, by future_id
         # (None from a replica too old to send it); a call not here is still being sent.
@@ -394,17 +373,12 @@ class LocalController(object):
         self._gone = set()
         # Which forwards' replicas left routing_table:replicas for good.
         self._gone_from_routing = request_end.GoneFromRouting()
-        # Cache for gRPC stubs to remote controllers
         self._remote_channels = {}  # address -> grpc.Channel
         self._remote_stubs = {}  # address -> LocalControllerStub
-        # Result callbacks on executor and gRPC threads create stubs too, not just
-        # the loop that forwards requests.
         self._remote_stubs_lock = threading.Lock()
         # This process's start time, in its heartbeat and in its answer to every
         # forward. Set before the server serves, so even the first forward carries it.
         self._started_at = str(time.time())
-        # The servicer fans a result out to this machine's consumers as soon as it
-        # arrives via WriteResult (see _fan_out_to_consumers).
         self.server, self.servicer = start_server(
             port,
             on_result=self._fan_out_to_consumers,
@@ -418,7 +392,6 @@ class LocalController(object):
         self._load_routing()
         self._status_key = f"controller:{self.agent_host}:{self.public_port}:status"
 
-        # Agent LLM calls go through the gateway, so it starts before ready.
         self._gateway_restarts = 0
         self._gateway_started_at = time.monotonic()
         self._redis_address = (redis_host, redis_port)
@@ -426,8 +399,6 @@ class LocalController(object):
             try:
                 self._gateway_process = self._start_llm_gateway(redis_host, redis_port)
             except Exception:
-                # The status key has no TTL, so a stale "healthy" would outlive
-                # this container.
                 self.redis.set(self._status_key, "failed")
                 try:
                     record_replica_failure(
@@ -441,12 +412,9 @@ class LocalController(object):
                 self.server.stop(0)
                 raise
 
-        # Stamps completed requests and logs with the replica that ran them, by the ID
-        # its record has: whatever launches the replica gives it its agent and UID.
         self.replica_id = replica_identity.from_environment()
 
-        # workflow_config.yaml's `logs:` flag, on by default -- set `logs: false` to opt out. Only
-        # gates the rich `logs` detail below -- never the cheap `error`/`failed` fields, always written.
+        # From workflow_config.yaml's `logs:` flag.
         self.logs_enabled = (
             os.environ.get("CANYONOS_LOGS_ENABLED", "true").lower() == "true"
         )
@@ -464,8 +432,6 @@ class LocalController(object):
             )
             logging.getLogger().addHandler(self._log_handler)
 
-        # Periodically publish replica metrics, on the same cadence
-        # GlobalController polls with (via CANYONOS_POLL_INTERVAL).
         self._metrics_key = f"controller:{self.agent_host}:{self.public_port}:metrics"
         self.servicer.metrics_key = self._metrics_key
         # Written by the reconciler when it starts draining this replica.
@@ -476,15 +442,12 @@ class LocalController(object):
         self._failed_leftovers = False
         # Calls the drain failed back to their callers; nothing they do later is reported.
         self._cut_off = set()
-        # Forwards sent on, not yet taken by their target. A queued request is counted
-        # by the queue itself (unfinished_tasks) until run() has processed it.
         self._unsent = 0
         self._unsent_lock = threading.Lock()
         # One transaction, so a reader never sees "initializing" without a heartbeat to judge it by.
-        # Cumulative request counters are always increasing, never reset. It is the consumers job to get the delta between polls to get the specific metrics.
+        # Request counters only grow; readers take the delta between polls.
         now = str(time.time())
-        # This replica's status, the one source of its health (see health()):
-        # initializing -> healthy -> failed or stopped. Redis gets a copy.
+        # This replica's status, the one source of its health; Redis gets a copy.
         self._status = "initializing"
         self.redis.set_with_hash(
             self._status_key,
@@ -508,25 +471,20 @@ class LocalController(object):
         )
         # When the heartbeat loop last finished a pass, for the liveness check.
         self._loop_passed_at = time.monotonic()
-        # Since when this replica has reached Redis without a break, for judging other
-        # replicas' heartbeats (_fail_calls_to_lost_replicas). None while it cannot.
+        # Since when this replica has reached Redis without a break; None while it cannot.
         self._redis_reachable_since = None
         self._metrics_thread = threading.Thread(target=self._metrics_loop, daemon=True)
         self._status_lock = threading.Lock()
-        # Before the agent loads, so a slow constructor reads as starting, not as a
-        # refused connection. Off unless CANYONOS_HEALTH_PORT is set.
+        # Off without CANYONOS_HEALTH_PORT; up first so slow loads read as starting.
         self._health_server = start_health_server(self._health_checks())
 
-        # Thread pool for executing agent methods concurrently.
-        # This prevents deadlocks when an agent method creates nested Futures
-        # that need to be routed through the same controller's request queue.
-        max_workers = int(os.environ.get("CANYONOS_MAX_WORKERS", 512))
-        self._executor = ThreadPoolExecutor(max_workers=max_workers)
+        # A pool, so nested calls coming back through this queue can't deadlock it.
+        self._executor = ThreadPoolExecutor(max_workers=MAX_WORKERS)
         self._executor_futures = {}
         self._executor_futures_lock = threading.Lock()
         # address -> time.monotonic() until which new picks skip it
         self._down_until = {}
-        self._max_workers = max_workers
+        self._max_workers = MAX_WORKERS
         self._agent_queue = deque()
         # Set once the agent has loaded, so its startup memory counts as base, not as calls.
         self._worker_limit = None
@@ -536,10 +494,6 @@ class LocalController(object):
         # Heartbeat through the agent load, so a slow constructor is not mistaken for a dead replica.
         self._metrics_thread.start()
 
-        # Machine-level metrics come from a per-machine collector GlobalController
-        # launches, since a container can't see the host (esp. the GPU). This keeps only
-        # in-process metrics: queue length, counters, and health heartbeat.
-
         # After the gateway, which an agent constructor may call.
         self.agents = self._load_agents()
         if self.agents is None:
@@ -548,13 +502,10 @@ class LocalController(object):
             self.mark_failed("The agent failed to load")
             self.server.stop(0)
             stop_health_server(self._health_server)
-            # Otherwise the gateway keeps the container alive, answering every
-            # request with "No agent loaded" long after the cause has scrolled by.
             self._gateway_process.kill()
             raise RuntimeError(f"Failed to load configured agent {self.agent_name}.")
 
         if runs_agent:
-            # macOS has no libc.so.6, and a venv replica needs no trimming.
             self._malloc_trim = (
                 (lambda _: None)
                 if MEMORY_LIMIT_MB
@@ -578,7 +529,7 @@ class LocalController(object):
                 > 0
             )
             self._worker_limit = WorkerLimit(
-                max_workers,
+                MAX_WORKERS,
                 int(container_memory["canyonos.agent.memory.used"]),
                 int(container_memory["canyonos.agent.memory.limit"]),
                 has_swap,
@@ -590,7 +541,7 @@ class LocalController(object):
             "Local controller initialized at %s (max_workers=%d); reported healthy "
             "to Redis.",
             self._my_address,
-            max_workers,
+            MAX_WORKERS,
         )
 
     def mark_ready(self):
@@ -614,10 +565,9 @@ class LocalController(object):
         self._set_status("stopped", best_effort=True)
 
     def _set_status(self, status, best_effort=False):
-        """Hold `status` (health() reads it) and copy it to Redis. `best_effort` is for
-        teardown: a Redis error is logged, not raised, so the error that started the
-        teardown and the rest of the cleanup still happen. The heartbeat then goes
-        stale, which the Global Controller reads as a replica that is gone."""
+        """Hold `status` (health() reads it) and copy it to Redis. With `best_effort`, a
+        Redis error is only logged, and the Global Controller reads the stale heartbeat
+        as a replica that is gone."""
         with self._status_lock:
             self._status = status
             try:
@@ -628,11 +578,9 @@ class LocalController(object):
                 logger.warning("Could not record status %r in Redis: %s", status, e)
 
     def health(self):
-        """This replica's health, the one source for both reports: (status, alive,
-        reason). The status goes to Redis, where the Global Controller and reconciler
-        read it on Docker and EC2; _health_checks serves the same to Kubernetes probes.
-        Alive means its own threads and the LLM gateway still run. Nothing here reads
-        Redis: a Redis outage must not make every replica look dead at once."""
+        """(status, alive, reason): the one source for this replica's Redis status and
+        its Kubernetes probes. Nothing here reads Redis: a Redis outage must not make
+        every replica look dead at once."""
         if not self._metrics_thread.is_alive():
             return self._status, False, "metrics thread stopped"
         stuck = time.monotonic() - self._loop_passed_at
@@ -665,21 +613,14 @@ class LocalController(object):
         return {"/startupz": started, "/readyz": ready, "/livez": alive}
 
     def _start_llm_gateway(self, redis_host, redis_port):
-        """Start the LLM gateway as a subprocess in this container (127.0.0.1:GATEWAY_PORT).
-
-        Fatal: the runtime force-injects env vars that point every Bedrock/Anthropic
-        SDK call at this gateway and every other HTTP(S) call at its proxy
-        (`docker run -e` beats `--env-file`, so nothing can opt back out), which
-        sends every OpenAI-format call here. If it fails to start, every
-        LLM call in this container would silently fail or hang, not just lose
-        telemetry -- so raise instead of limping on with no gateway listening.
-        """
+        """Start the LLM gateway as a subprocess on 127.0.0.1:GATEWAY_PORT, which the
+        container's env points every Bedrock/Anthropic SDK call at, and every other HTTP(S)
+        call at its proxy. Raises if it fails to start."""
         import socket
         import subprocess
         import urllib.request
 
-        # An orphaned gateway on GATEWAY_PORT would answer the /healthz probe below and mask
-        # one of ours that never bound, so prove its ports free before spawning.
+        # Fail if the gateway's ports are taken, such as by an orphaned gateway.
         for port in (GATEWAY_PORT, PROXY_PORT):
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as port_probe:
                 port_probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -723,8 +664,6 @@ class LocalController(object):
                 "unconditionally and would otherwise fail silently."
             ) from e
 
-        # Popen only raises if the process can't be spawned -- it returns a healthy
-        # handle even if the gateway starts and dies immediately, so poll /healthz.
         deadline = time.time() + 60
         last_error = None
         while time.time() < deadline:
@@ -759,18 +698,8 @@ class LocalController(object):
         return gateway_process
 
     def _collect_metrics(self):
-        """Snapshot the in-process replica metrics LocalController owns.
-
-        Machine-level metrics (cpu/gpu/disk/memory/uptime) are sampled by the separate
-        per-machine collector container (see GlobalController._launch_metrics_collectors);
-        only in-process state a sibling process can't observe stays here.
-
-        canyonos.agent.requests is deliberately absent here -- it's incremented directly on
-        the metrics hash (see _execute_locally) and drained by GlobalController after
-        it reads it, not self-reset on this heartbeat's own timer. Self-resetting it
-        here would silently drop counts for any interval GlobalController's poll
-        loop falls behind on.
-        """
+        """Metrics only this process sees; each machine's collector takes the rest.
+        canyonos.agent.requests is absent: _execute_locally counts it in Redis."""
         return {
             "canyonos.agent.up": "1",
             "canyonos.agent.queue.length": str(len(self._agent_queue)),
@@ -783,14 +712,13 @@ class LocalController(object):
         }
 
     def _container_memory(self):
-        """Read this replica's memory use and limit, for the metrics heartbeat. On Docker,
-        use leaves out file cache the kernel can reclaim and includes swap; on venv, it is
-        this process's and its children's resident memory and swap on Linux, footprint on macOS."""
+        """This replica's memory use and limit, for the heartbeat. Docker counts swap but
+        not reclaimable file cache; venv counts this process and its children: resident
+        memory and swap on Linux, footprint on macOS."""
         if MEMORY_LIMIT_MB:
             process = psutil.Process()
             processes = [process, *process.children(recursive=True)]
             return {
-                # Resident memory falls below the startup reading when macOS compresses idle pages.
                 "canyonos.agent.memory.used": str(
                     sum(_phys_footprint(p.pid) for p in processes)
                     if psutil.MACOS
@@ -841,10 +769,8 @@ class LocalController(object):
 
     def _watch_llm_gateway(self):
         """Restart the LLM gateway if it has exited. After MAX_GATEWAY_RESTARTS restarts in a
-        row, fail this replica and stop serving and heartbeating instead, so the reconciler
-        replaces it. A gateway that ran GATEWAY_STABLE_SECONDS before exiting starts the
-        count over, so occasional exits never add up to a failed replica."""
-        # Only a replica that runs an agent starts a gateway.
+        row (a run of GATEWAY_STABLE_SECONDS resets the count), fail this replica and stop
+        serving and heartbeating instead, so the reconciler replaces it."""
         if not self.agent_files:
             return
         if self._gateway_process.poll() is None:
@@ -876,10 +802,9 @@ class LocalController(object):
         self._gateway_started_at = time.monotonic()
 
     def _metrics_loop(self):
-        """Background thread: periodically publish replica metrics, refresh status, and
-        lower how many calls this replica runs at once to what fits in its memory,
-        holding it while its CPU is full. Never waits out a Redis outage: each pass
-        ends at the first command that cannot reach Redis."""
+        """Background thread: publish replica metrics, refresh status, and fit how many
+        calls run at once to memory, holding it while CPU is full. Never waits out a Redis
+        outage: each pass ends at the first command that cannot reach Redis."""
         mark_impatient()
         while not self._metrics_stop_event.is_set():
             # First and on its own, so a failure later in the tick never leaves stale rules.
@@ -906,8 +831,7 @@ class LocalController(object):
                     self._fail_unfinished()
                 self._release_cleaned_requests()
                 metrics = self._collect_metrics()
-                # started_at on every heartbeat: a Redis that lost the hash, or the
-                # operator's cleanup of a gone pod's keys, must not leave it without one.
+                # started_at too, so a hash Redis lost or the operator cleaned up gets it back.
                 self.redis.hset_multiple(
                     self._metrics_key, {**metrics, "started_at": self._started_at}
                 )
@@ -929,7 +853,7 @@ class LocalController(object):
                             self._cpu_percent(),
                         )
                     )
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 if isinstance(e, (redis.ConnectionError, redis.TimeoutError)):
                     self._redis_reachable_since = None
                 logger.warning("Metrics loop encountered an error: %s", e)
@@ -997,15 +921,11 @@ class LocalController(object):
 
     def _load_agent(self, agent_name, agent_file):
         """Dynamically load and instantiate the agent class."""
-        # Use a dotted module name (e.g. "agents.aml_agent", not "agents/aml_agent")
-        # so importlib derives __package__ correctly and package-relative imports
-        # inside nested entrypoints (e.g. `from .prompts import PROMPT`) resolve.
+        # A dotted name, so importlib sets __package__ and relative imports resolve.
         agent_module_name = (
             agent_file.replace(".py", "").replace(os.sep, ".").replace("/", ".")
         )
 
-        # We assume the agent file is in the same directory as the local controller (e.g. copied by Docker)
-        # or in the current working directory.
         agent_path = os.path.abspath(str(agent_file))
 
         if not os.path.exists(agent_path):
@@ -1013,8 +933,7 @@ class LocalController(object):
             return None
 
         try:
-            # Agent code is rewritten as it loads so a Future waits only where a line
-            # uses its value; see lazy_values.
+            # Rewrites agent code as it loads, so a Future waits only where it's used.
             lazy_values.install(os.path.dirname(agent_path))
             spec = importlib.util.spec_from_file_location(
                 agent_module_name,
@@ -1039,22 +958,17 @@ class LocalController(object):
             logger.info(f"Successfully loaded and instantiated agent: {agent_name}")
             return agent_instance
         except Exception as e:
-            # The traceback is what names the import that actually failed.
             logger.exception(
                 f"Failed to load agent {agent_name} from {agent_file}: {type(e).__name__}: {e}"
             )
             return None
-
-    # ------------------------------------------------------------------ #
-    #  Policy evaluation                                                   #
-    # ------------------------------------------------------------------ #
 
     def _refresh_rules(self):
         """Replace the governance snapshot, keeping the previous one when Redis can't
         give a readable one."""
         try:
             self._rules = governance.load(self.redis.client, previous=self._rules)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning("Keeping the previous governance rules: %s", e)
 
     def _request_context(self, data):
@@ -1070,14 +984,9 @@ class LocalController(object):
         return json.loads(context_json) if context_json else {}
 
     def _enforce_spend_cap_and_max_cost(self, headers, url, body):
-        """Before an LLM call, ask the person who made the request whether to go on past the
-        agent's pausing spend rule (once per request), and when the call to `url` with
-        `body` might take the request past its max cost, stop, ask, or switch the call's
-        model as its workflow's on_max_cost says. Returns why the call is refused; None
-        sends it, with its new model and the id of what it reserved of the max cost in `headers`.
-        A call that needs its budget checked is refused while Redis, which holds the
-        budget, stays unreachable past its outage wait, or returns an error: sending it
-        would spend unchecked."""
+        """Before each LLM call, ask whether to pass the agent's pausing spend rule and
+        apply on_max_cost. Returns why the call is refused, also when Redis can't check
+        its budget, or None, with its reservation and new model in `headers`."""
         try:
             return self._spend_cap_and_max_cost_refusal(headers, url, body)
         except redis.AuthenticationError as e:
@@ -1216,8 +1125,7 @@ class LocalController(object):
         if not agent_name or not function or not future_id:
             # Left to _process_request, which reports it as MalformedRequest.
             return None
-        # A root call's input is checked against its workflow's max input size. The
-        # CanyonOS API checks it first; this covers any other sender.
+        # A root call's input must fit its workflow's max input size.
         too_large = (
             governance.input_refusal(
                 self.redis.client, agent_name, data.get("args") or {}
@@ -1241,8 +1149,7 @@ class LocalController(object):
         )
         if refusal is None:
             return None
-        # The name leads the text, so a caller that only passes the error on, up to
-        # the request's /status, still says which rule refused it.
+        # Name first, so /status still says which rule refused it.
         refusal = governance.Refusal(
             refusal.error_name, f"{refusal.error_name}: {refusal.message}"
         )
@@ -1255,10 +1162,6 @@ class LocalController(object):
             error_name=refusal.error_name,
         )
         return refusal
-
-    # ------------------------------------------------------------------ #
-    #  Address resolution (affinity / load balancing)                       #
-    # ------------------------------------------------------------------ #
 
     def _load_routing(self):
         """Copy the routing table from Redis into memory, where requests read it."""
@@ -1275,35 +1178,17 @@ class LocalController(object):
         }
 
     def _resolve_address(self, agent_name, request_id):
-        """Pick the correct address for an agent.
-
-        - **Stateful agents**: check for an existing affinity binding in
-          Redis (``affinity:<request_id>:<agent>``).  If none exists,
-          pick a random replica and persist the binding so all subsequent
-          calls within the same request land on the same replica.
-        - **Stateless agents**: pick a random replica from the address
-          list on every call.
-
-        Returns:
-            The chosen address string, or ``None`` if the agent is not
-            in the routing table.
-        """
         addresses = self._routing.get(agent_name)
         if addresses is None:
-            # Published since the last refresh, e.g. agents provisioned after this
-            # controller started.
             self._load_routing()
             addresses = self._routing.get(agent_name)
         if not addresses:
             return None
         now = time.monotonic()
-        # Every replica is still a candidate when all are marked down, so the call
-        # has somewhere to go.
         available_addresses = [
             e for e in addresses if self._down_until.get(e, 0) <= now
         ] or addresses
 
-        # Check if this agent is stateful
         is_stateful = agent_name in self._stateful
 
         if is_stateful and request_id:
@@ -1317,7 +1202,6 @@ class LocalController(object):
                     request_id,
                 )
                 return existing
-            # No existing binding — pick randomly and persist to Hash
             chosen = random.choice(available_addresses)
             write_unless_locked(
                 self.redis.client,
@@ -1329,12 +1213,7 @@ class LocalController(object):
             )
             return chosen
         else:
-            # Stateless: pick randomly
             return random.choice(available_addresses)
-
-    # ------------------------------------------------------------------ #
-    #  Request processing                                                  #
-    # ------------------------------------------------------------------ #
 
     def run(self):
         """Take requests off the queue and process them, sleeping while it is empty,
@@ -1342,7 +1221,6 @@ class LocalController(object):
         logger.info("Local controller started, waiting for requests...")
         try:
             while True:
-                # Blocks until a request is queued.
                 raw = self.request_queue.get()
                 if raw is _DRAINED:
                     break
@@ -1352,7 +1230,7 @@ class LocalController(object):
                     self._process_request(data)
                 except json.JSONDecodeError:
                     logger.error("Invalid JSON in request: %s", raw)
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001
                     logger.error("Error processing request: %s", e)
                     if isinstance(data, dict):
                         self._mark_future_failed(
@@ -1362,8 +1240,6 @@ class LocalController(object):
                             data.get("origin"),
                         )
                 finally:
-                    # Pending from its put until here, so a drain never sees a request
-                    # in no one's hands; a forward is counted in _unsent before this.
                     self.request_queue.task_done()
         except KeyboardInterrupt:
             pass
@@ -1421,8 +1297,7 @@ class LocalController(object):
                     error_name=error_name,
                 )
                 logs = log_commands(future_id, entry)
-            # One write, so a reader never sees the failure without its log. A request
-            # the Global Controller ended keeps the reason it gave, checked in the same step.
+            # One write, so a reader never sees the failure without its log.
             written = write_unless_locked(
                 self.redis.client,
                 request_id,
@@ -1444,23 +1319,19 @@ class LocalController(object):
                     future_id,
                     stored_message,
                 )
-                # Not retried, so a retry cannot count it twice.
                 self._quietly(
                     lambda: count_dropped(
                         self.redis.client, self._metrics_key, request_id, future_id
                     ),
                     "count a dropped failure",
                 )
-            # A root call, one with no parent, rejected before it started still
-            # needs its request cleaned up.
+            # A root call refused before it started still needs its request cleaned up.
             if record.get("request_id") and not record.get("parent"):
                 self._retry_redis(
                     lambda: self.redis.sadd("request:completed", record["request_id"]),
                     f"the end of future {future_id}",
                 )
 
-        # The caller learns of the failure only from this write or the messages
-        # below, so a Redis that refuses it or is out gets OUTAGE_WAIT_SECONDS.
         record = {}
         try:
             stored = self._retry_redis(
@@ -1468,8 +1339,7 @@ class LocalController(object):
             )
             message, _, record = stored
             after_failure(*stored)
-        except Exception as e:
-            # Never let the failure-recording path itself raise -- callers rely on this being a safe sink.
+        except Exception as e:  # noqa: BLE001
             logger.error("Failed to record failure for future %s: %s", future_id, e)
         if record.get("request_id") and not record.get("parent"):
             self._root_ended(future_id, record["request_id"])
@@ -1486,8 +1356,6 @@ class LocalController(object):
                 e,
             )
 
-        # Needs no Redis, so a caller on another machine learns of the failure even
-        # when this Redis is out.
         if origin and origin != self._my_address:
             try:
                 self._send_result_callback(
@@ -1507,7 +1375,7 @@ class LocalController(object):
 
     def _quietly(self, action, what):
         """Run `action` and return its result; log an error and return None if it
-        raises, so bookkeeping never stops a caller from hearing about its call."""
+        raises."""
         try:
             return action()
         except Exception as e:
@@ -1515,10 +1383,9 @@ class LocalController(object):
             return None
 
     def _retry_redis(self, action, what):
-        """Run `action`, retrying for up to OUTAGE_WAIT_SECONDS while Redis cannot be
-        reached or refuses it for a while (full, loading, read-only); then raise the
-        last error. Other errors, such as a refused login or permission, are raised at
-        once. A thread marked impatient, such as the metrics loop, tries once."""
+        """Run `action`, retrying up to OUTAGE_WAIT_SECONDS while Redis is out, full,
+        loading or read-only, then raise the last error; other errors, such as a refused
+        login, raise at once. A thread marked impatient tries once."""
         started = time.monotonic()
         delay = 0.5
         while True:
@@ -1614,9 +1481,8 @@ class LocalController(object):
 
     def _waiting_question(self, future_id, args, parent):
         """The entry a question to the person gets in its request's waiting list, which
-        the CanyonOS API lists and answers from: what it asks, when, until when the
-        asker waits, the agent that asked, and the address of this replica, where its
-        answer goes."""
+        the CanyonOS API lists and answers from: what it asks, when, until when, the
+        agent that asked, and this replica's address, where its answer goes."""
         asked_at = time.time_ns() // 1_000_000
         waiting = {
             "future_id": future_id,
@@ -1659,12 +1525,9 @@ class LocalController(object):
         consumer,
         rerun=False,
     ):
-        """Keep a question an agent on this replica asks the person. Its record and
-        the consumer its answer goes to, `consumer`, are in this replica's Redis. The
-        question is listed in the main Redis, where the CanyonOS API reads and answers
-        it. With `rerun`, a call running again after its replica was lost asks a
-        question its earlier run asked: the listed one is taken over, so its answer
-        comes here, and it keeps when it was asked and until when it waits."""
+        """Keep a question an agent here asks the person: its record and `consumer` in this
+        replica's Redis, the question listed in the main Redis for the CanyonOS API. With
+        `rerun`, it takes over the question its earlier run listed, keeping its times."""
         # The asker's own record, so telemetry ties the answer written here to its request.
         record = {
             "id": future_id,
@@ -1688,8 +1551,7 @@ class LocalController(object):
                 request_id,
                 first.get("address"),
             )
-        # The consumer goes in before the question is listed, so its answer or failure
-        # always reaches the asker. A finished request takes no question.
+        # The consumer goes in first, so the answer or failure always reaches the asker.
         if (
             write_unless_locked(
                 self.redis.client,
@@ -1702,8 +1564,7 @@ class LocalController(object):
         ):
             return
         waiting_key = f"request:{request_id}:waiting"
-        # One write, so no answer arrives between taking the old entry off and listing
-        # this one. An answer that took the old entry first goes to its address.
+        # One write, so no answer lands between removing the old entry and listing this one.
         if (
             write_unless_locked(
                 self.main_redis.client,
@@ -1721,7 +1582,7 @@ class LocalController(object):
                 "question": human_input.question_view(waiting),
             }
             self.main_redis.client.publish(REQUEST_EVENTS_CHANNEL, json.dumps(event))
-        # A question can arrive after its request finished; checking after listing it closes the race.
+        # The request may have finished meanwhile; checking after listing closes the race.
         root = self.main_redis.hgetall(
             f"future:{self.main_redis.get(f'request:{request_id}:future')}"
         )
@@ -1749,11 +1610,8 @@ class LocalController(object):
         )
 
     def _note_taken(self, future_id, request_id, parent, reruns):
-        """Record on call `future_id`'s record in this machine's Redis that this
-        replica took it, for a child call, and how many times it ran again, `reruns`.
-        A run of its parent after the first follows the call here while this replica
-        runs (_follow_running_call), and a drain that times out leaves it to run again
-        only within its workflow's max_reruns (_may_run_again)."""
+        """Record in this machine's Redis that this replica took call `future_id`, for a
+        child call, and its `reruns`; _follow_running_call and _may_run_again read them."""
         fields = {}
         if parent:
             fields[request_end.TAKEN_BY_FIELD] = self._my_address
@@ -1770,13 +1628,9 @@ class LocalController(object):
         )
 
     def _follow_running_call(self, data):
-        """Handle a call an earlier run of its parent made, which that run's Local
-        Controller sent to another replica and which is still open. Returns False when
-        it is to be sent: no replica took it yet. True otherwise: it finished meanwhile,
-        or this controller follows it on the replica that took it, as it does the calls
-        it sends, and gets its result as a consumer. When that replica is lost, the
-        next check runs it again within its workflow's max_reruns, or fails it
-        (_fail_calls_to_lost_replicas)."""
+        """Follow, as a consumer of its result, a re-sent call an earlier run of its parent
+        sent to another replica. Returns False when no replica took it yet, so it is
+        sent; True when it finished meanwhile or is now followed."""
         future_id = data.get("future_id")
         request_id = data.get("request_id")
         key = f"future:{future_id}"
@@ -1813,10 +1667,9 @@ class LocalController(object):
         return True
 
     def _root_ended(self, future_id, request_id):
-        """Finish a request whose root call ended on this replica. On another machine,
-        copy the root call's record to the main Redis, where the CanyonOS API reads
-        it, unless the Global Controller ended the request there first. Then fail the
-        questions the request still waits on."""
+        """Finish a request whose root call ended here: on another machine, copy the root
+        call's record to the main Redis unless the Global Controller ended the request
+        there first; then fail the questions the request still waits on."""
         if not future_id or not request_id:
             return
         if self.main_redis is not self.redis:
@@ -1843,12 +1696,8 @@ class LocalController(object):
         )
 
     def _process_request(self, data):
-        """
-        Route a request to the correct controller.
-
-        Looks up the agent in the routing table. If the address matches
-        this controller, execute locally. Otherwise, forward via gRPC.
-        """
+        """Run a request here when the routing table points to this replica, else
+        forward it over gRPC."""
         agent_name = data.get("service")
         function = data.get("function")
         args = data.get("args", {})
@@ -1862,7 +1711,6 @@ class LocalController(object):
         # Scope LogHandler's breadcrumb capture to this future during routing.
         canyonos_context.set_current_future_id(future_id or "")
 
-        # 1. Unpack context from baggage (or fall back to local Redis)
         context = self._request_context(data)
         if request_id and baggage.get("context") is not None:
             # Cache received context locally for downstream stubs
@@ -1872,7 +1720,6 @@ class LocalController(object):
                 ("SET", f"request:{request_id}:context", json.dumps(context)),
             )
 
-        # 2. Unpack affinities from baggage into local Redis Hash
         affinities = baggage.get("affinities", {})
         if request_id and affinities:
             write_unless_locked(
@@ -1892,9 +1739,7 @@ class LocalController(object):
             )
             return
 
-        # A call an earlier run of its parent made, sent again by the parent's run after
-        # it (future.Future._reuse): one that still runs on a live replica is followed,
-        # not run twice.
+        # A re-sent call still running on a live replica is followed, not run twice.
         if (
             data.get("rerun")
             and parent
@@ -1904,8 +1749,6 @@ class LocalController(object):
         ):
             return
 
-        # Honor a route_to pinned by the forwarding controller instead of re-resolving;
-        # re-resolving at every hop lets stateless requests ping-pong between replicas.
         route_to = data.get("route_to")
         if route_to:
             address = route_to
@@ -1913,8 +1756,7 @@ class LocalController(object):
             # A question to the person: the replica that asks it keeps it.
             address = self._my_address
         elif not parent and agent_name in self.agent_files:
-            # A root call the CanyonOS API sent to a replica of its agent runs there, so
-            # the replica the API picked is the one that takes it.
+            # A root call the CanyonOS API sent to a replica of its agent runs there.
             address = self._my_address
             if request_id and agent_name in self._stateful:
                 write_unless_locked(
@@ -1972,8 +1814,7 @@ class LocalController(object):
                     rerun=bool(data.get("rerun")),
                 )
                 return
-            # Execute records a root call the CanyonOS API sent here when it takes it
-            # (_take_root_call). One another replica passed on is recorded here.
+            # A root call another replica passed on; _take_root_call records the rest.
             if not parent and request_id and route_to:
                 self._note_root_taken(future_id, request_id)
             self._note_taken(future_id, request_id, parent, data.get("reruns"))
@@ -2004,8 +1845,6 @@ class LocalController(object):
                 )(((future_id, origin, agent_name, function, request_id), call_args))
             self._drain()
         else:
-            # Register the target as a consumer for any Future args
-            # so results get pushed to its Redis via WriteResult.
             for key, value in future_args.items():
                 future_key = f"future:{value}"
                 write_unless_locked(
@@ -2020,9 +1859,6 @@ class LocalController(object):
                     key,
                 )
 
-                # Push the result now if the producer resolved the future before
-                # this consumer registered, since _fan_out_to_consumers couldn't
-                # have seen it.
                 existing_result = self.redis.hget(future_key, "result")
                 if existing_result is not None:
                     logger.info(
@@ -2035,7 +1871,6 @@ class LocalController(object):
                         address, value, request_id, existing_result
                     )
 
-            # Build comprehensive outward baggage so the receiver gets all context and routing descisions
             outbound_baggage = {"context": context} if context else {}
             if request_id:
                 all_affs = self.redis.hgetall(f"affinity:{request_id}")
@@ -2045,8 +1880,6 @@ class LocalController(object):
             if outbound_baggage:
                 data["baggage"] = outbound_baggage
 
-            # Note: We now rely on baggage["affinities"] heavily instead of `target_endpoint`.
-            # We explicitly place the destined address into the affinities bag.
             if request_id and "affinities" not in data.get("baggage", {}):
                 data.setdefault("baggage", {})["affinities"] = {agent_name: address}
             elif request_id:
@@ -2104,13 +1937,9 @@ class LocalController(object):
         )
 
     def _resolve_future_args(self, args, future_args, request_id, timeout):
-        """
-        Replace each Future in the args with its result, waiting for it
-        (wait_for_result) up to `timeout` seconds of running time, as the type its
-        function declares. `future_args` lists each one as a top-level argument name
-        or as a reference from _future_refs, whose value at that path is the Future's
-        id. Other args pass through.
-        """
+        """Replace each Future in the args by its result, as its declared type, waiting
+        up to `timeout` seconds of running time for it. `future_args` names each by
+        top-level argument name or by _future_refs path, whose value there is its id."""
         resolved = dict(args)
         copied = set()
         for ref in future_args:
@@ -2160,19 +1989,13 @@ class LocalController(object):
         max_cost=None,
         rerun="",
     ):
-        """Execute a request on the local agent and write the result to Redis. With
-        `rerun`, the token of this run, the call runs again after its replica was lost,
-        and reuses the calls its earlier run made (future.Future).
-
-        A root call, one with no parent, waits on any Futures in the returned value,
-        stores a non-dict result as {"value": ...}, and marks the request finished.
-        """
+        """Execute a request on the local agent and write the result to Redis; with
+        `rerun`, it reuses the calls its earlier run made. A root call waits on any Futures
+        in its result, stores a non-dict as {"value": ...} and marks the request finished."""
         is_root = not parent
         wall_start = time.time()
         thread_cpu_start = time.thread_time()
 
-        # Write a complete, self-contained execution record for this step entirely
-        # to this machine's own Redis.
         initial_fields = {
             "id": future_id,
             "request_id": request_id or "",
@@ -2199,8 +2022,7 @@ class LocalController(object):
                 f"the start of future {future_id}",
             )
         except redis.RedisError as error:
-            # Without this record the call can't run. Its caller gets the reason
-            # instead of waiting until its timeout.
+            # Without this record the call can't run; its caller gets the reason now.
             logger.error(
                 "Not running %s.%s (future=%s): %s",
                 agent_name,
@@ -2264,7 +2086,6 @@ class LocalController(object):
         serialized = None
         failure = None
         try:
-            # Resolve any Future IDs in the args before executing
             result_timeout = self._result_timeout(agent_name)
             args = self._resolve_future_args(
                 args, future_args, request_id, result_timeout
@@ -2297,7 +2118,6 @@ class LocalController(object):
                 if not isinstance(result, dict):
                     result = {"value": result}
 
-            # Serialize the result
             if isinstance(result, (dict, list)):
                 try:
                     serialized = json.dumps(result)
@@ -2335,16 +2155,12 @@ class LocalController(object):
                     request_id,
                 )
                 return
-            # Write result to local Redis. A Redis that is out or full gets
-            # OUTAGE_WAIT_SECONDS, as a failure does. When the Global Controller ended
-            # the request, its failure stays the outcome: checked in the same step.
             try:
                 written = self._retry_redis(
                     lambda: write_unless_locked(
                         self.redis.client,
                         request_id,
-                        # Its kept model responses served only a run after this one
-                        # (llm_gateway/replay.py): with its result, none will come.
+                        # Kept model responses only serve a later run of the call.
                         ("DEL", f"future:{future_id}:model"),
                         (
                             "HSET",
@@ -2387,7 +2203,6 @@ class LocalController(object):
             else:
                 succeeded = True
 
-                # Push the result to any consumers registered on this machine.
                 self._fan_out_to_consumers(future_id, request_id, result=serialized)
 
                 logger.info(
@@ -2397,7 +2212,7 @@ class LocalController(object):
                     future_id,
                     serialized,
                 )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.error("Failed to execute %s.%s: %s", agent_name, function, e)
 
             # Keep only the agent's own frames in the logged traceback.
@@ -2462,7 +2277,7 @@ class LocalController(object):
                     final=final,
                 )
             else:
-                # A call whose arguments never arrived, or that only passed on a called agent's failure, is not this agent's failure.
+                # Missing arguments or a passed-on failure aren't this agent's own.
                 own_failure = started and not isinstance(failure, AgentCallError)
                 # One write, so telemetry never reads a failed call without its final numbers.
                 self._mark_future_failed(
@@ -2492,8 +2307,6 @@ class LocalController(object):
 
             self._quietly(count_call, "store the call's metrics")
 
-            # Send the completion callback only now that every final metric
-            # has been written, so the snapshot sent to origin is complete.
             if origin and origin != self._my_address and future_id not in self._cut_off:
                 if succeeded:
                     self._send_result_callback(
@@ -2531,10 +2344,6 @@ class LocalController(object):
 
             canyonos_context.set_current_future_id(parent or "")
 
-    # ------------------------------------------------------------------ #
-    #  Request forwarding                                                  #
-    # ------------------------------------------------------------------ #
-
     def _get_remote_stub(self, address):
         """Get or create a cached gRPC stub for a remote controller."""
         with self._remote_stubs_lock:
@@ -2553,11 +2362,7 @@ class LocalController(object):
     def _forward_request(self, address, data):
         """Send a request to a remote controller without waiting for its answer, so a
         slow or dead replica never holds up the next request."""
-        # Tag the request with our address so the remote LC can call back
         data["origin"] = self._my_address
-        # Pin the routing decision so the destination executes the request
-        # instead of re-resolving it (which would let stateless requests
-        # ping-pong between replicas).
         data["route_to"] = address
         self._forwarded[data.get("future_id")] = address
         self._taken_started_at.pop(data.get("future_id"), None)
@@ -2621,16 +2426,13 @@ class LocalController(object):
             return
         data["retries"] = retries
         if error.code() == grpc.StatusCode.UNAVAILABLE or address in self._gone:
-            # Never reached, or its replica is gone, so routing picks again; a timed-out
-            # one may have queued it, and its duplicate check drops a resend.
+            # If a timed-out target queued it, its duplicate check drops the resend.
             data.pop("route_to")
         logger.warning(
             "Forwarding a request to %s failed (%s); queueing it again.",
             address,
             error.code().name,
         )
-        # The first retry goes out at once; later ones back off so a replica being
-        # replaced has time to come up.
         payload = json.dumps(data)
         if retries == 1:
             self.request_queue.put(payload)
@@ -2647,8 +2449,7 @@ class LocalController(object):
     def _send_result_callback(
         self, origin, future_id, request_id, result=None, failed=0, error_message=""
     ):
-        """Send the future's full Redis hash, with its request id, to the originating
-        controller."""
+        """Send the future's full Redis hash."""
         if not result:
             logger.warning(
                 "Agent '%s' is sending an empty/None result for future %s to origin %s, result: %s",
@@ -2727,7 +2528,7 @@ class LocalController(object):
                     local_controller_pb2.JsonResponse(response=note),
                     timeout=RESULT_SEND_TIMEOUT_SECONDS,
                 )
-            except Exception as note_error:
+            except Exception as note_error:  # noqa: BLE001
                 logger.error(
                     "Could not tell %s that future %s failed: %s",
                     origin,
@@ -2736,14 +2537,11 @@ class LocalController(object):
                 )
 
     def _fail_calls_to_lost_replicas(self):
-        """Fail every call a replica took and can no longer finish
-        (request_end.why_lost), so its caller gets an error instead of waiting. A call
-        that replica never took is left to _on_forwarded, which routes it again."""
+        """Fail every call a replica took and can no longer finish (request_end.why_lost)."""
         # Not routing_table:addresses, which drops a draining replica whose calls still finish.
         published = self.redis.hgetall(ROUTING_REPLICAS_KEY)
         if not published:
-            # Nothing has published the table (every writer lists each agent, even one
-            # with no replica): failing every call as gone would be the wrong answer.
+            # Empty means unpublished (writers list every agent): fail nothing.
             self._gone = set()
             self._gone_from_routing.reset()
             return
@@ -2760,8 +2558,7 @@ class LocalController(object):
         )
         for address, (started_at, _) in heartbeats.items():
             self._note_started_at(address, started_at)
-        # A replica whose heartbeat is in another machine's Redis has none here and is
-        # judged by the table alone.
+        # A replica on another machine has no heartbeat here; the table alone judges it.
         missing = {address for _, address in forwarded if address not in known}
         self._gone = self._gone_from_routing.update(
             missing,
@@ -2819,10 +2616,9 @@ class LocalController(object):
         self._failure_sender.submit(run)
 
     def _rerun_lost_call(self, future_id, call, why, address):
-        """Send `call`, which the replica at `address` took and can no longer finish
-        (`why`), to another replica, when its workflow's `max_reruns` allows one more
-        run. It runs again from the start and reuses the calls its earlier run made
-        (future.Future). Returns whether it was sent again; False leaves it to fail."""
+        """Send `call`, which the lost replica at `address` took (`why`), to another
+        replica when its workflow's `max_reruns` allows one more run, reusing the calls its
+        earlier run made. Returns whether it was sent; False leaves it to fail."""
         agent_name = call.get("service") or ""
         workflow = agent_name.split(".", 1)[0]
         max_reruns = governance.workflow_limit(
@@ -2834,13 +2630,12 @@ class LocalController(object):
             reruns >= max_reruns
             or not call.get("args")
             or not request_id
-            # Its state stayed on the lost replica (docs: stateful agents).
+            # Its state stayed on the lost replica.
             or agent_name in self._stateful
         ):
             return False
         if not self._replica_up(agent_name, address, future_id):
-            # The next pass tries again, until the request's time limit ends it, as
-            # for a root call (lost_root_calls).
+            # The next pass tries again, until the request's time limit ends it.
             logger.info(
                 "No replica of %s is up to run %s again; trying next pass.",
                 agent_name,
@@ -2943,21 +2738,9 @@ class LocalController(object):
     def _fan_out_to_consumers(
         self, future_id, request_id, result=None, failed=0, error_message="", relay=True
     ):
-        """Push a completed future (result or failure) to every address registered
-        as a consumer on THIS machine's Redis.
-
-        Called at every site that writes a terminal value for a future -- local
-        production (_execute_locally), failure (_mark_future_failed), and remote
-        arrival (WriteResult) -- so propagation is event-driven and never depends
-        on anyone calling Future.value(). Whichever machine holds the consumer set is
-        always either the producer or the origin, so one of those sites fires; the
-        value then re-fans-out at each machine it lands on, walking the graph.
-
-        A redundant push (e.g. racing the immediate push in _process_request) just
-        re-writes the same value. WriteResult passes `relay=False` for a value this
-        machine's Redis already held: it wakes this process's waiters but is not sent
-        on again, since every consumer in that Redis was sent it when it arrived.
-        """
+        """Push a finished future's result or failure to every consumer registered in
+        this machine's Redis; called wherever a future ends. With `relay=False`, for a
+        value this Redis already held, it only wakes this process's waiters."""
         if not future_id:
             return
         # Code in this process waiting on the value (wait_for_result) wakes at once.
@@ -2976,10 +2759,6 @@ class LocalController(object):
                     failed=failed,
                     error_message=error_message,
                 )
-
-    # ------------------------------------------------------------------ #
-    #  Shutdown                                                            #
-    # ------------------------------------------------------------------ #
 
     def _fail_unfinished(self):
         """Fail every call still running or queued here, so its caller gets an error
@@ -3010,8 +2789,7 @@ class LocalController(object):
         self._cut_off.update(future_id for future_id, *_ in unfinished)
         for future_id, origin, agent_name, function, request_id in unfinished:
             if self._may_run_again(future_id, agent_name, request_id):
-                # Its caller, or the Global Controller for a root call, sees this
-                # replica gone and sends it to another one (_rerun_lost_call).
+                # Its caller, or the Global Controller for a root call, reruns it elsewhere.
                 logger.warning(
                     "Leaving %s to run again on another replica: its replica's drain "
                     "timed out.",
@@ -3096,7 +2874,6 @@ def main():
     parser.add_argument("--port", type=int, default=50051)
     controller = LocalController(port=parser.parse_args().port)
     grace_seconds = shutdown_grace_seconds()
-    # SIGTERM, the standard request to stop, starts the reconciler's drain.
     signal.signal(
         signal.SIGTERM,
         lambda signum, frame: controller.drain_until(time.time() + grace_seconds),

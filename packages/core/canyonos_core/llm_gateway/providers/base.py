@@ -1,13 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Provider abstraction and shared HTTP plumbing.
-
-A provider's only job is to take the incoming request and produce a
-``GatewayResponse``. Straight HTTP reverse-proxy providers (OpenAI, Anthropic)
-subclass ``HttpProvider`` and just describe the upstream target; Bedrock owns
-its own ``forward`` because it re-issues through boto3.
-"""
+"""Provider base classes and the HTTP forwarding `HttpProvider` subclasses share."""
 
 from __future__ import annotations
 
@@ -24,16 +18,14 @@ from canyonos_core.llm_gateway.hooks import TokenUsage, json_body
 
 log = logging.getLogger(__name__)
 
-# Shared by every call so connections to each provider stay open between calls instead of a new TLS handshake each time.
+# One session for every call, so connections to each provider are reused.
 _SESSION = requests.Session()
-# Keeps one connection per call a replica runs at once (16 by default) instead of urllib3's 10.
+# One connection per call a replica runs at once (16 by default), not urllib3's 10.
 _ADAPTER = HTTPAdapter(pool_maxsize=16)
 _SESSION.mount("https://", _ADAPTER)
 _SESSION.mount("http://", _ADAPTER)
 
-# Request headers we never forward: hop-by-hop (RFC 7230), ones we rewrite, and
-# accept-encoding (we let the HTTP client negotiate + decode, then re-frame the
-# response ourselves).
+# Hop-by-hop, rewritten, and accept-encoding, which requests negotiates and decodes.
 DROP_REQUEST_HEADERS = {
     "connection",
     "keep-alive",
@@ -48,8 +40,7 @@ DROP_REQUEST_HEADERS = {
     "accept-encoding",
 }
 
-# Response headers we drop: we return already-decoded content and let the WSGI
-# layer recompute framing headers.
+# The content is already decoded, and the WSGI server sets framing headers again.
 DROP_RESPONSE_HEADERS = {
     "content-encoding",
     "content-length",
@@ -76,16 +67,14 @@ class GatewayResponse:
     status: int
     headers: List[Tuple[str, str]]
     content: bytes = b""
-    # Set instead of ``content`` for streamed responses; core.proxy_request streams these chunks through directly.
+    # Set instead of ``content`` when the response is streamed.
     stream: Optional[Iterator[bytes]] = None
-    # Filled in by the stream generator once usage is known (only available after the trailing "metadata" event).
     stream_usage: Optional[dict] = None
     # The provider an LLM marketplace's chunks say answered the call, read as they arrive.
     stream_provider: Optional[str] = None
     stream_error: bool = False
 
     def json(self):
-        """Return the response body parsed as JSON."""
         return json.loads(self.content.decode("utf-8"))
 
 
@@ -155,7 +144,7 @@ def usage_of(resp: GatewayResponse, parse) -> Optional[TokenUsage]:
 def anthropic_usage(
     usage: Optional[Dict[str, Any]],
 ) -> Optional[TokenUsage]:
-    """Anthropic's native usage schema (snake_case, no total field); shared by direct Anthropic API calls and Bedrock invoke for anthropic.* models, since Bedrock returns Anthropic's own response body unchanged for that op."""
+    """Usage in Anthropic's schema, from its own API or a Bedrock invoke."""
     if not usage:
         return None
     cache_read = usage.get("cache_read_input_tokens", 0)
@@ -185,7 +174,7 @@ def _parse_llm_stream_line(line: bytes) -> Optional[dict]:
 
 
 class HttpProvider(Provider):
-    """Providers that are a straight HTTP reverse-proxy (OpenAI, Anthropic)."""
+    """A provider that is a straight HTTP reverse proxy."""
 
     @abstractmethod
     def target(self, req, subpath: str, body: bytes) -> UpstreamRequest:
@@ -194,9 +183,7 @@ class HttpProvider(Provider):
 
     @abstractmethod
     def merge_stream_usage(self, payload: dict, usage: Dict[str, Any]) -> None:
-        """
-        Anthropic and OpenAI get their own versions of this, so if this gets called a non-supported provider got called, and should error as a result
-        """
+        """Add the token usage one streamed event carries to `usage`."""
         raise NotImplementedError
 
     def forward(self, req, subpath, body, added_headers):
@@ -248,21 +235,18 @@ class HttpProvider(Provider):
                             pr.stream_provider = payload.get(
                                 "provider", pr.stream_provider
                             )
-                    except Exception:  # noqa: BLE001 - telemetry must never truncate the relay
+                    except Exception:
                         log.warning(
                             "Failed to parse stream usage for telemetry", exc_info=True
                         )
                         pr.stream_error = True
             completed = True
         except Exception:
-            # Re-raise: swallowing it would end the response cleanly and pass a
-            # partial answer off as a complete one.
             log.warning("LLM upstream stream ended early", exc_info=True)
             pr.stream_error = True
             raise
         finally:
             resp.close()
-            # A caller that disconnects never delivers the final usage event, and the
-            # partial count would read as a finished, cheaper call.
+            # A disconnect's partial usage would read as a finished, cheaper call.
             if usage and (completed or pr.stream_error):
                 pr.stream_usage = usage

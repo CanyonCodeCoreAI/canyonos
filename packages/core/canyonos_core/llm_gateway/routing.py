@@ -13,12 +13,9 @@ import os
 import threading
 import time
 import urllib.request
-from typing import TYPE_CHECKING, Optional
+from typing import Optional
 
 from canyonos_core.llm_gateway import llms, pricing, prompts
-
-if TYPE_CHECKING:
-    from canyonos_core.llm_gateway.providers.base import GatewayResponse
 
 try:
     from canyonos_core.controller import governance
@@ -40,22 +37,19 @@ BYTES_PER_TOKEN = 4
 # None until the first successful load, so no model is switched before the rules are known.
 rules: Optional[governance.Rules] = None
 
-# Each workflow's `router:` from its workflow_config.yaml with its workflow group, as JSON by workflow name.
+# Each workflow's `router:` and workflow group, as JSON by workflow name.
 ROUTER_URLS_KEY = "router:urls"
-# Each workflow's `{url, picks, workflow_group_id}`, by workflow name. A workflow without one has its calls sent as is.
+# Each workflow's router by workflow name; a workflow without one sends its calls as is.
 router_urls: dict = {}
 
-# The workflow group's id and each workflow's, as the Global Controller publishes them
-# under IDENTITY_KEY.
-# None until the Global Controller has published it.
+# The workflow group's id from IDENTITY_KEY; None until it is published.
 workflow_group_id: Optional[str] = None
 # Each workflow's workflow_id, by workflow name.
 workflow_ids: dict = {}
 
 
 def start_refresh(redis) -> None:
-    """Load the published LLM prices, llms.yaml, prompts.yaml, the governance rules,
-    the router URLs and the workflow ids now and then in the background, from Redis."""
+    """Run `refresh` now, then in a background loop."""
 
     def loop():
         while True:
@@ -67,21 +61,20 @@ def start_refresh(redis) -> None:
 
 
 def refresh(redis) -> None:
-    """Reload llms.yaml, prompts.yaml, the governance rules, the router URLs and the
-    workflow ids from Redis, and load the published LLM prices until they are there."""
+    """Reload settings from Redis, and the published LLM prices until they are there."""
     global rules, router_urls, workflow_group_id, workflow_ids
     pricing.load_published_prices(redis)
     llms.refresh_llms(redis)
     prompts.refresh_prompts(redis)
     try:
         rules = governance.load(redis, previous=rules)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         log.warning(
             "Failed to refresh the governance rules; keeping the last ones: %s", e
         )
     try:
         router_urls = json.loads(redis.get(ROUTER_URLS_KEY) or "{}")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         log.warning(
             "Failed to refresh %s; keeping the last ones: %s", ROUTER_URLS_KEY, e
         )
@@ -130,7 +123,7 @@ def ask_router(
         ) as response:
             answer = json.load(response)
         return {pick: answer[pick] for pick in router["picks"] if pick in answer}
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         log.warning(
             "The router at %s did not answer for %s, so its call goes out as written: %s",
             url,
@@ -210,10 +203,9 @@ def worst_case_cost(
     prefix: Optional[str] = None,
     default_max_tokens: Optional[int] = None,
 ) -> Optional[float]:
-    """USD cost, at LiteLLM's provider `prefix`, if the call to model_id used every output
-    token it is allowed: its own limit, else llms.yaml's max_tokens for the model, else the
-    model's largest output in the price data, else `default_max_tokens`. None when none of
-    them is known."""
+    """USD cost, at LiteLLM's provider `prefix`, if the call to model_id used all the
+    output it may: its own limit, else llms.yaml's, the price data's or
+    `default_max_tokens`. None when none is known."""
     input_tokens = len(body) / BYTES_PER_TOKEN
     payload = json.loads(body)
     if not isinstance(payload, dict):
@@ -243,23 +235,4 @@ def _requested_max_tokens(payload: dict) -> Optional[int]:
         or payload.get("max_completion_tokens")
         or payload.get("max_output_tokens")
         or (payload.get("inferenceConfig") or {}).get("maxTokens")
-    )
-
-
-def denied_response(reason: str) -> GatewayResponse:
-    """A 403 that the OpenAI, Anthropic and boto3 clients all surface with the reason."""
-    # Here, not at the top: the Local Controller imports this module, and agent images lack `requests`.
-    from canyonos_core.llm_gateway.providers.base import GatewayResponse
-
-    body = {
-        "message": reason,
-        "error": {"type": "llm_policy_blocked", "message": reason},
-    }
-    return GatewayResponse(
-        status=403,
-        headers=[
-            ("Content-Type", "application/json"),
-            ("x-amzn-ErrorType", "AccessDeniedException"),
-        ],
-        content=json.dumps(body).encode("utf-8"),
     )

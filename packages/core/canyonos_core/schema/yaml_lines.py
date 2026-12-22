@@ -1,12 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""YAML loading that remembers which line every mapping key was written on.
-
-A violation that cannot point at a line is much harder to act on than one that
-can, and PyYAML drops the marks as soon as it builds the plain dict -- so the
-mapping constructor is replaced with one that keeps them.
-"""
+"""YAML loading that remembers which line every mapping key was written on."""
 
 import yaml
 import yaml.constructor
@@ -39,12 +34,7 @@ class LineLoader(yaml.SafeLoader):
 
 
 def _reject_duplicate_keys(node):
-    """Refuse a mapping that sets the same key twice.
-
-    PyYAML keeps the last value without a word, so `entrypoint:` written twice
-    in one agent deploys whichever came second. Only scalar keys are
-    compared, by tag and text, so `1` and `"1"` stay distinct.
-    """
+    """Refuse a mapping that sets the same key twice."""
     seen = {}
     for key, _ in node.value:
         if not isinstance(key, yaml.ScalarNode):
@@ -90,10 +80,8 @@ LineLoader.add_constructor(
 
 
 def line_of(node, key=None):
-    """The 1-based line of `key` inside `node`, or of `node` itself.
-
-    `key` is a mapping key, or an index into a sequence.
-    """
+    """The 1-based line of `key` (a mapping key or list index) in `node`, or of `node`
+    itself."""
     if isinstance(node, LineList):
         if isinstance(key, int) and 0 <= key < len(node.item_lines):
             return node.item_lines[key]

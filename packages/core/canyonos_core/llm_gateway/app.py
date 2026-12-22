@@ -30,7 +30,6 @@ def create_app(cfg: Config | None = None) -> Flask:
     registry = build_registry(cfg)
 
     hooks = Hooks(cfg)
-    # Load llms.yaml rules from Redis and refresh them every few seconds in the background.
     routing.start_refresh(hooks._redis)
 
     @app.route("/healthz", methods=["GET"])
@@ -70,7 +69,7 @@ def create_app(cfg: Config | None = None) -> Flask:
             return jsonify(
                 error={"message": message, "type": "gateway_error"}, message=message
             ), status
-        except Exception as exc:  # surface upstream/adapter errors as 502
+        except Exception as exc:
             log.exception("gateway error for %s/%s", provider, subpath)
             return jsonify(
                 error={"message": str(exc), "type": "gateway_error"}, message=str(exc)

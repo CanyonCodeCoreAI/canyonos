@@ -1,10 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Lets agent code ask the person who sent the request for input, without changing
-the code. During a request, plain `input()`, LangGraph's `interrupt()`, and OpenAI
-Agents SDK tool approvals each wait for the reply the person sends to the CanyonOS
-API's answers route of the request. Outside a request they behave as before."""
+"""Lets agent code ask the person who sent a request for input, with no code change:
+during a request, `input()`, LangGraph's `interrupt()` and OpenAI Agents SDK tool
+approvals wait for the reply sent to the CanyonOS API's answers route for it."""
 
 import asyncio
 import builtins
@@ -57,10 +56,8 @@ def _ask(question, input_schema, timeout):
 
 
 def ask_human(question, input_schema):
-    """Send `question`, and `input_schema`, which maps each key the answer takes to its
-    Python type name, to the person who made this request and wait for their reply.
-    Returns the JSON body they send to the request's answers route, unchecked; raises
-    TimeoutError when none comes within an hour, and RuntimeError outside a request."""
+    """Ask the person who made this request `question` and return their JSON reply,
+    unchecked. `input_schema` maps each answer key to its Python type name."""
     if not canyonos_context.get_request_id():
         raise RuntimeError(
             "ask_human() needs a request: it asks the person who sent it"
@@ -232,12 +229,8 @@ def _shown(value):
 
 def review(agent, method, arguments, reviewers, timeout_seconds):
     """Ask the person who made this request to approve the call to `agent.method` with
-    `arguments`, for the reviewer group `reviewers`, before it runs; the Local
-    Controller calls it for an agent whose governance rules have a `review`. Returns
-    once they approve; raises ReviewRefused when they reject it, no valid answer comes
-    within `timeout_seconds`, or the question fails first, with the question's own
-    `error_name`. An answer without a true or false `approve` is asked again while
-    time is left."""
+    `arguments` before it runs, for an agent whose governance rules have a `review`.
+    Raises ReviewRefused on a rejection, a timeout or a failed question."""
     question = {
         "kind": "review",
         "agent": agent,
@@ -362,7 +355,7 @@ class _PatchOnImport:
             # A version the patch doesn't fit, such as LangGraph before interrupt(), still imports.
             try:
                 patch(module)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 logger.warning(
                     "%s is left as is, so its questions won't reach the person: %s",
                     name,

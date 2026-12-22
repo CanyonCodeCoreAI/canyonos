@@ -2,13 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """Each request's budget in the main machine's Redis: the Local Controller reserves a
-call's worst case before sending it, the gateway settles the call once it ends, and the
-Local Controller frees what a call that never reached the gateway reserved.
-
-A reservation expires after RESERVATION_SECONDS, so a call that never settles, because
-its gateway exited, stops holding the budget. The gateway also notes each reservation it
-holds in OPEN_RESERVATIONS_DIR, inside its container, and frees those left there when it
-starts again."""
+call's worst case before sending it, and the gateway settles the call once it ends. An
+unsettled reservation is freed by the Local Controller, the restarted gateway or expiry."""
 
 import json
 import os
@@ -35,21 +30,17 @@ MAX_COST_PER_REQUEST_KEY = "budget:max_cost_per_request"
 ON_MAX_COST_KEY = "budget:on_max_cost"
 # The model to send the call on instead, because its request reached its max cost.
 MAX_COST_MODEL_HEADER = "x-canyonos-max-cost-model"
-# The id of what the call's max cost check reserved of its request's budget, freed when the call ends.
+# Id of the call's reservation in its request's budget, freed when the call ends.
 RESERVATION_HEADER = "x-canyonos-reservation"
 # The parts of a request's budget, each at request:<id>:<part>, which expire with its futures.
 REQUEST_KEYS = ("max_cost", "cost", "reserved", "switched_to", "spend_approved")
 # The output tokens a call's worst case counts when nothing else bounds them.
 MAX_OUTPUT_TOKENS = 100_000
-# How long a call's reservation holds the budget if the call never settles. Longer than
-# the gateway's read timeout (600 s) plus a pause for a spend rule.
+# How long an unsettled call's reservation holds the budget; above the 600 s read timeout.
 RESERVATION_SECONDS = 900
-# One empty file per reservation the gateway holds, named `<request_id>.<call_id>`. It
-# survives a gateway exit, so the restarted gateway frees what it held.
+# One empty file `<request_id>.<call_id>` per reservation the gateway holds.
 OPEN_RESERVATIONS_DIR = "/tmp/canyonos-gateway/reservations"
-# The keys the reserve_budget function reads, in its keys order. The function, which
-# reserves a call's worst case under its id with an expiry, is in
-# redis_client.FUNCTION_LIBRARY, which the Global Controller loads into Redis.
+# The keys redis_client's reserve_budget function reads, in its keys order.
 _RESERVE_KEYS = ("max_cost", "cost", "reserved", "switched_to", "locked")
 
 

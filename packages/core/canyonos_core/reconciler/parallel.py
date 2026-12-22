@@ -8,10 +8,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 
 def run_in_parallel(jobs):
-    """Run every job at once and wait for all of them; used by the reconciler and both
-    provisioners. jobs maps a key to a function that takes no arguments. Returns
-    (key, result, error) for each job as it finished, error being None when it succeeded,
-    so one that raises never stops the others."""
+    """Run every job (key -> no-argument function) at once and wait for all. Returns
+    (key, result, error) per job in finishing order; error is None on success."""
     if not jobs:
         return []
     done = []

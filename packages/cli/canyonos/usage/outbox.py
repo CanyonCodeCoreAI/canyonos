@@ -2,9 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """
-Usage events waiting to be sent, one file each in `~/.canyonos/usage/outbox/`. A
-command that acts on your app or its workflow adds one while usage reporting is on:
-the command name, whether it succeeded, when it ran, the CLI version and your random
+Usage events waiting to be sent, one file each in `~/.canyonos/usage/outbox/`: the
+command name, whether it succeeded, when it ran, the CLI version and your random
 installation id. Nothing about its arguments, files or environment is kept.
 """
 
@@ -39,15 +38,14 @@ REPORTED_COMMANDS = frozenset(
         "serve",
         "stop",
         "clean",
-        # Events from before `build` was renamed `convert`, and `quit` folded into `stop`.
+        # Old names of `convert` and `stop`, in events an older CLI queued.
         "build",
         "quit",
     }
 )
 MAX_PENDING_EVENTS = 1000
 MAX_CLI_VERSION_LENGTH = 64
-# A release candidate or development release is spelled the way PyPI normalizes it,
-# 1.0.0rc1 or 1.0.0.dev1.
+# Pre-releases are spelled as PyPI normalizes them: 1.0.0rc1 or 1.0.0.dev1.
 SEMVER_LIKE = re.compile(
     r"^\d+\.\d+\.\d+(?:rc\d+)?(?:\.dev\d+)?(?:[-+][0-9A-Za-z.+-]+)?$"
 )
@@ -110,10 +108,9 @@ def _start_reporting(command: str) -> UsageSettings | None:
 
 
 def record_event(command: str, succeeded: bool) -> None:
-    """Add a usage event for `command` to the outbox when usage reporting is on and the
-    command is one that is reported. Reporting is on by default: the first event is
-    preceded by the notice and starts the installation id. A full outbox drops its
-    oldest event first."""
+    """Add a usage event for `command` to the outbox when reporting is on and the
+    command is reported. Reporting is on by default: the first event shows the notice
+    and starts the installation id. A full outbox drops its oldest event first."""
     if command not in REPORTED_COMMANDS or not is_reportable_version(VERSION):
         return
     settings = load_settings() or _start_reporting(command)
@@ -130,8 +127,7 @@ def record_event(command: str, succeeded: bool) -> None:
 def _record_quietly(command: str, succeeded: bool) -> None:
     try:
         record_event(command, succeeded)
-    # Usage reporting must never change what the command printed or how it exited.
-    except Exception:
+    except Exception:  # noqa: BLE001, S110
         pass
 
 

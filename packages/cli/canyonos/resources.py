@@ -32,8 +32,6 @@ FIELD_HELP = (
     "memory: max memory each replica can use, in MiB",
     "gpu: max GPUs each replica can use",
 )
-# The machine types of ec2-assign's and ec2-pool's sections are shown before deploying,
-# but set in the config, not here.
 MACHINE_HELP = "machine: the EC2 machine type each replica gets one of"
 POOL_COLUMNS = ("machine", "count")
 
@@ -253,10 +251,9 @@ def _pick(workflow, agent_specs, machine_types=None, pool=None):
 
 
 def configure_resources(workflow_configs, deployment_config, ask=True):
-    """Fill, let the user edit when `ask`, and save the resources of every workflow's
-    agents, one workflow at a time, beside the machines the workflow group starts.
-    `workflow_configs` maps each workflow's name to its `config/workflow_config.yaml`.
-    Returns False if cancelled."""
+    """Fill in defaults for every workflow's agent resources, let the user edit them
+    when `ask`, and save each config in `workflow_configs` (workflow name to its
+    `config/workflow_config.yaml`). Returns False if cancelled."""
     deployment = read_config(deployment_config)
     pool = _pool(deployment)
     for workflow, config_path in workflow_configs.items():
@@ -264,7 +261,6 @@ def configure_resources(workflow_configs, deployment_config, ask=True):
         data = load_yaml(config_path, yaml_rt.load)
 
         agent_specs = data.get("agents") if isinstance(data, dict) else None
-        # Any other shape is left for the deploy's schema check to report.
         if (
             not agent_specs
             or not isinstance(agent_specs, list)

@@ -6,7 +6,7 @@ Logic for `canyonos new-app`: scaffold a starter workflow in the current
 directory. Runs locally, no container involved.
 """
 
-# nosemgrep: python.lang.compatibility.python37.python37-compatibility-importlib2
+# nosemgrep: python.lang.compatibility.python37.python37-compatibility-importlib2  # noqa: ERA001
 import importlib.resources
 import os
 
@@ -17,8 +17,7 @@ from canyonos.constants import DEPLOYMENT_CONFIG
 
 TEMPLATE_DIR = "new_app_template"
 
-# Nuitka compiles every `.py` it ships, so the starter's Python files carry this
-# suffix inside the package and lose it when written out.
+# Nuitka compiles every shipped `.py`, so starter Python files carry this suffix.
 PYTHON_TEMPLATE_SUFFIX = ".tmpl"
 
 

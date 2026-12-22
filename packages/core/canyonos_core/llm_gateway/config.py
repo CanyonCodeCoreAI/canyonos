@@ -15,9 +15,6 @@ from typing import Optional
 
 @dataclass
 class Config:
-    """The LLM gateway's settings: where it listens, where it forwards Bedrock calls, the
-    Redis it writes telemetry to, and a stand-in for OpenRouter if one is set."""
-
     host: str
     port: int
     connect_timeout: float
@@ -35,7 +32,6 @@ class Config:
 
     @classmethod
     def from_env(cls) -> "Config":
-        """Build the settings from environment variables, defaulting anything unset."""
         region = (
             os.getenv("BEDROCK_REGION")
             or os.getenv("AWS_REGION")

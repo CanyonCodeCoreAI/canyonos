@@ -1,26 +1,22 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""The names of a project's Kubernetes objects, as the operator gives them
-(packages/operator/internal/builders/names.go). Several projects share a namespace, so
-each object is named after its project: `<project>-<the name it had when a namespace
-ran one project>`. `bun run kubernetes-names:check` checks it against the cases the
-operator's tests check (packages/operator/internal/builders/testdata/object_names.json).
-
-No imports beyond the standard library: that check loads this file on its own."""
+"""The names the operator gives a project's Kubernetes objects, `<project>-<suffix>`.
+Standard library only: `bun run kubernetes-names:check` loads this file on its own and
+checks it against the operator's tests."""
 
 import hashlib
 import re
 
-# A StatefulSet's pods carry the label controller-revision-hash, `<name>-<10
-# characters>`, which may be at most 63 characters.
+# A StatefulSet's pods get a `<name>-<10 characters>` label of at most 63 characters.
 MAX_OBJECT_NAME = 52
 _HASH_LENGTH = 8
 _NOT_DNS = re.compile(r"[^a-z0-9-]+")
 # A name a Service may have: a letter first, never a hyphen last.
 _DNS_LABEL = re.compile(r"^[a-z]([-a-z0-9]*[a-z0-9])?$")
+# A run of separators in an image name; a registry repository takes one at a time.
+_SEPARATORS = re.compile(r"[._-]{2,}")
 
-# The names a project's own objects had, which their names now end with.
 WORKLOAD_SUFFIX = "endpoint"  # the endpoint's StatefulSet and headless Service
 REDIS_SUFFIX = "canyonos-redis"
 GC_SUFFIX = "canyonos-gc"
@@ -42,10 +38,6 @@ def _clean(name):
 
 
 def object_name(project, suffix):
-    """`<project>-<suffix>`; when that is not a Service name of at most 52 characters,
-    `<project, shortened>-<hash>-<suffix>`, the hash being the first 8 hex characters of
-    the sha256 of `<project>/<suffix>`, with an `x` first when the project's name does not
-    start with a letter. A suffix too long to keep is shortened with the rest."""
     name = f"{project}-{suffix}"
     if len(name) <= MAX_OBJECT_NAME and _DNS_LABEL.match(name):
         return name
@@ -63,3 +55,15 @@ def object_name(project, suffix):
 def agent_object_name(project, agent_name):
     """The name of an agent's CanyonAgent, StatefulSet and headless Service."""
     return object_name(project, resource_name(agent_name))
+
+
+def env_secret_name(project, workflow):
+    """The name of the Secret with a workflow's `.env` over its workflow group's, which
+    `kubernetes-plan` writes and the workflow's agents read."""
+    return f"{project}-{resource_name(workflow)}-env"
+
+
+def registry_repository(image_name):
+    """`image_name` as a repository OpenShift's registry takes: each run of separators
+    made one `.`, and none at the end."""
+    return _SEPARATORS.sub(".", image_name).rstrip("._-")

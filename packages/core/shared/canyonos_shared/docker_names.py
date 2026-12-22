@@ -2,21 +2,15 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """The Docker names of a workflow group's containers, images and volume, which the CLI
-creates or removes and the Global Controller builds and launches.
-
-Each name starts with the workflow group's Docker group, `canyonos-<workflow group>`,
-the `com.docker.compose.project` label it shows under in Docker Desktop. The CLI knows
-the workflow group from the folder it runs in; the Global Controller from
-`CANYONOS_DOCKER_PROJECT`, which the CLI sets on its container.
-"""
+creates or removes and the Global Controller builds and launches. Each starts with the
+workflow group's Docker group, `canyonos-<workflow group>`."""
 
 DOCKER_PROJECT_ENV = "CANYONOS_DOCKER_PROJECT"
 PROJECT_LABEL = "com.docker.compose.project"
 
 
 def docker_group(workflow_group):
-    """`canyonos-<workflow group>`, or the plain `canyonos` used before workflow groups
-    existed when `workflow_group` is empty."""
+    """`canyonos-<workflow group>`, or `canyonos` when `workflow_group` is empty."""
     return f"canyonos-{workflow_group}" if workflow_group else "canyonos"
 
 

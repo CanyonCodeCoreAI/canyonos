@@ -1,13 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""
-Logic for `canyonos curl`: POST one JSON body to a workflow of the running workflow group,
-this folder's or the selected one, through the CanyonOS API with that workflow group's
-API key, and print what the API answers. It sends that one request and waits for nothing
-else: the answer to a queued request is its `request_id`, whose result
-`/status/<request_id>` gives.
-"""
+"""Logic for `canyonos curl`: POST one JSON body to a running workflow through the
+CanyonOS API and print the answer, which for a queued request is a `request_id` to read
+at `/status/<request_id>`."""
 
 import json
 import os
@@ -103,10 +99,9 @@ def _show(text):
 
 
 def run_curl(body_text, route=None, show_command=False):
-    """Run `canyonos curl`: POST the JSON `body_text` to a route of the running
-    workflow group, by default its only one, and print the answer; with `show_command`,
-    print the equivalent `curl` instead, the key left out. Returns the exit code: 0
-    when the API answers 2xx."""
+    """Run `canyonos curl`: POST the JSON `body_text` to a route of the running workflow
+    group (by default its only one) and print the answer, or with `show_command` the
+    `curl` for it, key left out. Returns the exit code: 0 when the API answers 2xx."""
     try:
         body = json.loads(body_text)
     except ValueError as e:

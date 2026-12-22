@@ -1,18 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""A replica's ID, `<agent>-<8 hex>` (`Alpha-1a2b3c4d`), the same on every target.
-
-Whatever starts a replica gives it its agent's name and a UID of its own, new for every
-replica: the reconciler draws a UUID, and on Kubernetes the operator hands each pod its
-pod UID. The replica and the record of it both build the ID from those two with
-`replica_id`, so they always name it the same, and a replacement never takes the ID of
-the replica it replaces. The operator builds it the same way in Go
-(`internal/redisstate.ReplicaID`); the replica contract's `replica_id.examples`
-(replica_contract.json) are checked against both, so change them with either.
-
-Stdlib only: agent images import it flat, as `canyonos_replica_identity`.
-"""
+"""A replica's ID, `<agent>-<8 hex>`, which the replica and its record both build from
+its agent's name and a UID new for every replica. The operator builds it the same way
+in Go (`internal/redisstate.ReplicaID`)."""
 
 import os
 import uuid

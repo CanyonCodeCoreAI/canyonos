@@ -168,7 +168,7 @@ def test_whoami_reads_a_session_the_desktop_app_wrote(cli_case: CliCase):
 def test_whoami_reports_a_refused_session(cli_case: CliCase):
     refusal = (
         401,
-        {"code": "auth.invalid_token", "message": "Invalid or expired token"},
+        {"error": "auth.invalid_token", "message": "Invalid or expired token"},
     )
     with PlatformStub(issuer="http://unused", account=refusal) as platform:
         write_session(cli_case.home, platform.url)

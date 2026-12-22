@@ -6,8 +6,8 @@ HOME. `--api-key` and `--no-api-key` on `canyonos deploy` set, replace or remove
 in the workflow group's record (`~/.canyonos/workflows/<workflow group>/api_key`) before
 the deploy reaches Docker, which these runs point at nothing, so each stops there.
 Another workflow group's key is never touched, the key itself is never shown,
-`canyonos serve` takes no key, and a key in `~/.canyonos/api_key`, where an older CLI
-kept one for the whole machine, moves into the records once."""
+`canyonos serve` takes no key, and the old machine-wide `~/.canyonos/api_key` moves
+into the records once."""
 
 from __future__ import annotations
 

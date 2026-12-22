@@ -46,8 +46,7 @@ AGENT_SUMS = {
     "canyonos.agent.results.dropped": "{result}",
 }
 
-# Per-Redis samples, one for each machine's Redis, from the Global Controller
-# (controller/utils/redis_memory.py): gauges, and counters that only ever grow.
+# Each machine's Redis, sampled by the Global Controller: gauges and counters.
 REDIS_GAUGES = {
     "canyonos.redis.memory.used": "By",
     "canyonos.redis.memory.limit": "By",

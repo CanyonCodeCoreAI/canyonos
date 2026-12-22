@@ -22,7 +22,6 @@ class AnthropicProvider(HttpProvider):
 
     def target(self, req, subpath, body):
         """Build the request to the host the agent addressed, with the agent's own credentials."""
-        # `anthropic-version` is supplied by the SDK and passes through untouched.
         return UpstreamRequest(
             method=req.method,
             url=f"{req.headers[UPSTREAM_HEADER]}/{subpath}",
@@ -41,9 +40,7 @@ class AnthropicProvider(HttpProvider):
         return usage_of(resp, anthropic_usage)
 
     def merge_stream_usage(self, payload, usage):
-        # Input counts arrive on message_start and output counts on message_delta, so neither event alone is enough.
-        """Merge the token counts from one streamed Anthropic event into the running
-        usage for the response."""
+        # Input counts come on message_start and output counts on message_delta.
         if payload.get("type") == "message_start":
             incoming = (payload.get("message") or {}).get("usage") or {}
         elif payload.get("type") == "message_delta":

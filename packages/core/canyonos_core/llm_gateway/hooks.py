@@ -1,12 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""The metrics seam.
-
-Every proxied call passes through ``on_request`` / ``on_response``, which logs
-and (when Redis is configured) records the token usage its provider reads from the
-response.
-"""
+"""The metrics seam every proxied call passes through: it logs the call and, when Redis
+is configured, records the token usage its provider reads from the response."""
 
 from __future__ import annotations
 
@@ -48,8 +44,7 @@ REPLICA_AGENT = os.environ.get("CANYONOS_AGENT_NAME")
 FUTURE_ID_HEADER = "x-canyonos-future-id"
 # The request the call belongs to, whose cost the gateway adds the call's cost to.
 REQUEST_ID_HEADER = "x-canyonos-request-id"
-# The token of the call's run when it runs again after its replica was lost, so the
-# gateway counts the model calls of each run apart (replay.py). Absent on a first run.
+# The token of a call's rerun after its replica was lost; absent on a first run.
 RUN_HEADER = "x-canyonos-run"
 # The agent function making the call, so the gateway can pick its prompt.
 FUNCTION_HEADER = "x-canyonos-function"
@@ -117,7 +112,6 @@ class Ctx:
     agent: Optional[str] = None
 
     def elapsed_ms(self) -> float:
-        """Return milliseconds since the request started."""
         return (time.monotonic() - self.t0) * 1000.0
 
 
@@ -132,11 +126,7 @@ def json_body(resp: Any) -> Optional[Dict[str, Any]]:
 
 
 def _guess_model(body: bytes) -> Optional[str]:
-    """Best-effort model name from the JSON body.
-
-    Never raises. Returns None for requests whose model isn't in the body
-    (e.g. Bedrock, where it's in the path and already shown via the subpath).
-    """
+    """The JSON body's `model`, or None when it has none, such as a Bedrock call's."""
     try:
         model = json.loads(body).get("model")
         return model if isinstance(model, str) else None
@@ -172,11 +162,10 @@ class Hooks:
                     config.redis_host,
                     config.redis_port,
                 )
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 log.warning("Redis not available: %s", e)
 
     def on_request(self, ctx: Ctx) -> None:
-        """Log an incoming request."""
         log.info(
             "→ %s %s /%s model=%s (%d bytes)",
             ctx.provider.name,
@@ -312,7 +301,7 @@ class Hooks:
                     request_cost,
                     cost,
                 )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             log.error("Failed to write telemetry: %s", e)
 
     def _late(self, workflow, cost) -> None:

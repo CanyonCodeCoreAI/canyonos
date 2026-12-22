@@ -1,20 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""The Global Controller's check of each open request's root call.
-
-The CanyonOS API sends a request's root call to a replica of its agent, which records
-on the call, in the main Redis, its address and the start time of its process. When
-that replica can no longer finish the call (request_end.why_lost), the request ends at
-once with REPLICA_REMOVED_ERROR, instead of at its time limit. When the workflow's
-`max_reruns` allows another run, the call is sent to another replica of its agent
-instead: it runs again from the start and reuses the calls its earlier run made. The Local Controller
-makes the same check of the calls it sends to other replicas, with the same rules and
-words.
-
-A replica's heartbeat is in its own machine's Redis. Time a Redis was not reachable
-counts as no missed heartbeat, since no replica could report then.
-"""
+"""The Global Controller's check of each open request's root call: when its replica can
+no longer finish it (request_end.why_lost), the request ends with REPLICA_REMOVED_ERROR,
+or the call runs again on another replica when the workflow's `max_reruns` allows."""
 
 import json
 import logging
@@ -45,11 +34,9 @@ class LostRootCalls:
         return self._reachable_since.setdefault(id(client), now)
 
     def rerun(self, main, request_id, root_id, lost_address, send):
-        """Send root call `root_id`, which the replica at `lost_address` can no longer
-        finish, to another replica of its agent with `send(address, payload)`, when
-        its workflow's `max_reruns` allows one more run. Returns False when it does
-        not, so the request ends. True when it was sent, and also when no replica is
-        up yet: the next pass tries again, until the request's time limit ends it."""
+        """Send root call `root_id`, lost at `lost_address`, to another replica with
+        `send(address, payload)` when its workflow's `max_reruns` allows. False when it
+        does not, so the request ends; True when sent or when no replica is up yet."""
         key = f"future:{root_id}"
         record = main.hgetall(key)
         agent_name = record.get("service") or ""
@@ -62,8 +49,7 @@ class LostRootCalls:
         reruns = int(record.get("reruns") or 0)
         if reruns >= max_reruns or not record.get("args"):
             return False
-        # Removed and draining replicas are left out. The lost address stays: a
-        # replica restarted in place (Docker, a Kubernetes pod) comes back at it.
+        # The lost address stays: a replica restarted in place comes back at it.
         addresses = json.loads(main.hget(ROUTING_ADDRESSES_KEY, agent_name) or "[]")
         if not addresses:
             logger.info(
@@ -73,8 +59,7 @@ class LostRootCalls:
             )
             return True
         taken_started_at = record.get(request_end.TAKEN_STARTED_AT_FIELD)
-        # Counted and taken off the lost replica before it is sent, so the next pass
-        # does not send it again while the new replica takes it (_note_root_taken).
+        # Taken off the lost replica first, so the next pass doesn't send it again.
         if (
             write_unless_locked(
                 main.client,
@@ -153,14 +138,9 @@ class LostRootCalls:
         return True
 
     def check(self, main, clients, interval, end_request, taken, send=None):
-        """End every open request in `taken` whose root call's replica was lost: each
-        (request_id, root_id, agent, method, taken_by, taken_started_at), as
-        request_deadlines.check_open_requests returns them from the `main` Redis, or
-        None when it could not read them. End it with `end_request(request_id, root_id,
-        message, error_name=..., lost_address=...)`, or run its root call again with
-        `send` when its workflow allows (rerun).
-        `clients` are every machine's Redis, where the replicas' heartbeats are, and
-        `interval` is their heartbeat interval, in seconds."""
+        """End each request in `taken` (check_open_requests) whose root call's replica
+        was lost, with `end_request`, or rerun it with `send`. `clients` hold the
+        replicas' heartbeats, sent every `interval` seconds."""
         now = time.time()
         try:
             if taken is None:
@@ -172,8 +152,7 @@ class LostRootCalls:
             return
         main_since = self._since(main, now)
         if not published:
-            # Nothing has published the table (every writer lists each agent, even one
-            # with no replica): failing every call as gone would be the wrong answer.
+            # Empty means unpublished (writers list every agent): fail nothing.
             self._gone_from_routing.reset()
             return
         if not taken:

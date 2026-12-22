@@ -21,19 +21,13 @@ class ProcessSupervisor:
         self._procs = {}  # name -> subprocess.Popen
 
     def register(self, name, argv, env=None):
-        """Declare a process to manage. Does not start it -- call start_all() once
-        everything is registered. `env`, if given, is merged on top of (not a
-        replacement for) this process's own environment, so the child still inherits
-        PATH etc."""
         self._specs[name] = (argv, env)
 
     def start_all(self):
-        """Start every registered process."""
         for name, (argv, env) in self._specs.items():
             self._start(name, argv, env)
 
     def start(self, name):
-        """Start one registered process."""
         self._start(name, *self._specs[name])
 
     def stop(self, name):
@@ -50,7 +44,6 @@ class ProcessSupervisor:
             proc.wait()
 
     def restart(self, name):
-        """Kill one process and start it again."""
         proc = self._procs[name]
         proc.kill()
         proc.wait()

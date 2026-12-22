@@ -1,10 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""
-Logic for `canyonos contact`: see and change what the CLI shares with Canyon Code.
-Today that is only usage reporting, which is on by default.
-"""
+"""Logic for `canyonos contact`: see and change what the CLI shares with Canyon Code."""
 
 from canyonos import ui
 from canyonos.usage.consent import (

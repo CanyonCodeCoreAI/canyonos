@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """
-Almost all commands will be executing on the canyonos container spawned by deploy
-Commands like doctor and new_app will not though
+Parse the `canyonos` command line and run the command it names.
 """
 
 import argparse
@@ -109,10 +108,8 @@ class _RootParser(argparse.ArgumentParser):
 
 
 def main():
-    """Run the `canyonos` command you typed, showing the help screen if there is none
-    and any error in the terminal. A reported command then starts sending waiting usage
-    events in the background: the CLI restarts itself with a hidden argument to be that
-    sender."""
+    """Run the `canyonos` command you typed; a reported command then starts the CLI
+    again in the background to send waiting usage events."""
     if sys.argv[1:] == [DELIVERY_ARGUMENT]:
         deliver_pending_events()
         return
@@ -121,7 +118,7 @@ def main():
         return
     settings_at_start = settings_stamp()
     prepare_console()
-    # A coding agent's shell stops a command with SIGTERM: take the Ctrl+C path, so cleanup runs.
+    # A coding agent stops a command with SIGTERM: treat it as Ctrl+C so cleanup runs.
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
         _run_command(settings_at_start)
@@ -131,10 +128,6 @@ def main():
 
 
 def _uses_the_selected_deployment(args):
-    """True when `args` is a command that acts on one workflow group of this machine and
-    names none: `stop`, `clean`, `status`, `logs`, `test`, `sync`, `remove`, `curl`,
-    `config`, `doctor`, `chat`, `serve`, `rotate-redis-password` and `dashboard`, which
-    signs in with its key."""
     if args.command in ("stop", "clean"):
         return not args.all and not args.deployments
     return args.command in (
@@ -154,10 +147,9 @@ def _uses_the_selected_deployment(args):
 
 
 def _enter_workflow_group(args):
-    """Act on the workflow group a command that names none acts on: the one the folder
-    it runs from belongs to, else the one `canyonos context --set-group` picked. `stop` and
-    `clean` name it; the others run from its record (see records.py), with the paths
-    they were given made absolute first."""
+    """Act on the workflow group a command that names none acts on: its folder's, else
+    the one `canyonos context --set-group` picked. `stop` and `clean` name it; others
+    run from its record, their paths made absolute first."""
     if not _uses_the_selected_deployment(args):
         return
     if getattr(args, "folders", None):
@@ -192,8 +184,7 @@ def _run_command(settings_at_start):
         action="version",
         version=f"canyonos {importlib.metadata.version('canyonos') if env.is_production else env.environment}",
     )
-    # Subparsers keep the stock argparse help, so `canyonos <cmd> -h` still
-    # describes that command instead of reprinting the top-level screen.
+    # Subcommands keep stock argparse help, so `canyonos <cmd> -h` describes them.
     subparsers = parser.add_subparsers(
         dest="command", parser_class=argparse.ArgumentParser
     )
@@ -405,7 +396,7 @@ def _run_command(settings_at_start):
                 if isinstance(e, CommandError):
                     code, failure = e.exit_code, e.error_code
             ok = code == 0
-            print(
+            ui.write(
                 json.dumps(
                     {
                         "ok": ok,
@@ -415,6 +406,7 @@ def _run_command(settings_at_start):
                     },
                     indent=2,
                 )
+                + "\n"
             )
             sys.exit(code)
 
@@ -590,8 +582,7 @@ def _run_command(settings_at_start):
         help="Send without asking when there is no installation id; it still sends none",
     )
 
-    # Convert has args: --agent, --scope, -y, --install-only. With none of them it
-    # is the original two-menu interactive command.
+    # With none of its options, convert is the two-menu interactive command.
     convert = add(
         "convert",
         lambda args: sys.exit(
@@ -720,8 +711,7 @@ def _run_command(settings_at_start):
     context_command = add(
         "context", lambda args: sys.exit(0 if run_context(args) else 1)
     )
-    # The old names keep working, off the help screen: `contexts` lists, and
-    # `select-context [<workflow group>] [--clear] [--env NAME]` picks.
+    # Hidden aliases of the old names: `contexts` lists, `select-context` picks.
     contexts_alias = subparsers.add_parser(
         "contexts", description=DESCRIPTIONS["context"]
     )
@@ -798,7 +788,6 @@ def _run_command(settings_at_start):
         "sending it",
     )
 
-    # Test has args: prompt, --json, --timeout.
     test = add(
         "test",
         lambda args: sys.exit(

@@ -50,8 +50,7 @@ const stored = (n: number, updated_at: string, content = `system ${n}`) => ({
   updated_at,
 });
 
-// Revision 2 is dated after revision 3 on purpose: the current version is the highest n, not the
-// latest date.
+// Revision 2 is dated after revision 3: the current version is the highest n, not the latest date.
 const CONFIG: PromptsConfig = {
   prompts: {
     'app.intent.parse': [

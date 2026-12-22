@@ -45,8 +45,6 @@ export function registered_target(
   };
 }
 
-// Temporary: applied now so multi-workflow dashboards work without blocking the flow; revisit
-// with the workflow-key design in CAN-521 (the api should not hold per-workflow Redis addresses).
 /** On Kubernetes, the operator's entry for the workflow group workflow_id belongs to, which
  * says how to reach and sign in to its Redis; null while it lists none. */
 export async function listed_workflow_group(

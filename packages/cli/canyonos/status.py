@@ -24,18 +24,16 @@ from canyonos.targets import target
 
 
 def run_status(as_json=False):
-    """Run `canyonos status`: show in the terminal whether a deploy is running, where to
-    reach it, how to query it, and each agent's last launch error; with `as_json`, print
-    the CanyonOS API's whole status of it and where to reach it as one JSON object
-    instead. Returns True when a deploy is running; raises when the status could not
-    be read, which exits 1."""
+    """Run `canyonos status`: show whether a deploy is running, where to reach and
+    query it, and each agent's last launch error, or with `as_json` print it as one JSON
+    object. Returns True when running; raises when the status can't be read."""
     ui.set_quiet(as_json)
     try:
         report, failure = _read_status()
     finally:
         ui.set_quiet(False)
     if as_json:
-        print(json.dumps(report, indent=2))
+        ui.write(json.dumps(report, indent=2) + "\n")
     if failure is not None:
         raise failure
     return report["running"]
@@ -50,11 +48,9 @@ def _report_status():
 
 
 def _read_status():
-    """Show the status in the terminal and return it: the CanyonOS API's status of the
-    deploy, with why any part of it could not be read under `errors`, plus the target
-    (on Kubernetes, the cluster's kubectl context and the namespace), the workflow group
-    and where the API and the dashboard answer; and the error that kept it from being
-    read at all, or None."""
+    """Show the status in the terminal and return (report, error): the API's status of
+    the deploy plus its target, workflow group and addresses, with read failures in
+    `errors`; `error` is what kept it from being read at all, or None."""
     report = {
         "running": False,
         "target": deployment.configured_target(),
@@ -66,8 +62,7 @@ def _read_status():
         "agents": None,
         "machine_errors": None,
         "errors": [],
-        # Why the status couldn't be read, as `--json` names a failure: version_mismatch
-        # when the deploy runs another CanyonOS release than this CLI, say.
+        # `--json`'s failure code, e.g. version_mismatch for another CanyonOS release.
         "failure_code": None,
     }
     try:
@@ -77,7 +72,6 @@ def _read_status():
     except NoDeployError as e:
         ui.warn(e)
         return report, None
-    # RuntimeError: on Kubernetes, the forward to the cluster's API could not open.
     except (ApiError, RuntimeError) as e:
         report["errors"].append(str(e))
         failure_code = e.error_code if isinstance(e, CommandError) else None
@@ -101,7 +95,6 @@ def _read_status():
             ui.warn(
                 f"{agent['name']} could not start a replica: {agent['launch_error']}"
             )
-        # .get: an API from before replica failures reports neither.
         last_failure = agent.get("last_failure")
         if agent.get("crashlooping") and last_failure:
             ui.warn(

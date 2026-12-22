@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from typing import TYPE_CHECKING, Optional
@@ -26,11 +27,11 @@ from canyonos_core.llm_gateway.hooks import (
     Ctx,
     _guess_model,
 )
+from canyonos_core.llm_gateway.providers.base import GatewayResponse
 from canyonos_core.llm_gateway.replay import Replay
 from canyonos_core.llm_gateway.routing import (
     HOSTED_AGENTS,
     REPLICA_AGENT,
-    denied_response,
     route,
 )
 
@@ -48,6 +49,22 @@ log = logging.getLogger("llm_gateway")
 PAUSE_SECONDS = 55
 
 _replay = None
+
+
+def denied_response(reason: str) -> GatewayResponse:
+    """A 403 that the OpenAI, Anthropic and boto3 clients all surface with the reason."""
+    body = {
+        "message": reason,
+        "error": {"type": "llm_policy_blocked", "message": reason},
+    }
+    return GatewayResponse(
+        status=403,
+        headers=[
+            ("Content-Type", "application/json"),
+            ("x-amzn-ErrorType", "AccessDeniedException"),
+        ],
+        content=json.dumps(body).encode("utf-8"),
+    )
 
 
 def _replay_for(hooks):
@@ -95,19 +112,15 @@ def _attribution(agent_name, headers) -> dict[str, str]:
 
 
 def proxy_request(hooks, provider: Provider, subpath, flask_request):
-    """Forward one agent request to its LLM provider, on the model its request's max cost,
-    governance or its workflow's router switched it to if any and, for an OpenRouter call,
-    with the provider the router picked, and record its token usage on the calling
-    future. A call the router's model refuses with a 4xx goes out again on its own model.
-    A call to the CanyonOS model passthrough also says where in the workflow group it
-    comes from; no other host is told."""
+    """Forward one agent call to its provider, on the model its max cost, governance or
+    router switched it to, and record its token usage on the calling future. A call
+    the router's model refuses with a 4xx goes out again on its own model."""
     body = flask_request.get_data()
     agent_name = flask_request.headers.get(AGENT_HEADER)
     # Agent code can set this header, so only trust agents this replica runs.
     if agent_name not in HOSTED_AGENTS:
         agent_name = REPLICA_AGENT
-    # A call that may run again keeps its model responses, and a run after the first
-    # gets them back without calling the model (replay.py).
+    # A call that may run again keeps its model responses, and a rerun gets them back.
     future_id = flask_request.headers.get(FUTURE_ID_HEADER)
     request_id = flask_request.headers.get(REQUEST_ID_HEADER)
     replay = _replay_for(hooks) if future_id and request_id else None

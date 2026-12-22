@@ -2,18 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """
-The Red Hat OpenShift Service on AWS (ROSA) provisioner of `canyonos provision`: sign in
-to AWS and Red Hat, choose the cluster's version, size and the rules your AWS account
-sets for IAM roles and tags, then make a ROSA cluster with hosted control planes in a
-VPC of its own, sign kubectl in to it and install CanyonOS.
-
-`RosaPlatform` is its `cluster_provision.Platform`: Part A (`sign_in`, `ask`) asks in
-menus and gives `RosaAccounts` and `RosaSettings`; Part B (`cluster_provision.make`)
-makes the cluster from them without asking, so other callers can fill in a
-`RosaSettings` themselves. Terraform makes it from the `rosa` module this CLI ships (Red
-Hat's rosa-hcp module): the VPC, the cluster's OIDC configuration and operator roles,
-account roles when the account has none to reuse, and the cluster. Tearing it down
-removes all of it, with the workflows on it.
+The ROSA provisioner of `canyonos provision`: sign in to AWS and Red Hat, ask for the
+cluster's settings, then make it with Terraform from this CLI's `rosa` module and
+install CanyonOS; `cluster_provision.make` does it from a `RosaSettings` without asking.
 """
 
 import base64
@@ -59,8 +50,7 @@ SSO_URL = (
 OCM_URL = "https://api.openshift.com"
 TOKEN_PAGE = "https://console.redhat.com/openshift/token"
 SERVICE_ACCOUNTS_PAGE = "https://console.redhat.com/iam/service-accounts"
-# The oldest OpenShift the CanyonOS chart installs on (its BuildKit needs the
-# nested-container SCC).
+# Oldest OpenShift the chart installs on: its BuildKit needs the nested-container SCC.
 MIN_OPENSHIFT = (4, 20)
 VERSIONS_SHOWN = 4
 DEFAULT_NAME = "rosa-canyonos"
@@ -73,8 +63,7 @@ MACHINE_TYPES = (
     ("m6i.xlarge", "4 vCPU, 16 GiB memory, a newer generation."),
     ("m5.2xlarge", "8 vCPU, 32 GiB memory, for bigger workflows."),
 )
-# Availability Zones the VPC and the workers span (the control plane is Red Hat's,
-# across zones either way).
+# Zones the VPC and workers span; Red Hat spreads the control plane either way.
 ZONES = (
     (1, "1 zone", "Cheapest. Enough to try CanyonOS out."),
     (
@@ -88,8 +77,7 @@ ZONES = (
 MIN_WORKERS = 2
 ANOTHER_NUMBER = "__another_number__"
 NEW = "__new__"
-# The cluster-admin user's sign-in may be refused for a few minutes after the cluster
-# is ready, while its identity provider starts.
+# Sign-in may fail for a few minutes while a new cluster's identity provider starts.
 SIGN_IN_SECONDS = 900
 SIGN_IN_RETRY_SECONDS = 15
 REQUEST_TIMEOUT_SECONDS = 30
@@ -564,13 +552,9 @@ class RosaSettings(ClusterSettings):
     permissions_boundary: str = ""
     # Your own tags on everything made in AWS, besides CanyonOS's.
     tags: dict = field(default_factory=dict)
-    # Existing subnets to make the cluster in (a private one that reaches out and a
-    # public one in each of its zones); none: a VPC of its own. CanyonOS never changes
-    # or deletes them. availability_zones and machine_cidr follow from them.
+    # Existing subnets, left untouched: private and public per zone; empty: a new VPC.
     subnet_ids: list = field(default_factory=list)
     machine_cidr: str = ""
-    # An existing Red Hat OIDC configuration to reuse (cluster_options lists them);
-    # "": one of its own. The issuer URL follows from it.
     oidc_config_id: str = ""
     oidc_endpoint_url: str = ""
 

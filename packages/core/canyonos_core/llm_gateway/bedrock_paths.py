@@ -11,6 +11,6 @@ def model_and_op(subpath: str):
     """The (model_id, op) a Bedrock subpath names; (None, None) if it names none."""
     if not subpath.startswith("model/"):
         return None, None
-    # The model id may itself contain "/" (inference-profile ARNs), so peel the op off the right.
+    # An ARN model id may itself contain "/".
     model_id, sep, op = subpath[len("model/") :].rpartition("/")
     return (model_id, op) if sep else (None, None)

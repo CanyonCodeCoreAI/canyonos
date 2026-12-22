@@ -2,12 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """
-CanyonOS standard color palette.
-
-The green->white gradient introduced by the `canyonos init` banner, reused
-across the CLI so everything shares one look. `GREEN` is the primary brand
-color; `WHITE` the secondary; `GRADIENT` the full ramp for multi-line output.
-Both flip to a dark-on-light variant when the terminal background is light.
+CanyonOS's color palette: `GREEN` is the primary brand color, `WHITE` the secondary,
+and `GRADIENT` the ramp between them. `WHITE` and `GRADIENT` turn dark on a light
+terminal background.
 """
 
 import re
@@ -20,8 +17,7 @@ GREEN = "#2BD17E"
 _GRADIENT_DARK = ["#2BD17E", "#55DA98", "#80E3B2", "#AAEDCB", "#D5F6E5", "#FFFFFF"]
 _GRADIENT_LIGHT = ["#2BD17E", "#1F9C61", "#177249", "#0F4E31", "#082A1A", "#000000"]
 
-# 100ms is fine locally but can be exceeded by a real SSH round-trip; 400ms gives a
-# laggy remote session a real chance to answer before we give up and assume dark.
+# Long enough for a laggy SSH session to answer before the background is taken as dark.
 _BACKGROUND_QUERY_TIMEOUT = 0.4
 
 

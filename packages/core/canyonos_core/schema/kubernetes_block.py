@@ -1,22 +1,19 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""The `kubernetes:` section of `workflow_config.yaml`: where `canyonos deploy
---target kubernetes` puts the workflow group and how it fits the customer's cluster.
-
-Optional, and read only by that deploy: Docker and EC2 deploys ignore it. When it is
-there, its values are checked like any other section, and the agents' Kubernetes
-names (the same rule as the operator's) must not collide with each other or with the
-workflow group's own objects.
-"""
+"""The optional `kubernetes:` section of `workflow_group.yaml`: where a Kubernetes
+deploy puts the workflow group and how it fits the cluster; other deploys ignore it.
+Agents' Kubernetes names must not collide with each other or the group's objects."""
 
 import re
 from dataclasses import dataclass, field
 
+from canyonos_core.controller.utils.container_names import image_name
 from canyonos_core.kubernetes.names import (
     GC_SUFFIX,
     REDIS_SUFFIX,
     WORKLOAD_SUFFIX,
+    registry_repository,
     resource_name,
 )
 from canyonos_core.schema.errors import SchemaViolation
@@ -44,8 +41,7 @@ KEYS = frozenset(
         "endpoint",
     }
 )
-# The fix for a `target: kubernetes` workflow group without the section, where the
-# deploy finds it missing: where the section goes and the settings it needs.
+# The fix shown when a `target: kubernetes` workflow group has no `kubernetes:` section.
 MISSING_SECTION_HINT = (
     "add one with `namespace` and `registry` to the workflow group's "
     "`workflow_group.yaml`, in `~/.canyonos/workflows/<workflow group>/`; see "
@@ -60,15 +56,13 @@ NO_ENDPOINT_EXPOSURE = (
     "`api.ingress` -- remove it"
 )
 
-# What the workflow group's own objects are named after, as an agent's objects are
-# after its name: `<project>-<name>` (kubernetes/names.py). No agent may be named so.
+# Suffixes of the group's own `<project>-<name>` objects; no agent may use them.
 RESERVED_NAMES = frozenset({WORKLOAD_SUFFIX, REDIS_SUFFIX, GC_SUFFIX})
 
 _DNS_LABEL = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
 _QUANTITY = re.compile(r"^[0-9]+(\.[0-9]+)?(Ki|Mi|Gi|Ti)?$")
 _PLATFORM = re.compile(r"^linux/(amd64|arm64)$")
-# The bounds of `shutdown_grace_seconds`, as the CanyonAgent CRD's
-# terminationGracePeriodSeconds (operator/api/v1alpha1/canyonagent_types.go).
+# The bounds the CanyonAgent CRD allows for terminationGracePeriodSeconds.
 SHUTDOWN_GRACE_MIN = 20
 SHUTDOWN_GRACE_MAX = 3600
 
@@ -98,8 +92,7 @@ class KubernetesSpec:
     image_pull_secret: str | None = None
     env_secret: str | None = None
     node_selector: dict = field(default_factory=dict)
-    # How long a stopping replica may finish the calls it took before it is killed.
-    # None: the operator's default (180 s).
+    # How long a stopping replica may finish its calls before it is killed; None: 180 s.
     shutdown_grace_seconds: int | None = None
     redis: KubernetesRedis = field(default_factory=KubernetesRedis)
 
@@ -194,21 +187,13 @@ def _agent_names(collector, node):
 
 
 def image_name_clashes(agent_specs, config_path_of):
-    """The violations of agents whose images the in-cluster build would push to one
-    repository: it writes each run of `.`, `_` and `-` in an image's name as one `.`
-    and drops one at the end (`_registry_repository`), so `x`, `_x` and `x_` share one.
-    `config_path_of(workflow)` is the file a workflow's agents are written in."""
-    # Here, not at the top: kubernetes.commands imports the schema.
-    from canyonos_core.controller.utils.container_names import image_name
-    from canyonos_core.kubernetes.commands import _registry_repository
-
     violations = []
     taken = {}
     index_in_workflow = {}
     for agent_spec in agent_specs:
         index = index_in_workflow.get(agent_spec.workflow, 0)
         index_in_workflow[agent_spec.workflow] = index + 1
-        repository = _registry_repository(image_name(agent_spec.name))
+        repository = registry_repository(image_name(agent_spec.name))
         if repository in taken:
             violations.append(
                 SchemaViolation(

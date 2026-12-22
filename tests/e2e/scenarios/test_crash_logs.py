@@ -1,10 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""A replica that dies keeps its full output (CAN-985). Its last lines, up to the very
-last one of stdout and of stderr, reach the Global Controller through its output stream in Redis, which stores
-them in the dashboard and empties the stream. `canyonos logs <agent>` and the API list
-them under the stopped replica after its container is gone."""
+"""A replica that dies keeps its full output: its last lines of stdout and stderr go
+through its output stream in Redis to the Global Controller, which stores them in the
+database. `canyonos logs <agent>` and the API list them after its container is gone."""
 
 from dataclasses import dataclass
 from pathlib import Path

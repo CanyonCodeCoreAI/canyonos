@@ -29,16 +29,13 @@ def prepare_console():
 
 
 def _read_key(fd):
-    # Reads straight off the fd (not sys.stdin) so this stays in sync with
-    # the select() call below -- stdin's own buffering can silently swallow
-    # an arrow key's trailing bytes before select() ever sees them queued.
+    # Not sys.stdin: its buffer can hide an arrow key's bytes from select().
     first = os.read(fd, 1)
     # A non-ASCII character arrives as 2-4 bytes; its first byte says how many.
     extra = (first >= b"\xc0") + (first >= b"\xe0") + (first >= b"\xf0")
     ch = (first + os.read(fd, extra)).decode(errors="replace")
     if ch == "\x1b":
-        # An arrow key arrives as a multi-byte escape sequence; a bare Esc
-        # press has nothing queued right behind it.
+        # A bare Esc has nothing queued behind it; an arrow key's escape sequence does.
         if select.select([fd], [], [], 0.01)[0]:
             ch += os.read(fd, 1).decode()
             if ch[-1] in ("[", "O"):
@@ -57,6 +54,10 @@ def keypresses(stream):
     old_settings = termios.tcgetattr(fd)
     try:
         tty.setraw(fd)
+        # Keep output processing, so a "\n" written meanwhile still returns the cursor.
+        mode = termios.tcgetattr(fd)
+        mode[tty.OFLAG] |= termios.OPOST
+        termios.tcsetattr(fd, termios.TCSANOW, mode)
         yield lambda: _read_key(fd)
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
@@ -90,9 +91,7 @@ def query_terminal(query, stdin, stdout, timeout):
             return os.read(fd, 32).decode(errors="ignore")
         return ""
     finally:
-        # A reply that arrives just after the timeout (or a second stray one)
-        # would otherwise sit in the tty buffer and be echoed as literal text
-        # once cooked mode is back -- drain it, non-blockingly, first.
+        # Drain late replies, or the tty echoes them once cooked mode is back.
         while select.select([fd], [], [], 0)[0]:
             if not os.read(fd, 1024):
                 break

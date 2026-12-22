@@ -3,13 +3,8 @@
 
 """
 Logic for `canyonos sync`: upload a workflow group through the CanyonOS API to its
-Global Controller container's /workspace volume: its `workflow_group.yaml` and the
-`.env` beside it, and each workflow's folder, with the `.env` in it, as one gzip tar
-per workflow; then wait for the API to apply them to the deploy.
-
-Files live inside the container's named volume (see `init.py`), not on a live
-bind mount, so host-side edits don't reach a running build. The API removes
-the files the last upload had and this one lacks, and keeps the ones it made.
+Global Controller's /workspace volume, one gzip tar per workflow, and wait for it to
+apply. The API deletes files the last upload had and this one lacks, but not its own.
 """
 
 import contextlib
@@ -43,22 +38,15 @@ from canyonos.constants import (
 from canyonos.init import load_state
 
 ENV_NAME = ".env"
-# Lists the keys a workflow needs, without values; the upload's check warns about the
-# ones its `.env` leaves unset.
+# Key names a workflow needs; the upload check warns about ones its `.env` leaves unset.
 ENV_EXAMPLE_NAME = ".env.example"
-# Left out of every workflow upload, at any depth: git history, virtualenvs, installed
-# packages and bytecode, which only this machine uses. Every `.env*` file is left out
-# too (`_uploaded`), so no API key leaves this machine but in the `.env` the upload adds
-# on purpose; only the `.env.example` at the top of the workflow folder stays in.
 UPLOAD_EXCLUDES = (".git", ".venv", "node_modules", "__pycache__")
 
 
 def workflow_archive(name, folder):
-    """Return a temporary file, deleted once closed, holding a gzip tar of workflow
-    `name`: the code in `folder`, the `config/` the workflow group's record keeps for it
-    in place of the folder's own, and the `.env` in its folder as `.env`, leaving out
-    what UPLOAD_EXCLUDES names and every other `.env*` file. A `.env` that is a link is
-    stored as the file it points at."""
+    """A temporary file, deleted once closed, holding a gzip tar of workflow `name`: the
+    code in `folder` with the record's `config/` in place of its own, and its `.env` (a
+    link followed). Skips UPLOAD_EXCLUDES and `.env*` files except `.env.example`."""
     root = os.path.abspath(workflow_folder(folder))
     config = records.workflow_config_dir(name)
     buffer = tempfile.TemporaryFile()
@@ -121,14 +109,9 @@ def _wait_for_apply(state, generation):
 
 
 def run_sync(workflows, keep_other_workflows=False, api_key_hash=None, only=None):
-    """Upload the workflow group through the CanyonOS API: `workflow_group.yaml` and the
-    `.env` beside it, `api_key_hash` when a deploy gives it, and each of `workflows`
-    (name to folder) with the `.env` in its folder, printing the API's warnings about
-    them; then wait until it has applied them. A workflow the API holds but
-    `workflows` leaves out is removed, unless `keep_other_workflows`. With `only`, it
-    uploads only those of `workflows` and the ones it does not hold yet, so the others
-    run on as they are. Returns its status then, or False when a file could not be
-    read."""
+    """Upload `workflows` and the group's config, `.env` and `api_key_hash` through the
+    API, show its warnings and wait for the apply, returning the status; other workflows
+    go unless `keep_other_workflows`, and with `only` just those and new ones upload."""
     state = require_state()
     label = f"Syncing {', '.join(workflows)}"
     ids = {
@@ -203,7 +186,6 @@ def _running_state():
         )
         return None
     if "api_url" not in state:
-        # Imported here: serve imports the stack, which this module has no need of.
         from canyonos.stack import api_https
         from canyonos.serve import ensure_api
 
@@ -237,10 +219,9 @@ def _report_apply(state, status):
 
 
 def run_sync_and_reload(folders):
-    """Run `canyonos sync`: upload the workflow group's config and the workflows in
-    `folders`, leaving its other workflows as they are, then have the Global Controller
-    apply them: start, reload or restart the deploy. Returns True once applied, or when no
-    Global Controller container runs; raises ApiError when applying fails."""
+    """Run `canyonos sync`: upload the group's config and the workflows in `folders`,
+    keeping its others, and have the Global Controller apply them. True once applied or
+    when no deploy is recorded; raises ApiError when applying fails."""
     state = _running_state()
     if state is None:
         return True

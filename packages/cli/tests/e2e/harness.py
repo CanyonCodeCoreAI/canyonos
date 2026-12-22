@@ -179,7 +179,7 @@ class ServiceOwner:
         for service in reversed(services):
             try:
                 service.stop()
-            except BaseException as error:
+            except BaseException as error:  # noqa: BLE001
                 failure = failure or error
         if failure is not None:
             raise failure
@@ -415,11 +415,11 @@ class CliCase:
         for terminal in reversed(terminals):
             try:
                 terminal.close()
-            except BaseException as error:
+            except BaseException as error:  # noqa: BLE001
                 failure = failure or error
         try:
             self.services.close()
-        except BaseException as error:
+        except BaseException as error:  # noqa: BLE001
             failure = failure or error
         if failure is not None:
             raise failure
@@ -451,20 +451,14 @@ def process_exists(pid: int) -> bool:
     return True
 
 
-# The workflow the quickstart offers first, and the only one that reaches a trace
-# without a model provider's API key -- which is what makes it the one this suite
-# can deploy.
+# The only starter that needs no model provider's API key.
 STARTER = "helloworld"
-# Building both agent images and waiting for three replicas, in seconds. Generous
-# because it is a CI runner's cold Docker, not the 15s a warm machine takes.
 DEPLOY_TIMEOUT = 600
 CLEAN_TIMEOUT = 300
 # The CanyonOS API's container, as `stack.compose.yml` names it.
 API_CONTAINER = "canyonos-api"
 # What a deploy shows once the CanyonOS API stored the workflow group.
 REGISTERED = re.compile(rf"Registered {STARTER}-[0-9a-f]{{8}} with the CanyonOS API")
-# The endpoint address out of `canyonos deploy`'s own summary. The port is picked
-# at deploy time, so it is read back rather than assumed.
 ENDPOINT = re.compile(r"http://[\d.]+:\d+/[0-9a-f-]{36}")
 
 
@@ -524,15 +518,9 @@ def _docker_is_usable(docker: Mapping[str, str]) -> bool:
         return False
 
 
-# The core image the Global Controller runs from. Unset means there is nothing to
-# deploy against: a released CLI would pull its own version's image from ghcr, which
-# does not exist for an unreleased checkout.
-#
-# Set with `CANYONOS_ENV=development`, which the CLI requires before it accepts a
-# core image override at all.
+# Global Controller image; the CLI takes it only with CANYONOS_ENV=development.
 CORE_IMAGE = os.environ.get("CANYONOS_CORE_IMAGE", "").strip()
-# The CanyonOS API image every deploy brings up with its database; unset, the CLI pulls
-# its own version's image from ghcr, which does not exist for an unreleased checkout.
+# API image; unset, the CLI pulls its release's from ghcr, which a checkout lacks.
 API_IMAGE = os.environ.get("CANYONOS_API_IMAGE", "").strip()
 _HOST, _CONFIG = _real_docker_config()
 DOCKER = {
@@ -599,11 +587,8 @@ def run_ok(case: CliCase, args: list[str], **options) -> str:
 def deploy_starter(
     case: CliCase, folder: Path, *args: str, env: Mapping[str, str] | None = None
 ) -> tuple[str, str]:
-    """Deploy the workflow from the folder `folder` that holds it and the
-    `workflow_group.yaml` its workflow group starts from, as the quickstart types it,
-    naming its workflow, without the CanyonOS stack, which is shared across every
-    workflow group on the machine (`tests/e2e/scenarios/test_shared_stack.py` is where
-    it belongs), with `env` or the runtime's environment; return the endpoint it
+    """Deploy the starter from `folder` as the quickstart types it, without the
+    CanyonOS stack, with `env` or the runtime's environment; return the endpoint it
     published and what it showed."""
     output = run_ok(
         case,

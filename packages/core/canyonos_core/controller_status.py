@@ -1,10 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""What the CanyonOS API reads from a running Docker workflow group, each run as a
-`canyonos_core.cli` command inside its Global Controller's container against the
-workspace at `/workspace`: the config check before a reload, health checks and replica
-logs."""
+"""The config check, health checks and replica logs the CanyonOS API reads from a
+running Docker workflow group, in its Global Controller's container."""
 
 import os
 import re
@@ -68,7 +66,7 @@ def _check(name, probe, fix):
     error as the detail. Returns the check as `canyonos doctor` shows it."""
     try:
         ok, detail = probe()
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         ok, detail = False, str(e)
     return {"name": name, "ok": ok, "detail": detail, "fix": None if ok else fix}
 
@@ -95,11 +93,9 @@ def _agents_at_desired(workspace):
 
 
 def agent_logs(workspace, name, tail):
-    """Return the last `tail` lines (a number or `all`) of each running replica of agent
-    `name`, or of the one replica whose ID is `name`, read on its machine in parallel; a
-    replica whose log can't be read gets the reason as its only line. Raise CommandError
-    naming the agents, exit code 3, when `name` is neither, and exit code 1 when `tail`
-    is malformed or Redis can't be read."""
+    """The last `tail` lines (a number or `all`) of each replica of agent `name`, or of
+    replica `name`, read in parallel; a log that can't be read gets the reason instead.
+    Raise CommandError when `name` is neither, `tail` is malformed or Redis fails."""
     # It ends up in a shell command on a remote machine.
     if tail != "all" and not re.fullmatch(r"[0-9]+", tail):
         raise CommandError("tail must be a number or `all`")
@@ -142,10 +138,8 @@ def agent_logs(workspace, name, tail):
 
 
 def _deploy_config(workspace):
-    """Return the running deploy's `workflow_group.yaml` with its `${VAR}`s expanded
-    from the `.env` beside it and this process's environment, without importing either.
-    The workflows' files aren't read: an upload replaces them before the reload checks
-    them, so one can be broken while the deploy runs."""
+    """The running deploy's `workflow_group.yaml` with its `${VAR}`s expanded from the
+    `.env` beside it and this process's environment."""
     with open(os.path.join(workspace, DEPLOYMENT_CONFIG), encoding="utf-8") as f:
         config = yaml.safe_load(f) or {}
     env = {**read_dotenv(os.path.join(workspace, ".env")), **os.environ}

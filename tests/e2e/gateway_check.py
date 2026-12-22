@@ -154,10 +154,9 @@ def post(
     reservation=None,
     timeout=30,
 ):
-    """POST through the container's proxy, as any agent code would: to a path of the
-    fake provider, or to a full address. `future_id` names the calling future (none
-    when None), `function` the agent function calling, `request_id` the request it
-    serves, and `reservation` the call's reservation of that request's budget."""
+    """POST through the container's proxy, as agent code would, to a fake provider path
+    or a full address, with the headers for `future_id`, `function`, `request_id` and
+    `reservation` (of that request's budget) that are given."""
     headers = {"Content-Type": "application/json"}
     if future_id:
         headers["x-canyonos-future-id"] = future_id
@@ -519,8 +518,6 @@ def check_late_writes():
     futures_key = f"request:{request_id}:futures"
     late_future = uuid.uuid4().hex
     late_key = f"future:{late_future}"
-    # Locking the request and reading its futures are one script, so a future registered
-    # around the cleanup is either deleted with it or refused after it.
     cleanup_requests(client, [request_id])
     write_unless_locked(
         REDIS,
@@ -595,7 +592,6 @@ def check_late_writes():
     waiter.start()
     waiter.join(5)
     check("a waiter on a finished request fails at once", waited)
-    # Cleanup deleted the request's keys: a late call and log line must not recreate them.
     write_late("a line after the keys are gone")
     post("/v1/chat/completions", priced, future, request_id=request_id).read()
     check(
@@ -615,7 +611,7 @@ def check_late_writes():
 def check_copied_futures_are_cleaned():
     """A future's copy that WriteResult stores for a consumer, as on a machine other
     than the one that ran the call, is listed under its request, so cleanup deletes it
-    and a late write can't recreate it (CAN-1006)."""
+    and a late write can't recreate it."""
     request_id, future = uuid.uuid4().hex, new_future()
     future_key = f"future:{future}"
     servicer = write_only_servicer()
@@ -639,10 +635,8 @@ def check_copied_futures_are_cleaned():
 
 
 def check_stale_cleanup_lock():
-    """A cleanup lock taken with a TTL holds off its request's cleanup until it is
-    released. One with no TTL, as a Local Controller that cleaned up requests itself
-    left when it was stopped mid-cleanup, does not: the request is cleaned up and the
-    lock deleted with it."""
+    """A cleanup lock with a TTL holds off its request's cleanup until it is released;
+    one with no TTL does not: the request is cleaned up and the lock deleted with it."""
     client = RedisClient(
         os.environ["CANYONOS_REDIS_HOST"], int(os.environ["CANYONOS_REDIS_PORT"])
     )
@@ -687,8 +681,7 @@ def unknown_hosts():
 
 
 def wait_for_gaps(done):
-    """The counts once `done(counts)` holds, or the last ones after GAPS_TIMEOUT: the
-    gateway sends them every few seconds."""
+    """The counts once `done(counts)` holds, or the last ones after GAPS_TIMEOUT."""
     deadline = time.monotonic() + GAPS_TIMEOUT
     while True:
         now = gaps()
@@ -786,14 +779,14 @@ def gateway_pids():
 # The image's own Redis rules: the password and, on Docker, TLS with this replica's
 # certificate, which it also exports for the gateway check below.
 sys.path.insert(0, "/app")
-import canyonos_context  # noqa: E402
-from canyonos_core.llm_gateway.budget import Budget  # noqa: E402
-from future import AgentCallError, Future, wait_for_result  # noqa: E402
-from local_controller_frontend import LocalControllerServicer  # noqa: E402
-from local_controller_pb2 import JsonResponse  # noqa: E402
-from log_handler import LogHandler  # noqa: E402
-from redis_client import RedisClient, connection_options, write_unless_locked  # noqa: E402
-from request_cleanup import cleanup_requests  # noqa: E402
+import canyonos_context
+from canyonos_core.llm_gateway.budget import Budget
+from future import AgentCallError, Future, wait_for_result
+from local_controller_frontend import LocalControllerServicer
+from local_controller_pb2 import JsonResponse
+from log_handler import LogHandler
+from redis_client import RedisClient, connection_options, write_unless_locked
+from request_cleanup import cleanup_requests
 
 REDIS = redis.Redis(
     host=os.environ["CANYONOS_REDIS_HOST"],

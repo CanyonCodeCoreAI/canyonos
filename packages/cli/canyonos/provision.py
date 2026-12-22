@@ -2,10 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """
-Logic for `canyonos provision`: make something in a cloud account to deploy with, or
-tear down what it made. Each thing it can make has a provisioner: a module whose
-`provision()` and `teardown()` walk through it in the terminal and return True once it
-is done, False if it stopped. The prompts every walk-through asks with are here too.
+Logic for `canyonos provision`: make or tear down something in a cloud account. Each
+kind has a provisioner module whose `provision()` and `teardown()` return True once
+done, False if stopped. The prompts they all share are here too.
 """
 
 from dataclasses import dataclass
@@ -20,8 +19,7 @@ PROVISION = "provision"
 TEAR_DOWN = "teardown"
 # The action as `canyonos provision <action>` names it, for the AWS EC2 machine.
 ACTIONS = {"aws": PROVISION, "teardown": TEAR_DOWN}
-# The tags on everything provisioning makes: what made it, and the provision ID of the
-# run, so teardown removes exactly what that run made.
+# Tags on everything provisioned; teardown removes only what its run's ID tags.
 CREATED_BY = "canyonos provision"
 PROVISION_ID_TAG = "canyonos-provision"
 
@@ -62,11 +60,8 @@ def ask(prompt):
 @dataclass(frozen=True)
 class Provisioner:
     title: str
-    # What provisioning makes, and what tearing down removes.
     provision_detail: str
     teardown_detail: str
-    # Returns the module with provision() and teardown(), imported only once it is
-    # chosen, so other commands never load a cloud's libraries.
     load: Callable[[], ModuleType]
 
 
@@ -148,10 +143,9 @@ def _choose(provisioners):
 
 @dataclass(frozen=True)
 class Answers:
-    """Answers given as flags, so their questions aren't asked. With `yes`, every
-    question without one takes its default (see `canyonos provision --help`) and
-    nothing is confirmed, so provisioning runs without a terminal: the desktop app
-    runs it this way."""
+    """Answers given as flags, so their questions aren't asked. With `yes`, every other
+    question takes its default and nothing is confirmed, for runs without a terminal
+    such as the desktop app's."""
 
     region: str | None = None
     vpc: str | None = None
@@ -191,10 +185,9 @@ class Answers:
 
 
 def run_provision(args=None):
-    """Run `canyonos provision`: provision or tear down. Without an action, asks which,
-    and what, in the terminal; `aws` and `teardown` are the AWS EC2 machine's. Questions
-    answered by flags are skipped, and with --yes (or --json) none are asked. Returns
-    True once that is done, False if it stopped."""
+    """Run `canyonos provision`: without an action, asks what to provision or tear
+    down; `aws` and `teardown` act on the AWS EC2 machine. Flags skip their questions,
+    --yes (or --json) skips all. Returns True once done, False if it stopped."""
     answers = Answers.from_args(args)
     action = ACTIONS.get(getattr(args, "action", None) or "")
     if answers.yes and action is None:

@@ -1,25 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""`canyonos cluster up` and `down`: a local Kubernetes cluster to deploy to with
-`target: kubernetes`, from the released CLI alone, with no CanyonOS checkout.
-
-`up` makes what scripts/kind/up.sh makes for development (a registry on
-localhost:5001, a kind cluster with Calico, metrics-server and Pod Security
-`restricted`), then installs CanyonOS from the chart this CLI's release published, so
-the cluster always runs the same release as the CLI. Helm runs in a container, so the
-machine needs only Docker, kind and kubectl. A CLI from a checkout uses
-scripts/kind/up.sh instead, which installs CanyonOS built from that checkout.
-
-`up --k3d` makes the k3d cluster the platform's local stack makes (canyoncode
-packages/platform-api/scripts/local-stack.ts, `bun run platform:up -- --cluster`), so the
-two share one cluster, whichever makes it first: `canyonos`, one node, its registry
-`k3d-canyonos-registry` on localhost:5001, no Traefik or servicelb, and no Pod Security
-`restricted` (it's for trying CanyonOS, not testing it against a strict cluster). k3s
-enforces NetworkPolicy and ships metrics-server itself. It leaves kubectl's current
-context alone: the cluster is `k3d-canyonos`. `down` deletes the cluster whichever made
-it.
-"""
+"""`canyonos cluster up` and `down`: a local cluster for `target: kubernetes` from the
+released CLI alone: kind, or with `--k3d` the one the platform's local stack shares.
+`up` installs CanyonOS from this CLI's release chart, with Helm in a container."""
 
 import json
 import os
@@ -35,10 +19,7 @@ from canyonos import env, ui
 from canyonos.forwards import close_forwards_to
 from canyonos.kubectl import ADMIN_ACCOUNT, kubectl
 
-# The `kubernetes:` block `deploy --target kubernetes` gives a workflow group without
-# one: the local cluster `canyonos cluster up` makes, and its registry. Its own namespace,
-# apart from those the platform's local stack deploys orgs' workflows to on the same k3d
-# cluster (`<org>-<6 hex>`).
+# Default `kubernetes:` block for `canyonos cluster up`'s cluster; not an org namespace.
 LOCAL_KUBERNETES = {"namespace": "canyonos-local-dev", "registry": "localhost:5001"}
 CLUSTER_ENV = "CANYONOS_KIND_CLUSTER"
 # What makes the cluster: kind by default, k3d with `cluster up --k3d`.
@@ -49,7 +30,6 @@ K3S_IMAGE = "rancher/k3s:v1.36.4-k3s1@sha256:edad48e12bf81c3a09ac1c05c0c0ffaaa22
 NODE_IMAGE = "kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed"
 REGISTRY_IMAGE = "registry:3.1.1"
 REGISTRY_NAME = "kind-registry"
-# k3d names its registry containers k3d-<name>: the platform's local stack's.
 REGISTRY_PORT = 5001
 CALICO_VERSION = "v3.32.2"
 METRICS_SERVER_VERSION = "v0.9.0"
@@ -483,8 +463,7 @@ def _install_networking(engine, name):
             ["wait", "--for=condition=Ready", "nodes", "--all", "--timeout=300s"],
             timeout=330,
         )
-        # k3s's add-on controller makes it a little after the nodes are Ready, and
-        # `rollout status` fails at once on a deployment not made yet.
+        # k3s makes it after nodes are Ready; `rollout status` fails on a missing one.
         _wait_until_made(k, "kube-system", "deployment/metrics-server")
         k(
             ["-n", "kube-system", "rollout", "status", "deployment/metrics-server",
@@ -564,8 +543,8 @@ def _internal_kubeconfig(engine, name):
 
 def _install_canyonos(engine, name, version):
     """This release's chart, its CRDs with it, and Helm waiting until the operator, the
-    builder, the CanyonOS API and the dashboard are ready. --take-ownership: a cluster
-    made by a CLI up to 0.2.x has the CRDs already, outside the Helm release."""
+    builder, the CanyonOS API and the dashboard are ready. --take-ownership adopts the
+    CRDs an older CLI installed outside Helm."""
     with tempfile.TemporaryDirectory() as tmp:
         kubeconfig = Path(tmp) / "config"
         kubeconfig.write_text(_internal_kubeconfig(engine, name), encoding="utf-8")

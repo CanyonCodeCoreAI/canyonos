@@ -1,18 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Docker names, labels, the controller port and image for everything CanyonOS launches.
-
-Every place that creates, bootstraps, or cleans up a container, image, or volume
-derives the name from here, so replica launch and the controller's
-stale-container removal cannot drift apart. The names the `canyonos` CLI uses too come
-from `canyonos_shared.docker_names`.
-
-The workflow group comes from `CANYONOS_DOCKER_PROJECT`, which the CLI sets on the
-Global Controller container. It is read on every call, never at import, so a
-process that sets it late still names things right. Without it, every name and
-label falls back to the plain `canyonos-...` form used before workflow groups existed.
-"""
+"""Docker names, labels, the controller port and image for everything CanyonOS
+launches; every launch and cleanup takes its names from here, built on
+`canyonos_shared.docker_names`. CANYONOS_DOCKER_PROJECT is read per call, never at import."""
 
 import os
 
@@ -22,13 +13,9 @@ from canyonos_shared.docker_names import DOCKER_PROJECT_ENV, PROJECT_LABEL, dock
 # The gRPC port a local controller listens on inside every agent container.
 CONTAINER_PORT = 50051
 
-# Set by the CLI to the image the GC itself runs; the metrics collectors run it
-# too. No default: guessing one means silently running a stale
-# image that need not hold the code this GC was built from.
+# The image the GC runs, set by the CLI; the metrics collectors run it too.
 CONTROLLER_IMAGE = os.environ.get("CANYONOS_CONTROLLER_IMAGE")
-# Set by the CLI to the official release image of its version. Machines other than this
-# one run their metrics collector from it: CONTROLLER_IMAGE may be a dev image built
-# here, which they have no registry to pull from.
+# Set by the CLI to its release image; other machines' collectors can't pull a dev one.
 COLLECTOR_IMAGE = os.environ.get("CANYONOS_COLLECTOR_IMAGE")
 
 
@@ -69,9 +56,8 @@ def redis_container_name(host):
 
 
 def redis_data_volume(host):
-    """Return the Docker volume the Redis container on `host` keeps its data in (AOF), so
-    a Redis that restarts, or is started again after its container was removed, has
-    every key it had. `canyonos stop` removes it with the workflow group."""
+    """Return the Docker volume the Redis container on `host` keeps its data (AOF) in;
+    `canyonos stop` removes it with the workflow group."""
     return f"{redis_container_name(host)}-data"
 
 

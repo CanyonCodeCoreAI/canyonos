@@ -3,10 +3,6 @@
 
 """The manifest schema: every key `workflow_group.yaml` and a workflow's
 `config/workflow_config.yaml` may carry.
-
-Anything not declared here is rejected, so a typo fails the deploy with a line
-number instead of being silently ignored, and a wrong type fails here rather
-than deep inside the provisioner once containers are already up.
 """
 
 import logging
@@ -28,6 +24,10 @@ from canyonos_core.controller.utils.config_env import (
     resolve_env_file,
 )
 from canyonos_core.reconciler import providers
+from canyonos_core.reconciler.providers.shared_utils.resource_limits import (
+    DEFAULT_CPU,
+    DEFAULT_MEMORY_MB,
+)
 from canyonos_shared.targets import TARGETS, default_target
 from canyonos_shared.workflow_files import DEPLOYMENT_CONFIG
 from canyonos_core.schema._checks import (
@@ -147,8 +147,7 @@ WEBHOOK_PROVIDERS = frozenset(
 # The `.env` variable a webhook's secret comes from when it sets no `secret`.
 _WEBHOOK_SECRET_VAR = "{}_WEBHOOK_SECRET"
 _REDIS_KEYS = frozenset({"host", "port", "db"})
-# Keys that used to mean something and now do nothing, each with the message
-# that tells a user carrying one what to do instead.
+# Keys from older configs, each with the message telling the user what to do instead.
 _RETIRED_KEYS = {
     "database": "is no longer used; telemetry is configured under otel: -- remove it",
     "project_id": "is no longer used; the workflow group's id is workflow_group_id "
@@ -165,23 +164,18 @@ _OTEL_KEYS = frozenset({"destinations"})
 _RESOURCE_KEYS = frozenset({"cpu", "memory", "gpu"})
 
 
-# ------------------------------------------------------------------ #
-#  Parsed shapes                                                       #
-# ------------------------------------------------------------------ #
-
-
 @dataclass(frozen=True)
 class Resources:
     """The compute resources requested for an agent in `workflow_config.yaml`."""
 
-    cpu: float = 1
-    memory: float = 512
+    cpu: float = DEFAULT_CPU
+    memory: float = DEFAULT_MEMORY_MB
     gpu: int | None = None
 
 
 @dataclass(frozen=True)
 class RedisSpec:
-    """The `redis` section of `workflow_config.yaml`: where the workflow group's Redis runs."""
+    """The `redis` section: where the workflow group's Redis runs."""
 
     host: str = "localhost"
     port: int = 6379
@@ -190,7 +184,7 @@ class RedisSpec:
 
 @dataclass(frozen=True)
 class OtelDestination:
-    """One `otel` destination in `workflow_config.yaml`: where to send telemetry."""
+    """One `otel` destination: where to send telemetry."""
 
     name: str
     protocol: str
@@ -202,8 +196,6 @@ class OtelDestination:
 
 @dataclass(frozen=True)
 class OtelSpec:
-    """The `otel` section of `workflow_config.yaml`."""
-
     destinations: tuple = ()
 
 
@@ -281,7 +273,6 @@ class Manifest:
     cleanup_interval: float = 10
     deployment_id: str | None = None
     redis: RedisSpec = field(default_factory=RedisSpec)
-    # Streams failure and log detail into each future; read as `config.get("logs", True)`, hence the default.
     logs: bool = True
     otel: OtelSpec | None = None
     endpoint: EndpointSpec | None = None
@@ -292,19 +283,8 @@ class Manifest:
     path: str = ""
 
 
-# ------------------------------------------------------------------ #
-#  Reading and checking                                                #
-# ------------------------------------------------------------------ #
-
-
 def _is_rooted(path):
-    """True for a path anchored anywhere but the workflow, on either OS.
-
-    `posixpath` alone takes `\\outside\\agent.py`, `C:\\x` and
-    `\\\\server\\share` for relative names. The leading-backslash test is
-    explicit because newer Pythons no longer call a drive-relative `\\x`
-    absolute.
-    """
+    """True for a path anchored anywhere but the workflow, on either OS."""
     return (
         posixpath.isabs(path)
         or ntpath.isabs(path)
@@ -345,9 +325,7 @@ def _item_lines(node, key):
 def _requirements(collector, node, prefix):
     """Each entry must be one PEP 508 requirement, the form the pin check reads.
 
-    requirements.txt takes the entries verbatim, so an option line such as
-    `-r deps.txt` or two requirements in one entry installed packages the
-    platform pin check never saw.
+    Stops a line like `-r deps.txt` installing packages the pin check never sees.
     """
     requirements = _string_list(collector, node, "requirements", prefix)
     for index, requirement in enumerate(requirements):
@@ -375,8 +353,8 @@ def _resources(collector, node, prefix):
         # 0 is "no GPU", which is what the CLI's resource picker writes by default.
         gpu = _integer(collector, block, "gpu", prefix, None, 0)
     return Resources(
-        cpu=_number(collector, block, "cpu", prefix, 1, 0),
-        memory=_number(collector, block, "memory", prefix, 512, 0),
+        cpu=_number(collector, block, "cpu", prefix, DEFAULT_CPU, 0),
+        memory=_number(collector, block, "memory", prefix, DEFAULT_MEMORY_MB, 0),
         gpu=gpu,
     )
 
@@ -444,11 +422,8 @@ def _provider(collector, node, prefix):
 
 
 def _agent(collector, entries, index):
-    """Parse one entry of `agents`, or None when it cannot be identified.
-
-    A name that is wrong still leaves the rest of the entry checked, so every
-    problem in it is reported at once.
-    """
+    """Parse one `agents` entry, or None when it can't be identified. A wrong name
+    still leaves the rest of the entry checked."""
     node = entries[index]
     prefix = f"agents[{index}]"
     if not isinstance(node, dict):
@@ -486,9 +461,6 @@ def _agent(collector, entries, index):
 
 
 def _agents(collector, node):
-    """Parse the `agents` list in `config/workflow_config.yaml`; two names that differ
-    only in case are a violation, since both would get the same image and container
-    name."""
     if "agents" not in node or node["agents"] is None:
         collector.add(node, "agents", "agents", "is required but missing")
         return ()
@@ -508,8 +480,7 @@ def _agents(collector, node):
         if agent_spec is not None:
             parsed.append((index, entry, agent_spec))
 
-    # Two agents whose names Docker writes the same way collide on one image, container
-    # and data volume: names are lowercased, and a `.` is written `--`.
+    # Agents with the same Docker name would share one image, container and data volume.
     seen = {}
     for index, entry, agent_spec in parsed:
         key = docker_name(agent_spec.name)
@@ -527,8 +498,7 @@ def _agents(collector, node):
 
 
 def _otel(collector, node):
-    """Parse the `otel` section of `workflow_config.yaml`, recording violations for
-    bad or duplicate destinations."""
+    """Parse the `otel` section, reporting bad or duplicate destinations."""
     block = _mapping(collector, node, "otel", "", _OTEL_KEYS)
     if block is None:
         return None
@@ -664,11 +634,9 @@ def _agent_function(collector, agent_specs, agent, method, at):
 
 
 def _webhooks(collector, node, agent_specs, routes, keys_in_secret):
-    """Parse the workflow's optional `endpoint.webhooks`, which maps each provider to the
-    `<agent>.<method>` its webhook calls, or to a mapping of that `method` and optional
-    `secret`, `events` and `url`; without a method, the webhook calls the route's. With
-    `keys_in_secret`, an unset `<PROVIDER>_WEBHOOK_SECRET` is not reported: the keys are
-    in a Kubernetes Secret this check can't read."""
+    """Parse `endpoint.webhooks`: each provider maps to an `<agent>.<method>`, or a
+    mapping of that `method` and optional `secret`, `events` and `url`. With
+    `keys_in_secret`, an unset `<PROVIDER>_WEBHOOK_SECRET` isn't reported."""
     block = node.get("endpoint")
     if not isinstance(block, dict) or block.get("webhooks") is None:
         return ()
@@ -820,9 +788,8 @@ def _agents_as_named(document):
 
 def _check_provider_sections(collector, node, provider, agent_names):
     """Check each provider's top-level section of `workflow_group.yaml`, such as
-    `ec2-pool:`. Unknown and retired keys are always reported. The section's values are
-    checked only for the workflow group's `provider`, and the section itself is required
-    then only if it has required keys."""
+    `ec2-pool:`: unknown and retired keys always, values only for the `provider` in
+    use, whose section is required when it has required keys."""
     for name, schema in providers.SCHEMAS.items():
         if not schema.SECTION:
             continue
@@ -865,10 +832,7 @@ def _check_provider_sections(collector, node, provider, agent_names):
 
 def _read_document(path):
     """`(collector, document)` for one config file, with its retired keys reported.
-
-    Raises:
-        SchemaError: the file can't be read, isn't YAML, or isn't a mapping.
-    """
+    Raise SchemaError when the file can't be read, isn't YAML, or isn't a mapping."""
     try:
         document = load_yaml_lines(path)
     except OSError as exc:
@@ -915,14 +879,6 @@ def _router(collector, document):
 
 
 def load_workflow(path, keys_in_secret=False):
-    """Parse and check a workflow's `config/workflow_config.yaml`, reading its `${VAR}`s
-    from the workflow's own `.env` and reporting every problem at once. `keys_in_secret`
-    is `_webhooks`'.
-
-    Raises:
-        SchemaError: the file is unusable; `.violations` holds them all.
-    """
-    # A port in `.canyon` reads the `.env` beside it, the one deploy ships.
     with dotenv_applied(resolve_env_file(path) or ""):
         collector, document = _read_document(path)
         moved = document.keys() & (_DEPLOYMENT_KEYS - _WORKFLOW_KEYS)
@@ -963,14 +919,9 @@ def qualified_name(workflow, agent_name):
 
 
 def load_deployment(workspace):
-    """Parse and check the workflow group in `workspace`: its `workflow_group.yaml` and every
-    workflow's `config/workflow_config.yaml`, composed into one Manifest. Each agent is
-    named `<workflow>.<agent>` and records its workflow, and each route its workflow.
-
-    Raises:
-        SchemaError: the workflow group is unusable; `.violations` holds the problems of
-            every file.
-    """
+    """Parse and check the workflow group in `workspace`: its `workflow_group.yaml` and
+    every workflow's config, composed into one Manifest with agents named
+    `<workflow>.<agent>`. Raise SchemaError with every file's problems when unusable."""
     path = os.path.join(workspace, DEPLOYMENT_CONFIG)
     violations = []
     agent_specs = []
@@ -1103,10 +1054,9 @@ def _expanded(path, env_path):
 
 
 def load_deployment_config(workspace):
-    """The workflow group in `workspace` as the raw config the Global Controller acts on,
-    composed the way `load_deployment` composes the Manifest: `workflow_group.yaml`, plus
-    every workflow's agents, named `<workflow>.<agent>` and given their `workflow`, and
-    its routes, given their `workflow`. Read once `load_deployment` has accepted it."""
+    """The workflow group in `workspace` as the raw config the Global Controller acts
+    on, composed as `load_deployment` composes the Manifest. Read once `load_deployment`
+    has accepted it."""
     config = _expanded(
         os.path.join(workspace, DEPLOYMENT_CONFIG), os.path.join(workspace, ".env")
     )

@@ -14,8 +14,7 @@ from canyonos.errors import CommandError
 
 # The cluster-admin ServiceAccount the CLI signs in as on a cluster it made.
 ADMIN_ACCOUNT = "canyonos-admin"
-# kubectl's options that take the next argument as their value, left out of the step a
-# failure names.
+# kubectl options that take a value, left out of the step a failure names.
 _VALUED_OPTIONS = {
     "--context", "-n", "--namespace", "-o", "--output", "-p", "--patch", "-f",
     "--filename", "--type", "-l", "--selector", "-c", "--container", "--kubeconfig",
@@ -37,10 +36,8 @@ def describe_kubectl(args):
 
 
 def kubectl(args, *, input_text=None, check=True, timeout=120):
-    """Run kubectl with the current context and return the finished process. It gets
-    `input_text` as its input, else none: never this process's own stdin, which may be
-    a channel such as the MCP server's (on Windows a child given a pipe another thread
-    is reading from can hang)."""
+    """Run kubectl with the current context and return the finished process; its stdin
+    is `input_text` or nothing, never this process's own (maybe the MCP server's)."""
     try:
         result = subprocess.run(
             ["kubectl", *args],
@@ -96,17 +93,15 @@ def sign_in_as_admin_account(user):
 
 
 class PortForward:
-    """A port-forward to a Service on one local port, started again when kubectl ends it
-    (it does when its connection to the pod drops, as on a busy laptop, or the pod is
-    replaced), so a long request can be polled to the end; until close(). `context`
+    """A port-forward to a Service on one local port until close(), restarted whenever
+    kubectl ends it, as when the pod connection drops or the pod is replaced. `context`
     pins the kubectl context."""
 
     def __init__(self, namespace, port, service, remote_port, context=None):
         self.namespace, self.port = namespace, port
         self.service, self.remote_port, self.context = service, remote_port, context
         self._closed = threading.Event()
-        # Every kubectl started and not seen to end, under the lock: close() ends them
-        # all, also one a restart is still starting, so none outlives the forward.
+        # Each kubectl not seen to end, even one mid-restart, so close() ends them all.
         self._lock, self._started = threading.Lock(), []
         self._process = self._start()
         threading.Thread(target=self._keep_up, daemon=True).start()
@@ -122,8 +117,7 @@ class PortForward:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
-                # Started from a forward's detached process on Windows, kubectl would
-                # otherwise open a console window of its own.
+                # Else Windows gives kubectl from a detached process its own console.
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )  # fmt: skip
             self._started = [p for p in self._started if p.poll() is None]

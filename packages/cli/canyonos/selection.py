@@ -2,13 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """
-The workflow groups `canyonos stop` and `canyonos clean` act on, from any folder.
-
-A workflow group is listed when it has a record under
-`~/.canyonos/workflows/<workflow group>/` (see records.py): `canyonos deploy` writes its
-state there and a stop removes that, so a deploy whose Global Controller died is still
-listed as deployed, and stopping it removes what is left. A command picks workflow groups as Docker picks containers, by name or ID.
-Without names, it acts on its only candidate, or asks which ones in a menu.
+The workflow groups `canyonos stop` and `canyonos clean` act on, from any folder. A
+deploy's state stays in its record until a stop removes it, so one whose Global
+Controller died is still listed as deployed.
 """
 
 import os
@@ -23,9 +19,9 @@ from utils.tui import multi_select_menu
 
 @dataclass(frozen=True)
 class Deployment:
-    """A workflow group on this machine: its name (`<folder>-<id[:8]>`, which names its
-    Docker group and its record), its workflow_group_id, its record's folder, and the
-    state of its deploy, None when it isn't deployed."""
+    """A workflow group on this machine: its name (`<folder>-<start of its ID>`, which
+    names its Docker group and record), its workflow_group_id, its record's folder, and
+    its deploy's state, None when it isn't deployed."""
 
     name: str
     id: str | None

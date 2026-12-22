@@ -1,22 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""The Global Controller's check of every open request: how long it has run, how long
-it has waited on a person, and the expiry of its keys while it waits.
-
-A request may run for its workflow's max running time, 1 hour by default. Time while a
-question waits on a person does not count. That covers input(), review gates and
-budget approvals. Each question keeps its own wait limit. All the time a request waits
-on a person may add up to its workflow's max waiting time, 7 days by default. Past
-either limit the request ends: its root call fails with the reason, and its waiting
-questions are closed.
-
-The check keeps each request's clock in `request:<id>:clock` on every machine's Redis,
-so a call waiting on another call's result can stop its own timeout while a person is
-asked (future.wait_for_result). While a request is open, it renews the expiry of the
-request's keys every RENEW_SECONDS, so a long review, or a workflow whose max running
-time is over a day, keeps its data.
-"""
+"""The Global Controller's check of every open request: ends one past its workflow's max
+running time, not counting time waiting on a person, or past its max waiting time, and
+renews its keys while it is open."""
 
 import json
 import logging
@@ -111,8 +98,7 @@ def _write_clock(pipe, request_id, fields):
 
 
 class _ClockWrites:
-    """The clock writes of one check, one pipeline for each Redis, each sent once at
-    the end of the check: one round trip per Redis, not one per request."""
+    """The clock writes of one check: one pipeline per Redis, sent once at the end."""
 
     def __init__(self, main):
         self.main = main
@@ -152,14 +138,9 @@ def _limits(main):
 
 
 def check_open_requests(main, clients, end_request):
-    """Check every request in OPEN_REQUESTS_KEY on the `main` Redis, a RedisClient:
-    keep its clock on every Redis in `clients`, renew its keys while it waits, and call
-    `end_request(request_id, root_id, message)` for one past a limit. Requests that
-    finished, or whose keys are gone, leave the set.
-
-    Returns each request still open whose root call a replica took, as (request_id,
-    root_id, agent, method, taken_by, taken_started_at), for LostRootCalls.check, so
-    the open requests are read once per pass."""
+    """Check every request in OPEN_REQUESTS_KEY on `main`: keep its clock on each Redis
+    in `clients`, renew its keys, and `end_request` one past a limit. Returns the open
+    requests whose root call a replica took, for LostRootCalls.check."""
     opened = main.client.zrange(OPEN_REQUESTS_KEY, 0, -1, withscores=True)
     if not opened:
         return []
@@ -252,10 +233,7 @@ def _check(
         asked_at = min(int(question.get("asked_at") or now) for question in live)
         waited += max(0, now - max(checked_at, asked_at))
     elif str(clock.get("waiting") or 0) == "1":
-        # A question waited at the last check and was answered since. When it was
-        # answered is not known, so the whole time since that check counts as waiting.
-        # Most checks are a poll apart, but after a Global Controller restart this keeps
-        # a long wait from counting as running time.
+        # Answered since the last check, at an unknown time: count it all as waiting.
         waited += max(0, now - checked_at)
     running = now - sent_at - waited
     max_running = limits[governance.MAX_RUNNING_SECONDS_KEY].get(

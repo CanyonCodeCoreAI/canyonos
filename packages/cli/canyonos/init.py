@@ -2,11 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """
-Logic for `canyonos init`, does the following:
-1. Pull the Global Controller image
-2. Create a container from it, which the CanyonOS API starts once the workflow group's
-   files are uploaded
-3. Record the container so later commands find it.
+Set up the Global Controller container of a Docker deploy, and read its saved state.
 """
 
 import json
@@ -17,7 +13,6 @@ import sys
 import tempfile
 import time
 
-# Formatting
 from pyfiglet import figlet_format
 
 from canyonos import (
@@ -53,8 +48,7 @@ from canyonos.errors import CommandError
 from canyonos_shared import docker_names, redis_users
 
 
-# Production is `env.PROD_CORE_IMAGE`; a developer can point this at the image
-# built from their checkout instead.
+# `env.PROD_CORE_IMAGE`, unless a developer points it at their checkout's build.
 GC_IMAGE = env.core_image
 REDIS_HOST_ENV = "CANYONOS_REDIS_HOST"
 REDIS_PORT_ENV = "CANYONOS_REDIS_PORT"
@@ -63,16 +57,9 @@ REDIS_PORT_ENV = "CANYONOS_REDIS_PORT"
 # without overriding, never fills it with a URL meant for workflow code.
 DATABASE_URL_ENV = "DATABASE_URL"
 
-# The workflow group's workspace volume (`deployment.workspace_volume()`) is mounted here.
-# Files are uploaded through the CanyonOS API, not mounted live, so host-side
-# edits don't reach a running build. `canyonos stop` removes the volume.
+# Files reach it by upload through the CanyonOS API, not from the host.
 GC_WORKSPACE_PATH = "/workspace"
 
-# How to start the daemon behind each docker context, as (CLI command, macOS
-# app). Keyed off the *active context* rather than which app is installed: with
-# both Docker Desktop and OrbStack present, guessing by app bundle starts the
-# wrong daemon and then waits out the timeout against a socket nothing is
-# listening on.
 DOCKER_RUNTIMES = {
     "orbstack": (["orb", "start"], "OrbStack"),
     "colima": (["colima", "start"], None),
@@ -112,8 +99,7 @@ def docker_start_command():
     command, app = DOCKER_RUNTIMES.get(context, (None, "Docker"))
     if command and shutil.which(command[0]):
         return command
-    # Docker Desktop's own CLI starts it wherever it was installed, on any OS;
-    # --detach returns once the start is requested, and the caller waits on the daemon.
+    # Docker Desktop's CLI starts it on any OS; --detach returns before it is up.
     if app == "Docker" and _docker_desktop_cli():
         return ["docker", "desktop", "start", "--detach"]
     # A Docker Desktop too old for that CLI, or another macOS app.
@@ -154,8 +140,6 @@ def _ensure_docker_running(timeout=DOCKER_START_TIMEOUT):
                 "to the docker group (`sudo usermod -aG docker $USER`, then log in "
                 "again) and rerun."
             )
-        # Linux/systemd wants root here; escalating on the user's behalf is not
-        # this CLI's call to make.
         raise RuntimeError(
             "Docker isn't running, and there's no way to start it for the current "
             "docker context. Start it (on Linux: `sudo systemctl start docker`) and re-run."
@@ -183,12 +167,9 @@ def _ensure_docker_running(timeout=DOCKER_START_TIMEOUT):
 
 
 def docker_env(state):
-    """Env for a host-side `docker` call that should target the exact engine
-    a deploy's container was created on, rather than whatever context happens
-    to be active now. None (inherit the caller's environment) for a state.json
-    from before this was tracked, or a deploy whose DOCKER_HOST wasn't a plain
-    unix socket.
-    """
+    """Env for a host-side `docker` call on the engine a deploy's container was created
+    on, whatever context is active now; None (inherit the caller's) when the state names
+    no plain unix socket."""
     socket = state.get("docker_socket")
     if not socket:
         return None
@@ -205,9 +186,6 @@ def _image_present(image):
 
 
 def _pull_image(image=GC_IMAGE):
-    # The production image always comes from the registry. A dev image is
-    # usually built locally and may not be in any registry at all, so use
-    # whatever the daemon already holds before trying to pull it.
     if image != env.PROD_CORE_IMAGE and _image_present(image):
         return
     result = run_docker(
@@ -248,14 +226,9 @@ def _named_container(name=None):
 
 
 def _free_container_name():
-    """Remove a leftover container squatting on the workflow group's Global Controller name.
-
-    A fixed --name only works if nothing else holds it, and a crashed run whose state
-    file is gone leaves a dead holder behind. A *running* holder is something else entirely -- a live controller this CLI
-    lost track of, e.g. another HOME sharing the daemon or a run whose state
-    file never got written. Tearing it down would orphan the Redis and agent
-    containers it spawned, so refuse the way the raw name conflict used to.
-    """
+    """Remove a dead container holding the workflow group's Global Controller name.
+    Refuse a running one: a controller this CLI lost track of, whose Redis and agent
+    containers removing it would orphan."""
     container_id, running = _named_container()
     if container_id is None:
         return
@@ -294,14 +267,10 @@ def _api_database_env():
 
 
 def _create_container(image=GC_IMAGE, redis_port=DEFAULT_REDIS_PORT, auth_env=()):
-    """Create this workflow group's Global Controller container, which the CanyonOS API
-    starts once the workflow group's files are uploaded, and tell it Redis's port.
-    `auth_env` are the `docker create` options that hand it the API key hash.
-    Returns its ID and the socket it was handed, when that is a real one on this
-    machine."""
+    """Create the workflow group's Global Controller container, which the CanyonOS API
+    starts once the files are uploaded, with Redis's port and `auth_env` (the key hash
+    options). Returns its ID and its socket when that is a real one on this machine."""
     active_socket = active_docker_socket()
-    # Idempotent: succeeds silently if the network already exists (created by a
-    # prior deploy).
     network_name = deployment.deployment_group()
     network = run_docker(
         ["docker", "network", "create", *deployment.network_label_args(), network_name],
@@ -320,8 +289,7 @@ def _create_container(image=GC_IMAGE, redis_port=DEFAULT_REDIS_PORT, auth_env=()
     host_public_ip = public_ip()
     ca_env = internal_ca.gc_env()
     database_env = _api_database_env()
-    # Secrets travel in the environment of `docker create`, named bare below, so they
-    # never show on its command line.
+    # Secrets go in `docker create`'s environment, named bare below, not its argv.
     gc_env = {**os.environ, **ca_env, **database_env}
     workflow_group_id = read_config(deployment_config_path())["workflow_group_id"]
     _create_workspace_volume()
@@ -331,8 +299,7 @@ def _create_container(image=GC_IMAGE, redis_port=DEFAULT_REDIS_PORT, auth_env=()
     cmd = [
         "docker",
         "create",
-        # PID 1 ignores a SIGTERM it has no handler for; the init forwards it to the
-        # deploy, which then removes its replicas before the container exits.
+        # Without a handler PID 1 ignores SIGTERM; the init forwards it to the deploy.
         "--init",
         *deployment.deployment_label_args(),
         *deployment.gc_role_label_args(),
@@ -341,10 +308,7 @@ def _create_container(image=GC_IMAGE, redis_port=DEFAULT_REDIS_PORT, auth_env=()
         deployment.gc_container_name(),
         "--network",
         network_name,
-        # Docker-outside-of-Docker: GC shells out to `docker` to launch
-        # Redis/agent containers, so it needs the host's real daemon --
-        # specifically the same one this command itself just used, not
-        # whatever the DOCKER_SOCKET alias happens to point to.
+        # The GC launches Redis and agent containers through this host's Docker daemon.
         "-v",
         f"{mounted_docker_socket()}:{DOCKER_SOCKET}",
         "-v",
@@ -356,17 +320,12 @@ def _create_container(image=GC_IMAGE, redis_port=DEFAULT_REDIS_PORT, auth_env=()
         f"{REDIS_HOST_ENV}={deployment.redis_container_name()}",
         "-e",
         f"{REDIS_PORT_ENV}={redis_port}",
-        # So the GC's own docker-outside-of-docker calls resolve the
-        # socket unambiguously too, instead of falling back to whatever
-        # a bare `docker` invocation inside the container would default to.
         "-e",
         f"DOCKER_HOST=unix://{DOCKER_SOCKET}",
-        # The GC launches sibling containers (the machine metrics collector) from
-        # its own image; it cannot read that from inside, so pass it in.
+        # The GC launches collectors from its own image, which it can't see from inside.
         "-e",
         f"CANYONOS_CONTROLLER_IMAGE={image}",
-        # Machines other than this one run their collector from the official
-        # release image instead, since a dev image here is in no registry.
+        # Other machines run the release image's collector: no registry has a dev image.
         "-e",
         f"CANYONOS_COLLECTOR_IMAGE={env.PROD_CORE_IMAGE}",
         # A bare name copies the host's value when set, so agent images match its CPU.
@@ -388,7 +347,7 @@ def _create_container(image=GC_IMAGE, redis_port=DEFAULT_REDIS_PORT, auth_env=()
         cmd.extend(["-e", f"CANYONOS_PRIVATE_IP={host_private_ip}"])
     if host_public_ip:
         cmd.extend(["-e", f"CANYONOS_PUBLIC_IP={host_public_ip}"])
-    cmd.append(image)  # image must come after all flags
+    cmd.append(image)
     result = run_docker(
         cmd,
         timeout=DOCKER_RUN_TIMEOUT,
@@ -456,7 +415,6 @@ def load_state(state_path=None):
     at `state_path`. Without one, this folder's workflow group as its target reaches it:
     on Docker its state file in its record under `~/.canyonos/workflows`."""
     if state_path is None:
-        # Imported here: the targets read their state through this module.
         from canyonos.targets import target
 
         return target().state()
@@ -484,11 +442,6 @@ def load_state(state_path=None):
 
 
 def stop_existing():
-    """Tear down a previously created Global Controller, if state records one.
-
-    Without this each run creates another container and orphans the last one, which
-    then can't be reached through state.json.
-    """
     # Deferred: stop.py imports from this module, so a top-level import cycles.
     from canyonos.stop import stop_if_safe
 
@@ -529,10 +482,9 @@ def _inspect_container(state):
 
 
 def controller_redis(state):
-    """The Redis the Global Controller container `state` records was created for: the
-    workflow group's Redis container and its port, as `docker create` handed them to
-    it, and the CanyonOS API's login to it, which the CanyonOS API registers. Raises
-    RuntimeError when Docker can't say."""
+    """The Redis the Global Controller container `state` records was created for (host
+    and port, as `docker create` handed them) and the CanyonOS API's login to it, which
+    the API registers. Raises RuntimeError when Docker can't say."""
     container = _inspect_container(state) or {}
     variables = dict(
         line.partition("=")[::2]
@@ -563,12 +515,6 @@ def controller_redis(state):
 
 
 def _can_reuse_container(state, image, auth_env):
-    """True when the Global Controller container `state` records runs, or was created
-    and not started yet, from `image` with this workflow group's id, the label the
-    CanyonOS API finds it by, the Redis port the config asks for, the API key hash
-    `auth_env` hands it and the CanyonOS API's database, so a deploy can upload
-    to it instead of replacing it. One that stopped is replaced, so a deploy that
-    failed starts clean."""
     workflow_group_id = read_config(deployment_config_path())["workflow_group_id"]
     if (
         not state
@@ -601,12 +547,9 @@ def _can_reuse_container(state, image, auth_env):
 
 
 def run_init(banner=True, image=GC_IMAGE, auth_env=(), auth_disabled=False):
-    """Keep this workflow group's Global Controller container when it runs, or waits to
-    be started, from `image` with the config's Redis port and `auth_env`; otherwise
-    replace it with a fresh one created from `image`, which the CanyonOS API starts
-    once the files are uploaded, and save its ID for later commands. Run at the start
-    of `canyonos deploy`. A new container gets `auth_env`, the options that hand it the
-    API key hash; the state records `auth_disabled`, a deploy with no key."""
+    """Keep this workflow group's Global Controller container when it can be reused,
+    else create one, which the CanyonOS API starts once the files are uploaded, and
+    save its state. Run at the start of `canyonos deploy`."""
     if banner:
         ui.gradient(figlet_format("CANYON OS", font="ansi_shadow", width=200))
 
@@ -622,13 +565,11 @@ def run_init(banner=True, image=GC_IMAGE, auth_env=(), auth_disabled=False):
         return
     stop_existing()
 
-    # After stop_existing(), so the last deploy's ports read as free. Picked and saved
-    # under the ports lock: a deploy at the same moment then sees them as claimed.
+    # After stop_existing(), so old ports read free; under the lock, so others see ours.
     config_path = existing_config_path()
     with ports.held():
         claims = ports.claimed(dashboard_port(config_path))
-        # A taken `redis.port` is left to the Global Controller, which reuses this
-        # workflow group's own Redis when a crashed deploy left it running there.
+        # A taken `redis.port` is left to the GC, which reuses a crashed deploy's Redis.
         redis_port = local_redis_port(config_path)
         if redis_port is None:
             preferred_redis = saved.get("redis_port") or DEFAULT_REDIS_PORT

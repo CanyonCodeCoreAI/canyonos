@@ -10,10 +10,38 @@ rules; see [Testing](TESTING.md#checks).
 - **Canyon Code** for the company. Never "CanyonCode" or "Canyon OS".
 - Components are capitalized: Global Controller, Local Controller, LLM Gateway,
   Reconciler.
-- One word per thing, in code, comments, logs and docs: _machine_ (never "instance" or
-  "node"), _agent_ (never "service"), _replica_ (never "instance"), _container_ and
-  _orchestrator_. What each one means, and the older names that stay, are in
-  [AGENTS.md](https://github.com/CanyonCodeCoreAI/canyonos/blob/main/AGENTS.md#rules).
+- One word per thing, in code, comments, logs and docs:
+    - _machine_: a computer, this one or a cloud VM. Never "instance" or "node".
+    - _agent_: one entry under `agents:` in `workflow_config.yaml`. Never "service".
+      Its config is an _agent spec_: `agent_spec` for one, `agent_specs` for the list,
+      `agent_specs_by_name` for the lookup.
+    - _replica_: one running copy of an agent; an agent has N. Its ID is
+      `<agent>-<8 hex characters>`, the first 8 of a UID its orchestrator gives it,
+      e.g. `Alpha-1a2b3c4d`. Never "instance".
+    - _container_: the Docker container itself (`container_name`, `container_port`,
+      `docker` commands). Redis, the metrics collector and the Global Controller run in
+      containers too, so not every container is a replica.
+    - _orchestrator_: what starts, replaces and removes an agent's replicas; on Docker
+      and EC2, CanyonOS's own reconciler; on Kubernetes, the operator and Kubernetes.
+      The Global Controller decides how many replicas each agent should have and asks
+      `gc.orchestrator` (`controller/orchestrator.py`) to run them. Never "replica
+      manager" or "backend", and never call it "replicas", which are the running
+      copies.
+    - _workflow_: one folder deployed with `canyonos deploy`, keyed by its
+      `workflow_id`. Never "project" or "folder".
+    - _workflow group_: the workflows deployed together, keyed by `workflow_group_id`;
+      `workflow_group` in code. Never "deployment".
+    - _CanyonOS API_: the Bun API in `packages/api`, on `8080`, the one HTTP door to
+      CanyonOS; its Postgres is _the database_. _dashboard_: only the optional web app
+      in `packages/web`, one client of the API like any other. Never call the API or
+      the database part of the dashboard.
+    - Names that predate this and stay: stored Redis keys such as `agent_instance:*` and
+      `agent:<name>:instances`, AWS API names such as `run_instances` or
+      `InstanceType`, and Kubernetes and operator names such as the `CanyonProject`
+      resource, its `project_id` and `apply-project`.
+- Name a variable for what it holds, with its subject: `memory_per_call`, not
+  `per_call`. If the code already has a word for that thing, use it rather than a new
+  one: the cap on one replica's calls is `max_workers`, not `replica_limit`.
 
 ## Files and folders
 
@@ -25,8 +53,10 @@ rules; see [Testing](TESTING.md#checks).
 
 ## Docstrings
 
-Every module, class, and public function gets a docstring. Write it for someone who has
-never seen the code and has no patience for filler.
+Write a docstring only when it says something reading the code can't: how the piece
+fits with other functions, or what it touches outside the code, such as files, Redis,
+Docker or a cloud API. Write it for someone who has never seen the code and has no
+patience for filler.
 
 - **Add what the name can't say.** Say where it's used (the command or process it
   serves), what it returns, and what it changes. `"""Table of the configured agents."""`
@@ -45,11 +75,10 @@ never seen the code and has no patience for filler.
   reporting that it's missing."
 - **Entry points say what they do,** not just who runs them. A process's `main` says
   what the process does while it runs.
-- **When something is kept, left, or skipped, say what it is and why.** "leave
-  CanyonOS's own container and files in place for the next deploy", not "keeping the
-  Global Controller container".
 - **Format:** one line when it fits, two when needed. Lines stay within 88 columns, and
   a wrapped docstring shouldn't leave one word or a lone `"""` on its last line.
+- **Don't grow it with each change.** When you change a function, class or file, edit
+  its docstring only when the change alters what it is for, and keep it short.
 
 Examples from the CLI:
 
@@ -63,6 +92,11 @@ def _redis_outlived_its_password():
     engine but its password file under `~/.canyonos/workflows/` is gone, so a new
     password would not open it."""
 ```
+
+## Comments
+
+No comments that explain or justify a decision, a workaround or past behavior. If one is
+really needed, it goes in a short docstring on the file or on a large class or function.
 
 ## License header
 

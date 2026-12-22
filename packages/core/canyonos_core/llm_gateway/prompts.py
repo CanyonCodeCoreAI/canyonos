@@ -26,7 +26,7 @@ def refresh_prompts(redis) -> None:
     try:
         raw = redis.get(PROMPTS_CONFIG_KEY)
         _current_by_name = (json.loads(raw) if raw else {}).get("prompts") or {}
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         log.warning(
             "Failed to refresh %s; keeping the last prompts: %s", PROMPTS_CONFIG_KEY, e
         )
@@ -35,11 +35,8 @@ def refresh_prompts(redis) -> None:
 def apply(
     provider: Provider, name: str, subpath: str, body: bytes
 ) -> tuple[bytes, str | None]:
-    """The request body with the named prompt as its system prompt, and the version used.
-
-    Returns the body unchanged and no version when there is no such prompt, the request has
-    no JSON object body, or the provider has nowhere to put a system prompt on this call.
-    """
+    """The body with the named prompt as its system prompt and the version used, or the
+    body unchanged and None when the prompt can't be applied."""
     current = _current_by_name.get(name)
     if current is None or not body:
         return body, None

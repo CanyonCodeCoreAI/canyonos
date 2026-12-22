@@ -1,14 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Schema for the files a CanyonOS workflow group declares itself with: its
-`workflow_group.yaml` and each workflow folder's `config/workflow_config.yaml`.
-
-`check_deployment` is what the in-container deploy calls before it generates a
-single stub: a manifest key that does not exist, a port written as a string or
-an argument annotated with a type the stub cannot import is a failure with a
-file and a line, not a warning followed by a build.
-"""
+"""Schema for a workflow group's `workflow_group.yaml` and each workflow folder's
+`config/workflow_config.yaml`. `check_deployment` runs in the in-container deploy
+before any stub is generated."""
 
 import os
 
@@ -64,12 +59,7 @@ __all__ = [
 
 
 def _as_typed(path):
-    """A path as the reader would write it: relative to where the build runs.
-
-    The build runs from the workflow group's folder, so that is the form the config files
-    and the rest of these violations are written in. A path outside it has no shorter
-    honest form and is left absolute.
-    """
+    """`path` relative to where the build runs, the workflow group's folder."""
     try:
         relative = os.path.relpath(path)
     except ValueError:  # a different drive on Windows
@@ -79,11 +69,7 @@ def _as_typed(path):
 
 def _missing_sources(agent_specs, path, root):
     """Violations for the code a workflow's agents point at but its folder `root` does
-    not hold.
-
-    The build used to log a line and carry on, leaving a deploy that exited 0
-    with the agent quietly absent from it.
-    """
+    not hold."""
     violations = []
     real_root = os.path.realpath(root)
     for index, agent_spec in enumerate(agent_specs):

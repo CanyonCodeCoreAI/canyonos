@@ -2,14 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """
-Logic for `canyonos upgrade`, and the notice shown before a command when a newer
-CLI is out.
-
-The supported CLI versions are listed in `packages/cli/supported-versions.json` on
-the public `main`; the Release workflow rewrites it once a stable version is
-published. The CLI keeps a copy under `~/.canyonos` and fetches it at most once a
-day. Support is what gets tested and maintained, never a gate: every version keeps
-running, and any failure to learn the policy means no notice, not a failed command.
+Logic for `canyonos upgrade`, and the notice before a command when a newer CLI is out.
+Supported versions are in `packages/cli/supported-versions.json` on `main`, which the
+Release workflow rewrites; when it can't be read, no notice is shown.
 """
 
 import importlib.util
@@ -36,8 +31,6 @@ from canyonos.os_support import shell_command
 _RAW_MAIN = "https://raw.githubusercontent.com/CanyonCodeCoreAI/canyonos/main"
 POLICY_URL = f"{_RAW_MAIN}/packages/cli/supported-versions.json"
 INSTALL_SCRIPT_URL = f"{_RAW_MAIN}/packages/cli/install.sh"
-# Spelled like `deployment.state_dir()`: `expanduser` never raises, so importing the CLI
-# can't fail over a home directory the check would only have skipped.
 CACHE_PATH = Path(os.path.expanduser("~/.canyonos/supported-versions.json"))
 # install.sh's own default, so only another directory has to be spelled out.
 DEFAULT_INSTALL_DIR = Path(os.path.expanduser("~/.local/bin"))
@@ -50,8 +43,7 @@ MAX_POLICY_BYTES = 64 * 1024
 
 _RELEASE = re.compile(r"\d+\.\d+\.\d+")
 _RELEASE_PREFIX = re.compile(r"(\d+)\.(\d+)\.(\d+)")
-# The canyonos requirement's version constraint, as uv writes it in a tool's receipt:
-# `{ name = "canyonos", specifier = "==0.2.4.dev8" }`.
+# canyonos's constraint in a uv receipt: `{ name = "canyonos", specifier = "==0.2.4" }`.
 _CANYONOS_SPECIFIER = re.compile(
     r'(\{\s*name = "canyonos"[^{}]*?), specifier = "[^"]*"'
 )
@@ -120,10 +112,9 @@ def _fetch_policy():
 
 
 def load_policy():
-    """Load the supported-versions policy: the copy under `~/.canyonos` while it is less
-    than a day old, else a fresh download saved there. A failed download keeps the last
-    policy and still counts as the day's check, so an offline machine waits once a day.
-    Returns None when no policy is known."""
+    """The supported-versions policy: the copy under `~/.canyonos` while under a day
+    old, else a fresh download saved there. A failed download keeps the last policy but
+    counts as the day's check. None when no policy is known."""
     now = time.time()
     cached = _read_cache()
     if cached and 0 <= now - cached[0] < REFRESH_INTERVAL:
@@ -161,13 +152,9 @@ def notify_if_outdated():
     checks, and nothing here can stop the command."""
     if not env.is_production:
         return
-    # Any failure, expected or not, must leave the command to run as if unchecked.
-    try:
-        notice = outdated_notice(env.VERSION, load_policy())
-        if notice is not None:
-            ui.notice(*notice)
-    except Exception:
-        pass
+    notice = outdated_notice(env.VERSION, load_policy())
+    if notice is not None:
+        ui.notice(*notice)
 
 
 def _uv_receipt_path():
@@ -196,13 +183,8 @@ def _canyonos_requirement(receipt):
 
 def _drop_version_constraint(receipt_path):
     """Remove the version constraint canyonos was installed with, such as
-    `==0.2.4.dev8`, from its uv receipt, and return it, or None when there is none.
-
-    `uv tool upgrade` keeps that constraint, so a pinned CLI never moves. Reinstalling
-    with `uv tool install canyonos@latest` would lift it, but also drops the Python,
-    `--with` packages and index settings the receipt records; editing only the
-    constraint keeps them for `uv tool upgrade`. Raises ValueError when the receipt
-    can't be edited that way, leaving it unchanged."""
+    `==0.2.4.dev8`, from its uv receipt and return it, or None when there is none.
+    Raises ValueError, leaving the receipt unchanged, when it can't edit it that way."""
     text = receipt_path.read_text(encoding="utf-8")
     receipt = tomllib.loads(text)
     requirement = _canyonos_requirement(receipt)
@@ -240,8 +222,7 @@ def _reinstall_command():
         return shell_command(
             [sys.executable, "-m", "pip", "install", "--upgrade", "canyonos"]
         )
-    # The standalone binary is released for Linux and macOS only: its reinstall is a
-    # POSIX shell pipeline.
+    # The binary ships for Linux and macOS only, so a POSIX shell reinstalls it.
     binary = os.path.realpath(shutil.which(sys.argv[0]) or sys.argv[0])
     if f"{os.sep}Cellar{os.sep}" in binary:
         return "brew upgrade canyonos"
@@ -256,9 +237,8 @@ def _reinstall_command():
 
 def run_upgrade():
     """Run `canyonos upgrade`: when uv installed the CLI, upgrade it with `uv tool` to
-    the latest release, whatever version constraint it was installed with. Otherwise
-    leave the installation alone and show in the terminal the command that reinstalls
-    it. Returns the exit status."""
+    the latest release, whatever version constraint it was installed with; otherwise
+    show the command that reinstalls it. Returns the exit status."""
     if not _installed_by_uv_tool():
         ui.say(
             "This canyonos was not installed with `uv tool`, so it is left as it is. "

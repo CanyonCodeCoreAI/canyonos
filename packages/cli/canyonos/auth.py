@@ -1,12 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Each workflow group's API key: one string the user picks with `canyonos deploy
---api-key`, kept in the workflow group's record (`~/.canyonos/workflows/<workflow
-group>/api_key`), that opens that workflow group's endpoint and its routes on the
-CanyonOS API, never another workflow group's. The containers get only its SHA-256 hash.
-A workflow group without a key checks nothing. `CANYONOS_API_KEY` stands in for the
-record's key for one command."""
+"""Each workflow group's API key, set with `canyonos deploy --api-key` and kept in its
+record (`~/.canyonos/workflows/<workflow group>/api_key`); it opens only that group's
+endpoint and routes on the CanyonOS API."""
 
 import hashlib
 import json
@@ -45,8 +42,7 @@ def api_key_path(name: str | None = None) -> Path:
 
 
 def _machine_key_path() -> Path:
-    """Where a CLI before per-workflow-group keys kept one key for every workflow group
-    on this machine; read once, by `_adopt_machine_key`."""
+    """The old machine-wide key file, read once by `_adopt_machine_key`."""
     return Path.home() / ".canyonos" / API_KEY_FILE
 
 
@@ -75,10 +71,8 @@ def _write_key(path: Path, key: str) -> None:
 
 
 def _deployed_without_key(name: str) -> bool:
-    """Whether the Docker deploy of workflow group `name` that still runs was made with
-    no API key, as its `state.json` records it. False when there is no `state.json`,
-    which a stop removes and a Kubernetes deploy never writes, or it can't be read:
-    such a workflow group takes the machine key, and its next deploy sets it."""
+    """Whether workflow group `name`'s running Docker deploy has no API key, per its
+    `state.json`; False when that file is missing, as after a stop or on Kubernetes."""
     try:
         with open(deployment.state_path(name), encoding="utf-8") as f:
             state = json.load(f)
@@ -88,11 +82,8 @@ def _deployed_without_key(name: str) -> bool:
 
 
 def _adopt_machine_key(deploying: str) -> None:
-    """Upgrade, once, as a deploy starts, from the CLI that kept one key for the whole
-    machine in `~/.canyonos/api_key`: every workflow group recorded here without a key
-    of its own, and `deploying`, the one the deploy is about to set up, take that key,
-    which their deploys were made with, then the file is removed, as no record needs it
-    anymore. A Docker workflow group still deployed with no key stays without one."""
+    """Copy the old machine-wide `~/.canyonos/api_key` into `deploying` and every record
+    without a key, except a running Docker group deployed with none, then delete it."""
     legacy = _machine_key_path()
     key = _read_key(legacy)
     if key is None and not legacy.exists():
@@ -118,8 +109,7 @@ def _adopt_machine_key(deploying: str) -> None:
 def group_api_key(name: str | None = None) -> str | None:
     """The API key of workflow group `name`, by default the one this command acts on:
     `CANYONOS_API_KEY` when it is set, else the one its record keeps; None when there
-    is none. Reads only: a deploy is what moves an older CLI's machine key into the
-    records (`resolve_api_key`)."""
+    is none."""
     env_key = os.environ.get(API_KEY_ENV, "").strip()
     if env_key:
         return env_key
@@ -144,9 +134,6 @@ def hash_api_key(key: str | None) -> str:
 
 
 def _save(key: str) -> None:
-    """Keep `key` in the record of the workflow group this deploy acts on, saying so in
-    the terminal, and that only this workflow group changes when the key replaces one
-    it ran with: another key, or none on a workflow group deployed before."""
     path = api_key_path()
     previous = _read_key(path)
     if previous is None:
@@ -198,11 +185,9 @@ def check_api_key_options(api_key: str | None, no_api_key: bool) -> None:
 def resolve_api_key(
     api_key: str | None, no_api_key: bool, *, https: bool = False
 ) -> str | None:
-    """Apply `--api-key` (save it in the record of the workflow group this deploy acts
-    on, replacing its key) or `--no-api-key` (remove its key) and return the key this
-    deploy sets, warning when there is none; raise RuntimeError as
-    `check_api_key_options` does, and before either change when the workflow group sets
-    `https` and would be left with no key."""
+    """Apply `--api-key` (save it in the record of the group this deploy acts on) or
+    `--no-api-key` (remove it); return the key this deploy sets, warning when none.
+    Raise RuntimeError first when `https` is set and the group would have no key."""
     check_api_key_options(api_key, no_api_key)
     _adopt_machine_key(deployment.deployment_name())
     if https and (no_api_key or (api_key is None and group_api_key() is None)):

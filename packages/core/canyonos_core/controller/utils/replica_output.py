@@ -1,23 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Keep a replica's output after its container or machine is gone.
-
-The agent container's command runs this module, which runs the Local Controller as a
-child and passes the child's stdout and stderr through unchanged, so `docker logs` and
-the pod's log read as before. It also appends each line to the replica's output stream in its machine's
-Redis, `replica:<replica_id>:output`, once a second. When the child stops, even on a
-crash or an out-of-memory kill, it reads the pipes to their end and sends the last lines
-before it exits with the child's exit code. A traceback printed as the child dies is
-kept.
-
-The Global Controller moves the lines to the CanyonOS API's database at each poll
-(otel_writer.store_replica_output) and deletes them from Redis. There they follow the
-retention of every other log, and `canyonos logs <agent>` reads the lines of replicas
-that stopped.
-
-Agent images import it flat, as `canyonos_replica_output`.
-"""
+"""Keep a replica's output after its container or machine is gone: run the Local
+Controller as a child, pass its output through, and append each line to the replica's
+output stream in its machine's Redis, which the Global Controller stores."""
 
 import json
 import os
@@ -37,11 +23,9 @@ except ImportError:
     import canyonos_replica_identity as replica_identity
     from redis_client import REQUEST_KEY_TTL_SECONDS, RedisClient
 
-# A replica's output stream: `replica:<replica_id>:output`. Agents may write it
-# (redis_users.AGENT_WRITE_KEYS).
+# Every replica's output stream, which agents may write.
 KEY_PATTERN = "replica:*:output"
-# The field of a stream entry that holds the line, as JSON: {"t": epoch seconds, "s":
-# "stdout" or "stderr", "b": the line}.
+# The entry field holding the line, as JSON: {"t": time, "s": stream, "b": line}.
 ENTRY_FIELD = "e"
 # A stream keeps at most this many lines, its newest, while the database is away.
 MAX_STREAM_LINES = 5000
@@ -170,9 +154,7 @@ def supervise(replica_id, command, redis_host, redis_port):
     for reader in readers:
         reader.start()
     code = child.wait()
-    # What the child started, such as its LLM gateway, holds the pipes open and would
-    # have died with the container: end it now, so the pipes close and the container
-    # exits before the reconciler removes the stopped replica with a kill.
+    # End what the child started, such as its LLM gateway, so the pipes close.
     try:
         os.killpg(child.pid, signal.SIGKILL)
     except ProcessLookupError:

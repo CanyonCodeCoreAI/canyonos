@@ -17,8 +17,7 @@ _STD_OUTPUT_HANDLE = -11
 _STD_ERROR_HANDLE = -12
 _ENABLE_VIRTUAL_TERMINAL_PROCESSING = 0x0004
 
-# The console reports an arrow key as a "\x00" or "\xe0" prefix and then a scan code;
-# they are handed on as the escape sequences a POSIX terminal sends.
+# An arrow key comes as "\x00" or "\xe0" then a scan code; map it to the POSIX escape.
 _NAVIGATION_KEYS = {
     "H": "\x1b[A",
     "P": "\x1b[B",
@@ -33,18 +32,12 @@ _CTRL_C = "\x03"
 # How often a held lock is retried: msvcrt can only wait 10 s before giving up.
 _LOCK_RETRY_SECONDS = 0.1
 
-# A console of its own that is never shown, and a process group of its own, so Ctrl+C
-# in the terminal never reaches it and closing the terminal doesn't end it. Not
-# DETACHED_PROCESS (no console at all): the python.exe of a virtual environment, and
-# the released binary, start the real program as a child, and Windows gives a console
-# program started without a console a new, visible window of its own.
+# Not DETACHED_PROCESS: a child of venv python.exe or the binary would get a window.
 DETACHED_PROCESS_OPTIONS = {
     "creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
 }
 
 
-# Handles are pointer-sized and the mode is a DWORD; told to ctypes so nothing is
-# truncated to a C int on the way in or out.
 _INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 
 
@@ -72,31 +65,18 @@ def _console_mode(handle):
 
 
 def is_terminal(stream):
-    """True when `stream` is an interactive console someone can type into or read.
-
-    isatty() is also True for NUL (where Git Bash's /dev/null goes), as for any
-    character device, and a menu opened there would wait on a key that never comes.
-    Only a real console handle has a console mode.
-    """
+    """True when `stream` is a real console, not just any device isatty() accepts."""
     if not stream.isatty():
         return False
     try:
         handle = msvcrt.get_osfhandle(stream.fileno())
     except (AttributeError, OSError, ValueError):
-        # A stream with no file behind it (a wrapper or a stand-in): isatty() is all
-        # there is to go on.
         return True
     return _console_mode(handle) is not None
 
 
 def prepare_console():
-    """Write stdout and stderr as UTF-8, and have the console interpret ANSI escapes.
-
-    Output piped to another program otherwise falls back to the ANSI code page
-    (cp1252), which has no ✓ or box-drawing characters, and the first one printed
-    would crash. Windows Terminal interprets escapes already; the classic console
-    host only once asked.
-    """
+    """Write stdout and stderr as UTF-8, and have the console interpret ANSI escapes."""
     for stream in (sys.stdout, sys.stderr):
         # A test runner or IDE may have swapped in a stream that can't be changed.
         if hasattr(stream, "reconfigure"):
@@ -107,19 +87,14 @@ def prepare_console():
         mode = _console_mode(handle)
         if mode is None:
             continue
-        # A console too old for escapes refuses; its output then shows them raw, as
-        # it would any other program's.
         kernel32.SetConsoleMode(handle, mode | _ENABLE_VIRTUAL_TERMINAL_PROCESSING)
 
 
-# How often the console is asked whether a key is waiting.
 _KEY_POLL_SECONDS = 0.02
 
 
 def _read_key():
-    # getwch() blocks the whole process, and the console hands Ctrl+C to Python as a
-    # signal rather than a key: polled, the signal lands during the sleep and the
-    # menu cancels at once instead of on the next keypress.
+    # Polled, not blocking in getwch(), so Ctrl+C cancels at once.
     try:
         while not msvcrt.kbhit():
             time.sleep(_KEY_POLL_SECONDS)
@@ -158,10 +133,9 @@ def query_terminal(query, stdin, stdout, timeout):
 
 
 def shell_command(argv):
-    """`argv` as one command line for PowerShell, the shell Windows opens by default,
-    quoted the way Windows programs read their arguments (double quotes, never
-    single). A quoted program name needs the call operator in front, or PowerShell
-    reads the line as a string expression; cmd.exe runs the unquoted form the same."""
+    """`argv` as one PowerShell command line, quoted the way Windows programs read
+    arguments, with `&` before a quoted program so it isn't read as a string. cmd.exe
+    runs the unquoted form the same."""
     line = subprocess.list2cmdline(argv)
     return f"& {line}" if line.startswith('"') else line
 

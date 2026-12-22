@@ -10,14 +10,10 @@ SUPPORTED_PROTOCOLS = ("grpc", "http", "http/protobuf")
 DESTINATION_KEYS = frozenset(
     {"name", "protocol", "endpoint", "headers", "insecure", "timeout"}
 )
-# The local CanyonOS API by its container name, on the network each workflow shares
-# with it, so its host port never matters here.
+# The local CanyonOS API by container name, on the network workflows share with it.
 LOCAL_API_ENDPOINT = "http://canyonos-api:8080"
-# Its name before 0.2.5, which configs and running Global Controllers may still use;
-# matched too until v0.2.6.
 LEGACY_LOCAL_API_ENDPOINT = "http://canyonos-dashboard-api:8080"
-# Docker Desktop's name for the machine Docker runs on, which a config written for Docker
-# may name; it means nothing inside a cluster.
+# Docker Desktop's name for the host machine; it means nothing inside a cluster.
 DOCKER_HOST = "host.docker.internal"
 
 
@@ -98,12 +94,10 @@ def normalize_destination(destination):
         "headers": dict(headers) if headers is not None else None,
         "insecure": destination.get("insecure"),
         "timeout": float(timeout) if timeout is not None else None,
-        # What an HTTP signal's name goes after, under the endpoint; the Global Controller
-        # sets it to nothing for the CanyonOS API, which takes `<endpoint>/traces`.
+        # Goes before an HTTP signal's name; the CanyonOS API's is empty.
         "signal_prefix": destination.get("signal_prefix", "v1/"),
     }
 
 
 def duplicate_name_message(name):
-    """Return the error message for an OTel destination name used twice."""
     return f"destination names must be unique; duplicate {name!r}"

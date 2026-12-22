@@ -1,17 +1,12 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""The signed-in session the CLI shares with the CanyonOS desktop app and its MCP
-server: `~/.canyonos/session.enc`, the desktop's store (`internal/auth/store.go` in
-canyoncode) byte for byte. The file is a 12-byte nonce followed by the AES-256-GCM
-sealing, without additional data, of the Go `saved` struct as JSON. Its 32-byte key is
-in the OS keychain (`keychain.py`) or, without one, in `~/.canyonos/session.key` as
-base64. Whichever app runs refreshes the access token and writes the file back; keys
-this side does not know are kept as they are."""
+"""The sign-in session the CLI shares with the CanyonOS desktop app and its MCP server:
+`~/.canyonos/session.enc`, byte for byte the desktop's store (`internal/auth/store.go`
+in canyoncode); whichever app runs refreshes the token and writes the file back."""
 
 import base64
 import binascii
-import contextlib
 import http.client
 import json
 import os
@@ -28,7 +23,7 @@ from urllib.parse import urlencode, urlsplit, urlunsplit
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from canyonos import keychain
+from canyonos import keychain, ui
 from canyonos.env import VERSION
 from canyonos.os_support import make_private_dir
 
@@ -115,8 +110,7 @@ def _format_expiry(moment: datetime) -> str:
 
 
 def _claims(jwt_text: str | None) -> dict:
-    """A JWT's claims, decoded without checking the signature: it came straight from
-    the sign-in server and is only shown."""
+    """A JWT's claims, decoded without checking the signature."""
     parts = (jwt_text or "").split(".")
     if len(parts) != 3:
         return {}
@@ -300,8 +294,8 @@ def clear() -> None:
 
 
 def retire_old_file() -> bool:
-    """Delete the plaintext `session.json` earlier CLIs kept; return whether there was
-    one. It is never read: its token is for a client the platform is retiring."""
+    """Delete the old plaintext `session.json`, unread since its token's client is
+    retired; return whether there was one."""
     try:
         (session_dir() / OLD_SESSION_FILE).unlink()
     except FileNotFoundError:
@@ -365,9 +359,9 @@ def _refreshed(session: Session) -> dict:
 
 
 def access_token(session: Session, now: datetime | None = None) -> str:
-    """A current access token for `session`, refreshed and saved when it expires
-    within 10 seconds. Raise `SessionEnded` when the sign-in server ended the
-    session, `SessionRefreshFailed` when it could not be asked."""
+    """A current access token for `session`, refreshed and saved when it expires within
+    REFRESH_MARGIN. Raise `SessionEnded` when the sign-in server ended the session,
+    `SessionRefreshFailed` when it could not be asked."""
     now = now or datetime.now(timezone.utc)
     expiry = session.expiry
     current = session.access_token
@@ -390,7 +384,8 @@ def access_token(session: Session, now: datetime | None = None) -> str:
         session.token["expiry"] = "0001-01-01T00:00:00Z"
     if isinstance(answer.get("id_token"), str) and answer["id_token"]:
         session.id_token = answer["id_token"]
-    # The token is good either way; a failed save only costs the next run a refresh.
-    with contextlib.suppress(OSError):
+    try:
         save(session)
+    except OSError as error:
+        ui.warn(f"Could not save the refreshed session to {session_path()}: {error}")
     return answer["access_token"]

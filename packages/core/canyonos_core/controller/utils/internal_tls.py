@@ -1,18 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""This container's certificate for the workflow group's internal traffic.
-
-On Docker, the Global Controller gives every container it starts the workflow group CA's
-certificate and a certificate of the container's own, signed by that CA, in the
-variables below (base64 of the PEM). On Kubernetes, the operator gives every pod the
-same from a Secret, in the same form. With them, Redis and the gRPC calls between
-controllers use mutual TLS; without them (a project on an external Redis) both stay
-plaintext.
-
-Stdlib only: the LLM gateway's own venv and agent images import it flat, as
-`canyonos_internal_tls`, and they have no `cryptography`.
-"""
+"""This container's certificate for the workflow group's internal traffic, from the
+Global Controller on Docker or the operator on Kubernetes. With it, Redis and controller
+gRPC use mutual TLS; without it (a project on an external Redis), both stay plaintext."""
 
 import base64
 import os
@@ -23,8 +14,7 @@ from canyonos_shared.internal_tls import CA_CERT_ENV, CERT_ENV, KEY_ENV
 
 CREDENTIAL_ENVS = (CA_CERT_ENV, CERT_ENV, KEY_ENV)
 
-# The Redis client options `connection_options` reads; `export_files` sets them, so the
-# agent's own Redis clients can use them too.
+# `export_files` sets these for `connection_options` and the agent's own Redis clients.
 REDIS_TLS_ENV = "CANYONOS_REDIS_TLS"
 REDIS_CA_FILE_ENV = "CANYONOS_REDIS_CA_FILE"
 REDIS_CERT_FILE_ENV = "CANYONOS_REDIS_CERT_FILE"
@@ -52,10 +42,9 @@ def credentials(environ=None):
 
 
 def export_files():
-    """Write the CA certificate, this container's certificate and its key to a folder
-    only this user reads, once per container, and point the CANYONOS_REDIS_* TLS
-    variables at them, for this process and every process it starts. Redis clients
-    need files; gRPC takes the bytes. Does nothing without a certificate."""
+    """Once per container, write the CA certificate, this container's certificate and
+    key to a folder only this user reads, and point the CANYONOS_REDIS_* TLS variables
+    at them, for this process and every process it starts."""
     if not enabled():
         return
     with _export_lock:

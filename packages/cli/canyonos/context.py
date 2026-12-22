@@ -1,18 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""
-Logic for `canyonos list` and `canyonos context --set-group`: the workflow groups on this
-machine, and the one picked to act on from a folder that is no workflow group's.
-
-The pick is the workflow group's name in `~/.canyonos/context.json`. `stop`, `clean`,
-`status`, `logs`, `test`, `sync`, `curl`, `config`, `doctor`, `chat` and `serve` use it
-when they are given no workflow group and run from a folder that belongs to none (see
-records.py); a name or the current folder always wins.
-
-The same file keeps the environment `canyonos context --set-env` picked, under
-`environment` (see environments.py). Each key is changed without touching the other.
-"""
+"""Logic for `canyonos list` and `context --set-group`: the workflow groups here, and
+the one picked to act on from a folder that is no group's, kept by name in
+`~/.canyonos/context.json` beside the environment `--set-env` picked."""
 
 import json
 from pathlib import Path
@@ -167,15 +158,13 @@ def _show(recorded, selected_name):
 
 
 def run_list(as_json=False, status=True):
-    """Run `canyonos list`: show every workflow group recorded on this machine, one line
-    each, and warn when the selected one is gone. With `as_json`, print them as one
-    JSON object instead, for scripts and the desktop app, with the folder that holds
-    the records; without `status`, without asking the CanyonOS API whether each deploy
-    runs (on Kubernetes, a port-forward each)."""
+    """Run `canyonos list`; `as_json` prints one JSON object for scripts and the desktop
+    app, and `status` asks the CanyonOS API whether each deploy runs (on Kubernetes, a
+    port-forward each)."""
     recorded = selection.recorded_deployments()
     selected_name = _selected_name()
     if as_json:
-        print(
+        ui.write(
             json.dumps(
                 {
                     "workflow_groups": [
@@ -186,6 +175,7 @@ def run_list(as_json=False, status=True):
                 },
                 indent=2,
             )
+            + "\n"
         )
         return True
     _show(recorded, selected_name)
@@ -198,10 +188,9 @@ def run_list(as_json=False, status=True):
 
 
 def run_select_context(ref, clear=False):
-    """Run `canyonos context --set-group`: remember the recorded workflow group `ref` names, by
-    name, folder name or ID (or its start), as `stop` takes it, or forget the pick
-    with `clear`, keeping the selected environment. Returns False when `ref` names no
-    workflow group, or several."""
+    """Run `canyonos context --set-group`: remember the workflow group `ref` names (by
+    name, folder name or ID or its start, as `stop` takes it), or forget the pick with
+    `clear`, keeping the environment. False when `ref` names none, or several."""
     if clear:
         _save_context("deployment", None)
         ui.ok("No workflow group is selected.")

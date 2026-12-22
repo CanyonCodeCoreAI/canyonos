@@ -16,11 +16,9 @@ from canyonos.api import (
 
 
 def run_logs(follow=True, tail="200", agent=None):
-    """Run `canyonos logs`: print the last `tail` lines of the deploy's Global Controller
-    log and, with `follow`, keep streaming it until Ctrl-C or the deploy exits; with
-    `agent`, print that agent's or replica's last `tail` lines instead, and those of its
-    replicas that stopped in the last day, kept after their machine is gone. Raises
-    NoDeployError when no deploy runs."""
+    """Run `canyonos logs`: print the Global Controller's last `tail` log lines, then
+    stream them with `follow`; with `agent`, those of that agent or replica and of its
+    replicas stopped in the last day. Raises NoDeployError when no deploy runs."""
     state = require_state()
 
     status = workflow_group_status(state)
@@ -35,7 +33,7 @@ def run_logs(follow=True, tail="200", agent=None):
         )
 
     if agent:
-        # The API takes an agent by its ID, which the status lists; anything else is a replica's.
+        # The API takes an agent by ID, from the status; any other name is a replica's.
         agent_id = next(
             (
                 listed["agent_id"]
@@ -49,24 +47,24 @@ def run_logs(follow=True, tail="200", agent=None):
         ui.json_result["stopped"] = stopped_logs
         if not replica_logs:
             ui.warn(f"{agent} has no running replicas.")
-        # Stopped replicas first, oldest first, so the newest output ends the screen.
+        # Stopped replicas first, oldest first.
         for replica_id, lines in reversed(stopped_logs.items()):
             ui.say(f"--- {replica_id} (stopped) ---")
-            print("\n".join(lines))
+            ui.write("\n".join(lines) + "\n")
         for replica_id, lines in replica_logs.items():
             ui.say(f"--- {replica_id} ---")
-            print("\n".join(lines))
+            ui.write("\n".join(lines) + "\n")
         return True
 
     if not follow:
         log = "".join(controller_log(state, tail))
         ui.json_result["logs"] = {"global-controller": log.splitlines()}
-        print(log, end="")
+        ui.write(log)
         return True
 
     try:
         for line in controller_log(state, tail, follow):
-            print(line, end="", flush=True)
+            ui.write(line)
     except KeyboardInterrupt:
         ui.blank()
         ui.say(

@@ -17,8 +17,7 @@ LLM_PRICES_KEY = "llm_prices:models"
 AZURE_OPENAI_HOSTS = ".openai.azure.com"
 # The one host whose calls take a `provider` field, naming who may serve the model.
 OPENROUTER_HOST = "openrouter.ai"
-# Every LLM API host the gateway knows, with the prefix LiteLLM's table puts on that
-# provider's models; None means they are priced under their plain model id.
+# Known LLM API hosts and LiteLLM's prefix for each; None prices the plain model id.
 LLM_HOSTS = {
     "api.openai.com": None,
     "api.anthropic.com": None,
@@ -152,16 +151,14 @@ def _candidate_model_ids(model_id, prefix=None):
     if undated != model_id:
         yield undated
     if model_id.startswith("gpt-"):
-        # Newer OpenAI models reach the table only through their Bedrock ids; the
-        # global entry carries OpenAI's own list price, the regional ones a markup.
+        # The table has newer OpenAI models only under their Bedrock ids.
         for prefix in ("openai.", "global.openai."):
             yield f"{prefix}{model_id}"
             if undated != model_id:
                 yield f"{prefix}{undated}"
     if not model_id.startswith("claude-"):
         return
-    # Direct-API Anthropic ids carry no vendor prefix or version suffix, and the
-    # table is inconsistent about the date segment, so try both spellings.
+    # The table writes Anthropic ids with and without the date, so try both.
     yield f"anthropic.{model_id}-v1:0"
     if undated != model_id:
         yield f"anthropic.{undated}-v1:0"

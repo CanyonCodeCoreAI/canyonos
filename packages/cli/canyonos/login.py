@@ -1,15 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""`canyonos login`: sign in to the Canyon Code platform. In the browser, the CLI asks
-the sign-in server, through OpenID Connect, for an authorization code with PKCE,
-receives it on a one-off server on 127.0.0.1 and trades it for tokens; with
-`--device`, it shows a code to confirm on another device (RFC 8628) and polls for the
-tokens. Either way it keeps them in the session it shares with the CanyonOS desktop
-app (`session.py`), as the platform's app client, so signing in to one signs in to
-both. The sign-in server and client come from the platform's `/config` unless
-`--issuer` names them.
-"""
+"""`canyonos login`: sign in to the Canyon Code platform with OpenID Connect, in the
+browser or with `--device`, and keep the tokens in the session shared with the CanyonOS
+desktop app."""
 
 import base64
 import contextlib
@@ -152,8 +146,7 @@ class _CallbackHandler(BaseHTTPRequestHandler):
             return
         answer = dict(parse_qsl(url.query))
         signed_in = "code" in answer and answer.get("state") == self.server.state
-        # The page goes out before the answer: once it is on the queue the CLI may
-        # shut down and exit, and the browser would be left without a reply.
+        # Reply first: once the answer is queued, the CLI may exit before replying.
         if signed_in:
             self._show(HTTPStatus.OK, SIGNED_IN_PAGE)
         else:
@@ -187,8 +180,7 @@ def _open_browser(url: str) -> None:
 
 
 def _next_answer(server: _CallbackServer) -> dict[str, str]:
-    # A long blocking get() ignores Ctrl+C on Windows until it returns: short waits
-    # let the signal through between them.
+    # Short waits: on Windows a long blocking get() ignores Ctrl+C until it returns.
     deadline = time.monotonic() + SIGN_IN_TIMEOUT_SECONDS
     while time.monotonic() < deadline:
         with contextlib.suppress(queue.Empty):
@@ -434,11 +426,6 @@ def _sign_in(
 def run_login(
     issuer: str | None, client_id: str | None, platform: str | None, device: bool
 ) -> bool:
-    """Sign in for `canyonos login` to `platform`, or the environment's, or the default,
-    in the browser or, with `device`, with a code. The sign-in server is `issuer` (or
-    the environment's) when given, else the one the platform's `/config` names; the
-    client is `client_id` (or the environment's), else the platform's app client, else
-    the default. Return whether it signed in; a failure shows why and saves nothing."""
     platform = platform_url(platform)
     issuer = issuer or os.environ.get(ISSUER_ENV)
     client_id = client_id or os.environ.get(CLIENT_ID_ENV)

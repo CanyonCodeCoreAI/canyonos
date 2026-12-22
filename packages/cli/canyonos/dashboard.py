@@ -1,13 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""
-Logic for `canyonos dashboard`: open the dashboard running on this machine, signed in
-with the API key of the workflow group this command acts on, which shows that workflow
-group's workflows and those of every workflow group without a key. It hands the key to
-the sign-in screen in the URL's fragment, which the browser never sends to a server;
-the screen stores it and strips it. A dashboard that checks no key just opens.
-"""
+"""Logic for `canyonos dashboard`: open this machine's dashboard signed in with the
+workflow group's API key, passed in the URL fragment for the sign-in screen to store
+and strip."""
 
 import json
 import sys
@@ -47,10 +43,9 @@ def _open(url, shown):
 
 
 def run_open_dashboard():
-    """Run `canyonos dashboard`: open the dashboard on this machine signed in with
-    the API key of the workflow group this command acts on, or show its URL and how to
-    sign in when it has no key. On Kubernetes it is the cluster's dashboard, forwarded
-    to this machine as `canyonos serve` does. Returns False when no dashboard runs."""
+    """Run `canyonos dashboard`: open this machine's dashboard signed in with the
+    workflow group's API key, or show its URL and how to sign in without one; on
+    Kubernetes, the cluster's, forwarded as `serve` does. False when none runs."""
     opened = target().open_dashboard()
     if opened is None:
         ui.fail(

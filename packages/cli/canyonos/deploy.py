@@ -1,22 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""
-Logic for `canyonos deploy`: bring up the CanyonOS API, create the Global Controller
-container, register the workflow group with the API, and upload the workflow
-group to its /workspace volume through the API (via `canyonos sync`), which then
-starts the container to build and deploy it. The
-container's `canyonos deploy` handles both the build (stubs, protos, Docker images)
-and the launch -- the CLI just ships files and shows what the API's status says it is
-doing.
-
-By default only the deploy's finished steps and current step are shown; `-v`
-streams its whole log, and a failure prints the last of it and the root cause.
-
-Once the workflow is up, `canyonos serve` is kicked off automatically so the
-local dashboard is ready without an extra manual step -- `canyonos logs`
-follows the deploy's log on demand.
-"""
+"""Logic for `canyonos deploy`: start the CanyonOS API, create the Global Controller
+container and upload the workflow group through the API, which starts the container to
+build and launch it."""
 
 import json
 import os
@@ -63,10 +50,7 @@ from canyonos.routers import tell_routers
 from canyonos.sync import run_sync
 
 _STATUS_POLL_SECONDS = 1.0
-# How long a deploy that is up waits for the CanyonOS API to read its endpoint. The API
-# reads the workflow group's Redis only once the deploy is up, and its first read can
-# fail for a few seconds after the Redis container starts; the status it answers then
-# has no endpoint, which a deploy that just came up does not take for its verdict.
+# How long an up deploy waits for its endpoint: the API's first Redis read may fail.
 _ENDPOINT_WAIT_SECONDS = 30.0
 _IDLE_WARN_SECONDS = 180.0
 
@@ -134,15 +118,9 @@ def run_deploy(
     add=(),
     replaced=None,
 ):
-    """Deploy the workflows in `folders` as one workflow group, named after the folder this
-    runs from and configured by its `workflow_group.yaml`. `yes` skips the resource picker;
-    `detach` returns once the deploy started, without the dashboard. The deploy hands
-    the Global Controller the hash of this workflow group's API key, which `api_key`
-    sets or replaces and `no_api_key` removes; with no key, the endpoint checks
-    nothing. Other workflow groups and the CanyonOS API keep running as they are.
-    Each folder in `add` gets a new workflow; with `replaced`, the workflow_ids of the
-    workflows to replace, only those and the new ones are uploaded, and the workflow
-    group's other workflows run on as they are."""
+    """Deploy `folders`, and a new workflow per folder in `add`, as one workflow group
+    named after this folder; `yes` skips the resource picker. With `replaced` workflow_ids,
+    only those and new ones upload. With no API key the endpoint checks nothing."""
     ids = deployment.workflow_ids(folders, add=add)
     workflows = deployment.workflow_folders(ids)
     new = ids.keys() - deployment.workflow_names_by_id().keys()
@@ -174,7 +152,6 @@ def run_deploy(
 
     deploy_target.bring_up(key, banner)
 
-    # Upload the workflow group into the container before building/deploying.
     synced = run_sync(workflows, api_key_hash=hash_api_key(key), only=only)
     if not synced:
         raise RuntimeError("Could not sync the workflow group into the container.")
@@ -193,7 +170,6 @@ def run_deploy(
         return state
 
     if serve and not deploy_target.dashboard_running():
-        # A toy deploy doesn't wait for a dashboard that isn't up; `canyonos serve` starts it.
         if str(read_config(config_path).get("deploy_mode")).casefold() == "toy":
             ui.say(
                 "Toy mode is on, so this deploy doesn't start the dashboard. "
@@ -208,13 +184,7 @@ def run_deploy(
 
 
 def _curl_example(url, body, keyed):
-    """A single-line, directly copy-pasteable `curl -X POST ...` command.
-
-    Deliberately not split across `\\`-continued lines or pretty-printed JSON --
-    a multi-line block is easy to mangle depending on what actually receives the
-    paste (some terminals/chat boxes drop the backslashes or the newlines), and
-    a single line always works no matter where it lands.
-    """
+    """A single-line, directly copy-pasteable `curl -X POST ...` command."""
     compact_body = shlex.quote(json.dumps(body))
     return (
         f"curl -X POST {shlex.quote(url)}{curl_auth(keyed)} "
@@ -223,11 +193,6 @@ def _curl_example(url, body, keyed):
 
 
 def summary_body(dashboard_url, endpoint, keyed, workflow_group_id):
-    """Build the deploy panel's text: the dashboard URL, a warning when the dashboard
-    is down, and how to call workflow group `workflow_group_id`'s workflows through the
-    CanyonOS API, poll a request and answer its questions, from the `endpoint` the API
-    reports, when there is one, each `curl` sending the API key when the deploy is
-    `keyed`."""
     body = Text()
     body.append("Dashboard  ", "dim")
     if dashboard_url:
@@ -245,7 +210,7 @@ def summary_body(dashboard_url, endpoint, keyed, workflow_group_id):
                 body.append("\n                  ")
             example = {name: "your query" for name in route["arguments"]}
             body.append(_curl_example(route["url"], example, keyed), WHITE)
-        # An API from before webhooks, as an older chart's or dashboard's, gives none.
+        # An older API gives no `webhooks`.
         for webhook in endpoint.get("webhooks", []):
             body.append(f"\n{webhook['provider'] + ' webhook':<18}", "dim")
             body.append(webhook["url"], WHITE)
@@ -296,7 +261,7 @@ def _start_dashboard():
     up and registered the workflow group with."""
     try:
         return target().start_dashboard()
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         ui.fail(f"Could not start the dashboard automatically: {e}")
         ui.hint("Run `canyonos serve` manually to view it.")
         return None
@@ -329,11 +294,9 @@ def _interrupted():
 
 
 def wait_for_verdict(state, show=lambda status: None):
-    """Poll the CanyonOS API's status of the deploy about once a second, handing each
-    answer to `show`, until the deploy is up with its endpoint read, or up for
-    _ENDPOINT_WAIT_SECONDS without it, or its process has exited, so a failed deploy's
-    log and root cause are complete, and return that answer. None when the API stops
-    answering."""
+    """Poll the deploy's status into `show` until it is up with its endpoint, or up too
+    long without one, or its process exits, and return that status; None when the API
+    stops answering."""
     misses = 0
     up_since = None
     while misses < 2:
@@ -357,9 +320,8 @@ def wait_for_verdict(state, show=lambda status: None):
 
 def _progress_printer(spinner, printed=0):
     """Return what `wait_for_verdict` calls with each status of a quiet deploy: it
-    prints each newly finished step after the first `printed` as a ✓ line and puts
-    what the deploy does now on `spinner`, or once it has printed nothing for 3
-    minutes, the step holding it up."""
+    prints each newly finished step after the first `printed` as a ✓ line and puts on
+    `spinner` what it does now, or after `_IDLE_WARN_SECONDS` idle, what holds it up."""
     shown = "Deploying agents..."
 
     def show(status):
@@ -387,16 +349,14 @@ def _print_controller_log(state, stop):
     for line in controller_log(state, follow=True):
         if stop.is_set():
             return
-        print(line, end="", flush=True)
+        ui.write(line)
 
 
 def _report_failure(state, status, verbose):
-    """Print why the deploy failed: its last 400 log lines unless `verbose` already
-    streamed them all, then the root cause when one line marked the failure. Raises."""
     if not verbose:
         ui.fail("Deploy failed.")
         ui.blank()
-        print("".join(controller_log(state, tail=400)), end="")
+        ui.write("".join(controller_log(state, tail=400)))
     if status["root_cause"]:
         ui.blank()
         ui.hint("Recent Logging Trace Above, Root Cause Below.")
@@ -411,11 +371,9 @@ def _report_failure(state, status, verbose):
 
 
 def _watch_deploy(state, serve, verbose, key, printed=0):
-    """Show the deploy's progress after its first `printed` steps, or with `verbose`
-    stream its whole log, until the CanyonOS API says it is up, then start the
-    dashboard (unless `serve=False`) and print where everything lives, each `curl`
-    with the API key's placeholder when the workflow group has `key`; raise when it
-    fails. Ctrl-C stops only this."""
+    """Show progress past the first `printed` steps, or with `verbose` the whole log,
+    until up, then start the dashboard unless `serve=False` and print where it all is,
+    each `curl` with a key placeholder when `key`. Ctrl-C stops only this."""
     stop_log = threading.Event()
     try:
         if verbose:

@@ -34,7 +34,6 @@ __all__ = [
     "write_private_file",
 ]
 
-# Terminal
 is_terminal = _system.is_terminal
 keypresses = _system.keypresses
 keys_waiting = _system.keys_waiting
@@ -42,10 +41,8 @@ on_resize = _system.on_resize
 query_terminal = _system.query_terminal
 prepare_console = _system.prepare_console
 
-# A command the user can paste into their own shell
 shell_command = _system.shell_command
 
-# Files only you may read
 write_private_file = _system.write_private_file
 make_private_dir = _system.make_private_dir
 readable_by_others = _system.readable_by_others
@@ -55,13 +52,9 @@ container_user = _system.container_user
 
 @contextlib.contextmanager
 def file_lock(path, *, wait, on_wait=None):
-    """Hold an exclusive lock on the file at `path` (created if missing, never through
-    a symlink) for the block, shared with every other process that locks it.
-
-    Yields True once held. With `wait`, a lock another process holds is waited for,
-    calling `on_wait` first; without it, yields False at once instead. Raises OSError
-    when the file cannot be opened or locked.
-    """
+    """Hold an exclusive lock on `path` (made if missing, never via a symlink) for the
+    block. Yields True once held; with `wait`, waits for another holder, calling
+    `on_wait` first, else yields False. Raises OSError if it can't open or lock it."""
     descriptor = _system.open_lock_file(path)
     try:
         held = _system.try_lock(descriptor)

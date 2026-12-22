@@ -1,28 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Model responses kept for a call that may run again on another replica.
-
-A workflow whose `max_reruns` is set runs a call again when its replica is lost
-(local_controller._rerun_lost_call, lost_root_calls). So that the run makes the same
-calls and pays for no model call twice, each model response the call gets is kept in
-the hash `future:<future_id>:model`, as field `model:<digest>:<number>`: the `number`th
-call with that request body in this run of the call. A run that sends the same body
-gets the kept response back without calling the model.
-
-The hash sits beside the call's record, not in it, so sending the call again and
-reading its telemetry never read the responses. It holds the call's `request_id` and
-the `bytes` its responses take. Written through write_unless_locked, it expires with
-the request's keys, is deleted when cleanup removes the request and is never written
-after cleanup locked it. It is also deleted when the call stores its result, since no
-run comes after that, and the Global Controller drops it first when Redis is nearly
-full (utils/redis_memory.py). A call keeps at most its workflow's input limit
-(`max_input_mb`, 20 MB by default) of responses: past it, a run after the first calls
-the model again.
-
-The kept responses are in this machine's Redis. A run of the call on another machine
-does not find them, and pays for its model calls again.
-"""
+"""Model responses kept, in `future:<future_id>:model`, for a call that may run again on
+another replica (`max_reruns`), so a run that sends the same request body gets the kept
+response back without calling the model, up to the workflow's input limit."""
 
 from __future__ import annotations
 
