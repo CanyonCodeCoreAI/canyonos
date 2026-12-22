@@ -21,6 +21,7 @@ from canyonos_core.controller.controller_context import (
     ControllerContext,
     list_replicas,
 )
+from canyonos_core.controller.orchestrator import runtime
 from canyonos_core.controller.utils.container_log import dump_container_log
 from canyonos_core.controller.utils.redis_client import (
     record_replica_failure,
@@ -31,7 +32,6 @@ from canyonos_core.reconciler.machine_provisioner import MachineProvisioner
 from canyonos_core.reconciler.parallel import run_in_parallel
 from canyonos_core.reconciler.redis_rotation import RedisPasswordRotation
 from canyonos_core.reconciler.replica_provisioner import ReplicaProvisioner
-from canyonos_core.reconciler.replicas import is_running, log_tail
 from canyonos_core.reconciler.routing import publish_up_agents
 
 logging.basicConfig(level=logging.INFO)
@@ -283,7 +283,7 @@ class Reconciler(object):
         self._stale_since.pop(replica.get("address"), None)
         if reason == "unhealthy":
             dump_container_log(
-                replica, reason, partial(log_tail, self.context._run_cmd)
+                replica, reason, partial(runtime().log_tail, self.context._run_cmd)
             )
             self._record_failure(replica, replica_id)
         self._seen_healthy.discard(replica_id)
@@ -460,7 +460,7 @@ class Reconciler(object):
         return (
             self._status(replica) == "stopped"
             and self._reports_are_fresh(replica)
-            and is_running(self.context, replica)
+            and runtime().is_running(self.context, replica)
         )
 
     def _status(self, replica):

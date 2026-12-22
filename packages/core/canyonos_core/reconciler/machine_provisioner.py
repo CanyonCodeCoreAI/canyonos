@@ -15,6 +15,7 @@ from functools import partial
 
 from canyonos_core.controller.controller_context import _is_local_host
 from canyonos_core.controller.utils.container_names import COLLECTOR_IMAGE
+from canyonos_core.controller.orchestrator import runtime
 from canyonos_core.reconciler import providers, replicas, state
 from canyonos_core.reconciler.parallel import run_in_parallel
 
@@ -344,7 +345,8 @@ class MachineProvisioner(object):
             }
         )
         # The Global Controller starts its own machine's collector only once, at startup.
-        replicas.start_local_metrics_collector(self.controller)
+        if runtime().RUNS_COLLECTOR_CONTAINER:
+            replicas.start_local_metrics_collector(self.controller)
 
     def terminate(self, launch_ids=None, keep=()):
         """Terminate these machines, or every machine when launch_ids is None, except the

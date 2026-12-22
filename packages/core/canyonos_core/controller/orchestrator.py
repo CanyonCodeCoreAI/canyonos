@@ -22,7 +22,9 @@ each replica run as processes on this machine, and the reconciler and the collec
 threads of the Global Controller.
 
 `orchestrator_for` picks the implementation once, from CANYONOS_TARGET; unset means
-the reconciler.
+the reconciler. `runtime` picks, the same way, how the reconciler's replicas run: as Docker
+containers built into images (reconciler/docker_runtime.py) or as processes from venvs
+(reconciler/venv_runtime.py).
 
 The methods are only half of what an orchestrator owes the Global Controller. The
 other half is in the workflow group's Redis, which the Global Controller reads directly
@@ -43,10 +45,16 @@ replica contract, replica_contract.json beside this file; the E2E suites check b
 targets against it (tests/e2e/replica_contract.py).
 """
 
+import importlib
 import os
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol, cast
 
 TARGET_ENV = "CANYONOS_TARGET"
+# Each target's runtime module, by CANYONOS_TARGET; unset means Docker and EC2.
+_RUNTIMES = {
+    "": "canyonos_core.reconciler.docker_runtime",
+    "venv": "canyonos_core.reconciler.venv_runtime",
+}
 
 
 class Orchestrator(Protocol):
@@ -89,3 +97,47 @@ def orchestrator_for(gc) -> Orchestrator:
         f"Unknown {TARGET_ENV} {target!r}: use kubernetes or venv, or leave it unset "
         "for Docker and EC2."
     )
+
+
+class Runtime(Protocol):
+    """The names every runtime module defines, and the only ones callers may use."""
+
+    CLAIMED_PORT_FIELDS: tuple[str, ...]
+    RESTARTS_ON_FAILURE: bool
+    RUNS_COLLECTOR_CONTAINER: bool
+
+    def agent_builder(self, workspace, manifest, config): ...
+    def publishes_port(self, machine): ...
+    def launch(
+        self,
+        controller,
+        machine,
+        agent_spec,
+        host_port,
+        replica_id,
+        replica_uid,
+        gateway_port=...,
+        proxy_port=...,
+    ): ...
+    def remove_container(self, controller, record): ...
+    def is_running(self, controller, record): ...
+    def log_tail(self, run_cmd, record, lines): ...
+
+
+def runtime() -> Runtime:
+    """The runtime module of this process's target, from CANYONOS_TARGET (unset: Docker)."""
+    target = os.environ.get(TARGET_ENV, "")
+    if target not in _RUNTIMES:
+        raise ValueError(
+            f"{TARGET_ENV} {target!r} has no runtime: use venv, or leave it unset for "
+            "Docker and EC2."
+        )
+    return cast(Runtime, importlib.import_module(_RUNTIMES[target]))
+
+
+if TYPE_CHECKING:
+    from canyonos_core.reconciler import docker_runtime, venv_runtime
+
+    # ty fails here when a runtime module stops matching Runtime.
+    _DOCKER: Runtime = docker_runtime
+    _VENV: Runtime = venv_runtime

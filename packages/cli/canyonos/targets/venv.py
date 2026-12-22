@@ -220,6 +220,10 @@ def ensure_ready():
         )
 
 
+def asks_for_resources():
+    return False
+
+
 def bring_up(key, banner):
     """Start this machine's CanyonOS API, write the env the API starts the Global
     Controller with, and register the workflow group with the API. A running

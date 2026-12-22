@@ -22,7 +22,8 @@ from canyonos_core.controller.controller_context import (
 from canyonos_core.controller.utils.config_env import expand_env_value, read_dotenv
 from canyonos_core.controller.utils.config_specs import read_config_specs
 from canyonos_core.controller.utils.redis_client import RedisClient
-from canyonos_core.reconciler import replicas, state
+from canyonos_core.controller.orchestrator import runtime
+from canyonos_core.reconciler import state
 from canyonos_core.reconciler.parallel import run_in_parallel
 from canyonos_core.schema import DEPLOYMENT_CONFIG, SchemaError, check_deployment
 from canyonos_core.workspace_jobs import CommandError
@@ -130,7 +131,7 @@ def agent_logs(workspace, name, tail):
         )
     run_cmd = partial(run_on_machine, config)
     jobs = {
-        replica["replica_id"]: partial(replicas.log_tail, run_cmd, replica, tail)
+        replica["replica_id"]: partial(runtime().log_tail, run_cmd, replica, tail)
         for replica in matching
     }
     logs = {

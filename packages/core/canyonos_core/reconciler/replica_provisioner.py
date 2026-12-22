@@ -6,7 +6,6 @@ up. Touches only replica records, routing and containers; the controller imports
 from here."""
 
 import logging
-import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
@@ -15,7 +14,7 @@ from canyonos_core.controller.controller_context import (
     _is_local_host,
     list_replicas,
 )
-from canyonos_core.controller.orchestrator import TARGET_ENV
+from canyonos_core.controller.orchestrator import runtime
 from canyonos_core.controller.utils import replica_identity
 from canyonos_core.controller.utils.container_names import (
     CONTAINER_PORT,
@@ -23,7 +22,7 @@ from canyonos_core.controller.utils.container_names import (
     container_name,
     image_name,
 )
-from canyonos_core.reconciler import placement, replicas, state
+from canyonos_core.reconciler import placement, state
 from canyonos_core.reconciler.parallel import run_in_parallel
 from canyonos_core.reconciler.providers.shared_utils.image_transfer import (
     transfer_image,
@@ -81,7 +80,7 @@ class ReplicaProvisioner(object):
                     counted += 1
                     continue
                 replica_id = replica["replica_id"]
-                if replicas.is_running(self.controller, replica):
+                if runtime().is_running(self.controller, replica):
                     existing.append((agent_name, replica_id, replica))
                     counted += 1
                     continue
@@ -91,7 +90,7 @@ class ReplicaProvisioner(object):
                     replica["container_name"],
                 )
                 try:
-                    replicas.remove_container(self.controller, replica)
+                    runtime().remove_container(self.controller, replica)
                 except Exception as e:
                     # A machine that cannot be reached holds its place until stop, not every launch.
                     logger.warning("Could not remove %s: %s", replica_id, e)
@@ -230,13 +229,10 @@ class ReplicaProvisioner(object):
         agent_name = new_replica["agent_spec"]["name"]
         replica_id = new_replica["replica_id"]
         key = f"agent_instance:{replica_id}"
-        if replicas.publishes_port(machine):
-            venv = os.environ.get(TARGET_ENV) == "venv"
-            # A venv replica's LLM gateway and proxy listen on this machine too.
+        replica_runtime = runtime()
+        if replica_runtime.publishes_port(machine):
             host_port, *gateway_ports = self._claim_host_ports(
-                machine["private_host"],
-                key,
-                ("host_port", "gateway_port", "proxy_port") if venv else ("host_port",),
+                machine["private_host"], key, replica_runtime.CLAIMED_PORT_FIELDS
             )
         else:
             host_port, gateway_ports = CONTAINER_PORT, []
@@ -251,7 +247,7 @@ class ReplicaProvisioner(object):
         )
 
         try:
-            replica = replicas.launch(
+            replica = replica_runtime.launch(
                 self.controller,
                 machine,
                 new_replica["agent_spec"],
@@ -312,7 +308,7 @@ class ReplicaProvisioner(object):
         if drain and not self._drain(key, replica):
             return False
 
-        replicas.remove_container(self.controller, replica)
+        runtime().remove_container(self.controller, replica)
         # After the container is gone, so it cannot write them again.
         self._delete_controller_keys(replica)
         self._delete_replica_record(replica_id, replica)
@@ -366,7 +362,7 @@ class ReplicaProvisioner(object):
 
         Hygiene: these keys should not outlive the replica record they belong to. The
         guarantee that a stale status is never read lives at launch, where
-        `replicas.launch` clears it, fail-closed, right before `docker run`. Best
+        `launch` clears it, fail-closed, right before `docker run`. Best
         effort here: a machine whose Redis is already gone must not stop the removal.
         """
         address = replica["address"]
@@ -404,7 +400,7 @@ class ReplicaProvisioner(object):
             if not record or record.get("address"):
                 continue
             try:
-                replicas.remove_container(self.controller, record)
+                runtime().remove_container(self.controller, record)
             except Exception as e:
                 replica_id = key.removeprefix("agent_instance:")
                 agent_name = replica_id.rsplit("-", 1)[0]

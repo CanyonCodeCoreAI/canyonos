@@ -75,6 +75,7 @@ ty checks a call only when it knows the value's type. Give any parameter, return
 
 - Reconciler providers (Local, EC2): `providers.get()`, Protocol `ReconcilerProvider` in `packages/core/canyonos_core/reconciler/providers/__init__.py`. `boto3` and `botocore` are banned too, outside the EC2 provider and the Bedrock code.
 - Orchestrators (Docker and EC2, Kubernetes): `gc.orchestrator`, Protocol `Orchestrator` in `packages/core/canyonos_core/controller/orchestrator.py`.
+- Runtimes (Docker and EC2, venv): `runtime()`, Protocol `Runtime` in `packages/core/canyonos_core/controller/orchestrator.py`.
 - LLM gateway providers (Anthropic, OpenAI, Bedrock): `build_registry()`, base class `Provider` in `packages/core/canyonos_core/llm_gateway/providers/base.py`.
 - CLI targets (Docker, Kubernetes): `target()`, Protocol `Target` in `packages/cli/canyonos/targets/__init__.py`.
 

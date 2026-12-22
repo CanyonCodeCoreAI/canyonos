@@ -11,6 +11,7 @@ import threading
 import time
 
 from canyonos_core.controller.controller_context import default_redis_port
+from canyonos_core.controller.orchestrator import runtime
 from canyonos_core.controller.utils.container_names import redis_container_name
 from canyonos_core.machine_metrics_poller.poller import MachineMetricsPoller
 from canyonos_core.reconciler import reconciler, replicas, state
@@ -118,7 +119,7 @@ class CanyonOrchestrator:
 
     def replica_log_tail(self, replica, lines):
         """The last lines of the replica container's output, read on its machine."""
-        return replicas.log_tail(self.gc._run_cmd, replica, lines)
+        return runtime().log_tail(self.gc._run_cmd, replica, lines)
 
     def remove_all_replicas(self):
         """At teardown, have the reconciler remove every replica. True once none are

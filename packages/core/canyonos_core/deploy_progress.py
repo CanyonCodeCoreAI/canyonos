@@ -6,13 +6,10 @@ finished, and why it failed. `run-deploy` writes it to the Global Controller
 container's progress file on Docker, and the Kubernetes server's
 `GET /v1/workflow-groups/<workflow_group_id>` reports it."""
 
-import os
 import re
 import threading
 import time
 from collections import deque
-
-from canyonos_core.controller.orchestrator import TARGET_ENV
 
 _TRACEBACK = "Traceback (most recent call last):"
 
@@ -234,16 +231,12 @@ class PhaseTracker:
         arrive with agents still unhealthy on runtimes that only warn about it.
         """
         ready = len(self.replicas_ready)
-        if not self.replicas_total:
-            return "Workflow ready", True
         if ready < self.replicas_total:
             return (
                 f"Workflow up, but only {ready}/{self.replicas_total} agents reported healthy",
                 False,
             )
-        if os.environ.get(TARGET_ENV) == "venv":
-            return "Workflow ready", True
-        return f"{ready} agent(s) ready", True
+        return "Workflow ready", True
 
 
 # What the deploy process logs after a SIGHUP, once the reload is done.

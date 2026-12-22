@@ -45,6 +45,10 @@ def ensure_ready():
     internal_ca.refuse_redis_that_outlived_its_ca()
 
 
+def asks_for_resources():
+    return True
+
+
 def bring_up(key, banner):
     """Start the CanyonOS API here, create the Global Controller, and register the
     workflow group with the API, before the upload starts it."""

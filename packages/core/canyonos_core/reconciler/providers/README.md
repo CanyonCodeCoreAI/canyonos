@@ -35,7 +35,7 @@ Every provider module implements:
 | `machine_platform()` | Builds images for the platform the machines run | Once per deploy, by `canyonos deploy` | Return the Docker platform, e.g. `linux/amd64`, or `None` for this machine's own |
 | `machine_capacity(machine_spec)` | Lets placement put several replicas on one machine | Before starting a machine | Return the machine's `cpu` (vCPUs) and `memory` (MiB), or `None` for no limit |
 | `start_machine(machine_spec, launch_id)` | Gets the machine saved before the slow startup, so a launch that dies partway can still be found and freed | At deploy, for each machine the section declares | Start a machine of that spec, without waiting, and return a dict that is saved to its machine record right away. Make it findable by `launch_id` (EC2 sends it as the `ClientToken`) |
-| `wait_for_machine(machine)` | Gets the machine ready for `replicas.launch` to start the container on | Right after | Wait until it can run containers and return `private_host`, `public_host`, and optionally `user` and `container_timeout`. On failure, just raise |
+| `wait_for_machine(machine)` | Gets the machine ready for `docker_runtime.launch` to start the container on | Right after | Wait until it can run containers and return `private_host`, `public_host`, and optionally `user` and `container_timeout`. On failure, just raise |
 | `machine_alive(machine)` | Lets a pool machine that died be replaced and its replicas relaunched elsewhere | Every reconcile pass, for each machine that came up | Return whether the machine still exists; raising skips the check for that pass |
 | `terminate_machine(machine)` | Frees a machine, half-finished launches included, so nothing is left running or billing | At stop, once every replica is removed | Free it by `machine_id`, or by `launch_id` (saved with `launched_at`). Already gone is not an error; raising keeps the record for the next pass |
 | `hourly_cost(machine_spec)` | Prices compute: a call's cost is this rate times how long the call ran | Before each launch | Return the USD per hour of one machine of that spec |
@@ -51,7 +51,7 @@ machine's record, `machine_record:<machine>`, holds its `machine_spec`, its capa
 puts a replica on the least loaded one, the larger of its CPU and memory fill, and never
 refuses: a full pool is shared. The replica's price is the
 machine's hourly cost times its share of the machine's vCPUs.
-`replicas.launch` starts the container on the machine and builds the replica's record.
+`docker_runtime.launch` starts the container on the machine and builds the replica's record.
 Removing a replica drains it and removes only its container. A machine goes when it dies,
 when the config drops it, or at stop.
 
@@ -93,7 +93,7 @@ and a `_schema.py`, add its package path and schema module to `_PACKAGES` in
 
 ## Keep provider code here
 
-This folder owns everything that depends on which provider a replica's machine comes from: how the machine is started, waited for, freed and priced, its SSH user, and its config keys and defaults. Running the container is the same for every provider and lives in `reconciler/replicas.py`. The rest of CanyonOS (the machine and replica provisioners, reconciler, Global Controller, CLI, manifest schema and server) does not know which provider it is talking to, and reaches one only through `providers/__init__.py`.
+This folder owns everything that depends on which provider a replica's machine comes from: how the machine is started, waited for, freed and priced, its SSH user, and its config keys and defaults. Running the container is the same for every provider and lives in `reconciler/docker_runtime.py`. The rest of CanyonOS (the machine and replica provisioners, reconciler, Global Controller, CLI, manifest schema and server) does not know which provider it is talking to, and reaches one only through `providers/__init__.py`.
 
 When you change provider behaviour:
 

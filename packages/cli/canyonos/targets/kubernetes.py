@@ -200,6 +200,10 @@ def ensure_ready():
     pass
 
 
+def asks_for_resources():
+    return True
+
+
 def bring_up(key, banner):
     pass
 

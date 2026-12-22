@@ -14,13 +14,8 @@ import subprocess
 import sys
 import tarfile
 
-from canyonos_core.cli import (
-    _checked_config,
-    _generate_build_contexts,
-    _show_result,
-    _validate_or_exit,
-    _write_bake_file,
-)
+from canyonos_core.agent_build import generate_build_contexts, write_bake_file
+from canyonos_core.cli import _checked_config, _show_result, _validate_or_exit
 from canyonos_core.controller.utils.config_env import read_dotenv
 from canyonos_core.kubernetes import registry_login
 from canyonos_core.kubernetes.api import LABEL_PROJECT, KubernetesApi
@@ -91,7 +86,7 @@ def _bake_remote(
     os.makedirs(docker_container_dir, exist_ok=True)
     bake_file_path = os.path.join(docker_container_dir, "docker-bake.json")
     metadata_path = os.path.join(docker_container_dir, "bake-metadata.json")
-    _write_bake_file(
+    write_bake_file(
         bake_targets, bake_file_path, platform, push_to=(push_registry, tag)
     )
     logger.info("Building %d image(s) on %s.", len(bake_targets), address)
@@ -126,7 +121,7 @@ def _cmd_build(args):
     in-cluster build Job runs this; there is no Docker daemon in its pod."""
     workspace = os.path.dirname(os.path.abspath(args.config))
     manifest, config = _checked_config(workspace)
-    bake_targets = _generate_build_contexts(manifest, config, workspace)
+    bake_targets = generate_build_contexts(manifest, config, workspace)
     for target in bake_targets:
         target["image_name"] = _registry_repository(target["image_name"])
     from canyonos_core.stub_generator import this_machine_platform
