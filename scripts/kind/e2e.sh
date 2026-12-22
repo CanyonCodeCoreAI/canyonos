@@ -387,6 +387,9 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
     || fail "could not delete the agent's pod"
   as_deployer kubectl -n "${NS}" wait pods -l "${selector}" --for=condition=Ready --timeout=5m >/dev/null \
     || fail "the agent's new pod is not ready"
+  # The operator routes a replica just after its pod is ready, then marks its CanyonAgent ready.
+  as_deployer kubectl -n "${NS}" wait "canyonagent/${agent}" --for=condition=Ready --timeout=1m >/dev/null \
+    || fail "the agent's new pod is not routed"
 
   requests() {  # with the API key, through the CanyonOS API's forward
     local ok=0 id sent answer
@@ -496,11 +499,11 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
     done
     echo "${answer}" | grep -q "stopped before it finished" || { echo "after $2 s: ${answer}"; return 1; }
   }
-  replaced() {  # old pod UID: wait until a new HelloAgent pod is ready
+  replaced() {  # old pod UID: wait until a new HelloAgent pod is ready and routed
     local pod uid
     for _ in $(seq 150); do
       read -r pod uid <<< "$(helloagent_pod)"
-      if [ -n "${uid}" ] && [ "${uid}" != "$1" ] && as_admin kubectl -n "${NS}" wait "pod/${pod}" \
+      if [ -n "${uid}" ] && [ "${uid}" != "$1" ] && as_admin kubectl -n "${NS}" wait "pod/${pod}" "canyonagent/${pod%-*}" \
           --for=condition=Ready --timeout=2s >/dev/null 2>&1; then
         return 0
       fi
@@ -518,7 +521,7 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
   # address stay, and Kubernetes restarts the container in it.
   id="$(call_hello crash)" || fail "the crash call was not taken"
   fails_within "${id}" "${crashed_within}" || fail "a call to a replica that crashed did not fail within a minute"
-  as_admin kubectl -n "${NS}" wait "pod/${pod}" --for=condition=Ready --timeout=5m >/dev/null \
+  as_admin kubectl -n "${NS}" wait "pod/${pod}" "canyonagent/${pod%-*}" --for=condition=Ready --timeout=5m >/dev/null \
     || fail "the crashed HelloAgent replica did not come back"
   requests || fail "requests after a HelloAgent replica crashed"
   # The root call's own replica crashes: no other replica waits on it, so the Global
@@ -528,7 +531,7 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
   [ -n "${workflow_pod}" ] || fail "no Workflow pod of ${project}"
   id="$(call_hello crash-root)" || fail "the crash-root call was not taken"
   fails_within "${id}" "${crashed_within}" || fail "a root call whose replica crashed did not fail within a minute"
-  as_admin kubectl -n "${NS}" wait "pod/${workflow_pod}" --for=condition=Ready --timeout=5m >/dev/null \
+  as_admin kubectl -n "${NS}" wait "pod/${workflow_pod}" "canyonagent/${workflow_pod%-*}" --for=condition=Ready --timeout=5m >/dev/null \
     || fail "the crashed Workflow replica did not come back"
   requests || fail "requests after a Workflow replica crashed"
   # Deleted at once: the StatefulSet recreates the pod under the same name and address.
