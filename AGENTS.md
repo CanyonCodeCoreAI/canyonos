@@ -42,6 +42,8 @@ uv run pytest tests/e2e/scenarios                 # E2E checks that stage their 
 ```
 
 Run `bun run check` and the E2E suite that covers the change before calling it done.
+To check only some CLI E2E tests on GitHub's runners, such as one that failed in CI, run
+them alone instead of the whole suite: see [Testing](docs/contributing/TESTING.md#one-cli-e2e-test-on-github).
 
 ## Rules
 

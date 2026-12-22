@@ -49,6 +49,10 @@ on:
       - 'uv.lock'
       - '.github/workflows/cli-e2e.yml'
   workflow_dispatch:
+    inputs:
+      tests:
+        description: Only the tests this pytest -k expression picks; empty runs them all
+        default: ''
 
 concurrency:
   # Adding a label other than `e2e` gets a group of its own, so it cancels nothing.
@@ -110,7 +114,7 @@ jobs:
       - name: Run CLI E2E tests
         run: bun run cli:test:e2e
         env:
-          PYTEST_ADDOPTS: --basetemp=${{ runner.temp }}/cli-e2e
+          PYTEST_ADDOPTS: --basetemp=${{ runner.temp }}/cli-e2e ${{ inputs.tests && format('-k "{0}"', inputs.tests) || '' }}
           # `development` because an image override is refused in production.
           CANYONOS_ENV: development
           CANYONOS_CORE_IMAGE: canyonos-core:ci
@@ -128,9 +132,9 @@ jobs:
     # own resource reader, which the console script never does: build it and run it on
     # the cases that reach the stack's compose files, as the release does.
     if: >-
-      github.event_name != 'pull_request' || (
+      !inputs.tests && (github.event_name != 'pull_request' || (
         contains(github.event.pull_request.labels.*.name, 'e2e') &&
-        (github.event.action != 'labeled' || github.event.label.name == 'e2e'))
+        (github.event.action != 'labeled' || github.event.label.name == 'e2e')))
     runs-on: ubuntu-latest
     timeout-minutes: 40
 

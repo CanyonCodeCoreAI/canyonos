@@ -56,6 +56,16 @@ cp packages/web/.env.example packages/web/.env
 [`tests/e2e/README.md`](https://github.com/CanyonCodeCoreAI/canyonos/blob/main/tests/e2e/README.md)
 lists the workflows, their secrets and how to add a case.
 
+### One CLI E2E test on GitHub
+
+To run only some CLI end-to-end tests on GitHub's runners, such as one that failed in
+CI, start the `CLI E2E Tests` workflow by hand with a pytest `-k` expression. It skips
+the standalone binary job:
+
+```bash
+gh workflow run cli-e2e.yml --ref <branch> -f tests=test_https_against_pebble
+```
+
 ## Kubernetes
 
 ```bash
