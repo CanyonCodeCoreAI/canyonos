@@ -418,7 +418,8 @@
               "deploy_incomplete",
               "deploy_stopped_early",
               "deploy_timeout",
-              "controller_exited"
+              "controller_exited",
+              "rebuild_failed"
             ],
             "nullable": true
           },

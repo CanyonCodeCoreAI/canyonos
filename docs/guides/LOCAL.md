@@ -171,7 +171,8 @@ What differs from a Docker deploy:
 - The first deploy on a machine downloads Redis, the CanyonOS API and the Python
   packages each workflow needs, once.
 
-`canyonos status`, `test`, `logs` and `stop` work as on Docker.
+`canyonos status`, `test`, `logs` and `stop` work as on Docker. `canyonos stop` leaves
+the CanyonOS API running; `canyonos stop --all` stops it too.
 
 **Estimated time:** a small workflow is live in about 20 seconds. The first deploy on a
 machine also waits for its downloads.

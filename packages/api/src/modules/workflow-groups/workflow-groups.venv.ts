@@ -86,7 +86,8 @@ type VenvController = {
   env: Record<string, string | undefined>;
 };
 
-/** Sends `signal` to the process `pid`, or with 0 checks it runs; false when it is gone. */
+/** Sends `signal` to the process `pid`, or to the process group `-pid`, or with 0 checks it
+ * runs; false when it is gone. */
 function send_signal(pid: number, signal: NodeJS.Signals | 0): boolean {
   try {
     process.kill(pid, signal);
@@ -117,7 +118,7 @@ async function find_controller(workflow_group_id: string): Promise<VenvControlle
     id: new Bun.CryptoHasher('sha256').update(env_text).digest('hex').slice(0, 12),
     workflow_group_id,
     pid,
-    running: pid !== null && send_signal(pid, 0),
+    running: pid !== null && send_signal(-pid, 0),
     started_at_ms,
     exit_code: progress && typeof progress !== 'string' ? progress.exit_code : null,
     env: {
@@ -165,14 +166,16 @@ async function start_controller(controller: VenvController): Promise<void> {
   }
 }
 
-/** SIGTERMs the deploy and waits up to 255 s for its process to be gone, then SIGKILLs its
- * process group. Returns why the stop failed, as the Docker target's does. A Global Controller
- * that had already exited, such as a failed deploy that stopped itself, needed no stop. */
+/** SIGTERMs `run-deploy`, or what is left of its process group once it died, and waits up to
+ * 255 s for the group to be gone, then SIGKILLs it. Returns why the stop failed, as the Docker
+ * target's does. A Global Controller that had already exited, such as a failed deploy that
+ * stopped itself, needed no stop. */
 async function stop_controller(controller: VenvController): Promise<StopFailure | null> {
   const { pid } = controller;
-  if (pid === null || !send_signal(pid, 'SIGTERM')) return null;
+  if (pid === null) return null;
+  if (!send_signal(pid, 'SIGTERM') && !send_signal(-pid, 'SIGTERM')) return null;
   const deadline = Date.now() + STOP_TIMEOUT_SECONDS * 1000;
-  while (send_signal(pid, 0)) {
+  while (send_signal(-pid, 0)) {
     if (Date.now() > deadline) {
       send_signal(-pid, 'SIGKILL');
       return {
@@ -495,7 +498,7 @@ export const venv_target: WorkflowGroupTarget = {
       slowest_step: progress?.slowest_step ?? null,
       idle_seconds: progress?.idle_seconds ?? null,
       error: failed?.error ?? progress?.error ?? null,
-      error_code: failed ? 'deploy_failed' : (progress?.error_code ?? null),
+      error_code: failed ? 'rebuild_failed' : (progress?.error_code ?? null),
       root_cause: progress?.root_cause ?? null,
       endpoint: runtime?.endpoint ?? null,
       agents: runtime?.agents ?? null,

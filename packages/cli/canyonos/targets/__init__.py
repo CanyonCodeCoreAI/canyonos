@@ -57,12 +57,16 @@ def target_named(name) -> Target:
 
 
 def stop(all_deployments, refs, from_folder):
-    """Run `canyonos stop` on each workflow group's own target, or on every workflow
-    group on this machine with `all_deployments`; True once all are done."""
+    """Run `canyonos stop` on each workflow group's own target, or with `all_deployments`
+    on every workflow group and CanyonOS API on this machine; True once all are done."""
     if all_deployments:
-        from canyonos.targets import docker
+        from canyonos import stack
+        from canyonos.targets import docker, venv
 
-        return docker.stop_all()
+        stopped = venv.stop_all()
+        if venv.VENV_DIR.exists() and not stack.has_started():
+            return stopped
+        return docker.stop_all() and stopped
     return _run_on_each_target(
         lambda where, refs: where.stop(refs, from_folder), refs, from_folder
     )
@@ -73,9 +77,12 @@ def clean(all_deployments, refs, from_folder, yes):
     CanyonOS put on this machine with `all_deployments`, asked first unless `yes`; True
     once all are done."""
     if all_deployments:
-        from canyonos.targets import docker
+        from canyonos.stop import confirm_clean_all
+        from canyonos.targets import docker, venv
 
-        return docker.clean_all(yes)
+        if not yes and not confirm_clean_all():
+            return False
+        return venv.stop_all() and docker.clean_all()
     return _run_on_each_target(lambda where, refs: where.clean(refs), refs, from_folder)
 
 

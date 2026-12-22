@@ -12,7 +12,6 @@ from canyonos import convert, deployment, records, selection, ui
 from canyonos.constants import CANYON_DIR
 from canyonos.stop import (
     agent_images,
-    confirm_clean_all,
     ensure_api_for_stop,
     remove_images,
     stop_all,
@@ -115,12 +114,10 @@ def _candidates():
     return deployed
 
 
-def run_clean(all_deployments=False, yes=False, refs=()):
+def run_clean(all_deployments=False, refs=()):
     """Run `canyonos clean` on the workflow groups `refs` name or `selection.choose`
     picks; False when one wasn't found or couldn't be fully removed."""
     if all_deployments:
-        if not yes and not confirm_clean_all():
-            return False
         return stop_all(remove_everything=True)
     choice = selection.choose("clean", refs, _candidates())
     ui.json_result["workflow_groups"] = [target.name for target in choice.deployments]

@@ -98,7 +98,7 @@ jobs:
         env:
           WORKFLOWS: ${{ inputs.workflows || 'pr' }}
           # Scenarios that check no Docker behaviour: only the venv job runs them.
-          VENV_SCENARIOS: test_call_links test_request_limits test_router test_webhooks
+          VENV_SCENARIOS: test_call_links test_request_limits test_router test_venv_stop test_webhooks
         run: |
           echo "matrix=$(uv run --frozen python tests/e2e/workflows.py $WORKFLOWS)" >> "$GITHUB_OUTPUT"
           echo "scenarios=$(cd tests/e2e/scenarios && basename -s .py test_*.py | jq -nRc '[inputs] - $ARGS.positional' --args $VENV_SCENARIOS)" >> "$GITHUB_OUTPUT"

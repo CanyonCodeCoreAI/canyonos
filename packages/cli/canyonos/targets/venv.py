@@ -12,9 +12,11 @@ import json
 import os
 import secrets
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
+import time
 from pathlib import Path
 
 from uv import find_uv_bin
@@ -25,6 +27,7 @@ from canyonos.api import (
     delete_workflow_group,
     docker_api_headers,
     is_running,
+    list_workflow_groups,
     put_registration,
     workflow_group_status,
 )
@@ -58,6 +61,8 @@ from canyonos_shared.port_utils import claim_ports
 from canyonos_shared.redis_users import PASSWORD_ENV
 
 VENV_DIR = Path.home() / ".canyonos" / "venv"
+# The pid and port of this machine's CanyonOS API, from its start until `stop --all`.
+API_JSON = VENV_DIR / "api.json"
 # packages/api of the checkout this CLI runs from.
 API_DIR = Path(__file__).resolve().parents[3] / "api"
 # The API keeps each workflow group's files in a folder named by its workflow_group_id.
@@ -133,9 +138,8 @@ def _api_command():
 def _ensure_api():
     """The port of this machine's CanyonOS API: the one `api.json` records while its
     process runs and answers, else that of a new one it starts."""
-    api_json = VENV_DIR / "api.json"
     with contextlib.suppress(OSError, ValueError):
-        running = json.loads(api_json.read_text(encoding="utf-8"))
+        running = json.loads(API_JSON.read_text(encoding="utf-8"))
         os.kill(running["pid"], 0)
         if _endpoint_healthy(f"http://127.0.0.1:{running['port']}/v1/healthz"):
             return running["port"]
@@ -177,7 +181,7 @@ def _ensure_api():
         env=env,
         log_path=VENV_DIR / "api.log",
     )
-    api_json.write_text(json.dumps({"pid": pid, "port": port}), encoding="utf-8")
+    API_JSON.write_text(json.dumps({"pid": pid, "port": port}), encoding="utf-8")
     try:
         _verify({"api": port}, ("api",))
     except PhaseFailure:
@@ -194,6 +198,10 @@ def state():
     workflow_group_id = read_config(deployment_config_path()).get("workflow_group_id")
     if not workflow_group_id:
         raise FileNotFoundError(deployment_config_path())
+    return _state_of(workflow_group_id)
+
+
+def _state_of(workflow_group_id):
     return {
         "api_url": f"http://127.0.0.1:{_ensure_api()}",
         "api_headers": docker_api_headers(),
@@ -311,6 +319,39 @@ def _delete():
     with ui.status(f"Stopping {name}..."):
         delete_workflow_group(state())
     ui.ok(f"Stopped {name}")
+
+
+def stop_all():
+    """Stop every workflow group on this machine's CanyonOS API, then that API and the
+    processes a dead Global Controller left. True once all are stopped."""
+    ui.json_result["workflow_groups"] = []
+    if not API_JSON.exists():
+        return True
+    listed = [
+        group["workflow_group_id"] for group in list_workflow_groups(_state_of(None))
+    ]
+    if listed and not delete_each(listed, _delete):
+        return False
+    subprocess.run(
+        [_core_python(), "-m", "canyonos_core.cli", "stop-processes"], check=True
+    )
+    _stop_api()
+    ui.ok("Stopped this machine's CanyonOS API")
+    return True
+
+
+def _stop_api():
+    """SIGTERM the CanyonOS API `api.json` records and wait until its process is gone."""
+    pid = json.loads(API_JSON.read_text(encoding="utf-8"))["pid"]
+    with contextlib.suppress(ProcessLookupError):
+        os.kill(pid, signal.SIGTERM)
+        while True:
+            # Reaps it when this command started it.
+            with contextlib.suppress(ChildProcessError):
+                os.waitpid(pid, os.WNOHANG)
+            os.kill(pid, 0)
+            time.sleep(0.1)
+    API_JSON.unlink()
 
 
 def serve():

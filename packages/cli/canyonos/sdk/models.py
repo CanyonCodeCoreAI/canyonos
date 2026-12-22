@@ -131,6 +131,7 @@ class WorkflowGroupStatus(TypedDict, closed=True):
             "deploy_stopped_early",
             "deploy_timeout",
             "controller_exited",
+            "rebuild_failed",
         ]
         | None
     )

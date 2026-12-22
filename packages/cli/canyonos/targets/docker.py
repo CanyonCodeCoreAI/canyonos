@@ -120,10 +120,10 @@ def clean(refs):
     return run_clean(refs=refs)
 
 
-def clean_all(yes):
+def clean_all():
     from canyonos.clean import run_clean
 
-    return run_clean(all_deployments=True, yes=yes)
+    return run_clean(all_deployments=True)
 
 
 def serve():

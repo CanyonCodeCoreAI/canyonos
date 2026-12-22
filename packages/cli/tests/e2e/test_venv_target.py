@@ -69,6 +69,8 @@ class Api(BaseHTTPRequestHandler):
                 }
             elif self.command == "PUT":
                 body = {"generation": 1, "warnings": []}
+            elif self.path == "/v1/workflow-groups":
+                body = {"workflow_groups": %(listed)s}
             elif self.command == "DELETE":
                 body = {"generation": 0}
             else:
@@ -118,7 +120,12 @@ def _venv_group(
     records.mkdir()
     stand_ins = {
         "redis-server": "#!/bin/sh\nexit 0\n",
-        "bun": f"#!{sys.executable}\n{FAKE_BUN % {'records': str(records)}}",
+        "bun": f"#!{sys.executable}\n"
+        + FAKE_BUN
+        % {
+            "records": str(records),
+            "listed": [{"workflow_group_id": WORKFLOW_GROUP_ID, "name": "alpha"}],
+        },
         "docker": "#!/bin/sh\nexit 1\n",
     }
     bin_dir = case.root / "bin"
@@ -274,4 +281,46 @@ def test_stop_deletes_the_workflow_group_through_the_api(cli_case: CliCase, stop
     assert _lines(records / "requests.jsonl") == [
         {"method": "DELETE", "path": f"/v1/workflow-groups/{WORKFLOW_GROUP_ID}"}
     ]
+    assert len(_lines(records / "bun.jsonl")) == 1
+
+
+def test_stop_all_stops_the_api_and_what_a_dead_controller_left(
+    cli_case: CliCase, stop_api
+):
+    """`stop --all` never calls Docker, whose stand-in fails, on a machine that only ran
+    venv, and spares a program that has since got a recorded pid."""
+    environment, records = _venv_group(cli_case)
+    _deploy(cli_case, environment)
+    canyonos_home = cli_case.home / ".canyonos"
+    api = json.loads((canyonos_home / "venv" / "api.json").read_text())
+    (records / "requests.jsonl").unlink()
+    leftover, other_program = (
+        subprocess.Popen(["sleep", "120"], start_new_session=True) for _ in range(2)
+    )
+    for name, process in (("left", leftover), ("reused", other_program)):
+        folder = canyonos_home / "processes" / name
+        folder.mkdir(parents=True)
+        (folder / "pid").write_text(str(process.pid))
+    os.utime(canyonos_home / "processes" / "reused" / "pid", (0, 0))
+
+    try:
+        result = cli_case.run_cli(["stop", "--all"], env=environment, timeout=90)
+
+        assert result.returncode == 0, _said(result)
+        assert leftover.wait(timeout=5) == -signal.SIGKILL
+        assert other_program.poll() is None
+    finally:
+        for process in (leftover, other_program):
+            process.kill()
+            process.wait()
+    assert [r for r in _lines(records / "requests.jsonl") if r["method"] != "GET"] == [
+        {"method": "DELETE", "path": f"/v1/workflow-groups/{WORKFLOW_GROUP_ID}"}
+    ]
+    with pytest.raises(ProcessLookupError):
+        os.kill(api["pid"], 0)
+    assert not list((canyonos_home / "processes").iterdir())
+
+    again = cli_case.run_cli(["stop", "--all"], env=environment, timeout=60)
+
+    assert again.returncode == 0, _said(again)
     assert len(_lines(records / "bun.jsonl")) == 1

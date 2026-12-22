@@ -1347,6 +1347,7 @@ export interface components {
         | 'deploy_stopped_early'
         | 'deploy_timeout'
         | 'controller_exited'
+        | 'rebuild_failed'
         | null;
       root_cause: string | null;
       endpoint: components['schemas']['Endpoint'] | null;

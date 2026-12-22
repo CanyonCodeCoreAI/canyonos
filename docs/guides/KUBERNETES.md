@@ -477,7 +477,7 @@ canyonos serve    # http://127.0.0.1:8081, until canyonos stop
   own Redis leaves none of CanyonOS's keys in it.
 - **The namespace:** `clean` never deletes it, since it may hold more than the
   workflow. When `canyonos deploy` created it, `clean` prints the command to delete it.
-- **`--all`:** `stop --all` and `clean --all` act on this machine's Docker only, so run
+- **`--all`:** `stop --all` and `clean --all` act on this machine only, so run
   `stop` or `clean` in each workflow's folder, or name the workflow group from any
   folder: `canyonos stop <workflow group>`.
 

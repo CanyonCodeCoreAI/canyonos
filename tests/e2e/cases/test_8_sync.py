@@ -6,7 +6,7 @@ the reload applied, with no redeploy: a scaling policy it adds starts one more r
 of every agent while the Global Controller and every other replica keep running. An
 agent whose new replica cannot start is named in `canyonos status` with the reason,
 its last launch error. `sync --json` names every problem with a config the deploy
-rejects. `canyonos test` queries the deploy a sync changed. The config a sync uploads
+rejects, and ends when the new code's build fails. `canyonos test` queries the deploy a sync changed. The config a sync uploads
 is the one the workflow group's record keeps for the workflow since its first deploy,
 which is the one the cases edit: a change made only in the workflow folder's `config/`
 is not uploaded, and the sync says so. Each case puts the config back as it was,
@@ -39,6 +39,7 @@ pytestmark = pytest.mark.trait("lifecycle")
 SYNC_TIMEOUT = 120
 # More CPUs than any machine has, so Docker refuses to start the container.
 UNSCHEDULABLE_CPUS = 999
+UNKNOWN_REQUIREMENT = "requests==0.0.0"
 
 
 def _config(deployed):
@@ -233,6 +234,36 @@ def test_sync_json_names_why_the_config_is_rejected(recorder, deployed):
 
 
 @pytest.mark.trait("quick")
+def test_sync_ends_when_the_rebuild_fails(recorder, deployed):
+    """New code with a requirement no index has: the build fails, the sync says so, and
+    the version before it still runs."""
+    path = _config(deployed)
+    original = path.read_text()
+    config = yaml.safe_load(original)
+    config["agents"][0]["requirements"] = [UNKNOWN_REQUIREMENT]
+    new_code = workflow_root(deployed.workflow_dir) / "e2e_rebuild.txt"
+    path.write_text(yaml.safe_dump(config, sort_keys=False))
+    new_code.write_text("changed")
+    try:
+        call = canyonos(
+            recorder,
+            ["sync", str(deployed.workflow_dir), "--json"],
+            cwd=deployed.dir,
+            timeout=300,
+            check=False,
+        )
+    finally:
+        path.write_text(original)
+        new_code.unlink()
+        # Nothing of the failed build was applied, so syncing it back changes nothing.
+        _sync(recorder, deployed, action="none")
+    assert call.code == 1, call.output
+    result = call.json()
+    assert result["ok"] is False and result["code"] == "rebuild_failed", call.stdout
+    if recorder.target == "venv":
+        assert UNKNOWN_REQUIREMENT in " ".join(result["errors"]), call.stdout
+
+
 def test_canyonos_test_runs_on_a_synced_config(recorder, deployed, check):
     """`canyonos test` queries a deploy whose config `canyonos sync` changed."""
     edited = _config(deployed).read_text() + "# synced by the E2E check\n"

@@ -341,7 +341,7 @@ export const docker_target: WorkflowGroupTarget = {
       slowest_step: progress?.slowest_step ?? null,
       idle_seconds: progress?.idle_seconds ?? null,
       error: failed?.error ?? progress?.error ?? null,
-      error_code: failed ? 'deploy_failed' : (progress?.error_code ?? null),
+      error_code: failed ? 'rebuild_failed' : (progress?.error_code ?? null),
       root_cause: progress?.root_cause ?? null,
       endpoint: runtime?.endpoint ?? null,
       agents: runtime?.agents ?? null,

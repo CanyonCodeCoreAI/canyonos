@@ -469,8 +469,8 @@ def _run_command(settings_at_start):
     stop.add_argument(
         "--all",
         action="store_true",
-        help="Stop every CanyonOS workflow group on this machine, from any folder, "
-        "including workflow groups whose folder is gone",
+        help="Stop every CanyonOS workflow group on this machine and the CanyonOS API, "
+        "from any folder, including workflow groups whose folder is gone",
     )
     sync = add(
         "sync", lambda args: sys.exit(0 if run_sync_and_reload(args.folders) else 1)

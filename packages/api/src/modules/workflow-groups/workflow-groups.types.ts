@@ -168,6 +168,8 @@ export const DEPLOY_ERRORS = [
   'deploy_stopped_early',
   'deploy_timeout',
   'controller_exited',
+  // The deploy still runs, on the code from before the rebuild.
+  'rebuild_failed',
 ] as const;
 
 // `name` and `config` are what the workflow group's PUT last sent, without the `.env`; `running`

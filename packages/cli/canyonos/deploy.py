@@ -295,8 +295,8 @@ def _interrupted():
 
 def wait_for_verdict(state, show=lambda status: None):
     """Poll the deploy's status into `show` until it is up with its endpoint, or up too
-    long without one, or its process exits, and return that status; None when the API
-    stops answering."""
+    long without one, or its rebuild failed, or its process exits, and return that
+    status; None when the API stops answering."""
     misses = 0
     up_since = None
     while misses < 2:
@@ -304,7 +304,7 @@ def wait_for_verdict(state, show=lambda status: None):
         misses = 0 if status else misses + 1
         if status:
             show(status)
-            if not status["running"]:
+            if not status["running"] or status["error_code"] == "rebuild_failed":
                 return status
             if status["phase"] == "up":
                 up_since = up_since or time.monotonic()

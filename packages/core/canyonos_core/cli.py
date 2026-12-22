@@ -18,7 +18,8 @@ from canyonos_core import controller_status, deploy_runner, job_worker, workspac
 from canyonos_core.agent_build import normalize_requirements
 from canyonos_core.controller.utils.config_env import resolve_env_file
 from canyonos_core.controller.orchestrator import runtime
-from canyonos_core.reconciler import providers, state
+from canyonos_core.deploy_progress import BUILD_FAILED
+from canyonos_core.reconciler import providers, replicas, state
 from canyonos_core.schema import (
     DEPLOYMENT_CONFIG,
     CONFIG_PATH,
@@ -30,8 +31,6 @@ from canyonos_core.schema import (
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("canyonos_core")
-
-BUILD_FAILED = "Could not build the agent images; the build output above says why."
 
 
 def _reject(violations, summary):
@@ -269,6 +268,10 @@ def _cmd_clean(args):
     logger.info("Clean complete.")
 
 
+def _cmd_stop_processes(args):
+    replicas.stop_every_process()
+
+
 def _cmd_run_deploy(args):
     """Run the deploy of the workflow group in the current folder as the Global
     Controller container's main process, keeping its progress in the container's
@@ -358,6 +361,12 @@ def main():
         help="Remove generated stubs, compiled protos, and Docker contexts",
     )
     clean.set_defaults(func=_cmd_clean)
+
+    stop_processes = subparsers.add_parser(
+        "stop-processes",
+        help="Stop every venv replica and Redis process on this machine",
+    )
+    stop_processes.set_defaults(func=_cmd_stop_processes)
 
     run_deploy = subparsers.add_parser(
         "run-deploy",

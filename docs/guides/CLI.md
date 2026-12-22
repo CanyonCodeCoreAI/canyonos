@@ -154,7 +154,8 @@ terminals. Otherwise it fails or lists the choices, as each command below says.
 - `deploy`, `sync`, `stop`, `clean`, `logs`, `doctor` and `provision` take `--json`:
   they print one JSON object, `ok`, the `errors` they hit, a `code` and their result,
   and nothing else. `code` is null on success, else why it failed, such as `no_deploy`,
-  `docker_unavailable`, `workflow_invalid`, `deploy_failed`, `version_mismatch` or, on
+  `docker_unavailable`, `workflow_invalid`, `deploy_failed`,
+  `rebuild_failed` (the version before it still runs), `version_mismatch` or, on
   Kubernetes, `canyonos_missing`: the cluster has no CanyonOS API (`cluster up` sets it
   up on a local cluster). `deploy` adds what `status --json` prints under `status`,
   `stop` and `clean` the `workflow_groups` they acted on, `logs` the lines it read under
@@ -348,11 +349,12 @@ group>/`, its `workflow_group.yaml` and each workflow's `config/`
   `convert` installed there. It leaves a skill that `convert --scope global` installed.
   When the stop fails or is refused, `clean` removes nothing.
 - `stop --all` stops every workflow group on this machine, even one whose workflow
-  folders are deleted.
+  folders are deleted, and the CanyonOS API. [Without Docker](LOCAL.md#without-docker),
+  it also stops the processes a crashed workflow group left running.
 - `clean --all` removes everything CanyonOS put on this machine, for before you
   uninstall: every workflow group, the CanyonOS API, its database and data, the
   dashboard, CanyonOS's images and `~/.canyonos`, the keys included. It asks first; `-y` skips the question.
-- `--all` and workflow group names act on this machine's Docker only. On Kubernetes,
+- `--all` and workflow group names act on this machine only. On Kubernetes,
   `stop` and `clean` act on this folder's workflow in the cluster; see
   [Kubernetes workflow group](KUBERNETES.md).
 

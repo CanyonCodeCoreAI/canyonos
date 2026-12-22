@@ -69,7 +69,6 @@ SKIP=(
   # Venv bugs.
   tests/e2e/scenarios/test_crash_logs.py # a stopped replica's output is stored under `<workflow>.toy`, so `logs <agent>` never lists it
   tests/e2e/scenarios/test_starter.py::test_a_deploy_without_an_api_key_answers_anyone # `canyonos list` calls a running venv deploy "not deployed"
-  tests/e2e/scenarios/test_starter.py::test_a_package_needing_another_protobuf_names_it # the Root Cause line doesn't name the package
   tests/e2e/workflows/pr_review # the deploy returns before the agents count as up, so the first query gets DependencyDown
 )
 

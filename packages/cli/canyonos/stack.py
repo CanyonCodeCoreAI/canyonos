@@ -525,6 +525,11 @@ def _read_existing_secret(env_path: Path, key: str) -> str | None:
     return None
 
 
+def has_started() -> bool:
+    """True once the stack was started on this machine, by this CLI or an older one."""
+    return (_state_dir() / ".env").exists()
+
+
 def api_deploy_key_hash() -> str | None:
     """The hash of the deploy key the CanyonOS API was last started with, or None when
     it was never started here or was started by an older CLI."""

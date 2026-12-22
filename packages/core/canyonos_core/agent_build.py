@@ -14,6 +14,7 @@ from functools import partial
 
 from canyonos_core.controller.utils.container_names import docker_name, image_name
 from canyonos_core.controller.utils.docker_utils import docker_available
+from canyonos_core.deploy_progress import VENV_BUILD_OUTPUT
 from canyonos_core.schema import workflow_names
 
 logger = logging.getLogger(__name__)
@@ -157,9 +158,12 @@ def generate_build_contexts(manifest, config, workspace):
 
 
 def _run_tracked(cmd, processes, **popen_kwargs):
-    """Run `cmd`, adding its process to `processes`; raises if it fails."""
+    """Run `cmd`, adding its process to `processes` and logging the output it pipes as a
+    venv build's; raises if it fails."""
     build = subprocess.Popen(cmd, **popen_kwargs)
     processes.append(build)
+    for line in build.stdout or ():
+        logger.info("%s%s", VENV_BUILD_OUTPUT, line.rstrip("\n"))
     if build.wait():
         raise subprocess.CalledProcessError(build.returncode, cmd)
 
@@ -169,7 +173,14 @@ def build_venvs(workspace, config, processes):
     then the LLM gateway's, one at a time, adding each build process to `processes`."""
     from canyonos_core.stub_generator import build_bundle_venv, build_gateway_venv
 
-    run = partial(_run_tracked, processes=processes)
+    run = partial(
+        _run_tracked,
+        processes=processes,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        encoding="utf-8",
+        errors="replace",
+    )
     for spec in config["agents"]:
         build_bundle_venv(
             os.path.join(workspace, "docker_container", docker_name(spec["name"])),

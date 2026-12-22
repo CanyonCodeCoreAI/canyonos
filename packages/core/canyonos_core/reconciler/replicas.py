@@ -102,11 +102,21 @@ def stop_process(name):
         pid = int(f.read())
         # The output wrapper runs the Local Controller in a process group of its own.
         with suppress(psutil.NoSuchProcess):
-            for child in psutil.Process(pid).children():
+            process = psutil.Process(pid)
+            if process.create_time() > os.fstat(f.fileno()).st_mtime:
+                raise ProcessLookupError(f"pid {pid} is another program's now")
+            for child in process.children():
                 with suppress(ProcessLookupError):
                     os.killpg(child.pid, signal.SIGKILL)
         os.killpg(pid, signal.SIGKILL)
     shutil.rmtree(folder, ignore_errors=True)
+
+
+def stop_every_process():
+    """Stop every process `start_process` started on this machine, for any workflow group."""
+    with suppress(FileNotFoundError):
+        for name in os.listdir(PROCESSES_DIR):
+            stop_process(name)
 
 
 def prepare_replica_redis(controller, host, user):

@@ -29,6 +29,11 @@ _ERROR_MARKERS = (
 _CONTAINER_LOG_BEGIN = "--- begin container log:"
 _CONTAINER_LOG_END = "--- end container log:"
 
+# Starts each line a venv build step prints, which is never the deploy's own verdict.
+VENV_BUILD_OUTPUT = "venv build: "
+# The deploy's verdict when a build step failed.
+BUILD_FAILED = "Could not build the agent images; the build output above says why."
+
 # The global controller logs this once, when the workflow is up.
 UP_MARKER = "Global controller started, polling every"
 
@@ -86,6 +91,8 @@ class PhaseTracker:
         self.building = False
         self.in_container_log = False
         self.step_details = {}
+        self.venv_build_error = []
+        self.venv_build_output = deque(maxlen=20)
         self.agent_errors = []
         self._quoted_agent = None
         self._quoted_error = None
@@ -177,10 +184,26 @@ class PhaseTracker:
         if error:
             self.agent_errors.append(f"{self._quoted_agent}: {error}")
 
+    def read_venv_build_output(self, line):
+        """Keep uv's latest `error:` line, and the last lines printed since."""
+        if line.startswith("error:"):
+            self.venv_build_error = [line]
+            self.venv_build_output.clear()
+        else:
+            self.venv_build_output.append(line)
+
+    def explain_build_failure(self):
+        """uv's `error:` line and the last lines the failed venv build step printed;
+        BUILD_FAILED when no venv was built."""
+        lines = [*self.venv_build_error, *self.venv_build_output]
+        return "\n".join(lines) or BUILD_FAILED
+
     def explain_failure(self, trigger, after):
         """Why the deploy failed, for the Root Cause line: a build step by uv's lines, a
         replica that never came up by its container's error, a traceback by its last
         line in `after`, and any other line by itself, without its log prefix."""
+        if BUILD_FAILED in trigger:
+            return self.explain_build_failure()
         step = re.match(r"#(\d+) ERROR: ", trigger)
         if step and step.group(1) in self.step_details:
             return "\n".join(self.step_details[step.group(1)])
@@ -254,12 +277,18 @@ class DeployProgress:
 
     def _apply(self, line):
         message = _log_message(line)
+        if message.startswith(VENV_BUILD_OUTPUT):
+            self.tracker.read_venv_build_output(message[len(VENV_BUILD_OUTPUT) :])
+            return
         if message == _RELOADED:
             self.reload = {"ok": True, "error": None}
             self.reload_answered = True
             self.reload_seq += 1
         elif message.startswith(_RELOAD_FAILED):
-            self.reload = {"ok": False, "error": message[len(_RELOAD_FAILED) :]}
+            error = message[len(_RELOAD_FAILED) :]
+            if error == BUILD_FAILED:
+                error = self.tracker.explain_build_failure()
+            self.reload = {"ok": False, "error": error}
             self.reload_answered = True
             self.reload_seq += 1
 
