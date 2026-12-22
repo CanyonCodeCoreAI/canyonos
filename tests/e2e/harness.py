@@ -398,25 +398,30 @@ def docker(
     )
 
 
-def spans_of(recorder: Recorder, request_id: str) -> list[dict]:
-    """The request's `otel_spans` rows, read from the CanyonOS API's database: on venv
-    through its PGlite socket, else through its private container network, none while
-    it can't be read."""
-    query = (
-        "select coalesce(json_agg(s), '[]'::json)::text from otel_spans s"
-        f" where trace_id = '{request_id}'"
-    )
+def run_sql(recorder: Recorder, query: str) -> str | None:
+    """Run `query` in the CanyonOS API's database, on venv through its PGlite socket,
+    else through its private container network, and return the one value it answers;
+    None while the database can't be reached."""
     if recorder.target == "venv":
         url = f"postgresql:///postgres?host={VENV_DIR / 'database'}"
         with psycopg.connect(url) as database:
-            return _json.loads(database.execute(query).fetchone()[0])
+            return database.execute(query).fetchone()[0]
     call = docker(
         recorder,
         ["exec", "canyonos-db", "psql", "-U", "canyonos", "-d", "canyonos"]
         + ["-tA", "-c", query],
         check=False,
     )
-    return _json.loads(call.output) if call.code == 0 else []
+    return call.output if call.code == 0 else None
+
+
+def spans_of(recorder: Recorder, request_id: str) -> list[dict]:
+    """The request's `otel_spans` rows, none while the database can't be reached."""
+    query = (
+        "select coalesce(json_agg(s), '[]'::json)::text from otel_spans s"
+        f" where trace_id = '{request_id}'"
+    )
+    return _json.loads(run_sql(recorder, query) or "[]")
 
 
 def http(

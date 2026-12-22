@@ -14,10 +14,10 @@ the request whether to go on, a config reload seeds the file's new agents withou
 touching the rules edited in Redis, a reload leaves a stopped agent stopped, and a
 crash-looping replica counts as down.
 
-Rules, spend and stops are written straight to the controller's Redis, as the CanyonOS
-API does, and the deploy starts the API with a day-long tick, so its spend
-publisher never writes the real spend over the forged figures. BEDROCK_SWITCH_MODEL_ID names the model
-the spend rule switches to. The cases are steps on one deploy: once one fails, the
+Rules and stops are written straight to the controller's Redis, as the CanyonOS API
+does. Spend is the cost of a span the cases store in the API's database, which the API
+adds up and publishes to that Redis. BEDROCK_SWITCH_MODEL_ID names the model the spend
+rule switches to. The cases are steps on one deploy: once one fails, the
 rest are skipped."""
 
 import copy
@@ -46,7 +46,9 @@ from ..harness import (
     http,
     manifest,
     poll,
+    run_sql,
     workflow_dir,
+    workflow_group_id,
     workflow_group_redis,
     workflow_config_dir,
     stage,
@@ -65,6 +67,8 @@ REMOVAL_TIMEOUT = 60
 SYNC_TIMEOUT = 300
 RELOAD_TIMEOUT = 60
 CRASH_TIMEOUT = 180
+# The CanyonOS API publishes spend every minute, unless this deploy starts it.
+SPEND_TIMEOUT = 90
 # Added to the slowest reader's refresh period: the Redis round trip of its next read.
 REFRESH_MARGIN = 2
 # How far the controller container's clock may lag the host's when it stamps `since`.
@@ -160,6 +164,33 @@ def _settle(governed: Governed) -> None:
     rules once per poll_interval (its metrics loop) and the LLM gateway once per
     REFRESH_SECONDS (llm_gateway/routing.py)."""
     time.sleep(max(governed.poll_interval, GATEWAY_REFRESH) + REFRESH_MARGIN)
+
+
+def _spend(recorder, governed: Governed, usd: float) -> None:
+    """Make `usd` the cost of a stored ReviewAgent span, then wait until the CanyonOS API
+    published it, on top of the real calls' tiny costs, and every reader read it."""
+    now = time.time_ns()
+    attributes = {
+        "canyonos.workflow_group.id": workflow_group_id(governed.dir),
+        "canyonos.workflow.id": WORKFLOW_ID,
+        "gen_ai.usage.cost": usd,
+    }
+    run_sql(
+        recorder,
+        "insert into otel_spans (span_id, trace_id, name, start_time_unix_nano,"
+        " end_time_unix_nano, attributes) values"
+        f" ('e2e-spend', 'e2e-spend', '{REVIEWER}.review', {now}, {now},"
+        f" '{json.dumps(attributes)}')"
+        " on conflict (span_id) do update set attributes = excluded.attributes"
+        " returning span_id",
+    )
+
+    def published():
+        spend = json.loads(governed.store.get(SPEND_KEY) or "{}")
+        return spend.get(REVIEWER) == pytest.approx(usd, abs=0.5)
+
+    poll(published, timeout=SPEND_TIMEOUT, interval=1, what=f"${usd} in {SPEND_KEY}")
+    _settle(governed)
 
 
 def _routes(store) -> str:
@@ -319,7 +350,7 @@ def governed(recorder, images, tmp_path_factory):
     agents = {f"{NAME}.{spec['name']}" for spec in manifest(folder)["agents"]}
     deployed_at = time.time()
     # The API reads it once, when this deploy starts it.
-    os.environ["WORKFLOWS_TICK_INTERVAL_MS"] = str(24 * 3600 * 1000)
+    os.environ["WORKFLOWS_TICK_INTERVAL_MS"] = "2000"
     try:
         canyonos(
             recorder,
@@ -496,24 +527,20 @@ def test_the_query_succeeds_once_the_requirement_is_back(recorder, governed, che
 
 def test_spend_over_the_threshold_switches_the_model(recorder, governed, check):
     """Spend under the $5 rule leaves the review on its own model; over it, the
-    gateway sends the call to BEDROCK_SWITCH_MODEL_ID. The spend is forged in
-    governance:spend: in a real deploy only the CanyonOS API's publisher writes it,
-    from the recorded span costs, which is why this deploy holds that publisher off. Each edit is given the gateway's refresh period to be read."""
+    gateway sends the call to BEDROCK_SWITCH_MODEL_ID."""
     store = governed.store
     assert governed.baseline_model, "the previous case recorded no baseline model"
     assert governed.baseline_model != governed.switch_model, (
         f"BEDROCK_MODEL_ID and BEDROCK_SWITCH_MODEL_ID are both "
         f"{governed.switch_model}: a switch would not show"
     )
-    store.set(SPEND_KEY, json.dumps({REVIEWER: SPEND_UNDER}))
-    _settle(governed)
+    _spend(recorder, governed, SPEND_UNDER)
     request_id, status, calls = _send(recorder, governed)
     _expect_real_review(check, status)
     model = _review_model(calls, request_id)
     assert model == governed.baseline_model, f"{model} under the threshold"
 
-    store.set(SPEND_KEY, json.dumps({REVIEWER: SPEND_OVER}))
-    _settle(governed)
+    _spend(recorder, governed, SPEND_OVER)
     request_id = submit(recorder, governed.endpoint, QUERY)
     with _keep_futures(store, request_id):
         status = finished(
@@ -595,8 +622,7 @@ def test_a_request_at_its_max_cost_stops_or_switches_the_model(
     ReviewAgent.review's LLM call, and `switch_model` sends it to that model instead.
     Spend goes back under the $5 rule first, so only the max cost switches the model."""
     store = governed.store
-    store.set(SPEND_KEY, json.dumps({REVIEWER: SPEND_UNDER}))
-    _settle(governed)
+    _spend(recorder, governed, SPEND_UNDER)
     store.hset(MAX_COST_PER_REQUEST_KEY, NAME, 0)
     store.hset(ON_MAX_COST_KEY, NAME, json.dumps({"action": "stop"}))
     request_id, status, calls = _send(recorder, governed)
@@ -624,8 +650,7 @@ def test_spend_over_a_deny_threshold_refuses_the_agent(recorder, governed):
     agents = _seeded(governed)
     agents[REVIEWER]["spend"]["rules"].append(DENY_RULE)
     _write_rules(store, agents)
-    store.set(SPEND_KEY, json.dumps({REVIEWER: SPEND_OVER_DENY}))
-    _settle(governed)
+    _spend(recorder, governed, SPEND_OVER_DENY)
     request_id, status, calls = _send(recorder, governed)
     _expect_refusal(status, "SpendLimit")
     assert f"{REVIEWER} is over its ${DENY_RULE['above_usd']} cap" in status["error"]
@@ -648,7 +673,7 @@ def test_spend_over_a_pause_threshold_asks_to_go_on(recorder, governed, check):
         "reason": "spend_cap",
         "agent": REVIEWER,
         "cap_usd": PAUSE_RULE["above_usd"],
-        "spent_usd": SPEND_OVER_DENY,
+        "spent_usd": pytest.approx(SPEND_OVER_DENY, abs=0.5),
     }
     assert question["question"] == expected, question
     answer(recorder, governed.endpoint, request_id, {"approve": True})
@@ -715,7 +740,7 @@ def test_a_crash_looping_requirement_counts_as_down(recorder, governed):
     agent crashes on TESTRUNNER_BROKEN=1."""
     store = governed.store
     _write_rules(store, _seeded(governed))
-    store.set(SPEND_KEY, json.dumps({}))
+    _spend(recorder, governed, 0)
     _stop_runner(governed)
     env_path = governed.workflow_dir / ".env"
     original = env_path.read_text()

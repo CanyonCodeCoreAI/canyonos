@@ -47,8 +47,9 @@ export const spanAgentId = (alias: string): string => attrText(alias, GEN_AI.AGE
 export const spanReplicaId = (alias: string): string =>
   attrText(alias, RUNTIME_ATTRIBUTES.REPLICA_ID);
 
-// Agent spans are named `<Agent>.<method>`, so the agent is shared by every replica that ran it.
-export const spanAgentName = (alias: string): string => `split_part(${alias}.name, '.', 1)`;
+// Agent spans are named `<workflow>.<Agent>.<method>`; every replica that ran the agent shares it.
+export const spanAgentName = (alias: string): string =>
+  `regexp_replace(${alias}.name, '[.][^.]*$', '')`;
 
 export const spanPromptName = (alias: string): string =>
   attrText(alias, RUNTIME_ATTRIBUTES.PROMPT_NAME);

@@ -174,6 +174,7 @@ def _ensure_api():
             "CANYONOS_REDIS_PASSWORD_ENCRYPTION_KEY"
         ],
         "CANYONOS_DEPLOY_KEY_HASH": hash_api_key(deploy_key()),
+        "WORKFLOWS_TICK_INTERVAL_MS": os.environ.get("WORKFLOWS_TICK_INTERVAL_MS", ""),
     }
     pid = spawn_detached(
         command,
