@@ -814,7 +814,8 @@ def test_redeploy_without_fixed_ports_moves_past_the_other_workflow_group(
             what=f"machine metrics in {container}",
         )
     finally:
-        stop = stop_workflow_group(recorder, directory, clean=True)
+        # A stop, not a clean: later steps read this record; the teardown cleans it.
+        stop = stop_workflow_group(recorder, directory)
     assert stop is None or stop.code == 0, stop.output
 
 
@@ -909,7 +910,8 @@ def test_a_starting_dashboard_takes_its_dashboard_port(recorder, fleet):
         published = docker(recorder, ["port", controller]).output.strip()
         assert not published, published
     finally:
-        stop = stop_workflow_group(recorder, directory, clean=True)
+        # A stop, not a clean: later steps read this record; the teardown cleans it.
+        stop = stop_workflow_group(recorder, directory)
     assert stop is None or stop.code == 0, stop.output
 
 
