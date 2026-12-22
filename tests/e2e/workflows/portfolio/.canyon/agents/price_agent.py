@@ -9,6 +9,9 @@
 #
 # Resource profile: network/IO-bound, cheap CPU. Independent per ticker, so the
 # scheduler fans these out across replicas.
+import threading
+
+TIMEZONE_CACHE_LOCK = threading.Lock()
 
 
 class PriceAgent(object):
@@ -22,6 +25,8 @@ class PriceAgent(object):
 
             import yfinance as yf
 
+            with TIMEZONE_CACHE_LOCK:
+                yf.cache.get_tz_cache().lookup(ticker)
             hist = yf.Ticker(ticker).history(period=f"{lookback_days}d")
             raw_closes = hist["Close"].tolist()
             # Yahoo sometimes appends the newest trading day before its close has
