@@ -15,7 +15,7 @@ a dict's keys stand for it beside one.
 How a name is found in each kind of file:
 
 - Python: a module-level `NAME = value`. The value may use the module's own earlier
-  names and frozenset(), set(), tuple() or list().
+  names, in f-strings too, and frozenset(), set(), tuple() or list().
 - TypeScript: `const NAME = value;`, exported or not, with a number, a string, or an
   array of them.
 - Go: `NAME = value` (a const, alone or in a block), with a number or a string, or
@@ -23,6 +23,8 @@ How a name is found in each kind of file:
 - Shell: `NAME="value"`, or `NAME="${OVERRIDE:-value}"`, whose default is the value.
 - YAML: a dotted path of keys, `*` for every key or list item at that level; every
   value it reaches must be the same.
+- Dockerfile: a stage's image, `FROM image AS NAME`.
+- pyproject.toml: the version a `[project]` dependency is pinned to, `NAME==version`.
 
 Values two artifacts can both import belong in canyonos_shared
 (packages/core/shared), not here, and the check fails on any copy no pair covers:
@@ -45,6 +47,7 @@ import json
 import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import yaml
@@ -135,8 +138,11 @@ PAIRS = [
     (f"{CORE}/controller/utils/redis_users.py", "AGENT_READ_KEYS",
      f"{OPERATOR}/builders/redis_acl.go", "redisAgentReadKeys"),
     (f"{SHARED}/redis_users.py", "LOGIN_DIR", f"{API}/registry/registry.network.ts", "REDIS_LOGIN_DIR"),
+    # The one uv: the one the CLI bundles, the agent base image's and the kind E2E's.
+    (f"{SHARED}/uv_version.py", "UV_VERSION", "scripts/kind/e2e.sh", "UV_VERSION"),
+    (f"{SHARED}/uv_version.py", "UV_VERSION", "packages/cli/pyproject.toml", "uv"),
+    (f"{SHARED}/uv_version.py", "UV_IMAGE", f"{CORE}/agent_base/Dockerfile", "uv"),
     # Tool versions and images the CLI runs, as CI and the kind scripts run them.
-    (f"{CLI}/aws_provision.py", "UV_VERSION", f"{WORKFLOWS}/ci.yml", "jobs.*.steps.*.with.version"),
     (f"{CLI}/tools.py", "HELM_VERSION", f"{WORKFLOWS}/operator.yml", "jobs.chart.env.HELM_VERSION"),
     (f"{CLI}/tools.py", "HELM_VERSION", f"{WORKFLOWS}/release.yml", "jobs.chart.env.HELM_VERSION"),
     (f"{CLI}/kubernetes_local.py", "HELM_IMAGE", f"{WORKFLOWS}/operator.yml", "jobs.chart.container"),
@@ -187,6 +193,15 @@ def _python_value(node, names):
         and not node.keywords
     ):
         return _COLLECTIONS[node.func.id](_python_value(node.args[0], names))
+    if isinstance(node, ast.JoinedStr):
+        parts = []
+        for part in node.values:
+            if isinstance(part, ast.FormattedValue):
+                if part.conversion != -1 or part.format_spec is not None:
+                    raise ValueError(ast.unparse(node))
+                part = part.value
+            parts.append(str(_python_value(part, names)))
+        return "".join(parts)
     raise ValueError(ast.unparse(node))
 
 
@@ -331,7 +346,32 @@ def yaml_value(text, path):
     return found[0]
 
 
+# ---- Dockerfile and pyproject.toml ---------------------------------------------------
+
+
+def dockerfile_value(text, name):
+    match = re.search(
+        rf"^FROM\s+(?:--\S+\s+)*(\S+)\s+AS\s+{re.escape(name)}\s*$", text, re.M | re.I
+    )
+    if not match:
+        raise Missing
+    return match.group(1)
+
+
+def pyproject_value(text, name):
+    for requirement in tomllib.loads(text).get("project", {}).get("dependencies", []):
+        match = re.fullmatch(
+            rf"{re.escape(name)}\s*==\s*([^\s;]+)\s*(?:;.*)?", requirement
+        )
+        if match:
+            return match.group(1)
+    raise Missing
+
+
+# By file name, else by suffix.
 READERS = {
+    "Dockerfile": dockerfile_value,
+    "pyproject.toml": pyproject_value,
     ".py": python_value,
     ".ts": typescript_value,
     ".go": go_value,
@@ -346,7 +386,8 @@ def read(path, name):
     file = ROOT / path
     if not file.is_file():
         raise Missing
-    return READERS[file.suffix](file.read_text(encoding="utf-8"), name)
+    reader = READERS.get(file.name) or READERS[file.suffix]
+    return reader(file.read_text(encoding="utf-8"), name)
 
 
 _COLLECTIONS_READ = (list, tuple, set, frozenset)

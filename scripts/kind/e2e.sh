@@ -82,6 +82,8 @@ CLUSTER_NAME="${CANYONOS_KIND_CLUSTER:-canyonos}"
 REGISTRY="localhost:5001"
 NS="canyonos-e2e"
 KUBECTL_VERSION="v1.36.0"
+# canyonos_shared's UV_VERSION, which `bun run copied-values:check` checks this against.
+UV_VERSION="0.13.8"
 # The operator's maxDrainSeconds (operator.sh), which the replica-loss checks time.
 MAX_DRAIN_SECONDS=45
 
@@ -111,7 +113,7 @@ inside() {
   log "Tools"
   export DEBIAN_FRONTEND=noninteractive
   apt-get -qq update >/dev/null && apt-get -qq install -y curl >/dev/null
-  pip install -q --root-user-action=ignore --disable-pip-version-check uv==0.12.15
+  pip install -q --root-user-action=ignore --disable-pip-version-check "uv==${UV_VERSION}"
   arch="$(dpkg --print-architecture)"
   curl -fsSLo /usr/local/bin/kubectl "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${arch}/kubectl"
   chmod +x /usr/local/bin/kubectl

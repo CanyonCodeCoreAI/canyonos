@@ -4,6 +4,10 @@
 # The base every agent image starts from: the agent's Python plus the LLM gateway's own venv.
 # Agent images name it by a hash of this file; .github/workflows/agent-base.yml publishes each one.
 ARG PYTHON_VERSION
+
+# canyonos_shared's UV_IMAGE, which `bun run copied-values:check` checks this against.
+FROM ghcr.io/astral-sh/uv:0.13.8@sha256:5cc1805e2426484abca4ad46ea783bab281fdb225fd82d8ce6d66a81254bac85 AS uv
+
 FROM python:${PYTHON_VERSION}-slim
 
 # Shared libraries that common wheels load at import and slim leaves out: libGL, X11 and
@@ -24,5 +28,5 @@ RUN apt-get update \
 ENV UV_COMPILE_BYTECODE=1 UV_PYTHON_INSTALL_DIR=/opt/canyonos-python
 
 # The gateway runs from its own Python 3.12 venv (mitmproxy 12 needs it), so these exact pins never meet the app's.
-RUN --mount=type=cache,target=/root/.cache/uv --mount=from=ghcr.io/astral-sh/uv:latest,source=/uv,target=/bin/uv uv venv --python 3.12 /opt/canyonos-gateway \
+RUN --mount=type=cache,target=/root/.cache/uv --mount=from=uv,source=/uv,target=/bin/uv uv venv --python 3.12 /opt/canyonos-gateway \
  && uv pip install --python /opt/canyonos-gateway/bin/python flask==3.1.3 requests==2.34.2 redis==8.1.0 mitmproxy==12.2.3

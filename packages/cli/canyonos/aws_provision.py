@@ -34,6 +34,7 @@ from canyonos_shared.ec2 import (
     DEPLOYED_FROM_TAG,
     MACHINE_PLATFORM,
 )
+from canyonos_shared.uv_version import UV_VERSION
 from utils.tui import select_menu
 
 UBUNTU_AMI_PARAMETER = (
@@ -53,8 +54,7 @@ REPO = "CanyonCodeCoreAI/canyonos"
 # The installer from the release's own tag, so it matches the version it installs.
 INSTALL_URL = "https://raw.githubusercontent.com/{repo}/{tag}/packages/cli/install.sh"
 RELEASE_URL = "https://api.github.com/repos/{repo}/releases/tags/{tag}"
-# The uv a dev machine installs the CLI with: the version CI uses.
-UV_VERSION = "0.12.15"
+# The uv a dev machine installs this checkout's CLI with.
 UV_INSTALL_URL = f"https://astral.sh/uv/{UV_VERSION}/install.sh"
 # A new instance profile takes a few seconds before EC2 accepts it.
 PROFILE_READY_SECONDS = 60

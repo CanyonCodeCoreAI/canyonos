@@ -25,6 +25,7 @@ from canyonos_core.reconciler.providers.shared_utils.llm_gateway_env import (
     _llm_gateway_env_vars,
 )
 from canyonos_shared.agent_image import DEFAULT_IMAGE_PYTHON_VERSION, FLAT_SOURCES
+from canyonos_shared.uv_version import UV_IMAGE, UV_VERSION
 
 # Lowest versions the image's own code runs on; an app asking for older fails the install.
 BASE_AGENT_REQUIREMENTS = [
@@ -51,6 +52,10 @@ PROTOBUF_FLOOR = Requirement(
     next(pin for pin in BASE_AGENT_REQUIREMENTS if pin.startswith("protobuf"))
 )
 
+# The Pythons agent images run, oldest first: a .python-version picks one, and a
+# workflow without one gets DEFAULT_IMAGE_PYTHON_VERSION. The `python` matrix of
+# .github/workflows/agent-base.yml builds a base image for each, and that of e2e.yml tests
+# each; `bun run copied-values:check` checks both against this list.
 # Mounted only in the build steps that run it, so agent images never carry uv.
 UV_VERSION = "0.13.8"
 UV_IMAGE = f"ghcr.io/astral-sh/uv:{UV_VERSION}@sha256:5cc1805e2426484abca4ad46ea783bab281fdb225fd82d8ce6d66a81254bac85"
