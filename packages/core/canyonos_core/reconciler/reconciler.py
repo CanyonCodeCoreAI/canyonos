@@ -511,7 +511,7 @@ class Reconciler(object):
         # A reused Redis may hold an earlier deploy's launch and machine errors.
         self.context.redis.delete(state.LAUNCH_ERRORS_KEY, state.MACHINE_ERRORS_KEY)
         self._reconcile()
-        last_sweep = time.time()
+        last_sweep = time.monotonic()
 
         while _running:
             try:
@@ -530,19 +530,19 @@ class Reconciler(object):
                     self._reconcile()
                 except Exception as e:  # noqa: BLE001
                     logger.warning("Failed to reconcile all agents: %s", e)
-                last_sweep = time.time()
+                last_sweep = time.monotonic()
             elif signals:
                 try:
                     self._reconcile(sorted(signals))
                 except Exception as e:  # noqa: BLE001
                     logger.warning("Failed to reconcile %s: %s", sorted(signals), e)
 
-            if time.time() - last_sweep >= self.sweep_interval:
+            if time.monotonic() - last_sweep >= self.sweep_interval:
                 try:
                     self._reconcile()
                 except Exception as e:  # noqa: BLE001
                     logger.warning("Failed to sweep all agents: %s", e)
-                last_sweep = time.time()
+                last_sweep = time.monotonic()
 
         logger.info("Reconciler exiting.")
 

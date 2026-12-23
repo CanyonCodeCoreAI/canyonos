@@ -1,8 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""The `.env` import and `${VAR}` expansion the config goes through before it is read,
-also used by the manifest schema."""
+"""The `.env` import and `${VAR}` expansion the config goes through before it is read."""
 
 import os
 import re
@@ -88,19 +87,3 @@ def resolve_env_file(config_path):
     if not os.access(path, os.R_OK):
         raise ValueError(f".env is not readable: {path}")
     return path
-
-
-def load_root_dotenv(config_path):
-    """Import the workflow's `.env`, if there is one."""
-    env_path = resolve_env_file(config_path)
-    if env_path:
-        load_dotenv(env_path)
-
-
-def load_config(config_path):
-    """The config as every reader acts on it: root `.env` imported, `${VAR}` expanded."""
-    import yaml
-
-    load_root_dotenv(config_path)
-    with open(config_path, "r") as f:
-        return expand_env_value(yaml.safe_load(f))

@@ -17,13 +17,17 @@ from canyonos_core.controller.controller_context import (
     list_replicas,
     run_on_machine,
 )
-from canyonos_core.controller.utils.config_env import expand_env_value, read_dotenv
 from canyonos_core.controller.utils.config_specs import read_config_specs
 from canyonos_core.controller.utils.redis_client import RedisClient
 from canyonos_core.controller.orchestrator import runtime
 from canyonos_core.reconciler import state
 from canyonos_core.reconciler.parallel import run_in_parallel
-from canyonos_core.schema import DEPLOYMENT_CONFIG, SchemaError, check_deployment
+from canyonos_core.schema import (
+    DEPLOYMENT_CONFIG,
+    SchemaError,
+    check_deployment,
+    read_config,
+)
 from canyonos_core.workspace_jobs import CommandError
 
 _READ_ERRORS = (OSError, yaml.YAMLError, redis.RedisError)
@@ -141,10 +145,8 @@ def agent_logs(workspace, name, tail):
 def _deploy_config(workspace):
     """The running deploy's `workflow_group.yaml` with its `${VAR}`s expanded from the
     `.env` beside it and this process's environment."""
-    with open(os.path.join(workspace, DEPLOYMENT_CONFIG), encoding="utf-8") as f:
-        config = yaml.safe_load(f) or {}
-    env = {**read_dotenv(os.path.join(workspace, ".env")), **os.environ}
-    return expand_env_value(config, env)
+    path = os.path.join(workspace, DEPLOYMENT_CONFIG)
+    return read_config(path, os.path.join(workspace, ".env")) or {}
 
 
 def _deploy_redis(config):

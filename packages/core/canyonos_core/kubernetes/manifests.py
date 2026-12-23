@@ -19,6 +19,7 @@ from canyonos_core.kubernetes.names import (
     env_secret_name,
     resource_name,
 )
+from canyonos_core.reconciler import providers
 from canyonos_core.reconciler.providers.shared_utils.resource_limits import (
     DEFAULT_CPU,
     DEFAULT_MEMORY_MB,
@@ -211,10 +212,9 @@ def render(
             }
         )
 
-    if config.get("ec2"):
-        warnings.append(
-            "the ec2: block only applies to EC2 and is ignored on Kubernetes"
-        )
+    for schema in providers.SCHEMAS.values():
+        if config.get(schema.SECTION):
+            warnings.append(f"the {schema.SECTION}: block is ignored on Kubernetes")
     for destination in (config.get("otel") or {}).get("destinations") or []:
         endpoint = str(destination.get("endpoint", ""))
         if DOCKER_HOST in endpoint or is_local_api_endpoint(endpoint):

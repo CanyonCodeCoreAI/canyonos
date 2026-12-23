@@ -3,7 +3,7 @@
 
 """Read a deploy's output lines into its progress: the phase it is in, the steps it
 finished, and why it failed. `run-deploy` writes it to the Global Controller
-container's progress file."""
+container's progress file. The deploy logs each line read here with its constant."""
 
 import re
 import threading
@@ -26,21 +26,36 @@ _ERROR_MARKERS = (
 # quoted verbatim -- its own ERROR lines and tracebacks -- so `_ERROR_MARKERS`
 # must not be applied to it: the deploy's verdict belongs to the summary that
 # follows the block, not to a line the block is quoting.
-_CONTAINER_LOG_BEGIN = "--- begin container log:"
-_CONTAINER_LOG_END = "--- end container log:"
+CONTAINER_LOG_BEGIN = "--- begin container log: %s (%s:%s) status=%s ---"
+CONTAINER_LOG_END = "--- end container log: %s ---"
 
 # Starts each line a venv build step prints, which is never the deploy's own verdict.
 VENV_BUILD_OUTPUT = "venv build: "
 # The deploy's verdict when a build step failed.
 BUILD_FAILED = "Could not build the agent images; the build output above says why."
 
+COMPILING_PROTO = "Compiling gRPC proto: %s"
+GENERATING_STUB = "Generating stub: %s -> %s"
+GENERATING_CONTEXT = "Generating Docker context for '%s'"
+NO_IMAGES = "No Docker images to build."
+BUILDING_IMAGES = "Building %d Docker image(s) via %s."
+BUILD_COMPLETE = "Build complete."
+DEPLOYING = "Deploying %s"
+REMOVING_STALE = "Checking for stale containers from previous runs..."
+REDIS_READY = "Redis ready on %d machine(s); %d owned by this controller."
+WAITING_FOR_REPLICAS = "Waiting for %d replica(s) to become healthy (timeout=%ds)..."
+REPLICA_READY = "Controller %s (%s) is ready."
 # The global controller logs this once, when the workflow is up.
-UP_MARKER = "Global controller started, polling every"
+WORKFLOW_UP = "Global controller started, polling every %ds..."
 
 # The global controller's verdict when a replica never came up; the log above says why.
-_READINESS_FAILED = "failed to become healthy"
+READINESS_FAILED = "failed to become healthy"
 # Its verdict when a replica's launch failed, e.g. an EC2 replica that never answered.
-_LAUNCH_FAILED = "could not start:"
+LAUNCH_FAILED = "could not start:"
+
+# What the deploy process logs after a SIGHUP, once the reload is done.
+RELOADED = "Config reloaded."
+RELOAD_FAILED = "Reload failed: %s"
 
 # uv's own explanation inside a buildx step, e.g. `#22 0.419 error: No solution found`.
 _STEP_DETAIL = re.compile(r"#(\d+) [\d.]+\s+((?:error|cause|hint): .*)")
@@ -64,17 +79,22 @@ def _log_message(line):
     return log.group(1) if log else ""
 
 
-# (substring, spinner message, completed message); a None message is skipped.
+def _match(log_format, message):
+    """Match a message logged with `log_format`; each group is one of its values."""
+    pattern = re.escape(log_format).replace("%d", r"(\d+)").replace("%s", "(.*)")
+    return re.fullmatch(pattern, message)
+
+
+# (log format, spinner message, completed message); a None message is skipped.
 _PHASES = (
-    ("Generating stub:", "Generating stubs and Docker contexts...", None),
-    ("Compiling gRPC proto:", "Generating stubs and Docker contexts...", None),
-    ("Generating Docker context", "Generating stubs and Docker contexts...", None),
-    ("No Docker images to build.", None, "No images to build"),
-    ("Build complete.", None, "Build complete"),
-    ("Deploying /", "Starting deploy...", None),
-    ("Checking for stale containers", "Removing stale containers...", None),
-    ("Redis launched on", None, "Redis ready"),
-    ("Docker container(s) across", "Starting agents...", None),
+    (GENERATING_STUB, "Generating stubs and Docker contexts...", None),
+    (COMPILING_PROTO, "Generating stubs and Docker contexts...", None),
+    (GENERATING_CONTEXT, "Generating stubs and Docker contexts...", None),
+    (NO_IMAGES, None, "No images to build"),
+    (BUILD_COMPLETE, None, "Build complete"),
+    (DEPLOYING, "Starting deploy...", None),
+    (REMOVING_STALE, "Removing stale containers...", None),
+    (REDIS_READY, None, "Redis ready"),
 )
 
 
@@ -107,11 +127,12 @@ class PhaseTracker:
         """Read one deploy log line and return the progress message `canyonos deploy`
         should show in the terminal for it, if any."""
         message = _log_message(line)
-        if message.startswith(_CONTAINER_LOG_BEGIN):
+        begin = _match(CONTAINER_LOG_BEGIN, message)
+        if begin:
             self.in_container_log = True
-            self._open_quote(message[len(_CONTAINER_LOG_BEGIN) :])
+            self._open_quote(begin.group(1))
             return None, None, False
-        if message.startswith(_CONTAINER_LOG_END):
+        if _match(CONTAINER_LOG_END, message):
             self.in_container_log = False
             self._close_quote()
             return None, None, False
@@ -132,31 +153,31 @@ class PhaseTracker:
         closed = _STEP_CLOSE.match(line)
         if closed:
             self.open_steps.pop(closed.group(1), None)
-        if "Build complete." in line:
+        if message == BUILD_COMPLETE:
             self.open_steps.clear()
             self.building = False
 
-        count = re.search(r"Building (\d+) Docker image\(s\) via", line)
+        count = _match(BUILDING_IMAGES, message)
         if count:
             self.building = True
             self.spinner = f"Building {count.group(1)} images..."
             return self.spinner, None, False
 
-        replicas = re.search(r"Waiting for (\d+) replica\(s\) to become healthy", line)
+        replicas = _match(WAITING_FOR_REPLICAS, message)
         if replicas:
             self.replicas_total = int(replicas.group(1))
             self.spinner = self._agent_progress()
             return self.spinner, None, False
 
         # Matched on the published address, since the name repeats across an agent's replicas.
-        ready = re.search(r"Controller (\S+ \([^)]+\)) is ready\.", line)
+        ready = _match(REPLICA_READY, message)
         if ready:
-            self.replicas_ready.add(ready.group(1))
+            self.replicas_ready.add(ready.groups())
             self.spinner = self._agent_progress()
             return self.spinner, None, False
 
-        for marker, spinner, done in _PHASES:
-            if marker in line:
+        for log_format, spinner, done in _PHASES:
+            if _match(log_format, message):
                 if spinner and spinner != self.spinner and not self.building:
                     self.spinner = spinner
                     return spinner, done, False
@@ -168,8 +189,8 @@ class PhaseTracker:
         """The buildx step running longest, as (name, wall-clock start), or None."""
         return min(self.open_steps.values(), key=lambda step: step[1], default=None)
 
-    def _open_quote(self, header):
-        self._quoted_agent = (header.split() or ["agent"])[0]
+    def _open_quote(self, agent_name):
+        self._quoted_agent = agent_name
         self._quoted_error = None
         self._quoted_exception = None
 
@@ -208,7 +229,7 @@ class PhaseTracker:
         if step and step.group(1) in self.step_details:
             return "\n".join(self.step_details[step.group(1)])
         if self.agent_errors and (
-            _READINESS_FAILED in trigger or _LAUNCH_FAILED in trigger
+            READINESS_FAILED in trigger or LAUNCH_FAILED in trigger
         ):
             return "\n".join(self.agent_errors)
         if _TRACEBACK in trigger:
@@ -227,10 +248,6 @@ class PhaseTracker:
             )
         return "Workflow ready", True
 
-
-# What the deploy process logs after a SIGHUP, once the reload is done.
-_RELOADED = "Config reloaded."
-_RELOAD_FAILED = "Reload failed: "
 
 _KEPT_LINES = 20_000
 
@@ -280,12 +297,13 @@ class DeployProgress:
         if message.startswith(VENV_BUILD_OUTPUT):
             self.tracker.read_venv_build_output(message[len(VENV_BUILD_OUTPUT) :])
             return
-        if message == _RELOADED:
+        reload_failed = _match(RELOAD_FAILED, message)
+        if message == RELOADED:
             self.reload = {"ok": True, "error": None}
             self.reload_answered = True
             self.reload_seq += 1
-        elif message.startswith(_RELOAD_FAILED):
-            error = message[len(_RELOAD_FAILED) :]
+        elif reload_failed:
+            error = reload_failed.group(1)
             if error == BUILD_FAILED:
                 error = self.tracker.explain_build_failure()
             self.reload = {"ok": False, "error": error}
@@ -308,7 +326,7 @@ class DeployProgress:
             self.steps.append(done)
         if spinner:
             self.message = spinner
-        if UP_MARKER in line and not self.tracker.in_container_log:
+        if _match(WORKFLOW_UP, message):
             summary, all_ready = self.tracker.agents_ready_message()
             if all_ready:
                 self.phase, self.message = "up", None

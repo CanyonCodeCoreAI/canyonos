@@ -18,7 +18,6 @@ _request_id = ContextVar("canyonos_request_id", default="")
 _current_future_id = ContextVar("canyonos_current_future_id", default="")
 _current_function = ContextVar("canyonos_current_function", default="")
 _current_agent = ContextVar("canyonos_current_agent", default="")
-_current_metrics_key = ContextVar("canyonos_current_metrics_key", default="")
 _max_cost = ContextVar("canyonos_max_cost", default=None)
 # The token of the current call's run after its replica was lost; "" on its first run.
 _rerun = ContextVar("canyonos_rerun", default="")
@@ -28,7 +27,6 @@ REQUEST_CONTEXT: tuple[ContextVar, ...] = (
     _current_future_id,
     _current_function,
     _current_agent,
-    _current_metrics_key,
     _max_cost,
     _rerun,
 )
@@ -66,14 +64,6 @@ def get_current_agent() -> str:
     return _current_agent.get()
 
 
-def set_current_metrics_key(metrics_key: str):
-    _current_metrics_key.set(metrics_key)
-
-
-def get_current_metrics_key() -> str:
-    return _current_metrics_key.get()
-
-
 def set_max_cost(max_cost):
     """Set the max cost in USD the current request's `_context` gave, or None."""
     _max_cost.set(max_cost)
@@ -88,11 +78,6 @@ def set_rerun(token: str):
     """Set the token of the current call's run when it runs again after its replica
     was lost, "" on its first run."""
     _rerun.set(token or "")
-
-
-def is_rerun() -> bool:
-    """Whether the current call runs again after its replica was lost."""
-    return bool(_rerun.get())
 
 
 def get_run() -> str:

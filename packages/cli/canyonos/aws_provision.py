@@ -1018,7 +1018,7 @@ class _AwsProvision:
             ui.warn(
                 f"Agent machines outside {DEFAULT_AMI_REGION} need an AMI with Docker "
                 "and zstd: set ami_id under ec2-assign: or ec2-pool: in "
-                "workflow_config.yaml."
+                "workflow_group.yaml."
             )
 
     def _choose_vpc(self):

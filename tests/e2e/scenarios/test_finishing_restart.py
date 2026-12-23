@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from canyonos_core.deploy_progress import UP_MARKER
+from canyonos_core.deploy_progress import WORKFLOW_UP
 
 from ..conftest import DEPLOY_TIMEOUT
 from ..harness import (
@@ -100,7 +100,8 @@ def _call(recorder, endpoint: Endpoint):
 
 def _starts(recorder, controller: str) -> int:
     """How many times the Global Controller in `controller` logged that it started."""
-    return docker(recorder, ["logs", controller]).output.count(UP_MARKER)
+    started = WORKFLOW_UP.partition("%")[0]
+    return docker(recorder, ["logs", controller]).output.count(started)
 
 
 def test_finishing_refuses_new_calls(recorder, finishing_deploy):

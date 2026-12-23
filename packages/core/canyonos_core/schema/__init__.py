@@ -31,6 +31,7 @@ from canyonos_core.schema.manifest import (
     qualified_name,
     workflow_names,
 )
+from canyonos_core.schema.yaml_lines import read_config
 
 __all__ = [
     "DEPLOYMENT_CONFIG",
@@ -53,6 +54,7 @@ __all__ = [
     "load_deployment_config",
     "load_workflow",
     "qualified_name",
+    "read_config",
     "render_violation",
     "workflow_names",
 ]

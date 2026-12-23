@@ -22,6 +22,13 @@ FLAT_FILE = (
 )
 STDLIB = "It runs without the other packages, or before they load: import only the standard library."
 RECONCILER = "Only the reconciler launches and removes replicas."
+MACHINES = "Only the reconciler starts and removes machines."
+KUBERNETES = "Kubernetes code stays in kubernetes/: only the modules that hand over to it import it."
+KUBERNETES_IMPORTERS = {
+    "cli.py",
+    "controller/orchestrator.py",
+    "schema/kubernetes_block.py",
+}
 
 failures = {}
 
@@ -92,10 +99,22 @@ for name, allowed in STDLIB_ONLY.items():
         ):
             fail(CORE / name, line, module, STDLIB)
 for path in CORE.rglob("*.py"):
-    if "reconciler" not in path.relative_to(CORE).parts:
-        for line, module in imports(path):
-            if under(module, "canyonos_core.reconciler.replica_provisioner"):
-                fail(path, line, module, RECONCILER)
+    name = path.relative_to(CORE).as_posix()
+    for line, module in imports(path):
+        if not name.startswith("reconciler/") and under(
+            module, "canyonos_core.reconciler.replica_provisioner"
+        ):
+            fail(path, line, module, RECONCILER)
+        if name != "reconciler/reconciler.py" and under(
+            module, "canyonos_core.reconciler.machine_provisioner"
+        ):
+            fail(path, line, module, MACHINES)
+        if (
+            not name.startswith("kubernetes/")
+            and name not in KUBERNETES_IMPORTERS
+            and under(module, "canyonos_core.kubernetes")
+        ):
+            fail(path, line, module, KUBERNETES)
 
 for where, message in failures.items():
     print(f"{where}: {message}")

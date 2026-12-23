@@ -8,9 +8,7 @@
 import ast
 import os
 
-import yaml
-
-from canyonos_core.schema import CONFIG_PATH
+from canyonos_core.schema import CONFIG_PATH, read_config
 
 # The graph's shape; bump it when a field changes meaning, so a reader (the platform)
 # can tell.
@@ -189,7 +187,7 @@ class _Reader:
         module = _module_file(self.root, parts)
         return self._agent_named(module, name, seen) if module is not None else None
 
-    def _read_file(self, path, tree):
+    def _read_file(self, path, tree):  # noqa: C901
         """Records this file's references and calls; returns the workflow files it
         imports, to read next."""
         # Local names bound to an agent's class, and to a module (as its dotted parts).
@@ -311,7 +309,7 @@ class _Reader:
                 )
         return next_files
 
-    def _read_calls(self, path, function, callee_of, own, libraries):
+    def _read_calls(self, path, function, callee_of, own, libraries):  # noqa: C901
         """Each call in `function` to another agent and the earlier calls it waits for:
         `waits_on`, whose results it takes in any form, and `after`, whose results this
         function used before it, read in source order with every branch counted."""
@@ -491,8 +489,7 @@ def build_graph(root, workflow):
     """Workflow `workflow`, unpacked at `root`, as a graph: its agents, which each can
     call, and the calls themselves. Raises when its config is missing or isn't valid
     YAML."""
-    with open(os.path.join(root, CONFIG_PATH), encoding="utf-8") as f:
-        config = yaml.safe_load(f) or {}
+    config = read_config(os.path.join(root, CONFIG_PATH), os.path.join(root, ".env"))
     specs = config.get("agents") if isinstance(config, dict) else None
     agents = [
         _Agent(root, spec)

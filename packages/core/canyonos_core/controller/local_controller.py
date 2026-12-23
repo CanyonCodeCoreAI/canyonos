@@ -50,6 +50,7 @@ try:
         RedisClient,
         RESULT_DROPPED_MESSAGE,
         RESULTS_DROPPED_METRIC,
+        SEND_TIMEOUT_SECONDS,
         VALUE_TOO_LARGE,
         count_dropped,
         is_impatient,
@@ -85,6 +86,7 @@ except ImportError:
         RedisClient,
         RESULT_DROPPED_MESSAGE,
         RESULTS_DROPPED_METRIC,
+        SEND_TIMEOUT_SECONDS,
         VALUE_TOO_LARGE,
         count_dropped,
         is_impatient,
@@ -200,8 +202,6 @@ FORWARD_RETRIES = 8
 HEARTBEAT_MISSED_LIMIT = request_end.HEARTBEAT_MISSED_LIMIT
 # A heartbeat loop that has not finished a pass for this long fails the liveness check.
 HEARTBEAT_STUCK_SECONDS = 60
-# How long one send of a result may take, its caller's Redis outage wait included.
-RESULT_SEND_TIMEOUT_SECONDS = OUTAGE_WAIT_SECONDS + 30
 # Threads that fail calls for the heartbeat loop (lost replicas, a drain's leftovers).
 FAILURE_SENDERS = 4
 # How long a channel to a restarted replica stays open for the calls still on it.
@@ -664,9 +664,9 @@ class LocalController(object):
                 "unconditionally and would otherwise fail silently."
             ) from e
 
-        deadline = time.time() + 60
+        deadline = time.monotonic() + 60
         last_error = None
-        while time.time() < deadline:
+        while time.monotonic() < deadline:
             if gateway_process.poll() is not None:
                 raise RuntimeError(
                     f"LLM gateway exited immediately (code {gateway_process.returncode}); "
@@ -1454,7 +1454,7 @@ class LocalController(object):
 
     def _write_failure_note(self, address, future_id, request_id, message, error_name):
         """Send the failure _send_failure_note describes, each try within
-        RESULT_SEND_TIMEOUT_SECONDS."""
+        SEND_TIMEOUT_SECONDS."""
         note = json.dumps(
             {
                 "future_id": future_id,
@@ -1470,7 +1470,7 @@ class LocalController(object):
             call_with_retry(
                 lambda: stub.WriteResult(
                     local_controller_pb2.JsonResponse(response=note),
-                    timeout=RESULT_SEND_TIMEOUT_SECONDS,
+                    timeout=SEND_TIMEOUT_SECONDS,
                 ),
                 address,
             )
@@ -1974,7 +1974,7 @@ class LocalController(object):
             logger.info("Future %s resolved for arg '%s'", future_id, label)
         return resolved
 
-    def _execute_locally(
+    def _execute_locally(  # noqa: C901
         self,
         agent_name,
         function,
@@ -2052,7 +2052,6 @@ class LocalController(object):
         canyonos_context.set_current_future_id(future_id)
         canyonos_context.set_current_function(function)
         canyonos_context.set_current_agent(agent_name)
-        canyonos_context.set_current_metrics_key(self._metrics_key)
         canyonos_context.set_max_cost(max_cost)
         canyonos_context.set_rerun(rerun)
         agent = self.agents.get(agent_name)
@@ -2484,7 +2483,7 @@ class LocalController(object):
         request = local_controller_pb2.JsonResponse(response=payload)
         try:
             call_with_retry(
-                lambda: stub.WriteResult(request, timeout=RESULT_SEND_TIMEOUT_SECONDS),
+                lambda: stub.WriteResult(request, timeout=SEND_TIMEOUT_SECONDS),
                 origin,
             )
             logger.info(
@@ -2526,7 +2525,7 @@ class LocalController(object):
             try:
                 stub.WriteResult(
                     local_controller_pb2.JsonResponse(response=note),
-                    timeout=RESULT_SEND_TIMEOUT_SECONDS,
+                    timeout=SEND_TIMEOUT_SECONDS,
                 )
             except Exception as note_error:  # noqa: BLE001
                 logger.error(

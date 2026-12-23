@@ -14,7 +14,15 @@ from functools import partial
 
 from canyonos_core.controller.utils.container_names import docker_name, image_name
 from canyonos_core.controller.utils.docker_utils import docker_available
-from canyonos_core.deploy_progress import VENV_BUILD_OUTPUT
+from canyonos_core.deploy_progress import (
+    BUILD_COMPLETE,
+    BUILDING_IMAGES,
+    COMPILING_PROTO,
+    GENERATING_CONTEXT,
+    GENERATING_STUB,
+    NO_IMAGES,
+    VENV_BUILD_OUTPUT,
+)
 from canyonos_core.schema import workflow_names
 
 logger = logging.getLogger(__name__)
@@ -73,7 +81,7 @@ def generate_build_contexts(manifest, config, workspace):
     proto_files = glob.glob(os.path.join(proto_dir, "*.proto"))
 
     for proto_file in proto_files:
-        logger.info("Compiling gRPC proto: %s", proto_file)
+        logger.info(COMPILING_PROTO, proto_file)
         subprocess.run(
             [
                 sys.executable,
@@ -114,7 +122,7 @@ def generate_build_contexts(manifest, config, workspace):
         for agent_spec in agent_specs:
             output_path = os.path.join(workflow_dir, "stubs", agent_spec.entrypoint)
             os.makedirs(os.path.dirname(output_path), exist_ok=True)
-            logger.info("Generating stub: %s -> %s", agent_spec.name, output_path)
+            logger.info(GENERATING_STUB, agent_spec.name, output_path)
             generate_stub(agent_spec, output_path)
             stubs[agent_spec.entrypoint] = output_path
 
@@ -130,7 +138,7 @@ def generate_build_contexts(manifest, config, workspace):
             docker_context = os.path.join(
                 workspace, "docker_container", docker_name(agent_name)
             )
-            logger.info("Generating Docker context for '%s'", agent_name)
+            logger.info(GENERATING_CONTEXT, agent_name)
             generate_docker(
                 agent_name,
                 entrypoints,
@@ -190,7 +198,7 @@ def build_images(workspace, bake_targets, platform, processes):
     """Build every agent image `generate_build_contexts` made a Docker context for,
     adding each build process to `processes`; raises if any of them fails."""
     if not bake_targets:
-        logger.info("No Docker images to build.")
+        logger.info(NO_IMAGES)
     elif docker_available() and docker_available(("docker", "buildx", "version")):
         docker_container_dir = os.path.join(workspace, "docker_container")
         os.makedirs(docker_container_dir, exist_ok=True)
@@ -198,19 +206,16 @@ def build_images(workspace, bake_targets, platform, processes):
         write_bake_file(bake_targets, bake_file_path, platform)
 
         target_names = [target["name"] for target in bake_targets]
-        logger.info(
-            "Building %d Docker image(s) via `docker buildx bake`.",
-            len(bake_targets),
-        )
+        logger.info(BUILDING_IMAGES, len(bake_targets), "`docker buildx bake`")
         _run_tracked(
             ["docker", "buildx", "bake", "--file", bake_file_path, *target_names],
             processes,
         )
     else:
         logger.info(
-            "Building %d Docker image(s) via sequential `docker build`: docker buildx "
-            "is unavailable.",
+            BUILDING_IMAGES,
             len(bake_targets),
+            "sequential `docker build`: docker buildx is unavailable",
         )
         for target in bake_targets:
             logger.info("Building Docker image: %s", target["image_name"])
@@ -227,5 +232,5 @@ def build_images(workspace, bake_targets, platform, processes):
                 processes,
             )
 
-    logger.info("Build complete.")
+    logger.info(BUILD_COMPLETE)
     return bake_targets

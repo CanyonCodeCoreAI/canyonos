@@ -87,6 +87,10 @@ def test_deploy_and_status_print_the_curl_whole(recorder, deployed):
         assert recorder.api_key not in output, output[-3000:]
 
 
+def test_the_deploy_says_redis_is_ready(deployed):
+    assert "Redis ready" in deployed.deploy_output, deployed.deploy_output[-3000:]
+
+
 def test_the_printed_curl_works_with_the_api_key(recorder, deployed):
     printed = _query_curl(deployed.endpoint)
     assert printed in deployed.deploy_output, deployed.deploy_output[-3000:]

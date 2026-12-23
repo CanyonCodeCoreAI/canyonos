@@ -53,6 +53,15 @@ from canyonos_core.controller.utils.otel_writer import (
     store_replica_output,
 )
 from canyonos_core.controller.utils.container_log import dump_container_log
+from canyonos_core.deploy_progress import (
+    LAUNCH_FAILED,
+    READINESS_FAILED,
+    REDIS_READY,
+    REMOVING_STALE,
+    REPLICA_READY,
+    WAITING_FOR_REPLICAS,
+    WORKFLOW_UP,
+)
 from canyonos_core.controller.utils.container_names import (
     DOCKER_PROJECT_ENV,
     docker_group,
@@ -76,10 +85,7 @@ from canyonos_core.workspace_upload import (
     workspace_digests,
     workflow_versions,
 )
-from canyonos_core.controller.utils.config_env import (
-    expand_env_value,
-    read_dotenv,
-)
+from canyonos_shared.config_env import expand_env_value
 from canyonos_core.controller.utils import internal_ca
 from canyonos_core.controller.utils.process_supervisor import ProcessSupervisor
 from canyonos_shared.port_utils import is_port_conflict
@@ -112,6 +118,7 @@ from canyonos_core.schema import (
     check_deployment,
     load_deployment,
     qualified_name,
+    read_config,
     workflow_names,
 )
 from canyonos_core.schema.manifest import ROUTER_PICKS
@@ -180,16 +187,15 @@ def _live_prompts(document, path):
     return live
 
 
-def _read_config_file(config_dir, name):
-    """`(document, path)` for the workflow config file `<name>.yaml` in `config_dir`,
-    or `(None, path)` when the workflow has none. Raises RuntimeError naming the file
-    when it is not UTF-8, not valid YAML, or not a mapping."""
+def _read_config_file(config_dir, name, env_path):
+    """`(document, path)` for the workflow config file `<name>.yaml` in `config_dir`, read
+    as `read_config` reads it, or `(None, path)` when the workflow has none. Raises
+    RuntimeError naming the file when it is not UTF-8, not valid YAML, or not a mapping."""
     path = os.path.relpath(os.path.join(config_dir, f"{name}.yaml"))
     if not os.path.isfile(path):
         return None, path
     try:
-        with open(path, encoding="utf-8") as f:
-            document = yaml.safe_load(f) or {}
+        document = read_config(path, env_path) or {}
     except yaml.YAMLError as exc:
         line, detail = parse_failure(exc)
         raise RuntimeError(f"{path}:{line}: is not valid YAML: {detail}") from exc
@@ -332,7 +338,7 @@ class GlobalController(ControllerContext):
 
     def _remove_stale_containers(self):
         """Remove this machine's Redis and metrics containers left stopped by previous runs."""
-        logger.info("Checking for stale containers from previous runs...")
+        logger.info(REMOVING_STALE)
         for container_name in (
             redis_container_name("localhost"),
             metrics_container_name("localhost"),
@@ -458,7 +464,8 @@ class GlobalController(ControllerContext):
                 return qualified_name(workflow_name, name)
 
             config_dir = os.path.join(self.workspace, workflow_name, "config")
-            policy, path = _read_config_file(config_dir, "policy")
+            env_path = os.path.join(self.workspace, workflow_name, ".env")
+            policy, path = _read_config_file(config_dir, "policy", None)
             if policy is not None:
                 rules[workflow_name] = _policy_rules(policy, path, qualify)
                 try:
@@ -467,10 +474,10 @@ class GlobalController(ControllerContext):
                     raise RuntimeError(str(exc)) from exc
                 for key, value in workflow_limits.items():
                     limits[key][workflow_name] = value
-            scaling, _ = _read_config_file(config_dir, "scaling")
+            scaling, _ = _read_config_file(config_dir, "scaling", None)
             if scaling and scaling.get("scaling") is not None:
                 scaling_policies[workflow_name] = scaling["scaling"]
-            entries, path = _read_config_file(config_dir, "llms")
+            entries, path = _read_config_file(config_dir, "llms", None)
             max_cost = (entries or {}).pop("max_cost_per_request", None)
             if max_cost is not None:
                 if not llms._is_number(max_cost) or max_cost <= 0:
@@ -499,7 +506,7 @@ class GlobalController(ControllerContext):
                     if approve_amount
                     else {"action": on_max_cost}
                 )
-            workflow, _ = _read_config_file(config_dir, "workflow_config")
+            workflow, _ = _read_config_file(config_dir, "workflow_config", env_path)
             if workflow.get("router"):
                 router_urls[workflow_name] = {
                     "url": workflow["router"]["url"],
@@ -509,21 +516,17 @@ class GlobalController(ControllerContext):
             agents = [spec["name"] for spec in workflow.get("agents") or []]
             for name, entry in (entries or {}).items():
                 _merge_llm_entry(llm_entries, name, entry, qualify, path, agents)
-            document, path = _read_config_file(config_dir, "prompts")
+            document, path = _read_config_file(config_dir, "prompts", None)
             if document is not None:
                 _live_prompts(document, path)
                 prompts = prompts or {"prompts": {}}
                 for name, versions in (document.get("prompts") or {}).items():
                     prompts["prompts"][qualify(name)] = versions
-            document, path = _read_config_file(config_dir, "governance")
+            document, path = _read_config_file(config_dir, "governance", env_path)
             if document is not None:
                 # Seeds governance:config per agent; a SET would overwrite API edits.
-                env = {
-                    **read_dotenv(os.path.join(self.workspace, workflow_name, ".env")),
-                    **os.environ,
-                }
                 try:
-                    agents = governance.parse(expand_env_value(document, env))
+                    agents = governance.parse(document)
                 except ValueError as exc:
                     raise RuntimeError(f"{path}: {exc}") from exc
                 governance_seed = governance_seed or {"agents": {}}
@@ -673,9 +676,6 @@ class GlobalController(ControllerContext):
                 "Redis instance(s).",
                 len(targets),
             )
-
-    def get_machine_redis(self, host):
-        return self.machine_redis.get(host)
 
     def _redis_container_running(self, container_name, host):
         """Whether a Redis container by this name exists and is running."""
@@ -841,7 +841,7 @@ class GlobalController(ControllerContext):
             logger.critical(
                 "Redis container %s on %s is not serving port %d. Remove it "
                 "with `docker rm -f %s`, or change `redis.port` in "
-                "workflow_config.yaml.",
+                "workflow_group.yaml.",
                 container_name,
                 host,
                 redis_port,
@@ -950,7 +950,7 @@ class GlobalController(ControllerContext):
                     self._run_cmd(["docker", "rm", "-f", "-v", container_name], host)
                     if "port" in (self.config.get("redis") or {}):
                         advice = (
-                            "Free it, or change `redis.port` in workflow_config.yaml "
+                            "Free it, or change `redis.port` in workflow_group.yaml "
                             "or delete it so CanyonOS picks a free port."
                         )
                     else:
@@ -1000,7 +1000,7 @@ class GlobalController(ControllerContext):
         self.redis = redis_client
 
         logger.info(
-            "Redis ready on %d machine(s); %d owned by this controller.",
+            REDIS_READY,
             len(self.machine_redis),
             len(self.redis_containers),
         )
@@ -1089,14 +1089,14 @@ class GlobalController(ControllerContext):
             for spec in [agent_spec, *agent_spec.get("agents", [])]
         }
 
-        started = time.time()
+        started = time.monotonic()
         deadline = started + timeout
         ready = set()
         pending = []
         healthy = {}
 
         logger.info(
-            "Waiting for %d replica(s) to become healthy (timeout=%ds)...",
+            WAITING_FOR_REPLICAS,
             total,
             timeout,
         )
@@ -1119,7 +1119,7 @@ class GlobalController(ControllerContext):
                 if status == "healthy":
                     healthy[name] = healthy.get(name, 0) + 1
                     if address not in ready:
-                        logger.info("Controller %s (%s) is ready.", name, address)
+                        logger.info(REPLICA_READY, name, address)
                         self._last_status[address] = "healthy"
                         ready.add(address)
                 else:
@@ -1146,7 +1146,7 @@ class GlobalController(ControllerContext):
             if launch_errors:
                 raise RuntimeError(
                     "; ".join(
-                        f"{name} could not start: {error}"
+                        f"{name} {LAUNCH_FAILED} {error}"
                         for name, error in launch_errors.items()
                     )
                 )
@@ -1155,11 +1155,11 @@ class GlobalController(ControllerContext):
                 for replica, status in pending
                 if status in _TERMINAL_STATUSES
             ]
-            if terminal or time.time() >= deadline:
+            if terminal or time.monotonic() >= deadline:
                 break
             time.sleep(interval)
 
-        waited = int(time.time() - started)
+        waited = int(time.monotonic() - started)
         if not_up:
             logger.warning(
                 "The reconciler does not count %s up after %ds: calls to an agent "
@@ -1214,9 +1214,9 @@ class GlobalController(ControllerContext):
         )
         machine_errors = self.redis.hgetall(state.MACHINE_ERRORS_KEY)
         raise RuntimeError(
-            f"Agent replica(s) failed to become healthy within {waited}s: {summary}"
+            f"Agent replica(s) {READINESS_FAILED} within {waited}s: {summary}"
             + "".join(
-                f"; machine type {machine_type} could not start: {error}"
+                f"; machine type {machine_type} {LAUNCH_FAILED} {error}"
                 for machine_type, error in machine_errors.items()
             )
         )
@@ -1224,9 +1224,7 @@ class GlobalController(ControllerContext):
     def run(self):
         """Start the daemon polling loop."""
         self.running = True
-        logger.info(
-            "Global controller started, polling every %ds...", self.poll_interval
-        )
+        logger.info(WORKFLOW_UP, self.poll_interval)
         try:
             while self.running:
                 # First, so an emptied Redis gets its functions before the rest.
@@ -1659,9 +1657,6 @@ class GlobalController(ControllerContext):
     def _on_controller_unhealthy(self, name, host, port):
         pass
 
-    def _on_routing_table_updated(self, table):
-        pass
-
     def _send_call(self, address, payload):
         """Send `payload` as JSON to the replica at `address` (Execute) and return its
         JSON reply. An ABORTED call is sent to the same replica again, which runs it at
@@ -1991,7 +1986,7 @@ class GlobalController(ControllerContext):
         forget the endpoint's address. True once none are left."""
         state.set_stopping(self.redis)
         state.request_reconcile(self.redis)
-        deadline = time.time() + timeout
+        deadline = time.monotonic() + timeout
 
         while True:
             try:
@@ -2006,7 +2001,7 @@ class GlobalController(ControllerContext):
                 self.redis.delete(ADDRESS_KEY, WEBHOOKS_KEY)
                 logger.info("All agent replicas and machines removed.")
                 return True
-            if time.time() >= deadline:
+            if time.monotonic() >= deadline:
                 logger.warning(
                     "Records still in Redis after %ds: %s; the next startup's "
                     "reconcile removes whichever replicas are unhealthy or unfinished, "

@@ -6,6 +6,8 @@
 import logging
 import threading
 
+from canyonos_core.deploy_progress import CONTAINER_LOG_BEGIN, CONTAINER_LOG_END
+
 logger = logging.getLogger(__name__)
 
 # Enough for the traceback that names a failed import, short enough not to bury the summary.
@@ -16,8 +18,7 @@ _dump_lock = threading.Lock()
 
 def dump_container_log(replica, status, log_tail):
     """Copy a failed container's last output lines, indented, into this log between
-    start and end lines, so `canyonos deploy` prints their errors instead of failing.
-    The start and end text must match what deploy_progress.PhaseTracker looks for."""
+    start and end lines, so `canyonos deploy` prints their errors instead of failing."""
     name = replica["agent_name"]
     try:
         lines = log_tail(replica, FAILURE_LOG_TAIL_LINES) or [
@@ -28,7 +29,7 @@ def dump_container_log(replica, status, log_tail):
         lines = [f"could not read the log of {name}: {e}"]
     with _dump_lock:
         logger.warning(
-            "--- begin container log: %s (%s:%s) status=%s ---",
+            CONTAINER_LOG_BEGIN,
             name,
             replica["private_host"],
             replica["host_port"],
@@ -36,4 +37,4 @@ def dump_container_log(replica, status, log_tail):
         )
         for line in lines:
             logger.warning("  %s", line)
-        logger.warning("--- end container log: %s ---", name)
+        logger.warning(CONTAINER_LOG_END, name)

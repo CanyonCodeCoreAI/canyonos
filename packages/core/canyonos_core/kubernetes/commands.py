@@ -14,7 +14,7 @@ import tarfile
 
 from canyonos_core.agent_build import generate_build_contexts, write_bake_file
 from canyonos_core.cli import _checked_config, _show_result, _validate_or_exit
-from canyonos_core.controller.utils.config_env import read_dotenv
+from canyonos_shared.config_env import read_dotenv
 from canyonos_core.kubernetes import registry_login
 from canyonos_core.kubernetes.api import LABEL_PROJECT, KubernetesApi
 from canyonos_core.kubernetes.names import (

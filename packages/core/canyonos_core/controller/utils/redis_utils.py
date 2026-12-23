@@ -8,9 +8,9 @@ import time
 
 def _wait_for_redis(redis_client, host, port, timeout=30, interval=1):
     """Wait until Redis accepts commands, surfacing network issues clearly."""
-    deadline = time.time() + timeout
+    deadline = time.monotonic() + timeout
     last_error = None
-    while time.time() < deadline:
+    while time.monotonic() < deadline:
         try:
             redis_client.set("__canyonos_redis_healthcheck__", "ok")
             return

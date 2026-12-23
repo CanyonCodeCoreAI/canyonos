@@ -1,11 +1,14 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""YAML loading that remembers which line every mapping key was written on."""
+"""YAML loading: a config as its readers act on it, or with the line every mapping key was
+written on."""
 
 import yaml
 import yaml.constructor
 import yaml.resolver
+
+from canyonos_shared.config_env import dotenv_applied, expand_env_value
 
 
 class LineDict(dict):
@@ -91,6 +94,17 @@ def line_of(node, key=None):
     if key is not None:
         return node.key_lines.get(key, node.line)
     return node.line
+
+
+def read_config(path, env_path):
+    """The YAML at `path`, its `${VAR}`s filled in from the `.env` at `env_path`, the
+    environment's own values winning, or left as written when `env_path` is None."""
+    with open(path, encoding="utf-8") as f:
+        config = yaml.safe_load(f)
+    if env_path is None:
+        return config
+    with dotenv_applied(env_path):
+        return expand_env_value(config)
 
 
 def load_yaml_lines(path):

@@ -19,7 +19,7 @@ Read this only for CanyonOS Python changes. Read the matching document in
 | ------------------------------------- | --------------------------------------------------------------- |
 | Redis access                          | `RedisClient` in `controller/utils/redis_client.py`             |
 | Child-process lifecycle               | `ProcessSupervisor` in `controller/utils/process_supervisor.py` |
-| `.env` loading and `${VAR}` expansion | `controller/utils/config_env.py`                                |
+| `.env` loading and `${VAR}` expansion | `packages/core/shared/canyonos_shared/config_env.py`            |
 | User-config validation                | `canyonos_core/schema/`                                         |
 | Container names                       | `controller/utils/container_names.py`                           |
 | CLI output                            | `canyonos/ui.py` (`say`, `ok`, `fail`, `warn`, `hint`)          |

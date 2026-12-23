@@ -10,7 +10,7 @@ import re
 import shlex
 import subprocess
 
-from canyonos_core.controller.utils.config_env import load_dotenv, resolve_env_file
+from canyonos_shared.config_env import load_dotenv, resolve_env_file
 from canyonos_core.controller.utils.config_specs import read_config_specs
 from canyonos_core.controller.utils.redis_client import RedisClient, hide_password
 from canyonos_core.reconciler import providers

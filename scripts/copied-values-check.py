@@ -15,11 +15,12 @@ a dict's keys stand for it beside one.
 How a name is found in each kind of file:
 
 - Python: a module-level `NAME = value`. The value may use the module's own earlier
-  names, in f-strings too, and frozenset(), set(), tuple() or list().
-- TypeScript: `const NAME = value;`, exported or not, with a number, a string, or an
-  array of them.
-- Go: `NAME = value` (a const, alone or in a block), with a number or a string, or
-  `var NAME = []string{...}`.
+  names, in f-strings too, products such as `24 * 3600`, and frozenset(), set(),
+  tuple() or list().
+- TypeScript: `const NAME = value;`, exported or not, with a number, a product of
+  numbers, a string, or an array of them.
+- Go: `NAME = value` (a const, alone or in a block), with a number, a product of
+  numbers or a string, or `var NAME = []string{...}`.
 - Shell: `NAME="value"`, or `NAME="${OVERRIDE:-value}"`, whose default is the value.
 - YAML: a dotted path of keys, `*` for every key or list item at that level; every
   value it reaches must be the same.
@@ -34,7 +35,10 @@ Values two artifacts can both import belong in canyonos_shared
 - the CLI, core's flat modules (agent_image.FLAT_SOURCES) and the rest of core each
   write the same string as a module-level constant: move it into canyonos_shared;
 - the TypeScript or Go of the CanyonOS API, the dashboard, the usage API or the
-  operator writes a canyonos_shared string: name it, and pair it below.
+  operator writes a canyonos_shared string: name it, and pair it below;
+- that TypeScript or Go gives a constant the name and value of a number in core or
+  canyonos_shared, such as `MaxObjectName` for MAX_OBJECT_NAME: pair it below, or rename
+  it when it is another limit.
 
 It reads only the files those packages ship: not tests, which pin values on purpose,
 nor YAML, shell or JSON. A string under four characters, a plain lowercase word such
@@ -44,6 +48,7 @@ counts as a copy.
 
 import ast
 import json
+import math
 import re
 import subprocess
 import sys
@@ -160,6 +165,23 @@ PAIRS = [
      f"{WORKFLOWS}/agent-base.yml", "jobs.publish.strategy.matrix.python"),
     (f"{CORE}/stub_generator.py", "IMAGE_PYTHON_VERSIONS",
      f"{WORKFLOWS}/e2e.yml", "jobs.python.strategy.matrix.python"),
+    # Limits core shares with the CanyonOS API or the operator.
+    (f"{CORE}/controller/utils/grpc_options.py", "MAX_MESSAGE_BYTES",
+     f"{API}/runtime/runtime.grpc.ts", "MAX_MESSAGE_BYTES"),
+    (f"{CORE}/controller/governance.py", "DEFAULT_MAX_INPUT_BYTES",
+     f"{API}/runtime/runtime.requests.ts", "DEFAULT_MAX_INPUT_BYTES"),
+    (f"{CORE}/controller/utils/redis_client.py", "REQUEST_KEY_TTL_SECONDS",
+     f"{API}/runtime/runtime.requests.ts", "REQUEST_KEY_TTL_SECONDS"),
+    (f"{CORE}/controller/utils/redis_memory.py", "REFUSE_RATIO",
+     f"{API}/runtime/runtime.requests.ts", "REFUSE_RATIO"),
+    (f"{CORE}/kubernetes/receiver.py", "MAX_UPLOAD_BYTES",
+     f"{API}/workflow-groups/workflow-groups.routes.ts", "MAX_UPLOAD_BYTES"),
+    (f"{CORE}/controller_status.py", "UNKNOWN_AGENT_EXIT_CODE",
+     f"{API}/workflow-groups/workflow-groups.docker.ts", "UNKNOWN_AGENT_EXIT_CODE"),
+    (f"{CORE}/controller_status.py", "UNKNOWN_AGENT_EXIT_CODE",
+     f"{API}/workflow-groups/workflow-groups.venv.ts", "UNKNOWN_AGENT_EXIT_CODE"),
+    (f"{CORE}/kubernetes/names.py", "MAX_OBJECT_NAME",
+     f"{OPERATOR}/builders/names.go", "MaxObjectName"),
 ]  # fmt: skip
 
 
@@ -177,6 +199,8 @@ def _python_value(node, names):
         return node.value
     if isinstance(node, ast.Name) and node.id in names:
         return names[node.id]
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mult):
+        return _python_value(node.left, names) * _python_value(node.right, names)
     if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
         items = [_python_value(item, names) for item in node.elts]
         return {ast.Tuple: tuple, ast.List: list, ast.Set: set}[type(node)](items)
@@ -239,8 +263,15 @@ _TOKEN = re.compile(
 )
 
 
+# A number, or a product of numbers, written in TypeScript or Go.
+_NUMBER = r"[\d_.]+(?:\s*\*\s*[\d_.]+)*"
+
+
 def _literal(source):
-    """A number, a string or an array of them, written in TypeScript or Go."""
+    """A number, a product of numbers, a string or an array of them, written in
+    TypeScript or Go."""
+    if "*" in source and re.fullmatch(_NUMBER, source):
+        return math.prod(_literal(factor) for factor in source.split("*"))
     items, stack = [], [[]]
     for match in _TOKEN.finditer(source):
         kind = match.lastgroup
@@ -515,6 +546,21 @@ def _source_strings(text):
             yield text.count("\n", 0, match.start()) + 1, match.group("body")
 
 
+# A top-level constant set to a number; Go's may be inside a const block.
+_SOURCE_NUMBERS = {
+    ".ts": rf"^(?:export\s+)?const\s+(\w+)(?:\s*:[^=\n]+)?\s*=\s*({_NUMBER})\s*;",
+    ".go": rf"^\s*(?:const\s+)?(\w+)\s*=\s*({_NUMBER})\s*(?://.*)?$",
+}
+
+
+def _source_numbers(path, text):
+    """Each constant set to a number in TypeScript or Go, with its line and value."""
+    pattern = _SOURCE_NUMBERS[".go" if path.endswith(".go") else ".ts"]
+    for match in re.finditer(pattern, text, re.M):
+        line = text.count("\n", 0, match.start(1)) + 1
+        yield line, match.group(1), _literal(match.group(2))
+
+
 def _source_files(prefixes):
     """The files under `prefixes` git tracks or would add, but those NOT_READ matches."""
     listed = subprocess.run(
@@ -530,13 +576,15 @@ def _source_files(prefixes):
 
 
 def unpaired_copies(paired):
-    """Every copy of a canyonos_shared value or function, or of a constant the CLI and
-    core both write, that no pair covers. `paired` holds the strings each file's pairs
-    read there."""
-    shared_values, shared_bodies = {}, {}
+    """Every copy of a canyonos_shared value or function, of a constant the CLI and core
+    both write, or of a number core names, that no pair covers. `paired` holds the
+    strings each file's pairs read there."""
+    shared_values, shared_bodies, numbers = {}, {}, {}
     for file in sorted((ROOT / SHARED).glob("*.py")):
         text = file.read_text(encoding="utf-8")
         for name, value in python_values(text).items():
+            if type(value) in (int, float):
+                numbers.setdefault((name, value), f"{SHARED}/{file.name}")
             for string in _strings(value):
                 if _counts(string):
                     shared_values.setdefault(string, f"{file.stem}.{name}")
@@ -551,7 +599,12 @@ def unpaired_copies(paired):
     for path in _source_files(CLI_SOURCES + CORE_SOURCES):
         if not path.endswith(".py"):
             continue
-        tree = ast.parse((ROOT / path).read_text(encoding="utf-8"))
+        text = (ROOT / path).read_text(encoding="utf-8")
+        tree = ast.parse(text)
+        if path.startswith(CORE_SOURCES):
+            for name, value in python_values(text).items():
+                if type(value) in (int, float):
+                    numbers.setdefault((name, value), path)
         for line, string in _python_strings(tree):
             if string in shared_values and string not in paired.get(path, ()):
                 failures.append(
@@ -585,6 +638,7 @@ def unpaired_copies(paired):
                 "import it on both sides"
             )
 
+    paired_names = {pair[side : side + 2] for pair in PAIRS for side in (0, 2)}
     for path in _source_files(OTHER_SOURCES):
         if not path.endswith((".ts", ".tsx", ".go")):
             continue
@@ -595,6 +649,15 @@ def unpaired_copies(paired):
                     f"{path}:{line}: {string!r} copies canyonos_shared's "
                     f"{shared_values[string]}: hold it in a constant, and pair that "
                     "with it in scripts/copied-values-check.py"
+                )
+        for line, name, value in _source_numbers(path, text):
+            snake = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name).upper()
+            number = (snake, value)
+            if number in numbers and (path, name) not in paired_names:
+                failures.append(
+                    f"{path}:{line}: {name} copies {snake} in {numbers[number]}: pair "
+                    "them in scripts/copied-values-check.py, or rename it if it is "
+                    "another limit"
                 )
     return failures
 

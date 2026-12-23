@@ -25,6 +25,7 @@ Callers use `providers/__init__.py`:
 | `providers.NAMES` | Every provider name |
 | `providers.SCHEMAS` | Each provider's schema module, by name |
 | `providers.schema(name)` | A provider's schema module for a name as `get` takes it, such as one a machine record stores |
+| `providers.on_this_machine(name)` | Whether the provider runs every agent on this machine, declaring no machines of its own |
 | `providers.RENAMED`, `providers.RENAMED_SECTIONS` | Old provider and section names, each with its new one, for the config check to name |
 
 Every provider module implements:

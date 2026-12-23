@@ -449,8 +449,8 @@ def start_metrics_collector(controller, host, user, image, redis_port, wants_gpu
 def _wait_until_reachable(address, timeout):
     """Wait until the launched container accepts TCP connections."""
     host, port = address.split(":")
-    deadline = time.time() + timeout
-    while time.time() < deadline:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
         try:
             with socket.create_connection((host, int(port)), timeout=2):
                 return True
@@ -470,9 +470,7 @@ def private_ip_for_other_machines(controller):
     None when its provider runs every agent on this machine, or when the CLI found no
     private IP."""
     provider = controller.config.get("provider", providers.DEFAULT)
-    # A provider that declares no machines has one machine: this one.
-    schema = providers.schema(provider)
-    if not (schema.MACHINE_TYPES or schema.MACHINE_PER_REPLICA):
+    if providers.on_this_machine(provider):
         return None
     return os.environ.get("CANYONOS_PRIVATE_IP") or None
 

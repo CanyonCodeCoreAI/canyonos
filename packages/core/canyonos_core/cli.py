@@ -16,9 +16,14 @@ import threading
 
 from canyonos_core import controller_status, deploy_runner, job_worker, workspace_jobs
 from canyonos_core.agent_build import normalize_requirements
-from canyonos_core.controller.utils.config_env import resolve_env_file
+from canyonos_shared.config_env import resolve_env_file
 from canyonos_core.controller.orchestrator import runtime
-from canyonos_core.deploy_progress import BUILD_FAILED
+from canyonos_core.deploy_progress import (
+    BUILD_FAILED,
+    DEPLOYING,
+    RELOAD_FAILED,
+    RELOADED,
+)
 from canyonos_core.reconciler import providers, replicas, state
 from canyonos_core.schema import (
     DEPLOYMENT_CONFIG,
@@ -207,11 +212,11 @@ def _cmd_deploy(args):
             added = controller.reload_config()
             if rebuild and added:
                 controller._wait_for_healthy(agents=added)
-            logger.info("Config reloaded.")
+            logger.info(RELOADED)
         except subprocess.CalledProcessError:
-            logger.error("Reload failed: %s", BUILD_FAILED)
+            logger.error(RELOAD_FAILED, BUILD_FAILED)
         except Exception as e:  # noqa: BLE001
-            logger.error("Reload failed: %s", e)
+            logger.error(RELOAD_FAILED, e)
 
     def _reload_handler(sig, frame):
         logger.info("Received %s, reloading config...", signal.Signals(sig).name)
@@ -233,7 +238,7 @@ def _cmd_deploy(args):
         sys.exit(1)
     _mark_images_ready(controller)
 
-    logger.info("Deploying %s", workspace)
+    logger.info(DEPLOYING, workspace)
     try:
         controller._wait_for_healthy()
     except RuntimeError as e:

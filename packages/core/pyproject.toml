@@ -52,7 +52,10 @@ dev = [
 extend = "../../pyproject.toml"
 
 [tool.ruff.lint]
-extend-select = ["TID251"]
+extend-select = ["TID251", "C901"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 25
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "canyonos_core.reconciler.providers.EC2".msg = "Use reconciler.providers.get()."
@@ -69,6 +72,8 @@ extend-select = ["TID251"]
 "canyonos_core.llm_gateway.providers.AnthropicProvider".msg = "Use llm_gateway.providers.build_registry()."
 "canyonos_core.llm_gateway.providers.OpenAIProvider".msg = "Use llm_gateway.providers.build_registry()."
 "canyonos_core.llm_gateway.providers.BedrockProvider".msg = "Use llm_gateway.providers.build_registry()."
+"yaml.load".msg = "Use schema.read_config(): it fills in ${VAR}s."
+"yaml.safe_load".msg = "Use schema.read_config(): it fills in ${VAR}s."
 
 [tool.ruff.lint.per-file-ignores]
 # The one place each interface's implementations may be imported.
@@ -77,3 +82,5 @@ extend-select = ["TID251"]
 "canyonos_core/llm_gateway/providers/**" = ["TID251"]
 # Signs gateway calls to Bedrock with boto3.
 "canyonos_core/controller/gateway_headers.py" = ["TID251"]
+# The one place core parses YAML.
+"canyonos_core/schema/yaml_lines.py" = ["TID251"]

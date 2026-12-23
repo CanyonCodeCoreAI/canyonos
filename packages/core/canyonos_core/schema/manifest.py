@@ -16,11 +16,10 @@ import yaml
 from packaging.requirements import InvalidRequirement, Requirement
 
 from canyonos_core.controller.utils.container_names import docker_name
-from canyonos_core.controller.utils.config_env import (
+from canyonos_shared.config_env import (
     ENV_REF,
     dotenv_applied,
     expand_env_value,
-    read_dotenv,
     resolve_env_file,
 )
 from canyonos_core.reconciler import providers
@@ -64,7 +63,7 @@ from canyonos_core.schema.otel_destinations import (
     duplicate_name_message,
     normalize_destination,
 )
-from canyonos_core.schema.yaml_lines import load_yaml_lines, parse_failure
+from canyonos_core.schema.yaml_lines import load_yaml_lines, parse_failure, read_config
 
 logger = logging.getLogger(__name__)
 
@@ -1004,7 +1003,7 @@ def load_deployment(workspace):
         if (
             manifest.deploy_mode == "toy"
             and manifest.target == "docker"
-            and provider != providers.DEFAULT
+            and not providers.on_this_machine(provider)
         ):
             collector.add(
                 document,
@@ -1013,7 +1012,7 @@ def load_deployment(workspace):
                 "toy runs every agent on this machine, so it needs `provider: local`",
             )
         if manifest.target == "venv" and (
-            provider != providers.DEFAULT
+            not providers.on_this_machine(provider)
             or (
                 document.get("deploy_mode") is not None
                 and manifest.deploy_mode != "toy"
@@ -1044,20 +1043,11 @@ def load_deployment(workspace):
     return manifest
 
 
-def _expanded(path, env_path):
-    """The YAML at `path`, its `${VAR}`s expanded from the `.env` at `env_path`, the
-    environment's own values winning."""
-    with open(path, encoding="utf-8") as f:
-        return expand_env_value(
-            yaml.safe_load(f), {**read_dotenv(env_path), **os.environ}
-        )
-
-
 def load_deployment_config(workspace):
     """The workflow group in `workspace` as the raw config the Global Controller acts
     on, composed as `load_deployment` composes the Manifest. Read once `load_deployment`
     has accepted it."""
-    config = _expanded(
+    config = read_config(
         os.path.join(workspace, DEPLOYMENT_CONFIG), os.path.join(workspace, ".env")
     )
     config["deploy_mode"] = str(config.get("deploy_mode", DEPLOY_MODES[0])).casefold()
@@ -1071,13 +1061,13 @@ def load_deployment_config(workspace):
     agent_specs = []
     routes = []
     for name in workflow_names(workspace):
-        workflow = _expanded(
+        workflow = read_config(
             os.path.join(workspace, name, CONFIG_PATH),
             os.path.join(workspace, name, ".env"),
         )
         scaling_path = os.path.join(workspace, name, "config", "scaling.yaml")
         scaling = (
-            _expanded(scaling_path, os.path.join(workspace, name, ".env"))
+            read_config(scaling_path, os.path.join(workspace, name, ".env"))
             if os.path.isfile(scaling_path)
             else None
         )

@@ -1,0 +1,240 @@
+# SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""Fail when core writes a metric nothing stores, sends a user to the wrong config file,
+names a provider outside the providers package, has a function nothing uses, sends a call
+that can wait forever, or times a wait with a clock that can jump. Run by `bun run check`."""
+
+import ast
+import re
+import subprocess
+import sys
+from collections import Counter
+from pathlib import Path
+
+from canyonos_core.reconciler import providers
+from canyonos_core.schema import manifest
+
+CORE = Path("packages/core/canyonos_core")
+CLI = Path("packages/cli/canyonos")
+METRICS = CORE / "schema/otel_metrics.py"
+# Writes spans and log records, whose attributes share the metrics' prefixes.
+TRACES = CORE / "controller/utils/otel_writer.py"
+CALLS = CORE / "controller/proto/local_controller.proto"
+METRIC = re.compile(r"canyonos\.(agent|machine|redis)\.[a-z_.]+")
+# These name the replica a record came from.
+ATTRIBUTES = {"canyonos.agent.name", "canyonos.agent.port"}
+# Where a function's name counts as a use of it.
+CODE = "*.py *.ts *.tsx *.go *.sh *.yml *.yaml *.toml *.json *Dockerfile*".split()
+# Python, its import system, ast visitors, http.server and mitmproxy call these by name.
+CALLED_BY_LIBRARIES = re.compile(
+    r"__\w+__|visit_\w+|do_[A-Z]+|get_code|tls_clienthello|requestheaders"
+    r"|responseheaders"
+)
+
+failures = []
+
+
+def fail(path, line, message):
+    failures.append(f"{path}:{line}: {message}")
+
+
+def strings(tree):
+    """Each string in a parsed module but its docstrings, with its node; an f-string is
+    one string, `{}` standing for each value."""
+    skipped = {
+        id(node.value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)
+    }
+    for node in ast.walk(tree):
+        if isinstance(node, ast.JoinedStr):
+            skipped |= {id(part) for part in node.values}
+            yield (
+                node,
+                "".join(
+                    part.value if isinstance(part, ast.Constant) else "{}"
+                    for part in node.values
+                ),
+            )
+        elif (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and id(node) not in skipped
+        ):
+            yield node, node.value
+
+
+def check_metrics(trees):
+    listed = {text for _, text in strings(trees[METRICS])} | ATTRIBUTES
+    for path, tree in trees.items():
+        if path == TRACES:
+            continue
+        for node, text in strings(tree):
+            if METRIC.fullmatch(text) and text not in listed:
+                fail(
+                    path,
+                    node.lineno,
+                    f"nothing stores the metric {text}: list it in {METRICS.name}",
+                )
+
+
+def check_setting_files(trees):
+    group_only = "|".join(
+        re.escape(key)
+        for key in sorted(manifest._DEPLOYMENT_KEYS - manifest._WORKFLOW_KEYS)
+    )
+    setting = re.compile(rf"(?<![\w.-])({group_only})(?::(?!//)|\.[a-z_]+)")
+    for path, tree in trees.items():
+        for node, text in strings(tree):
+            if "workflow_config.yaml" not in text or "workflow_group.yaml" in text:
+                continue
+            for key in setting.findall(text):
+                fail(
+                    path,
+                    node.lineno,
+                    f"{key} is set in workflow_group.yaml: name that file instead",
+                )
+
+
+def check_provider_names(trees):
+    names = {
+        *providers.NAMES,
+        *providers.RENAMED,
+        *providers.RENAMED_SECTIONS,
+        *(schema.SECTION for schema in providers.SCHEMAS.values()),
+    } - {None}
+
+    def named(node):
+        return isinstance(node, ast.Constant) and node.value in names
+
+    for path, tree in trees.items():
+        if path.is_relative_to(CORE / "reconciler/providers"):
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Subscript):
+                found = named(node.slice)
+            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                found = node.func.attr == "get" and any(map(named, node.args[:1]))
+            elif isinstance(node, ast.Compare) and "provider" in ast.unparse(node):
+                found = "providers.DEFAULT" in ast.unparse(node) or any(
+                    map(named, ast.walk(node))
+                )
+            else:
+                continue
+            if found:
+                fail(
+                    path,
+                    node.lineno,
+                    f"`{ast.unparse(node)}` depends on one provider: add what it needs "
+                    "to reconciler/providers/__init__.py and call that",
+                )
+
+
+def functions(tree):
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            yield node
+
+
+def check_unused(trees):
+    listed = subprocess.run(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", *CODE],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split("\0")
+    words = Counter()
+    for path in {Path(name) for name in listed if name}:
+        if path.is_file():
+            words.update(re.findall(r"\w+", path.read_text(encoding="utf-8")))
+    for path, tree in trees.items():
+        for function in functions(tree):
+            name = function.name
+            # `@app.route("/")` and the like hand the function to a library.
+            registered = any(
+                isinstance(decorator, ast.Call) for decorator in function.decorator_list
+            )
+            if (
+                words[name] == 1
+                and not registered
+                and not CALLED_BY_LIBRARIES.fullmatch(name)
+            ):
+                fail(path, function.lineno, f"nothing uses {name}: delete it")
+
+
+def check_timeouts(trees):
+    calls = re.findall(r"rpc (\w+)\(", CALLS.read_text(encoding="utf-8"))
+    for path, tree in trees.items():
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            called = ast.unparse(node.func).removesuffix(".future").rpartition(".")
+            if (
+                called[0]
+                and called[2] in calls
+                and not any(keyword.arg == "timeout" for keyword in node.keywords)
+            ):
+                fail(
+                    path,
+                    node.lineno,
+                    f"{called[2]} waits forever on a stuck replica: pass `timeout=`",
+                )
+
+
+def check_clock(trees):
+    def operands(node):
+        if isinstance(node, ast.BinOp):
+            return [node.left, node.right]
+        if isinstance(node, ast.Compare):
+            return [node.left, *node.comparators]
+        return [node]
+
+    def names(node):
+        return {part.id for part in operands(node) if isinstance(part, ast.Name)}
+
+    def reads_clock(node):
+        return "time.time()" in map(ast.unparse, operands(node))
+
+    for path, tree in trees.items():
+        for function in functions(tree):
+            times = {}
+            for node in ast.walk(function):
+                if (
+                    isinstance(node, ast.Assign)
+                    and isinstance(node.targets[0], ast.Name)
+                    and (reads_clock(node.value) or names(node.value) & times.keys())
+                ):
+                    times.setdefault(node.targets[0].id, node.lineno)
+            for node in ast.walk(function):
+                if not isinstance(node, (ast.Compare, ast.BinOp)):
+                    continue
+                timed = names(node) & times.keys()
+                if reads_clock(node) or len(timed) > 1:
+                    for name in sorted(timed):
+                        fail(
+                            path,
+                            times.pop(name),
+                            f"{function.name} times {name} with time.time(), which can "
+                            "jump: use time.monotonic()",
+                        )
+
+
+def parsed(folder):
+    return {
+        path: ast.parse(path.read_text(encoding="utf-8"))
+        for path in sorted(folder.rglob("*.py"))
+    }
+
+
+core = parsed(CORE)
+check_metrics(core)
+check_setting_files(core | parsed(CLI))
+check_provider_names(core)
+check_unused(core)
+check_timeouts(core)
+check_clock(core)
+
+for failure in failures:
+    print(failure)
+sys.exit(1 if failures else 0)

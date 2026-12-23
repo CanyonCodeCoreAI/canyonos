@@ -7,7 +7,7 @@ records a violation and returns the default."""
 import difflib
 import math
 
-from canyonos_core.controller.utils.config_env import ENV_REF, expand_env_value
+from canyonos_shared.config_env import ENV_REF, expand_env_value
 from canyonos_core.schema.errors import SchemaViolation
 from canyonos_core.schema.yaml_lines import line_of
 

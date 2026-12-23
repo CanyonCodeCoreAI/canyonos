@@ -32,6 +32,8 @@ SOCKET_TIMEOUT_SECONDS = 5
 HEALTH_CHECK_SECONDS = 15
 # How long a patient client waits out a Redis outage, from when Redis stopped answering.
 OUTAGE_WAIT_SECONDS = 180
+# How long one send to a replica may take, its own Redis outage wait included.
+SEND_TIMEOUT_SECONDS = OUTAGE_WAIT_SECONDS + 30
 # Tries after the first for a client that is not patient.
 SHORT_RETRIES = 2
 _RETRIED_ERRORS = (redis.ConnectionError, redis.TimeoutError, socket.timeout)

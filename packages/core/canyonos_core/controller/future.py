@@ -253,6 +253,7 @@ def wait_for_result(
 
 try:
     from canyonos_core.controller.utils.redis_client import (
+        SEND_TIMEOUT_SECONDS,
         RedisClient,
         impatient,
         request_clock_key,
@@ -260,6 +261,7 @@ try:
     )
 except ImportError:
     from redis_client import (
+        SEND_TIMEOUT_SECONDS,
         RedisClient,
         impatient,
         request_clock_key,
@@ -447,8 +449,6 @@ class Future(object):
                     ) from None
             raise
         self.children = []
-        # The replicas this future was passed to as an argument, which also get its value.
-        self.consumers = []
         self.calculated = False
         # Why the local controller refused the call instead of queueing it, if it did.
         self.refusal = None
@@ -626,7 +626,8 @@ class Future(object):
         request = local_controller_pb2.JsonResponse(response=json.dumps(request_data))
         try:
             self.response = call_with_retry(
-                lambda: stub.Execute(request), f"{self._lc_host}:{self._lc_port}"
+                lambda: stub.Execute(request, timeout=SEND_TIMEOUT_SECONDS),
+                f"{self._lc_host}:{self._lc_port}",
             )
             logger.debug(
                 "Submitted %s.%s (future=%s)", self.agent_name, self.method, self.id
@@ -681,23 +682,6 @@ class Future(object):
     def _key(self):
         return f"future:{self.id}"
 
-    def _children_key(self):
-        return f"future:{self.id}:children"
-
-    def _consumers_key(self):
-        return f"future:{self.id}:consumers"
-
-    def _poll_redis(self):
-        """Check Redis for a computed result and cache it locally."""
-        error = self.redis.hget(self._key(), "error")
-        if error:
-            raise AgentCallError(error)
-        result = self.redis.hget(self._key(), "result")
-        if result is not None:
-            self.result = result
-
-        return self.result
-
     def value(self, timeout=None, running_time=False):
         """Block until the result is in or `timeout` passes (see wait_for_result). The
         first call records its time on the parent's record, for the parent's span."""
@@ -750,46 +734,6 @@ class Future(object):
 
     def is_available(self):
         return self.result is not None
-
-    def _get_consumers(self):
-        return self.redis.smembers(self._consumers_key())
-
-    def _notify_consumers(self):
-        """Push this future's result to all registered consumer addresses via gRPC WriteResult."""
-        consumers = self._get_consumers()
-        if not consumers:
-            return
-        for address in consumers:
-            try:
-                if not self.result:
-                    logger.warning(
-                        "Future %s is notifying consumer %s with an empty/None result",
-                        self.id,
-                        address,
-                    )
-                channel = open_channel(address)
-                stub = local_controller_pb2_grpc.LocalControllerStub(channel)
-                payload = json.dumps({"future_id": self.id, "result": self.result})
-                request = local_controller_pb2.JsonResponse(response=payload)
-                stub.WriteResult(request)
-                logger.info(
-                    "Notified consumer %s with result for future %s", address, self.id
-                )
-            except Exception as e:
-                logger.error(
-                    "Failed to notify consumer %s for future %s: %s",
-                    address,
-                    self.id,
-                    e,
-                )
-
-    def _add_consumer(self, consumer):
-        self.consumers.append(consumer)
-        self.redis.sadd(self._consumers_key(), consumer)
-
-    def _remove_consumer(self, consumer):
-        self.consumers.remove(consumer)
-        self.redis.srem(self._consumers_key(), consumer)
 
 
 def _reset_after_fork():

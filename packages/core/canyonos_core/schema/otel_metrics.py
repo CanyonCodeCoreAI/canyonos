@@ -56,6 +56,7 @@ REDIS_SUMS = {
     "canyonos.redis.calls.refused": "{call}",
     "canyonos.redis.dropped.results": "{result}",
     "canyonos.redis.dropped.inputs": "{input}",
+    "canyonos.redis.dropped.model_responses": "{response}",
     "canyonos.redis.dropped.log_lines": "{line}",
     "canyonos.redis.dropped.bytes": "By",
 }

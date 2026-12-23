@@ -62,6 +62,12 @@ def schema(name):
     return SCHEMAS[_resolve(name)]
 
 
+def on_this_machine(name):
+    """Whether a provider runs every agent on this machine: it declares no machines."""
+    declared = schema(name)
+    return not (declared.MACHINE_TYPES or declared.MACHINE_PER_REPLICA)
+
+
 def get(name) -> ReconcilerProvider:
     """The provider module for `name`, in any casing or its renamed old name, with this
     process's controller set on it; imported on first use. Raises ValueError for an

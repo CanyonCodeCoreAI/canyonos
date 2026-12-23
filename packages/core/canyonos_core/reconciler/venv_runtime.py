@@ -13,7 +13,7 @@ from functools import partial
 from canyonos_core.agent_build import build_venvs, generate_build_contexts
 from canyonos_core.controller.controller_context import _is_local_host
 from canyonos_core.controller.utils import internal_ca
-from canyonos_core.controller.utils.config_env import read_dotenv
+from canyonos_shared.config_env import read_dotenv
 from canyonos_core.controller.utils.container_names import container_name, docker_name
 from canyonos_core.controller.utils.redis_client import PASSWORD_ENV
 from canyonos_core.llm_gateway.hooks import GATEWAY_PORT, PROXY_PORT

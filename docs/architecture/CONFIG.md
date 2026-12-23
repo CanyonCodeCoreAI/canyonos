@@ -10,7 +10,7 @@ CLI paths below are under `packages/cli/canyonos/`, and Core paths under
 | Stage                                       | Code                                                                       |
 | ------------------------------------------- | -------------------------------------------------------------------------- |
 | [Where the files are](#where-the-files-are) | CLI `constants.py`, `sync.py`                                              |
-| [Loading](#loading)                         | Core `schema/manifest.py`, `controller/utils/config_env.py`                |
+| [Loading](#loading)                         | Core `schema/manifest.py`, `canyonos_shared/config_env.py`                 |
 | [Validation](#validation)                   | Core `schema/`                                                             |
 | [Applying it](#applying-it)                 | Core `controller/controller_context.py`, `controller/global_controller.py` |
 | [Reloading](#reloading)                     | CLI `sync.py`, API `workflow-groups.apply.ts`, Core `controller_status.py` |
@@ -58,8 +58,6 @@ Every reader goes through `load_deployment_config` in `schema/manifest.py`:
 3. Name each agent `<workflow>.<agent>`, start it at its workflow's `min_replicas` from
    `scaling.yaml` (1 without a policy), give each route its workflow, and put every
    workflow's agents and routes in one config.
-
-On Kubernetes, the reader is `load_config` in `controller/utils/config_env.py`.
 
 Expansion is textual, so a reference always yields a string. That is why the schema
 allows `${VAR}` only in string fields.

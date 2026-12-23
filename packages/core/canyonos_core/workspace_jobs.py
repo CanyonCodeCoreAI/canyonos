@@ -11,11 +11,9 @@ import sys
 import tarfile
 import tempfile
 
-import yaml
-
-from canyonos_core.controller.utils.config_env import load_dotenv, read_dotenv
+from canyonos_shared.config_env import load_dotenv, read_dotenv
 from canyonos_core.graph import build_graph
-from canyonos_core.schema import CONFIG_PATH, DEPLOYMENT_CONFIG
+from canyonos_core.schema import CONFIG_PATH, DEPLOYMENT_CONFIG, read_config
 from canyonos_core.validate import (
     ERROR,
     WARNING,
@@ -152,8 +150,8 @@ def _env_warnings(workflow_dir, name):
 def _keys_in_secret(workspace):
     """Whether the workflow group in `workspace` deploys to Kubernetes with its keys in
     the `kubernetes.env_secret` Secret, which the in-cluster build reads, not its `.env`."""
-    with open(os.path.join(workspace, DEPLOYMENT_CONFIG), encoding="utf-8") as f:
-        config = yaml.safe_load(f)
+    path = os.path.join(workspace, DEPLOYMENT_CONFIG)
+    config = read_config(path, os.path.join(workspace, ".env"))
     return str(config.get("target")).casefold() == "kubernetes" and bool(
         (config.get("kubernetes") or {}).get("env_secret")
     )

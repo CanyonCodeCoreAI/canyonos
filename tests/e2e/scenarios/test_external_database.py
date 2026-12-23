@@ -242,6 +242,11 @@ def test_the_api_and_the_global_controller_write_to_that_postgres(recorder, flee
             "metrics": _external_psql(
                 recorder, f"select count(*) from otel_metrics where {of_group}"
             ),
+            "dropped model responses": _external_psql(
+                recorder,
+                f"select count(*) from otel_metrics where {of_group} "
+                "and metric_name = 'canyonos.redis.dropped.model_responses'",
+            ),
         }
 
     poll(

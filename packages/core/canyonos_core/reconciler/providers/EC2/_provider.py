@@ -357,9 +357,9 @@ def wait_for_machine(machine):
             f"EC2 machine {machine_id} never reached running: {'; '.join(reasons) or e}"
         ) from e
 
-    deadline = time.time() + cfg.get("public_ip_timeout", 120)
+    deadline = time.monotonic() + cfg.get("public_ip_timeout", 120)
     described = None
-    while time.time() < deadline:
+    while time.monotonic() < deadline:
         response = client.describe_instances(InstanceIds=[machine_id])
         for reservation in response.get("Reservations", []):
             for candidate in reservation.get("Instances", []):
@@ -377,12 +377,12 @@ def wait_for_machine(machine):
     # The control plane reaches the machine over the private IP; the public IP is only recorded.
     private_host = described["PrivateIpAddress"]
     user = _controller.config.get(_section_name(), {}).get("ssh_user", DEFAULT_SSH_USER)
-    deadline = time.time() + 120
+    deadline = time.monotonic() + 120
     while True:
         result = _controller._run_cmd(["true"], private_host, user=user)
         if result.returncode == 0:
             break
-        if time.time() >= deadline:
+        if time.monotonic() >= deadline:
             raise TimeoutError(
                 f"SSH never became ready on {user}@{private_host}: "
                 f"{(result.stderr or '').strip()}"

@@ -5,7 +5,8 @@
 on this machine, on the openrouter-providers workflow: the deploy registers the workflow
 group with it, the LLM gateway asks it before each call and applies the model and
 provider it answers, and the stop unregisters the workflow group. The cases are steps
-on one deploy: once one fails, the rest are skipped."""
+on one deploy: once one fails, the rest are skipped. The router's URL is `${ROUTER_URL}`,
+from the workflow's `.env`."""
 
 import json
 import socket
@@ -103,10 +104,13 @@ def routed(recorder, images, tmp_path_factory):
     _Router.answers.clear()
     _Router.recorder = recorder
     workflow = load_workflow("openrouter-providers")
-    directory = stage(recorder, workflow, tmp_path_factory.mktemp("router"), {})
+    url = f"http://{_host_address()}:{router.server_port}"
+    directory = stage(
+        recorder, workflow, tmp_path_factory.mktemp("router"), {"ROUTER_URL": url}
+    )
     folder = workflow_dir(directory)
     with next(directory.rglob("workflow_config.yaml")).open("a") as config:
-        config.write(f"router:\n  url: http://{_host_address()}:{router.server_port}\n")
+        config.write("router:\n  url: ${ROUTER_URL}\n")
     stop = None
     try:
         canyonos(
