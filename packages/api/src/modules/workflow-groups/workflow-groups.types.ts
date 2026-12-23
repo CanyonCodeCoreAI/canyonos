@@ -213,6 +213,14 @@ export const HealthSchema = z.object({ ok: z.boolean(), checks: z.array(HealthCh
 /** The last lines of each running replica, by replica ID, as a target reads them. */
 export const RunningReplicaLogsSchema = z.object({ logs: z.record(z.array(z.string())) });
 
+/** `logs`, and in `name` the agent or replica the stored output of the replicas is kept under:
+ * for an agent of a toy bundle, the bundle, whose replica runs all of its workflow's agents.
+ * Core's `agent-logs` answers it on Docker and venv; Kubernetes, and an older core, leave `name`
+ * out, and the stored output is then kept under the name asked for. */
+export const TargetReplicaLogsSchema = RunningReplicaLogsSchema.extend({
+  name: z.string().optional(),
+});
+
 /** `logs`, and in `stopped` the stored last lines of the replicas that stopped in the last
  * STOPPED_REPLICA_HOURS, newest first: a crashed replica's output is there after its container
  * and its machine are gone. */
@@ -418,7 +426,7 @@ export type Finishing = z.infer<typeof FinishingSchema>;
 export type HealthCheck = z.infer<typeof HealthCheckSchema>;
 export type Health = z.infer<typeof HealthSchema>;
 export type ReplicaLogs = z.infer<typeof ReplicaLogsSchema>;
-export type RunningReplicaLogs = z.infer<typeof RunningReplicaLogsSchema>;
+export type TargetReplicaLogs = z.infer<typeof TargetReplicaLogsSchema>;
 export type Fingerprints = z.infer<typeof FingerprintsSchema>;
 export type Workflow = z.infer<typeof WorkflowSchema>;
 export type Workflows = z.infer<typeof WorkflowsSchema>;

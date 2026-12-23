@@ -94,7 +94,9 @@ def _agents_at_desired(workspace):
 def agent_logs(workspace, name, tail):
     """The last `tail` lines (a number or `all`) of each replica of agent `name`, or of
     replica `name`, read in parallel; a log that can't be read gets the reason instead.
-    Raise CommandError when `name` is neither, `tail` is malformed or Redis fails."""
+    Also returns, as `name`, what their output is stored under: a toy bundle agent's
+    bundle. Raise CommandError when `name` is neither, `tail` is malformed or Redis
+    fails."""
     # It ends up in a shell command on a remote machine.
     if tail != "all" and not re.fullmatch(r"[0-9]+", tail):
         raise CommandError("tail must be a number or `all`")
@@ -103,7 +105,7 @@ def agent_logs(workspace, name, tail):
         redis_client = _deploy_redis(config)
         specs = read_config_specs(redis_client) or []
         names = [spec["name"] for spec in specs]
-        # An agent of a toy bundle writes to its bundle's replica log.
+        # An agent of a toy bundle writes to its bundle's replica log and output.
         name = next(
             (
                 s["name"]
@@ -133,7 +135,7 @@ def agent_logs(workspace, name, tail):
         replica_id: [f"Could not read the log: {error}"] if error else lines
         for replica_id, lines, error in run_in_parallel(jobs)
     }
-    return {"logs": logs}
+    return {"logs": logs, "name": name}
 
 
 def _deploy_config(workspace):

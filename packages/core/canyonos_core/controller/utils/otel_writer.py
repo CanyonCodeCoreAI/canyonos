@@ -328,7 +328,8 @@ def _output_record(replica_id, entry_id, raw, workflow_group_id, workflow_ids):
         observed_at = float(line["t"])
     except (TypeError, ValueError, KeyError):
         return None
-    # A replica's ID is `<agent>-<8 hex>`, and an agent is named `<workflow>.<agent>`.
+    # A replica's ID is `<agent>-<8 hex>`, and an agent is named `<workflow>.<agent>`; a
+    # toy bundle's replica runs as `<workflow>.toy`, so its output is kept under that.
     agent_name = replica_id.rpartition("-")[0]
     record = postgres_writer.log_record(
         {

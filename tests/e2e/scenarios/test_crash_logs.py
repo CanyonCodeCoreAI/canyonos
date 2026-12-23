@@ -3,7 +3,8 @@
 
 """A replica that dies keeps its full output: its last lines of stdout and stderr go
 through its output stream in Redis to the Global Controller, which stores them in the
-database. `canyonos logs <agent>` and the API list them after its container is gone."""
+database. `canyonos logs <agent>` and the API list them after its container is gone, also
+when the agent ran in a toy bundle's replica."""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -60,11 +61,18 @@ class CrashDeploy:
     api: Api
     workflow_group_id: str
     agent: str
+    # The agent its replicas run as: the agent, or its toy bundle.
+    replica_agent: str
 
 
-@pytest.fixture(scope="module")
-def crash_deploy(recorder, images, tmp_path_factory):
-    """A minimal workflow whose one agent kills itself when asked, with logs on."""
+@pytest.fixture(scope="module", params=[None, "toy"], ids=["default", "toy"])
+def crash_deploy(request, recorder, images, tmp_path_factory):
+    """A minimal workflow whose one agent kills itself when asked, with logs on; with
+    `deploy_mode: toy`, its agents share one replica, which stores its output under the
+    bundle's name, not the agent's."""
+    deploy_mode = request.param
+    if deploy_mode and recorder.target == "venv":
+        pytest.skip("venv runs every workflow as a toy bundle already")
     directory = stage(
         recorder, load_workflow("helloworld"), tmp_path_factory.mktemp("crash"), {}
     )
@@ -74,6 +82,8 @@ def crash_deploy(recorder, images, tmp_path_factory):
     group_config = directory / "workflow_group.yaml"
     settings = yaml.safe_load(group_config.read_text())
     settings["logs"] = True
+    if deploy_mode:
+        settings["deploy_mode"] = deploy_mode
     group_config.write_text(yaml.safe_dump(settings))
     try:
         canyonos(
@@ -86,6 +96,10 @@ def crash_deploy(recorder, images, tmp_path_factory):
             api=Api(recorder, api_url(recorder), session_api_key(recorder)),
             workflow_group_id=workflow_group_id(directory),
             agent=qualified(folder, "Workflow"),
+            replica_agent=qualified(
+                folder,
+                "toy" if deploy_mode or recorder.target == "venv" else "Workflow",
+            ),
         )
     finally:
         stop = stop_workflow_group(recorder, directory, clean=True)
@@ -120,6 +134,7 @@ def test_a_killed_replica_keeps_its_last_lines(recorder, crash_deploy):
         what="the killed replica's stored output",
     )
     assert replica_id in before, (replica_id, before)
+    assert replica_id.rpartition("-")[0] == crash_deploy.replica_agent, replica_id
     # Stored once each, stdout and stderr both, up to the line the kill cut off. Each
     # stream keeps its order; lines of the two may interleave either way.
     assert lines.count(LAST_LINE) == 1, lines

@@ -502,8 +502,10 @@ crashed replica's last lines, its traceback among them, can still be read
   and forwards them to the OTel destinations. Only then does it delete them from Redis.
   They follow the retention of every other log line.
 - `GET /logs/agents/<agent_id>`, and so `canyonos logs <agent>`, lists in `stopped` the
-  last lines of up to 5 replicas that stopped in the last 24 hours. The dashboard's log
-  views leave these lines out: they repeat what the calls log.
+  last lines of up to 5 replicas that stopped in the last 24 hours. For an agent of a toy
+  bundle, on venv or with `deploy_mode: toy`, these are its bundle's replicas, as its
+  running ones are. The dashboard's log views leave these lines out: they repeat what the
+  calls log.
 - On Kubernetes, a replica whose container restarted in place also shows its log from
   before the restart.
 

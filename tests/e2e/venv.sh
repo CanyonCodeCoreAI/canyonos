@@ -68,7 +68,6 @@ SKIP=(
   tests/e2e/scenarios/test_rerun.py
   tests/e2e/scenarios/test_two_workflows.py
   # Venv bugs.
-  tests/e2e/scenarios/test_crash_logs.py # a stopped replica's output is stored under `<workflow>.toy`, so `logs <agent>` never lists it
   tests/e2e/workflows/pr_review # the deploy returns before the agents count as up, so the first query gets DependencyDown
 )
 

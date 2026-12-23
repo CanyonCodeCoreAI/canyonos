@@ -16,7 +16,7 @@ import type {
   Health,
   RedisPasswordRotation,
   RegisteredWorkflows,
-  RunningReplicaLogs,
+  TargetReplicaLogs,
   WorkflowGroupBodyInput,
   WorkflowGroupStatus,
 } from './workflow-groups.types';
@@ -125,12 +125,15 @@ export interface WorkflowGroupTarget {
     workflow_group_id: string,
     row: WorkflowGroupRow | null
   ): Promise<RedisPasswordRotation>;
+  /** The last `tail` lines of each running replica of agent `name`, or of the one replica
+   * whose ID it is, and the name their stored output is kept under; 404 `unknown_agent` when
+   * `name` is neither. */
   agent_logs(
     workflow_group_id: string,
     row: WorkflowGroupRow | null,
     name: string,
     tail: string
-  ): Promise<RunningReplicaLogs>;
+  ): Promise<TargetReplicaLogs>;
   /** Registers the workflow group's workflows with this API, before its deploy starts;
    * `registration` is what the caller sent, which only Docker needs, and `opened` the workflow
    * groups the caller opens, out of which alone a workflow may move. */

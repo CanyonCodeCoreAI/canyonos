@@ -29,11 +29,7 @@ import { receive_archive, write_group_files } from './workflow-groups.kubernetes
 import { workflow_groups_repo } from './workflow-groups.repo';
 import { read_runtime_status } from './workflow-groups.runtime';
 import { group_dir, write_whole } from './workflow-groups.sidecar';
-import {
-  DEPLOY_PHASES,
-  HealthCheckSchema,
-  RunningReplicaLogsSchema,
-} from './workflow-groups.types';
+import { DEPLOY_PHASES, HealthCheckSchema, TargetReplicaLogsSchema } from './workflow-groups.types';
 import type { ProgressFile, StopFailure } from './workflow-groups.controller';
 import type { CoreReply } from './workflow-groups.core';
 import type { WorkflowGroupRow } from './workflow-groups.repo';
@@ -573,7 +569,7 @@ export const venv_target: WorkflowGroupTarget = {
     const unreadable = core_error(reply, EXPLAINED_FAILURE_EXIT_CODE);
     if (unreadable !== null)
       throw serviceUnavailable('workflow_groups.replicas_unreadable', unreadable);
-    return core_answer(reply, RunningReplicaLogsSchema);
+    return core_answer(reply, TargetReplicaLogsSchema);
   },
 
   /** Registers the workflow group's workflows and its Redis with this API, as

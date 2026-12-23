@@ -367,7 +367,8 @@ export async function set_finishing(
 }
 
 /** The last `tail` lines of each running replica of the agent whose ID is `agent_id`, or of the
- * one replica whose ID it is, and the stored last lines of its replicas that stopped. */
+ * one replica whose ID it is, and the stored last lines of its replicas that stopped. An agent of
+ * a toy bundle shows its bundle's replicas. */
 export async function agent_logs(
   workflow_group_id: string,
   agent_id: string,
@@ -376,8 +377,13 @@ export async function agent_logs(
   const row = await workflow_groups_repo.find(workflow_group_id);
   const { agents } = await target.report(workflow_group_id, row);
   const name = agents?.find((listed) => listed.agent_id === agent_id)?.name ?? agent_id;
-  const { logs } = await target.agent_logs(workflow_group_id, row, name, tail);
-  const stopped = await replica_output(workflow_group_id, name, Object.keys(logs), {
+  const { logs, name: stored_name = name } = await target.agent_logs(
+    workflow_group_id,
+    row,
+    name,
+    tail
+  );
+  const stopped = await replica_output(workflow_group_id, stored_name, Object.keys(logs), {
     tail,
     replicas: STOPPED_REPLICAS_SHOWN,
     since_ms: STOPPED_REPLICA_HOURS * 3_600_000,
