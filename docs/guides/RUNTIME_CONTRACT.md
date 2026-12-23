@@ -314,7 +314,7 @@ How the controllers keep and answer a question is in
 | TypedDict           | On Python 3.10 or 3.11, use `typing_extensions.TypedDict`, as LangGraph itself requires                                                                |
 | Order               | Without `?question=<id>`, questions waiting in one request are answered oldest first                                                                   |
 | Request ends first  | If the request finishes or fails before a question is answered, the waiting call raises                                                                |
-| No answer           | After an hour, the waiting call raises `TimeoutError`                                                                                                  |
+| No answer           | After the workflow's [`max_question_seconds`](#request-limits), 1 hour by default, the waiting call raises `TimeoutError`                               |
 | Long waits          | Time waiting on a person does not count toward the request's max running time, or toward a caller's wait for a `Future`. All waits together may last the workflow's max waiting time, 7 days by default; then the request fails. See [Request limits](#request-limits) |
 | Slots               | The asking agent, and every call waiting on it, keep their thread slots until the answer comes                                                         |
 | Replica loss        | If the asking replica dies while it waits, its call fails with `ReplicaRemovedError` and an answer sent afterwards is lost                             |
@@ -447,13 +447,15 @@ limits:
   max_input_mb: 20
   max_running_seconds: 3600
   max_waiting_seconds: 604800
+  max_question_seconds: 3600
 ```
 
 | Setting               | What it does                                                                                                                                  | Default          |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
 | `max_input_mb`        | The largest input a call to the workflow's route or webhook takes, in MB (1,048,576 bytes), counting its JSON arguments and `_context`. At most 50 | 20               |
 | `max_running_seconds` | How long a request may run. Time while a question waits on a person does not count: `input()`, a review gate, or a budget approval           | 3600 (1 hour)    |
-| `max_waiting_seconds` | How long all of a request's waits on a person may add up to. Each question also keeps its own wait limit                                     | 604800 (7 days)  |
+| `max_waiting_seconds` | How long all of a request's waits on a person may add up to. Each question also waits at most `max_question_seconds`                         | 604800 (7 days)  |
+| `max_question_seconds` | How long one question waits for the person's answer: `input()`, `interrupt()`, an Agents SDK approval, `ask_human` or a budget approval. Then the waiting call raises `TimeoutError`. At most `max_waiting_seconds`. A review gate keeps its own `timeout_seconds` | 3600 (1 hour) |
 | `max_reruns`          | How many times a call runs again on another replica when its replica stops first. Not set: the call fails                                    | not set (off)    |
 
 - An input over `max_input_mb` is answered `413` with `{"request_id", "error",
@@ -465,7 +467,8 @@ limits:
   `Request waited for an answer for over 7 days`. Its waiting questions are closed, and
   each waiting call raises.
 - Each setting is a positive number, and `max_reruns` a whole number. Another key under
-  `limits:` fails the deploy.
+  `limits:`, or a `max_question_seconds` over `max_waiting_seconds` (7 days when that
+  isn't set), fails the deploy.
 - A request's outcome stays in Redis for an hour after it finishes. After that, and for
   a result over 1 MB, `GET /status/<request_id>` reads it from the CanyonOS API's database.
 

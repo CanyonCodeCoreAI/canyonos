@@ -134,7 +134,7 @@ deploy, so it stays the same across reloads and redeploys.
 | Every other YAML file in each workflow's `config/`, on every machine's Redis  | `<file>:config`, `prompts:yaml`      | `_write_policies`            |
 | Each workflow's `router:`, with the workflow group's id, on every machine's Redis | `router:urls`                     | `_write_policies`            |
 | Each workflow's `max_cost_per_request` and `on_max_cost` from `llms.yaml`, where none was set through the API | `budget:max_cost_per_request`, `budget:on_max_cost` | `_write_policies` |
-| Each workflow's request limits from the `limits:` of `policy.yaml`, on every machine's Redis | `limits:max_input_bytes`, `limits:max_running_seconds`, `limits:max_waiting_seconds`, `limits:max_reruns` | `_write_policies` |
+| Each workflow's request limits from the `limits:` of `policy.yaml`, on every machine's Redis | `limits:max_input_bytes`, `limits:max_running_seconds`, `limits:max_waiting_seconds`, `limits:max_question_seconds`, `limits:max_reruns` | `_write_policies` |
 | Governance rules from `governance.yaml`, for agents none was set for through the API | `governance:config`                  | `_seed_governance`           |
 | The workflow group's id, and each workflow's name by its id                  | `controller:identity`                | `_write_identity`            |
 | The routes the CanyonOS API serves, and every webhook with its secret        | `endpoint:address`, `endpoint:webhooks` | `_apply_config`           |

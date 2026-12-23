@@ -2,12 +2,15 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """A workflow group's Redis stays bounded: a request ends after its workflow's max
-running time, but time spent waiting on a person does not count; an input over the max
-input size is refused and recorded without the input; every key a request writes
-expires on its own; and a request's outcome leaves Redis an hour after cleanup.
+running time, but time spent waiting on a person does not count; a question stops
+waiting after the workflow's max question time; an input over the max input size is
+refused and recorded without the input; every key a request writes expires on its own;
+and a request's outcome leaves Redis an hour after cleanup. A max question time over
+the max waiting time is refused.
 
-The short running time comes from the workflow's own policy.yaml (`limits:`), the
-setting a workflow uses in production, so no environment override is needed."""
+The short running and question times come from the workflow's own policy.yaml
+(`limits:`), the setting a workflow uses in production, so no environment override is
+needed."""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,6 +33,7 @@ from ..harness import (
     stage,
     stop_workflow_group,
     submit,
+    workflow_config_dir,
     workflow_dir,
     workflow_group_redis,
 )
@@ -39,6 +43,8 @@ from ..workflows import load_workflow
 MAX_RUNNING_SECONDS = 5
 # How long the slow request runs: past MAX_RUNNING_SECONDS, then it would succeed.
 SLOW_SECONDS = 30
+# The workflow's max question time, short so a test can wait it out.
+MAX_QUESTION_SECONDS = 90
 # The default max input size, which this workflow does not change.
 MAX_INPUT_BYTES = 20 * 1024 * 1024
 # A day: the most any key a request writes lives (redis_client.REQUEST_KEY_TTL_SECONDS).
@@ -58,12 +64,18 @@ class Workflow:
             return {{"slept": True}}
         if query == "pause":
             return {{"answer": input("{QUESTION}")}}
+        if query == "unanswered":
+            try:
+                return {{"answer": input("{QUESTION}")}}
+            except TimeoutError as error:
+                return {{"timed_out": str(error)}}
         return {{"size": len(query)}}
 '''
 POLICY = f"""\
 rules: []
 limits:
   max_running_seconds: {MAX_RUNNING_SECONDS}
+  max_question_seconds: {MAX_QUESTION_SECONDS}
 """
 
 
@@ -76,7 +88,8 @@ class LimitsDeploy:
 
 @pytest.fixture(scope="module")
 def limits_deploy(recorder, images, tmp_path_factory):
-    """A minimal workflow whose policy.yaml sets a short max running time."""
+    """A minimal workflow whose policy.yaml sets a short max running and question
+    time."""
     directory = stage(
         recorder,
         load_workflow("helloworld"),
@@ -103,6 +116,32 @@ def limits_deploy(recorder, images, tmp_path_factory):
 def _status(recorder, deploy, request_id):
     url = f"{deploy.endpoint.url}/status/{request_id}"
     return http(recorder, "GET", url, headers=deploy.endpoint.headers).json()
+
+
+def _asked(recorder, deploy, request_id):
+    """The request's `/status` once it asks its question."""
+
+    def asking():
+        status = _status(recorder, deploy, request_id)
+        return status if status["status"] == "input_required" else None
+
+    return poll(
+        asking,
+        timeout=120,
+        interval=1,
+        what=f"{request_id} to ask its question",
+    )
+
+
+def _sync(recorder, deploy):
+    """`canyonos sync --json` of the workflow's folder, unchecked."""
+    return canyonos(
+        recorder,
+        ["sync", str(workflow_dir(deploy.directory)), "--json"],
+        cwd=deploy.directory,
+        timeout=300,
+        check=False,
+    )
 
 
 def _root(store, request_id):
@@ -155,14 +194,7 @@ def test_time_waiting_on_a_person_does_not_count(recorder, limits_deploy):
     store = limits_deploy.store
     endpoint = limits_deploy.endpoint
     request_id = submit(recorder, endpoint, "pause")
-    poll(
-        lambda: (
-            _status(recorder, limits_deploy, request_id)["status"] == "input_required"
-        ),
-        timeout=120,
-        interval=1,
-        what=f"{request_id} to ask its question",
-    )
+    _asked(recorder, limits_deploy, request_id)
 
     # Keys the request wrote expire on their own, within a day.
     root_id = store.get(f"request:{request_id}:future")
@@ -192,7 +224,7 @@ def test_time_waiting_on_a_person_does_not_count(recorder, limits_deploy):
         "result": {"answer": "late"},
     }, status
 
-    # Once cleaned up, the outcome stays an hour, then /status reads the dashboard.
+    # Once cleaned up, the outcome stays an hour, then /status reads the database.
     result_key = f"request:{request_id}:result"
     poll(
         lambda: (
@@ -207,6 +239,55 @@ def test_time_waiting_on_a_person_does_not_count(recorder, limits_deploy):
     assert store.zscore("request:open", request_id) is None
     assert not store.exists(f"request:{request_id}:clock")
     assert _expires_within(store, f"request:{request_id}:locked", 3600)
+
+
+def test_a_question_stops_waiting_after_its_max_question_time(recorder, limits_deploy):
+    """input() waits for its answer the workflow's max_question_seconds, not the
+    default hour, then raises TimeoutError naming it."""
+    request_id = submit(recorder, limits_deploy.endpoint, "unanswered")
+    [question] = _asked(recorder, limits_deploy, request_id)["questions"]
+    waited_ms = question["expires_at"] - question["asked_at"]
+    assert abs(waited_ms - MAX_QUESTION_SECONDS * 1000) <= 1000, question
+
+    status = finished(
+        recorder,
+        limits_deploy.endpoint,
+        request_id,
+        timeout=MAX_QUESTION_SECONDS + 60,
+    )
+    assert status == {
+        "request_id": request_id,
+        "status": "done",
+        "result": {
+            "timed_out": (
+                f"The person did not answer within {MAX_QUESTION_SECONDS} seconds"
+            )
+        },
+    }, status
+
+
+def test_a_max_question_time_over_the_max_waiting_time_is_refused(
+    recorder, limits_deploy
+):
+    # The copy the workflow group's record keeps since the deploy, which a sync uploads.
+    policy = workflow_config_dir(workflow_dir(limits_deploy.directory)) / "policy.yaml"
+    policy.write_text(
+        "rules: []\nlimits:\n  max_waiting_seconds: 600\n  max_question_seconds: 601\n"
+    )
+    try:
+        refused = _sync(recorder, limits_deploy)
+    finally:
+        policy.write_text(POLICY)
+        # The refused reload left the deploy as it was, so syncing back changes nothing.
+        restored = _sync(recorder, limits_deploy)
+    assert refused.code == 1, refused.output
+    result = refused.json()
+    assert result["ok"] is False and result["code"] == "reload_failed", refused.stdout
+    expected = (
+        "limits.max_question_seconds can be at most limits.max_waiting_seconds (600)"
+    )
+    assert expected in " ".join(result["errors"]), refused.stdout
+    assert restored.json()["ok"] is True, restored.stdout
 
 
 def test_an_input_over_the_max_input_size_is_refused_and_recorded(

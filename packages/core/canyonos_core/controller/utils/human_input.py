@@ -18,16 +18,17 @@ import time
 
 try:
     import canyonos_core.controller.canyonos_context as canyonos_context
+    from canyonos_core.controller import governance
     from canyonos_core.controller.future import AgentCallError, Future
 except ImportError:
     import canyonos_context
+    import canyonos_governance as governance
     from future import AgentCallError, Future
 from canyonos_shared.endpoint import PERSON_AGENT_NAME
 from canyonos_shared.failure_codes import REVIEW_REJECTED, REVIEW_TIMED_OUT
 
 logger = logging.getLogger(__name__)
 
-QUESTION_TIMEOUT_SECONDS = 3600
 # The answer a review question takes, as `_approval` reads it.
 APPROVAL_SCHEMA = {"approve": "bool", "message": "str | None"}
 # How much of one argument's JSON text a review question shows; the rest is cut.
@@ -62,10 +63,14 @@ def ask_human(question, input_schema):
         raise RuntimeError(
             "ask_human() needs a request: it asks the person who sent it"
         )
+    workflow = canyonos_context.get_current_agent().split(".", 1)[0]
+    timeout = governance.question_limit(Future.redis.client, workflow)
     try:
-        return _ask(question, input_schema, QUESTION_TIMEOUT_SECONDS)
+        return _ask(question, input_schema, timeout)
     except TimeoutError:
-        raise TimeoutError("The person did not answer within an hour") from None
+        raise TimeoutError(
+            f"The person did not answer within {governance.duration_text(timeout)}"
+        ) from None
 
 
 def _answer(question, input_schema, read):

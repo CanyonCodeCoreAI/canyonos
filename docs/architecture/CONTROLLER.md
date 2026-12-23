@@ -734,10 +734,11 @@ on `request:<request_id>:waiting` in the main Redis, as
 
 Each request may run for its workflow's max running time, 1 hour by default. Time while
 a question waits on a person does not count: `input()`, a review gate, or a budget
-approval. Each question keeps its own wait limit. All the time a request waits on a
-person may add up to its workflow's max waiting time, 7 days by default. A workflow sets
-both in the `limits:` of its `policy.yaml`
-([Request limits](../guides/RUNTIME_CONTRACT.md#request-limits)).
+approval. Each question waits at most its workflow's max question time, 1 hour by
+default, and a review gate its own `timeout_seconds`. All the time a request waits on a
+person may add up to its workflow's max waiting time, 7 days by default, which is also
+the most a question may wait. A workflow sets these in the `limits:` of its
+`policy.yaml` ([Request limits](../guides/RUNTIME_CONTRACT.md#request-limits)).
 
 - The CanyonOS API adds each request to `request:open` when it sends it.
 - At each poll, the Global Controller's cleanup thread checks every open request
@@ -881,7 +882,7 @@ The keys another component or a contributor needs. The Reconciler's are in
 | `controller:<host>:<port>:status`, `:metrics`, `:draining`        | replica status, heartbeat and counters (`canyonos.agent.results.dropped` among them), drain flag | deleted when the replica is removed; heartbeat every `CANYONOS_POLL_INTERVAL` (5 s) |
 | `replica:<replica_id>:output`                                    | a stream of the replica's stdout and stderr lines not stored yet, at most 5,000. The process the agent's container starts runs the Local Controller as a child and appends each line once a second, and the last ones after the child stops, even on a crash ([Replica output](#replica-output)) | the Global Controller deletes each line once the CanyonOS API's database took it; expires 24 h after its last write |
 | `replica_failures:<agent>`                                        | the agent's last 50 replica failures, newest first, each `{"at", "replica_id", "reason"}` (`at` in epoch seconds): written by a replica that gives up, and by the Reconciler for one that stopped reporting or ran on another machine; the CanyonOS API reports the last hour | expires a day after its last write |
-| `limits:max_input_bytes`, `limits:max_running_seconds`, `limits:max_waiting_seconds` | each workflow's request limits from the `limits:` of its `policy.yaml`, by workflow name, on every machine's Redis | rewritten on each config publish |
+| `limits:max_input_bytes`, `limits:max_running_seconds`, `limits:max_waiting_seconds`, `limits:max_question_seconds`, `limits:max_reruns` | each workflow's request limits from the `limits:` of its `policy.yaml`, by workflow name, on every machine's Redis | rewritten on each config publish |
 | `future:<future_id>`, `:children`, `:consumers`, `:logs`          | one call's record, the replicas waiting on it, and its logs. A root future in the main Redis also has `taken_by` and `taken_started_at`: the address of the replica that took it and that replica's process start time. In a workflow with `max_reruns`, a child call has them too, in the Redis of the machine that runs it | deleted at cleanup; expires 24 h after its first write |
 | `future:<future_id>:model`                                        | the model responses a call in a workflow with `max_reruns` keeps for a rerun, with its `request_id` and their `bytes` ([Running a call again](#running-a-call-again)) | deleted when the call stores its result, at cleanup, or when Redis is nearly full; expires 24 h after its first write |
 | `request:<request_id>:futures`, `:context`, `:future`, `:waiting` | a request's futures, context, root future and open questions. `:waiting` is in the main Redis. Each entry is `{"future_id", "question", "asked_at", "expires_at", "agent", "address"}`, times in epoch ms. `address` is the asking replica's address, where the answer goes ([Answering a question](#answering-a-question)) | deleted at cleanup; expires 24 h after its first write, renewed while the request is open |

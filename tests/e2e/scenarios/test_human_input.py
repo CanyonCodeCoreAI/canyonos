@@ -78,7 +78,8 @@ class Workflow:
 '''
 # The shortest time a review gate allows, so a review nobody answers ends soon.
 REVIEW_TIMEOUT_SECONDS = 60
-# How long input() waits for its answer.
+# How long input() waits for its answer: the default, as this workflow's policy.yaml
+# sets no max_question_seconds.
 QUESTION_TIMEOUT_SECONDS = 3600
 # Every call to HelloAgent waits for a reviewer in REVIEWERS; Workflow's do not.
 GOVERNANCE = f"""\

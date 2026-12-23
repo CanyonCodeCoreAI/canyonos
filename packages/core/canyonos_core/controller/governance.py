@@ -33,6 +33,8 @@ REVIEWERS_MAX_LENGTH = 100
 MAX_INPUT_BYTES_KEY = "limits:max_input_bytes"
 MAX_RUNNING_SECONDS_KEY = "limits:max_running_seconds"
 MAX_WAITING_SECONDS_KEY = "limits:max_waiting_seconds"
+# How long one question waits for the person's answer, at most max_waiting_seconds.
+MAX_QUESTION_SECONDS_KEY = "limits:max_question_seconds"
 # How many times a call its replica could not finish reruns elsewhere; unset, it fails.
 MAX_RERUNS_KEY = "limits:max_reruns"
 DEFAULT_MAX_INPUT_BYTES = 20 * 1024 * 1024
@@ -40,11 +42,13 @@ DEFAULT_MAX_INPUT_BYTES = 20 * 1024 * 1024
 MAX_INPUT_MB_CEILING = 50
 DEFAULT_MAX_RUNNING_SECONDS = 3600
 DEFAULT_MAX_WAITING_SECONDS = 7 * 24 * 3600
+DEFAULT_MAX_QUESTION_SECONDS = 3600
 # Each `limits:` setting: its Redis hash and its unit in bytes or seconds.
 LIMIT_SETTINGS = {
     "max_input_mb": (MAX_INPUT_BYTES_KEY, 1024 * 1024),
     "max_running_seconds": (MAX_RUNNING_SECONDS_KEY, 1),
     "max_waiting_seconds": (MAX_WAITING_SECONDS_KEY, 1),
+    "max_question_seconds": (MAX_QUESTION_SECONDS_KEY, 1),
     "max_reruns": (MAX_RERUNS_KEY, 1),
 }
 WHOLE_NUMBER_LIMITS = ("max_reruns",)
@@ -54,8 +58,8 @@ logger = logging.getLogger(__name__)
 
 def parse_limits(document, path):
     """The `limits:` of a workflow's policy.yaml as {Redis hash: value}, in bytes or
-    seconds. Raises ValueError naming the setting when one is unknown or not a positive
-    number."""
+    seconds. Raises ValueError naming the setting when one is unknown, not a positive
+    number, or over its ceiling."""
     limits = document.get("limits") if isinstance(document, dict) else None
     if limits is None:
         return {}
@@ -78,6 +82,14 @@ def parse_limits(document, path):
             )
         key, unit = LIMIT_SETTINGS[name]
         parsed[key] = max(1, round(value * unit))
+    max_question = parsed.get(MAX_QUESTION_SECONDS_KEY)
+    max_waiting = parsed.get(MAX_WAITING_SECONDS_KEY, DEFAULT_MAX_WAITING_SECONDS)
+    if max_question is not None and max_question > max_waiting:
+        set_by = "" if MAX_WAITING_SECONDS_KEY in parsed else ", its default"
+        raise ValueError(
+            f"{path}: limits.max_question_seconds can be at most "
+            f"limits.max_waiting_seconds ({max_waiting}{set_by})"
+        )
     return parsed
 
 
@@ -90,6 +102,19 @@ def workflow_limit(redis, key, workflow, default):
     except Exception as exc:
         logger.warning("Using the default for %s: %s", key, exc)
         return default
+
+
+def question_limit(redis, workflow):
+    """How long one question of `workflow` waits for the person's answer, in seconds:
+    its max question time, at most its max waiting time. `redis` is a redis-py client."""
+    return min(
+        workflow_limit(
+            redis, MAX_QUESTION_SECONDS_KEY, workflow, DEFAULT_MAX_QUESTION_SECONDS
+        ),
+        workflow_limit(
+            redis, MAX_WAITING_SECONDS_KEY, workflow, DEFAULT_MAX_WAITING_SECONDS
+        ),
+    )
 
 
 def size_text(size_bytes):

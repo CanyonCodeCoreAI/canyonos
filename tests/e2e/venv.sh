@@ -170,7 +170,7 @@ for suite in "${queue[@]}"; do
   echo "==> $suite"
   # The first deploy starts the CanyonOS API, which two deploys at once would both start.
   if [[ $suite == "${queue[0]}" ]]; then
-    until curl -sf "http://127.0.0.1:$(jq -r .port "$HOME/.canyonos/venv/api.json" 2>/dev/null)/v1/healthz" >/dev/null 2>&1; do
+    until curl -sf "http://127.0.0.1:$(jq -r .port "$HOME/.canyonos/venv/api.json" 2>/dev/null)/v1/readyz" >/dev/null 2>&1; do
       [[ -n $(jobs -rp) ]] || break
       sleep 1
     done
