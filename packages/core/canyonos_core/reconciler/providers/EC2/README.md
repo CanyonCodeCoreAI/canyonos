@@ -133,8 +133,11 @@ on `ImportKeyPair`; without that the key pair is imported untagged.
 
 ## [OPTIONAL] Creating your own AMI
 
-We have provided our own base AMI_ID: ami-0101d5f2a2a9cd55c. You need to be in `us-east-1` to use our AMI. If you want to create your own, the ami you create just needs to have docker and zstd installed. The commands to install it are below.
-If using a different AMI base than Ubuntu, you will need to change the ssh_user manually.
+Without an `ami_id`, machines launch from our own base AMI, `DEFAULT_AMI_ID` in
+[`canyonos_shared/ec2.py`](../../../../shared/canyonos_shared/ec2.py). You need to be in
+`us-east-1` to use it. If you want to create your own, it just needs to have Docker and
+`zstd` installed. The commands to install them are below. If your AMI isn't based on
+Ubuntu, set `ssh_user` to its SSH user.
 
 ```bash
 
