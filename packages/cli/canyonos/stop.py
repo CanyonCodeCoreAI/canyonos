@@ -11,7 +11,7 @@ import os
 import shutil
 from dataclasses import replace
 
-from canyonos import deployment, selection, ui
+from canyonos import deployment, records, selection, ui
 from canyonos.api import (
     UNKNOWN_WORKFLOW_GROUP,
     ApiError,
@@ -531,10 +531,7 @@ def stop_all(remove_everything=False, dry_run=False):
     uninstall. The CanyonOS API stops each Global Controller, so the stack goes last,
     and stays when one could not be stopped. Returns True when everything was
     removed. `dry_run` only reports what would be."""
-    try:
-        deployments = os.listdir(deployment.deployments_dir())
-    except FileNotFoundError:
-        deployments = []
+    deployments = records.names()
     ui.json_result["workflow_groups"] = deployments
     if dry_run:
         return _report_all(deployments, remove_everything)

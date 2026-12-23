@@ -16,6 +16,11 @@ from pathlib import Path
 import yaml
 
 from canyonos import env, ui
+from canyonos.docker_cmd import (
+    DOCKER_CLEANUP_TIMEOUT,
+    DOCKER_QUICK_TIMEOUT,
+    run_docker,
+)
 from canyonos.errors import CommandError
 from canyonos.forwards import close_forwards_to
 from canyonos.kubectl import ADMIN_ACCOUNT, kubectl
@@ -174,9 +179,10 @@ def _run(argv, *, input_text=None, timeout=600, what=None):
             errors="replace",
             timeout=timeout,
         )
-    except FileNotFoundError:
+    except OSError as error:
         raise CommandError(
-            f"{argv[0]} is not installed or not on PATH: {TOOL_HINTS[argv[0]]}",
+            f"{argv[0]} is not installed, not on PATH or can't run on this machine "
+            f"({error.strerror}): {TOOL_HINTS[argv[0]]}",
             "tool_missing",
         ) from None
     except subprocess.TimeoutExpired:
@@ -203,13 +209,12 @@ def _require_tools(engine=KIND):
     for tool, hint in hints.items():
         try:
             subprocess.run([tool, "version"], capture_output=True, timeout=30)
-        except (FileNotFoundError, subprocess.TimeoutExpired):
+        except (OSError, subprocess.TimeoutExpired):
             raise CommandError(f"{tool} is needed: {hint}", "tool_missing") from None
-    info = subprocess.run(
+    info = run_docker(
         ["docker", "info", "--format", "{{.NCPU}} {{.MemTotal}}"],
-        capture_output=True,
-        text=True,
         timeout=60,
+        action="Checking Docker",
     )
     if info.returncode:
         raise CommandError(
@@ -679,14 +684,18 @@ def teardown(answers):
     if answers.all:
         for registry in (REGISTRY_NAME, registry_name(K3D, name)):
             if dry_run:
-                found = subprocess.run(
-                    ["docker", "container", "inspect", registry], capture_output=True
+                found = run_docker(
+                    ["docker", "container", "inspect", registry],
+                    timeout=DOCKER_QUICK_TIMEOUT,
+                    action=f"Looking for the registry {registry}",
                 )
                 if found.returncode == 0:
                     ui.would_remove(f"registry {registry} and the images in it")
                 continue
-            removed = subprocess.run(
-                ["docker", "rm", "-f", registry], capture_output=True
+            removed = run_docker(
+                ["docker", "rm", "-f", registry],
+                timeout=DOCKER_CLEANUP_TIMEOUT,
+                action=f"Removing the registry {registry}",
             )
             if removed.returncode == 0:
                 ui.ok(f"Removed the registry {registry}")

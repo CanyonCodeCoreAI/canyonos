@@ -379,6 +379,31 @@ def test_deploy_refuses_a_workflow_group_id_that_is_not_a_lowercase_uuid(
     assert "Docker" not in output
 
 
+@pytest.mark.parametrize(
+    ("content", "error"),
+    [
+        (b"target: docker # caf\xe9\n", "is not UTF-8 text"),
+        (b"target: [docker\n", "not valid YAML"),
+    ],
+    ids=["not-utf-8", "not-yaml"],
+)
+def test_a_first_deploy_names_a_workflow_group_yaml_it_cannot_read(
+    cli_case: CliCase, content: bytes, error: str
+):
+    _workflow(cli_case.cwd / "echo")
+    seed = cli_case.cwd / "workflow_group.yaml"
+    seed.write_bytes(content)
+
+    result = _deploy(cli_case, "echo", "--yes", "--json", docker=False)
+
+    assert result.returncode == 1, _said(result)
+    report = json.loads(result.stdout)
+    assert report["code"] == "invalid_input", report
+    [reason] = report["errors"]
+    assert reason.startswith(str(seed)) and error in reason, report
+    assert _records(cli_case) == []
+
+
 def test_serve_without_a_docker_engine_stops(cli_case: CliCase):
     result = cli_case.run_cli(["serve"], timeout=60, env=NO_DOCKER)
 

@@ -375,7 +375,7 @@ def stop_all(dry_run):
     if not API_JSON.exists():
         return True
     if dry_run:
-        for name in os.listdir(deployment.deployments_dir()):
+        for name in records.names():
             if records.target(name) == "venv":
                 ui.json_result["workflow_groups"].append(name)
                 ui.would_remove(f"workflow group {name} and its replicas")

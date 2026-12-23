@@ -106,8 +106,7 @@ def _kv_table(title, data):
 def _run_view_config():
     config_path = existing_config_path()
 
-    with open(config_path, encoding="utf-8") as f:
-        config = yaml.safe_load(f) or {}
+    config = load_yaml(config_path, yaml.safe_load) or {}
 
     if config.get("otel"):
         ui.console.print(_otel_table(config["otel"]))
@@ -280,8 +279,7 @@ def _run_change_config():
     config_path = existing_config_path()
 
     yaml_rt = round_trip_yaml()
-    with open(config_path, encoding="utf-8") as f:
-        data = yaml_rt.load(f)
+    data = load_yaml(config_path, yaml_rt.load)
 
     if not data:
         ui.warn("Config is empty; nothing to change.")

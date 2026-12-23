@@ -52,10 +52,16 @@ def kubectl(args, *, input_text=None, check=True, timeout=120):
             errors="replace",
             timeout=timeout,
         )
-    except FileNotFoundError:
+    except OSError as error:
         raise CommandError(
-            "kubectl is not installed or not on PATH: https://kubernetes.io/docs/tasks/tools/",
+            "kubectl is not installed, not on PATH or can't run on this machine "
+            f"({error.strerror}): https://kubernetes.io/docs/tasks/tools/",
             "tool_missing",
+        ) from None
+    except subprocess.TimeoutExpired:
+        raise CommandError(
+            f"kubectl {describe_kubectl(args)} timed out after {timeout}s.",
+            "unreachable",
         ) from None
     if check and result.returncode:
         raise CommandError(

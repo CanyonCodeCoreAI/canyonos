@@ -23,7 +23,7 @@ from urllib.parse import quote, urlsplit
 import pytest
 import yaml
 
-from .harness import CliCase, workflow_config_dir
+from .harness import CliCase, short_waits, workflow_config_dir
 
 WORKFLOW_GROUP_ID = "5c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f"
 NAMESPACE = "team-a"
@@ -48,13 +48,16 @@ MANIFEST = "agents:\n  - name: Echo\n    entrypoint: agents/echo.py\n"
 CODE = "class Echo:\n    pass\n"
 WORKFLOW_ENV = "ECHO_GREETING=hi\n"
 FAKE_KUBECTL = """\
-import json, os, sys
+import json, os, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 here = os.environ["FAKE_KUBECTL_DIR"]
 args = sys.argv[1:]
 with open(os.path.join(here, "kubectl.jsonl"), "a") as log:
     log.write(json.dumps(args) + "\\n")
+hangs = os.path.join(here, "hangs")
+if os.path.exists(hangs) and " ".join(args).startswith(open(hangs).read()):
+    time.sleep(600)
 if args[:2] == ["config", "view"]:
     user_path = os.path.join(here, "user.json")
     if os.path.exists(user_path):
@@ -500,6 +503,62 @@ def test_a_context_without_a_token_fails_and_says_so(cli_case: CliCase):
 
 
 @pytest.mark.parametrize(
+    ("command", "step"),
+    [("status", "config current-context"), ("query", "get svc/canyonos-api")],
+)
+def test_a_kubectl_that_hangs_fails_the_command_and_is_named(
+    cli_case: CliCase, close_forwards, command: str, step: str
+):
+    environment, records = _kubernetes_group(cli_case, UNKNOWN_GROUP)
+    (records / "hangs").write_text(step)
+    environment |= short_waits(cli_case, "kubectl")
+
+    result = cli_case.run_cli([command, "--json"], env=environment, timeout=60)
+
+    assert result.returncode == 1, _said(result)
+    report = json.loads(result.stdout)
+    assert report["ok"] is False and report["code"] == "unreachable", report
+    assert f"kubectl {step} timed out after 120s" in _said(result), report
+
+
+@pytest.mark.parametrize("command", ["status", "query"])
+def test_a_kubectl_that_is_no_program_fails_the_command_and_is_named(
+    cli_case: CliCase, command: str
+):
+    environment, _ = _kubernetes_group(cli_case, UNKNOWN_GROUP)
+    bin_dir = cli_case.root / "bin"
+    (bin_dir / "kubectl").write_text("no program\n")
+    environment["PATH"] = str(bin_dir)
+
+    result = cli_case.run_cli([command, "--json"], env=environment, timeout=60)
+
+    assert result.returncode == 1, _said(result)
+    report = json.loads(result.stdout)
+    assert report["ok"] is False and report["code"] == "tool_missing", report
+    assert (
+        "kubectl is not installed, not on PATH or can't run on this machine "
+        "(Exec format error)" in _said(result)
+    ), report
+
+
+# On PATH and executable, but not a program.
+JUNK_LOGIN_PLUGIN = "junk-login-plugin"
+
+
+def _login_plugin(command: str) -> dict:
+    """A kubeconfig user that signs in with the login plugin `command`, as `kubectl
+    config view` shows it."""
+    return {
+        "exec": {
+            "apiVersion": "client.authentication.k8s.io/v1",
+            "command": command,
+            "args": None,
+            "env": None,
+        }
+    }
+
+
+@pytest.mark.parametrize(
     ("user", "no_api", "code", "error"),
     [
         (None, True, "canyonos_missing", "CanyonOS isn't installed on the cluster"),
@@ -509,8 +568,28 @@ def test_a_context_without_a_token_fails_and_says_so(cli_case: CliCase):
             "failed",
             "signs in without a token",
         ),
+        (
+            _login_plugin("e2e-login-plugin"),
+            False,
+            "tool_missing",
+            "kubectl's login plugin e2e-login-plugin is not installed",
+        ),
+        (_login_plugin("/"), False, "tool_missing", "(Permission denied)"),
+        (
+            _login_plugin(JUNK_LOGIN_PLUGIN),
+            False,
+            "tool_missing",
+            f"kubectl's login plugin {JUNK_LOGIN_PLUGIN} is not installed, not on PATH "
+            "or can't run on this machine (Exec format error)",
+        ),
     ],
-    ids=["no-canyonos", "no-token"],
+    ids=[
+        "no-canyonos",
+        "no-token",
+        "no-login-plugin",
+        "login-plugin-is-a-folder",
+        "login-plugin-is-no-program",
+    ],
 )
 def test_test_json_reports_why_it_could_not_reach_the_cluster(
     cli_case: CliCase,
@@ -521,9 +600,13 @@ def test_test_json_reports_why_it_could_not_reach_the_cluster(
     error: str,
 ):
     """`canyonos query --json` that fails before it queries anything still prints one
-    JSON object, with the failure's code: its own for a cluster without CanyonOS, and
-    `failed` for a kubectl context it can't sign in with."""
+    JSON object, with the failure's code: its own for a cluster without CanyonOS,
+    `failed` for a kubectl context it can't sign in with, and `tool_missing` for one
+    whose login plugin isn't installed or can't run."""
     environment, records = _kubernetes_group(cli_case, UNKNOWN_GROUP, user=user)
+    junk = cli_case.root / "bin" / JUNK_LOGIN_PLUGIN
+    junk.write_text("no program\n")
+    junk.chmod(0o755)
     if no_api:
         (records / "no-api").write_text("")
 
@@ -618,6 +701,29 @@ def _uploaded(records: Path, config: Path) -> dict[str, str]:
         }
     path.unlink()
     return files
+
+
+def test_a_deploy_names_an_env_file_that_is_not_utf_8(
+    cli_case: CliCase, close_forwards
+):
+    environment, records = _kubernetes_group(
+        cli_case, {"GET": [200, APPLIED], "PUT": [200, UPLOADED]}
+    )
+    _workflow(cli_case.cwd / "alpha")
+    (cli_case.cwd / ".env").write_bytes(b"NAME=caf\xe9\n")
+
+    result = cli_case.run_cli(
+        ["deploy", "alpha", "--yes", "--detach", "--json"],
+        env=environment,
+        timeout=60,
+    )
+
+    assert result.returncode == 1, _said(result)
+    report = json.loads(result.stdout)
+    assert report["code"] == "invalid_input", report
+    assert ".env is not UTF-8 text" in _said(result), report
+    requests = _lines(records / "requests.jsonl")
+    assert not [r for r in requests if r["method"] == "PUT"], requests
 
 
 def test_a_deploy_uploads_the_config_the_workflow_group_s_record_keeps(

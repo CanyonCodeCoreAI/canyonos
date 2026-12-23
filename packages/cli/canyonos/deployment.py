@@ -193,7 +193,7 @@ def configured_target(config_path=None):
             config = yaml.safe_load(f)
     except FileNotFoundError:
         return "docker"
-    except (OSError, yaml.YAMLError) as error:
+    except (OSError, ValueError, yaml.YAMLError) as error:
         raise CommandError(f"Could not read {config_path}: {error}") from None
     config = config if isinstance(config, dict) else {}
     value = config.get("target")

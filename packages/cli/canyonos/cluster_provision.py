@@ -259,18 +259,23 @@ def install_canyonos(cluster, chart_version, values=()):
     the cluster, with `values` (Helm `--set` arguments) added, and Helm waiting until
     the operator, the builder and the CanyonOS API are ready. Run again, it upgrades it."""
     helm = tools.path(tools.HELM)
-    result = subprocess.run(
-        [str(helm), "upgrade", "--install", "canyonos", CHART,
-         "--version", chart_version, "--kube-context", cluster.context,
-         "--namespace", CANYONOS_NAMESPACE, "--create-namespace", "--take-ownership",
-         "--wait", "--timeout", "15m", *values],
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=1200,
-    )  # fmt: skip
+    try:
+        result = subprocess.run(
+            [str(helm), "upgrade", "--install", "canyonos", CHART,
+             "--version", chart_version, "--kube-context", cluster.context,
+             "--namespace", CANYONOS_NAMESPACE, "--create-namespace", "--take-ownership",
+             "--wait", "--timeout", "15m", *values],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=1200,
+        )  # fmt: skip
+    except subprocess.TimeoutExpired as e:
+        raise RuntimeError(
+            f"Installing CanyonOS {chart_version} timed out after {e.timeout}s."
+        ) from None
     if result.returncode:
         raise RuntimeError(
             f"Installing CanyonOS {chart_version} failed: "

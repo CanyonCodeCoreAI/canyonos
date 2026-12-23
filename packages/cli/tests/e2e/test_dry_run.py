@@ -93,6 +93,20 @@ def test_stop(cli_case: CliCase, record: Path, which: str):
     assert _would_remove(cli_case, record, ["stop", which]) == STOPPED
 
 
+def test_all_lists_only_workflow_groups(cli_case: CliCase, record: Path):
+    """What a deploy still making its record, or one that crashed, leaves beside the
+    records is no workflow group, and neither is any other folder there."""
+    staging = record.parent / ".new-abc123"
+    staging.mkdir()
+    (staging / "workflow_group.yaml").write_text("target: docker\n")
+    (record.parent / "stray").mkdir()
+
+    printed = _preview(cli_case, record, ["stop", "--all"])
+
+    assert printed["workflow_groups"] == [NAME]
+    assert printed["would_remove"] == STOPPED
+
+
 def test_clean(cli_case: CliCase, record: Path):
     skill = cli_case.cwd / "echo-5a30382f" / ".claude/skills/converting-to-canyonos"
     skill.mkdir(parents=True)

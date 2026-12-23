@@ -20,6 +20,7 @@ from .harness import CliCase
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 ACTION_MENU = "What do you want to do?"
 FIELD_MENU = "Select a field (d to delete)"
+VIEW = "1"
 CHANGE = "2"
 YES = "1"
 CONFIG = {
@@ -57,6 +58,22 @@ def test_change_deletes_a_value_and_quits_from_a_section(cli_case: CliCase):
     assert "Saved 1 change(s)" in shown, shown
     saved = yaml.safe_load(config_path.read_text(encoding="utf-8"))
     assert saved == {key: CONFIG[key] for key in ("workflow_group_id", "otel")}, saved
+
+
+@pytest.mark.parametrize("choice", [VIEW, CHANGE], ids=["view", "change"])
+def test_the_menus_name_a_config_that_is_not_utf_8(cli_case: CliCase, choice: str):
+    (cli_case.cwd / "workflow_group.yaml").write_bytes(b"name: caf\xe9\n")
+    child = cli_case.spawn_cli(["config"], timeout=30).child
+
+    child.expect_exact(ACTION_MENU)
+    child.send(choice)
+    child.expect(pexpect.EOF)
+    shown = " ".join(ANSI.sub("", child.before).split())
+    child.close()
+
+    assert child.exitstatus == 1, shown
+    assert "workflow_group.yaml is not UTF-8 text" in shown, shown
+    assert "Traceback" not in shown, shown
 
 
 SECRET = "Bearer s3cret"

@@ -238,6 +238,40 @@ def test_status_without_the_canyonos_api_fails_and_names_it(cli_case: CliCase):
     assert "Traceback" not in result.stderr, result.stderr
 
 
+@pytest.mark.parametrize("command", ["status", "query", "stop"])
+def test_a_state_file_that_is_not_utf_8_fails_the_command_and_is_named(
+    cli_case: CliCase, command: str
+):
+    name = _record(cli_case, "app-abcz", FIRST_ID)
+    state = _record_dir(cli_case, name) / "state.json"
+    state.write_bytes(b'{"container_id": "caf\xe9"}')
+
+    result = cli_case.run_cli(
+        [command, "--json"], env=NO_DOCKER, cwd=cli_case.cwd / "app-abcz"
+    )
+
+    assert result.returncode == 1, _said(result)
+    report = json.loads(result.stdout)
+    assert report["ok"] is False and report["code"] == "failed", report
+    assert f"Could not read CanyonOS state at {state}" in _said(result), report
+    assert "Move or remove that file" in _said(result), report
+
+
+@pytest.mark.parametrize("command", [["status"], ["config", "get", "target"]])
+def test_a_workflow_group_yaml_that_is_not_utf_8_fails_the_command_and_is_named(
+    cli_case: CliCase, command: list[str]
+):
+    record = _record_dir(cli_case, _record(cli_case, "app-abcz", FIRST_ID))
+    with (record / "workflow_group.yaml").open("ab") as config:
+        config.write(b"# caf\xe9\n")
+
+    result = cli_case.run_cli([*command, "--json"], env=NO_DOCKER, cwd=record)
+
+    assert result.returncode == 1, _said(result)
+    [error] = json.loads(result.stdout)["errors"]
+    assert "workflow_group.yaml" in error and "can't decode byte 0xe9" in error, error
+
+
 def test_query_outside_a_workflow_group_folder_calls_the_selected_one(
     cli_case: CliCase,
 ):

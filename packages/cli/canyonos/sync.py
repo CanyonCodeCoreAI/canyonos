@@ -34,6 +34,7 @@ from canyonos.constants import (
     workflow_env_path,
     workflow_folder,
 )
+from canyonos.errors import CommandError
 from canyonos.init import load_state
 
 ENV_NAME = ".env"
@@ -139,6 +140,12 @@ def run_sync(workflows, keep_other_workflows=False, api_key_hash=None, only=None
             except OSError as e:
                 ui.fail(str(e))
                 return False
+            except UnicodeDecodeError as e:
+                raise CommandError(
+                    f"{os.path.abspath(ENV_NAME)} is not UTF-8 text: {e}. Save it as "
+                    "UTF-8 and rerun.",
+                    "invalid_input",
+                ) from None
             answer = put_workflow_group(
                 state,
                 config,

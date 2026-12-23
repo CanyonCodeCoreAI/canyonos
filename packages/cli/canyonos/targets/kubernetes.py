@@ -86,17 +86,25 @@ def _exec_plugin_token(plugin):
         "kind": "ExecCredential",
         "spec": {"interactive": False},
     }
-    result = subprocess.run(
-        [plugin["command"], *(plugin["args"] or [])],
-        env={
-            **os.environ,
-            **{var["name"]: var["value"] for var in plugin["env"] or []},
-            "KUBERNETES_EXEC_INFO": json.dumps(info),
-        },
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        text=True,
-    )
+    try:
+        result = subprocess.run(
+            [plugin["command"], *(plugin["args"] or [])],
+            env={
+                **os.environ,
+                **{var["name"]: var["value"] for var in plugin["env"] or []},
+                "KUBERNETES_EXEC_INFO": json.dumps(info),
+            },
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+    except OSError as error:
+        raise CommandError(
+            f"kubectl's login plugin {plugin['command']} is not installed, not on PATH "
+            f"or can't run on this machine ({error.strerror}). The current kubectl "
+            "context signs in with it: install it, then run this again.",
+            "tool_missing",
+        ) from None
     if result.returncode:
         raise CommandError(
             f"kubectl's login plugin {plugin['command']} failed with exit code "

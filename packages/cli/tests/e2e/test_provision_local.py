@@ -10,7 +10,9 @@ from __future__ import annotations
 import json
 import subprocess
 
-from .harness import CliCase
+import pytest
+
+from .harness import CliCase, short_waits
 
 
 def _said(result: subprocess.CompletedProcess[str]) -> str:
@@ -48,6 +50,42 @@ def test_provision_local_k3d_without_k3d_says_how_to_install_it(cli_case: CliCas
     assert "kind is needed" not in _said(result)
 
 
+def test_provision_local_fails_when_docker_hangs(cli_case: CliCase):
+    env = _tools(
+        cli_case,
+        {
+            "docker": 'if [ "$1" = info ]; then exec sleep 600; fi',
+            "kind": "exit 0",
+            "kubectl": "exit 0",
+        },
+    )
+
+    result = cli_case.run_cli(
+        ["provision", "local", "--json"],
+        env=env | short_waits(cli_case, "docker"),
+        timeout=60,
+    )
+
+    assert result.returncode == 1, _said(result)
+    assert json.loads(result.stdout)["ok"] is False, _said(result)
+    assert "Checking Docker timed out after 60s" in _said(result)
+
+
+def test_provision_local_names_a_tool_that_is_no_program(cli_case: CliCase):
+    _tools(cli_case, {"docker": "exit 0", "kind": "exit 0", "kubectl": "exit 0"})
+    tools = cli_case.root / "tools"
+    (tools / "kind").write_text("no program\n")
+
+    result = cli_case.run_cli(
+        ["provision", "local", "--json"], env={"PATH": str(tools)}, timeout=60
+    )
+
+    assert result.returncode == 1, _said(result)
+    report = json.loads(result.stdout)
+    assert report["ok"] is False and report["code"] == "tool_missing", report
+    assert "kind is needed" in _said(result), report
+
+
 def test_provision_local_k3d_refuses_while_a_kind_cluster_is_there(cli_case: CliCase):
     env = _tools(
         cli_case,
@@ -81,6 +119,24 @@ def test_teardown_local_deletes_a_k3d_cluster(cli_case: CliCase):
     assert result.returncode == 0, _said(result)
     assert "Deleted the k3d cluster canyonos" in _said(result)
     assert "k3d cluster delete canyonos" in _calls(cli_case)
+
+
+@pytest.mark.parametrize("dry_run", [[], ["--dry-run"]], ids=["delete", "dry-run"])
+def test_teardown_local_all_without_docker_says_to_install_it(
+    cli_case: CliCase, dry_run: list[str]
+):
+    _tools(cli_case, {})
+
+    result = cli_case.run_cli(
+        ["provision", "teardown", "local", "--all", "--json", *dry_run],
+        env={"PATH": str(cli_case.root / "tools")},
+        timeout=60,
+    )
+
+    assert result.returncode == 1, _said(result)
+    report = json.loads(result.stdout)
+    assert report["ok"] is False and report["code"] == "tool_missing", report
+    assert "Docker is not installed" in _said(result), report
 
 
 def test_provision_local_dry_run_deletes_and_makes_nothing(cli_case: CliCase):

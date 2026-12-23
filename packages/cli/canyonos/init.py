@@ -423,7 +423,7 @@ def load_state(state_path=None):
             state = json.load(f)
     except FileNotFoundError:
         raise
-    except (OSError, json.JSONDecodeError) as e:
+    except (OSError, ValueError) as e:
         raise CommandError(
             f"Could not read CanyonOS state at {state_path}: {e}. "
             "Move or remove that file, then run `canyonos deploy` again."

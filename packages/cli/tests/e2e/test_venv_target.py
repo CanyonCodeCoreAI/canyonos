@@ -417,15 +417,18 @@ def test_stop_all_dry_run_names_the_groups_and_stops_nothing(
     _deploy(cli_case, environment)
     api = json.loads((cli_case.home / ".canyonos" / "venv" / "api.json").read_text())
     (records / "requests.jsonl").unlink()
+    workflow_groups = cli_case.home / ".canyonos" / "workflows"
+    groups = [folder.name for folder in workflow_groups.iterdir()]
+    # What a deploy still making its record, or one that crashed, leaves there.
+    staging = workflow_groups / ".new-abc123"
+    staging.mkdir()
+    (staging / "workflow_group.yaml").write_text("target: venv\n")
 
     result = cli_case.run_cli(
         ["stop", "--all", "--dry-run", "--json"], env=environment, timeout=60
     )
 
     assert result.returncode == 0, _said(result)
-    groups = [
-        folder.name for folder in (cli_case.home / ".canyonos" / "workflows").iterdir()
-    ]
     answer = json.loads(result.stdout)
     assert answer["workflow_groups"] == groups
     assert groups[0] in answer["would_remove"][0]

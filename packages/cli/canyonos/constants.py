@@ -77,8 +77,8 @@ def existing_config_path():
 
 
 def load_yaml(config_path, load):
-    """The file at `config_path` parsed by `load`. A YAML syntax error is raised as a
-    RuntimeError naming the line and what is wrong there."""
+    """The file at `config_path` parsed by `load`. One that isn't UTF-8 or valid YAML
+    raises a CommandError saying what is wrong and where."""
     with open(config_path, encoding="utf-8") as f:
         try:
             return load(f)
@@ -86,6 +86,11 @@ def load_yaml(config_path, load):
             raise CommandError(
                 f"{config_path} line {e.problem_mark.line + 1}: not valid YAML "
                 f"({e.problem}). Fix it and rerun.",
+                "invalid_input",
+            ) from None
+        except UnicodeDecodeError as e:
+            raise CommandError(
+                f"{config_path} is not UTF-8 text: {e}. Save it as UTF-8 and rerun.",
                 "invalid_input",
             ) from None
 
@@ -96,7 +101,7 @@ def read_config(config_path):
     try:
         with open(config_path, encoding="utf-8") as f:
             return yaml.safe_load(f) or {}
-    except (OSError, yaml.YAMLError):
+    except (OSError, ValueError, yaml.YAMLError):
         return {}
 
 

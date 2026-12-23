@@ -180,6 +180,7 @@ def _create(seed, folders, name=None):
     from canyonos.deploy import require_deployment_id, save_deployment_config
 
     if seed:
+        load_yaml(seed, round_trip_yaml().load)
         require_deployment_id(seed)
     base = name or os.path.basename(os.path.dirname(seed) if seed else folders[0])
     # Its own staging folder: two deploys may make records at once.

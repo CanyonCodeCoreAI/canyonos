@@ -442,6 +442,32 @@ def reported_tcp_address(path: Path) -> Callable[[OwnedService], str | None]:
     return probe
 
 
+# As sitecustomize.py, it shortens how long the CLI waits for one program.
+_SHORT_WAITS = """\
+import subprocess
+
+run = subprocess.run
+
+
+def run_briefly(argv, **options):
+    if argv[0] == {program!r} and options.get("timeout"):
+        options["timeout"] = 3
+    return run(argv, **options)
+
+
+subprocess.run = run_briefly
+"""
+
+
+def short_waits(case: CliCase, program: str) -> dict[str, str]:
+    """The environment that has the CLI give up on a `program` that hangs after 3
+    seconds, for a case that can't wait the minutes the CLI does."""
+    folder = case.root / "short-waits"
+    folder.mkdir()
+    (folder / "sitecustomize.py").write_text(_SHORT_WAITS.format(program=program))
+    return {"PYTHONPATH": str(folder)}
+
+
 def process_exists(pid: int) -> bool:
     """Return whether the operating system still has a process with `pid`."""
     try:
