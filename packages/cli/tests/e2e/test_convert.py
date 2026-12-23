@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """`canyonos convert` through the installed command: the skill `--install-only`
-installs without launching an agent, and the verdict on a port an agent finished."""
+installs without launching an agent, the verdict on a port an agent finished, and
+where an unattended agent's output goes."""
 
 from __future__ import annotations
 
@@ -44,7 +45,7 @@ def test_convert_reports_the_port_the_agent_left_as_complete(cli_case: CliCase):
     bin_dir.mkdir()
     claude = bin_dir / "claude"
     claude.write_text(
-        f"#!/bin/sh\nmkdir .canyon\n"
+        f"#!/bin/sh\necho 'porting the workflow'\nmkdir .canyon\n"
         f"cp -R '{HELLOWORLD}/config' '{HELLOWORLD}/agents' .canyon/\n"
     )
     claude.chmod(0o755)
@@ -65,6 +66,12 @@ def test_convert_reports_the_port_the_agent_left_as_complete(cli_case: CliCase):
     assert Path(printed["log"]).is_file(), output
     assert (cli_case.cwd / ".canyon" / "config" / "workflow_config.yaml").is_file()
     assert not (cli_case.cwd / "config").exists()
+    # -y runs the agent unattended, its output in a log named after the folder, not in
+    # the folder an older CLI kept workflow groups' records in.
+    canyonos_home = cli_case.home / ".canyonos"
+    log = canyonos_home / "convert" / f"{cli_case.cwd.name}.log"
+    assert "porting the workflow" in log.read_text()
+    assert not (canyonos_home / "deployments").exists()
 
 
 def test_convert_json_without_the_choices_names_the_flags(cli_case: CliCase):

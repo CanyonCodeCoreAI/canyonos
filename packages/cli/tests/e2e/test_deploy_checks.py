@@ -367,16 +367,16 @@ def test_deploy_refuses_a_workflow_group_id_that_is_not_a_lowercase_uuid(
     cli_case: CliCase,
 ):
     _broken_workflow(cli_case)
-    deployment_id = str(uuid.uuid4()).upper()
+    workflow_group_id = str(uuid.uuid4()).upper()
     (cli_case.cwd / "workflow_group.yaml").write_text(
-        f"workflow_group_id: {deployment_id}\n"
+        f"workflow_group_id: {workflow_group_id}\n"
     )
 
     result = _deploy(cli_case, "echo", docker=False)
 
     output = _said(result)
     assert result.returncode == 1, output
-    assert f"workflow_group_id '{deployment_id}'" in output
+    assert f"workflow_group_id '{workflow_group_id}'" in output
     assert "lowercase, hyphenated UUID" in output
     assert "Docker" not in output
 

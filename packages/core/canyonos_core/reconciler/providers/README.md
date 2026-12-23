@@ -56,8 +56,8 @@ Removing a replica drains it and removes only its container. A machine goes when
 when the config drops it, or at stop.
 
 `published_address` is the replica's published `host:port`. Only a replica that callers on
-other machines reach is published: one on another machine, the endpoint when the
-deployment's provider isn't `local` (its agents call it back at `CANYONOS_PRIVATE_IP`). Any
+other machines reach is published: one on another machine, the endpoint when the workflow
+group's provider isn't `local` (its agents call it back at `CANYONOS_PRIVATE_IP`). Any
 other replica on the Global Controller's machine publishes nothing, so its `host_port` is
 its container port and its `published_address` is its `address`, as a pod's is on
 Kubernetes.

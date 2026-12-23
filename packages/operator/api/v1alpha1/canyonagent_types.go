@@ -66,7 +66,7 @@ type CanyonAgentSpec struct {
 	// +optional
 	EnvSecretRef string `json:"envSecretRef,omitempty"`
 
-	// hostedAgents are the agents a toy deployment's agent also runs; calls to them are routed to its replicas.
+	// hostedAgents are the agents this agent also runs with `deploy_mode: toy`; calls to them are routed to its replicas.
 	// +optional
 	HostedAgents []string `json:"hostedAgents,omitempty"`
 

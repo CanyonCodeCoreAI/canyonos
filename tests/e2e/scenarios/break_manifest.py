@@ -25,7 +25,7 @@ def env_file(manifest, agent, function):
     return "env_file: is no longer used"
 
 
-def deployment_key(manifest, agent, function):
+def workflow_group_key(manifest, agent, function):
     manifest["poll_interval"] = 4
     return (
         "poll_interval: is a workflow group setting, shared by every workflow: set it in "
@@ -58,7 +58,7 @@ MODES = {
     for f in (
         rename,
         env_file,
-        deployment_key,
+        workflow_group_key,
         entrypoint_env,
         webhook_without_event,
         router_pick,

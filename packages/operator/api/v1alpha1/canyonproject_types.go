@@ -142,8 +142,8 @@ type CanyonProjectSpec struct {
 	// +required
 	ConfigRef string `json:"configRef"`
 
-	// envSecretRef names the Secret holding the deployment's environment (API keys
-	// from the .env beside its deployment.yaml), given to the global controller.
+	// envSecretRef names the Secret holding the project's environment (API keys
+	// from the .env beside its workflow_group.yaml), given to the global controller.
 	// +optional
 	EnvSecretRef string `json:"envSecretRef,omitempty"`
 

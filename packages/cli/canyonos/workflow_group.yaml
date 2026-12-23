@@ -4,9 +4,9 @@
 # The settings every workflow of the workflow group shares. Each workflow's agents and
 # routes are in its own config/workflow_config.yaml.
 
-# Where the deployment runs: `docker` is Docker on this machine; `venv` is this machine
-# without Docker, one process per workflow; `kubernetes` is the cluster kubectl points
-# at, with the settings a cluster needs in a `kubernetes:` section.
+# Where the workflow group runs: `docker` is Docker on this machine; `venv` is this
+# machine without Docker, one process per workflow; `kubernetes` is the cluster kubectl
+# points at, with the settings a cluster needs in a `kubernetes:` section.
 target: venv
 
 # Where every agent runs: `local` is this machine; `ec2-pool` and `ec2-assign` run

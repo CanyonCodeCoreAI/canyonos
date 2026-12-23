@@ -234,8 +234,8 @@ spec:
                   .env (its API keys), given to its pods.
                 type: string
               hostedAgents:
-                description: hostedAgents are the agents a toy deployment's agent
-                  also runs; calls to them are routed to its replicas.
+                description: 'hostedAgents are the agents this agent also runs with
+                  `deploy_mode: toy`; calls to them are routed to its replicas.'
                 items:
                   type: string
                 type: array

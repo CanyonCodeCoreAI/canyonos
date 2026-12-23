@@ -101,12 +101,12 @@ fi
 step "Building canyonos-core:dev"
 docker build -q -f "$REPO_ROOT/packages/core/Dockerfile" -t canyonos-core:dev "$REPO_ROOT/packages/core" >/dev/null
 
-# The deployment picks one provider, agents cannot pick their own, and machine_type maps
-# each type to how many machines of it to start.
+# The workflow group picks one provider, agents cannot pick their own, and machine_type
+# maps each type to how many machines of it to start.
 while IFS='|' read -r case expected; do
-  step "Checking the deployment: $case"
-  # The deployment as the Global Controller's workspace holds it: workflow_group.yaml and
-  # a folder per workflow.
+  step "Checking the workflow group: $case"
+  # The workflow group as the Global Controller's workspace holds it: workflow_group.yaml
+  # and a folder per workflow.
   workspace="$(mktemp -d)"
   cp "$RECORD_DIR/workflow_group.yaml" "$workspace/workflow_group.yaml"
   cp -R "$WORKFLOW_DIR" "$workspace/ec2pool"
@@ -118,7 +118,7 @@ from canyonos_core.schema.errors import render_violation
 workspace, case = sys.argv[1:]
 paths = [os.path.join(workspace, "workflow_group.yaml"), os.path.join(workspace, "ec2pool", CONFIG_PATH)]
 config, workflow = (yaml.safe_load(open(path)) for path in paths)
-# Literal values, since the EC2_* variables are only in the deployment's .env.
+# Literal values, since the EC2_* variables are only in the workflow group's .env.
 config["ec2-pool"].update(region="us-east-1", subnet_id="subnet-0", security_group_ids=["sg-0"])
 if case == "an agent sets provider":
     workflow["agents"][0]["provider"] = "ec2-pool"

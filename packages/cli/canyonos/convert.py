@@ -394,6 +394,14 @@ def _install_skill(dest, source=SKILL_SOURCE):
     )
 
 
+def _log_path() -> str:
+    """Name the file under `~/.canyonos/convert/` that an unattended run writes the
+    agent's output to, after the folder it runs in. It is not in a workflow group's
+    record, since the folder may belong to no workflow group yet."""
+    name = deployment.normalise(deployment.folder_name())
+    return os.path.join(os.path.expanduser("~/.canyonos"), "convert", f"{name}.log")
+
+
 def _launch_agent(agent: str, prompt: str, log_path: str | None) -> int:
     spec = AGENTS[agent]
     if not shutil.which(spec["cli"]):
@@ -478,15 +486,7 @@ def run_convert(
         and is_terminal(sys.stdin)
         and is_terminal(sys.stdout)
     )
-    log_path = (
-        None
-        if attended
-        else os.path.join(
-            deployment.legacy_deployments_dir(),
-            deployment.deployment_name(),
-            "convert.log",
-        )
-    )
+    log_path = None if attended else _log_path()
     ui.say(f"Launching {spec['label']}...")
     ui.json_result["log"] = log_path
     status = _launch_agent(agent, CONVERT_PROMPT, log_path)

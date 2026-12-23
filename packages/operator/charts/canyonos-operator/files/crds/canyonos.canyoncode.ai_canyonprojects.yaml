@@ -198,8 +198,8 @@ spec:
                 type: object
               envSecretRef:
                 description: |-
-                  envSecretRef names the Secret holding the deployment's environment (API keys
-                  from the .env beside its deployment.yaml), given to the global controller.
+                  envSecretRef names the Secret holding the project's environment (API keys
+                  from the .env beside its workflow_group.yaml), given to the global controller.
                 type: string
               imagePullSecrets:
                 description: imagePullSecrets pull the project's images from a private

@@ -49,7 +49,7 @@ def _api_down(case: CliCase) -> str:
 def _record(
     case: CliCase,
     folder: str,
-    deployment_id: str,
+    workflow_group_id: str,
     auth_disabled: bool = False,
     deployed: bool = True,
 ) -> str:
@@ -59,12 +59,12 @@ def _record(
     _api_down(case)
     directory = case.cwd / folder
     (directory / "config").mkdir(parents=True)
-    name = f"{folder}-{deployment_id[:8]}"
+    name = f"{folder}-{workflow_group_id[:8]}"
     record = _record_dir(case, name)
     record.mkdir(parents=True)
     workflow_id = "5a30382f-8890-44dc-80f4-bef8f59f9181"
     (record / "workflow_group.yaml").write_text(
-        f"workflow_group_id: {deployment_id}\n"
+        f"workflow_group_id: {workflow_group_id}\n"
         "target: docker\n"
         f"workflows:\n  {folder}-{workflow_id[:8]}:\n    path: {directory}\n"
         f"    workflow_id: {workflow_id}\n"
@@ -74,7 +74,7 @@ def _record(
             json.dumps(
                 {
                     "container_id": f"{folder}-controller",
-                    "workflow_group_id": deployment_id,
+                    "workflow_group_id": workflow_group_id,
                     "auth_disabled": auth_disabled,
                 }
             )
@@ -92,7 +92,7 @@ def _outside(case: CliCase) -> Path:
     return folder
 
 
-def test_list_with_no_deployment_says_how_to_deploy(cli_case: CliCase):
+def test_list_with_no_workflow_group_says_how_to_deploy(cli_case: CliCase):
     result = cli_case.run_cli(["list"])
 
     assert result.returncode == 0, _said(result)
@@ -100,7 +100,7 @@ def test_list_with_no_deployment_says_how_to_deploy(cli_case: CliCase):
     assert "canyonos deploy" in _said(result)
 
 
-def test_list_shows_each_deployment_and_marks_one_deployed_without_an_api_key(
+def test_list_shows_each_workflow_group_and_marks_one_deployed_without_an_api_key(
     cli_case: CliCase,
 ):
     first = _record(cli_case, "app-abcz", FIRST_ID)
@@ -177,7 +177,7 @@ def test_context_group_takes_the_forms_stop_takes_and_list_marks_it(
     assert context == {"deployment": first}
 
 
-def test_context_group_refuses_a_deployment_it_cannot_tell(cli_case: CliCase):
+def test_context_group_refuses_a_workflow_group_it_cannot_tell(cli_case: CliCase):
     _record(cli_case, "app-abcz", FIRST_ID)
 
     missing = cli_case.run_cli(["context", "--set-group", "nope"])
@@ -188,7 +188,7 @@ def test_context_group_refuses_a_deployment_it_cannot_tell(cli_case: CliCase):
     assert not (cli_case.home / ".canyonos" / "context.json").exists()
 
 
-def test_a_command_outside_a_deployment_folder_runs_from_the_selected_one(
+def test_a_command_outside_a_workflow_group_folder_runs_from_the_selected_one(
     cli_case: CliCase,
 ):
     name = _record(cli_case, "app-abcz", FIRST_ID)
@@ -286,7 +286,7 @@ def test_query_outside_a_workflow_group_folder_calls_the_selected_one(
     assert "No workflow group is selected" not in _said(result)
 
 
-def test_a_selected_deployment_that_is_gone_is_an_error_that_says_what_to_do(
+def test_a_selected_workflow_group_that_is_gone_is_an_error_that_says_what_to_do(
     cli_case: CliCase,
 ):
     name = _record(cli_case, "app-abcz", FIRST_ID)

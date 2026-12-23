@@ -592,10 +592,10 @@ def workflow_root(workspace: Path) -> Path:
     return canyon if canyon.is_dir() else workspace
 
 
-def workflow_dir(deployment: Path) -> Path:
-    """The workflow folder `stage` put in the workflow group folder `deployment`: the
+def workflow_dir(workspace: Path) -> Path:
+    """The workflow folder `stage` put in the workflow group folder `workspace`: the
     folder of the same name inside it, so the workflow and the CanyonOS API share it."""
-    return deployment / deployment.name
+    return workspace / workspace.name
 
 
 def record(workspace: Path, *, missing_ok: bool = False) -> Path | None:
@@ -681,10 +681,10 @@ def stage(recorder: Recorder, workflow, parent: Path, secrets: dict[str, str]) -
     `poll_interval` and no fixed Redis port, and the fakes answer at 127.0.0.1."""
     from .workflows import Git
 
-    deployment = parent / workflow.name
-    staged = workflow_dir(deployment)
-    recorder.staged.append((len(recorder.calls), deployment))
-    _forget_stale_record(deployment)
+    workspace = parent / workflow.name
+    staged = workflow_dir(workspace)
+    recorder.staged.append((len(recorder.calls), workspace))
+    _forget_stale_record(workspace)
     if isinstance(workflow.source, Git):
         clone = parent / f"{workflow.name}-clone"
         git = ["git", "-c", "advice.detachedHead=false"]
@@ -699,20 +699,20 @@ def stage(recorder: Recorder, workflow, parent: Path, secrets: dict[str, str]) -
     else:
         shutil.copytree(workflow.source, staged, symlinks=True, ignore=_stale)
         if (workflow.source.parent / "workflow_group.yaml").is_file():
-            shutil.copy(workflow.source.parent / "workflow_group.yaml", deployment)
+            shutil.copy(workflow.source.parent / "workflow_group.yaml", workspace)
     if workflow.port is not None:
         shutil.copytree(workflow.port, staged / ".canyon", dirs_exist_ok=True)
     for target, file in workflow.overlay.items():
         shutil.copy(file, staged / target)
     if (staged / "workflow_group.yaml").is_file():
-        (staged / "workflow_group.yaml").rename(deployment / "workflow_group.yaml")
+        (staged / "workflow_group.yaml").rename(workspace / "workflow_group.yaml")
     fakes = {
         "BEDROCK_UPSTREAM_URL": fake_bedrock.url(),
         "OPENROUTER_UPSTREAM_URL": fake_openrouter.url(),
         "OPENAI_UPSTREAM_URL": f"{replay.url()}/openai",
         "PRICE_HISTORY_URL": f"{replay.url()}/yahoo-finance/history",
     }
-    group_file = deployment / "workflow_group.yaml"
+    group_file = workspace / "workflow_group.yaml"
     settings = (
         yaml.safe_load(group_file.read_text()) if group_file.is_file() else {}
     ) or {}
@@ -727,15 +727,15 @@ def stage(recorder: Recorder, workflow, parent: Path, secrets: dict[str, str]) -
             for name, url in fakes.items()
         }
     _write_env(staged / ".env", {**workflow.env, **secrets, **fakes})
-    return deployment
+    return workspace
 
 
-def _forget_stale_record(deployment: Path) -> None:
+def _forget_stale_record(workspace: Path) -> None:
     """Remove the record of a workflow group an earlier run deployed from the same
     folder and stopped: pytest numbers its temp folders from 0 again once they are all
     gone, and a deploy would reuse that record, and its settings, by the folder's
     path."""
-    for stale in _records_of(deployment):
+    for stale in _records_of(workspace):
         if not (stale / "state.json").exists():
             shutil.rmtree(stale)
 
@@ -876,7 +876,7 @@ def cli_value(
 
 def deployment_group(recorder: Recorder, workspace: Path) -> str:
     """The Docker group of the workflow group in `workspace`, `canyonos-<folder>-`
-    and the start of its deployment_id, which every container name starts with."""
+    and the start of its workflow_group_id, which every container name starts with."""
     return cli_value(
         recorder,
         workspace,

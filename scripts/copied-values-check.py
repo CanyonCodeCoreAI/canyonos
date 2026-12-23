@@ -111,7 +111,7 @@ PAIRS = [
     (f"{SHARED}/workflow_files.py", "DEPLOYMENT_CONFIG",
      f"{API}/workflow-groups/workflow-groups.apply.ts", "WORKFLOW_GROUP_CONFIG"),
     (f"{SHARED}/workflow_files.py", "DEPLOYMENT_CONFIG",
-     f"{API}/workflow-groups/workflow-groups.kubernetes.ts", "DEPLOYMENT_CONFIG"),
+     f"{API}/workflow-groups/workflow-groups.kubernetes.ts", "WORKFLOW_GROUP_CONFIG"),
     # What the operator hands core's pods, and the Redis keys it writes for them.
     (f"{SHARED}/auth.py", "API_KEY_HASH_ENV", f"{OPERATOR}/builders/auth.go", "EnvAPIKeyHash"),
     (f"{SHARED}/internal_tls.py", "CA_CERT_ENV", f"{OPERATOR}/builders/tls.go", "envTLSCACert"),

@@ -6,7 +6,7 @@
 # makes. It builds CanyonOS's images with `bun run canyonos:dev --images-only`,
 # installs them with scripts/kind/operator.sh (the operator, then the chart with the
 # in-cluster builder, the CanyonOS API and the dashboard), then, as a user who may only
-# edit one namespace, deploys examples/helloworld's deployment with `target: kubernetes`
+# edit one namespace, deploys examples/helloworld's workflow group with `target: kubernetes`
 # and `canyonos deploy helloworld` from the container's checkout venv. It checks that:
 #   - `canyonos deploy --api-key` hands the CanyonBuild and the CanyonProject the key's
 #     sha256 and neither holds the key itself; `deploy --no-api-key` opens the workflow
@@ -15,7 +15,7 @@
 #     an operator from before projects shared a namespace made, which makes their pods'
 #     CANYONOS_REDIS_PORT a `tcp://` link;
 #   - `deploy` refuses an empty kubernetes: block, saying what to add, and a config that is not valid YAML
-#     is refused rather than taken for a Docker deployment;
+#     is refused rather than taken for a Docker workflow group;
 #   - `deploy` refuses two agents whose images get one name on Kubernetes (`HelloAgent` and
 #     `_HelloAgent`), naming both;
 #   - a workflow call through the CanyonOS API needs the workflow group's API key: none
@@ -243,7 +243,7 @@ PY
     echo "last answer ${code}: $(cat /tmp/probe.json 2>/dev/null)"
     return 1
   }
-  kubernetes_block() {  # deployment folder, namespace: deploy it to that namespace
+  kubernetes_block() {  # workflow group folder, namespace: deploy it to that namespace
     sed -i 's/^target: docker$/target: kubernetes/' "$1/workflow_group.yaml"
     printf 'kubernetes:\n  namespace: %s\n  registry: %s\n' "$2" "${REGISTRY}" >> "$1/workflow_group.yaml"
   }

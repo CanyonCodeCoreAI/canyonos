@@ -63,7 +63,7 @@ CONTEXT = Path.home() / ".canyonos" / "context.json"
 @dataclass
 class Fleet:
     """Each copy's workflow group folder, workflow group name (`helloworld-<id[:8]>`) and
-    deployment_id, and an empty folder to run commands from outside every workflow."""
+    workflow_group_id, and an empty folder to run commands from outside every workflow."""
 
     dirs: dict[str, Path]
     names: dict[str, str]
@@ -243,7 +243,7 @@ def _workflow_id(directory: Path) -> str:
     return workflow["workflow_id"]
 
 
-def test_the_selected_deployment_is_the_one_commands_act_on_outside_its_folder(
+def test_the_selected_workflow_group_is_the_one_commands_act_on_outside_its_folder(
     recorder, fleet
 ):
     second = fleet.names["second"]
@@ -321,7 +321,7 @@ def test_clean_in_a_terminal_cleans_only_the_ticked_workflow_group(recorder, fle
     assert len(stack_containers(recorder)) == STACK_CONTAINERS
 
 
-def test_stop_refuses_a_selected_deployment_that_is_gone_and_leaves_the_other(
+def test_stop_refuses_a_selected_workflow_group_that_is_gone_and_leaves_the_other(
     recorder, fleet
 ):
     second, first = fleet.names["second"], fleet.names["first"]

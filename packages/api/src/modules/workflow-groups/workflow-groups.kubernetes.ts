@@ -91,7 +91,7 @@ const OPERATOR_MANAGED_BY = 'canyonos-operator';
 const GC_NAME = 'canyonos-gc';
 const GC_CONTAINER = 'global-controller';
 const BUILD_CONTAINER = 'build';
-const DEPLOYMENT_CONFIG = 'workflow_group.yaml';
+const WORKFLOW_GROUP_CONFIG = 'workflow_group.yaml';
 const ENV_FILE = '.env';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -486,7 +486,7 @@ async function build(
       metadata: { name, namespace, labels },
       spec: set_fields({
         project: deploy.name,
-        config: DEPLOYMENT_CONFIG,
+        config: WORKFLOW_GROUP_CONFIG,
         registry: planned.registry,
         tag,
         platform: planned.platform,
@@ -1072,7 +1072,7 @@ export async function write_group_files(
 ): Promise<void> {
   const dir = group_dir(workflow_group_id);
   await mkdir(dir, { recursive: true });
-  await write_whole(join(dir, DEPLOYMENT_CONFIG), config);
+  await write_whole(join(dir, WORKFLOW_GROUP_CONFIG), config);
   if (env === null) await rm(join(dir, ENV_FILE), { force: true });
   else await write_whole(join(dir, ENV_FILE), env);
 }

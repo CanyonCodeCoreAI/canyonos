@@ -63,7 +63,7 @@ BROKEN_WATCH = 60
 
 
 @pytest.fixture
-def deployment(recorder, images, tmp_path):
+def workspace(recorder, images, tmp_path):
     """The folder that holds two fresh starters, which the workflow group is deployed
     from; whatever it deploys is stopped afterwards."""
     for name in WORKFLOWS:
@@ -120,52 +120,52 @@ def _holds(recorder, controller, workflow):
     return held.code == 0
 
 
-def test_two_workflows_share_a_workflow_group_and_sync_one(recorder, deployment):
+def test_two_workflows_share_a_workflow_group_and_sync_one(recorder, workspace):
     canyonos(
         recorder,
         ["deploy", "--target", "docker", *WORKFLOWS],
-        cwd=deployment,
+        cwd=workspace,
         timeout=DEPLOY_TIMEOUT,
     )
-    group = record(deployment)
-    assert not (deployment / "workflow_group.yaml").exists()
+    group = record(workspace)
+    assert not (workspace / "workflow_group.yaml").exists()
     alpha_config, beta_config = (
-        workflow_config_dir(deployment / name) for name in WORKFLOWS
+        workflow_config_dir(workspace / name) for name in WORKFLOWS
     )
     for kept in (alpha_config, beta_config):
         assert (kept / "workflow_config.yaml").is_file(), kept
-    routes = _workflow_ids([deployment / name for name in WORKFLOWS])
-    assert _answered_routes(recorder, deployment) == routes
+    routes = _workflow_ids([workspace / name for name in WORKFLOWS])
+    assert _answered_routes(recorder, workspace) == routes
     _assert_a_body_needs_a_route(
-        recorder, deployment, [workflow_name(deployment / name) for name in WORKFLOWS]
+        recorder, workspace, [workflow_name(workspace / name) for name in WORKFLOWS]
     )
 
-    canyonos(recorder, ["sync", "../alpha"], cwd=deployment / "beta")
+    canyonos(recorder, ["sync", "../alpha"], cwd=workspace / "beta")
 
     controller = cli_value(
         recorder,
-        deployment,
+        workspace,
         "gc_container_name()",
         "from canyonos.deployment import gc_container_name",
     )
-    beta = workflow_name(deployment / "beta")
+    beta = workflow_name(workspace / "beta")
     assert _holds(recorder, controller, beta), "syncing alpha removed beta"
-    assert _answered_routes(recorder, deployment) == routes
+    assert _answered_routes(recorder, workspace) == routes
 
     # The record's copy is what the redeploy uploads, so the folder's can go.
-    shutil.rmtree(deployment / "alpha" / "config")
+    shutil.rmtree(workspace / "alpha" / "config")
     redeploy = canyonos(
         recorder,
         ["deploy", "--workflow-group", group.name, "alpha"],
-        cwd=deployment,
+        cwd=workspace,
         timeout=DEPLOY_TIMEOUT,
     )
     assert "Global Controller already running" in redeploy.output, redeploy.output
     assert "this replaces its workflow" in redeploy.output, redeploy.output
-    assert record(deployment) == group
+    assert record(workspace) == group
     assert _holds(recorder, controller, beta), "redeploying alpha dropped beta"
     assert (alpha_config / "workflow_config.yaml").is_file(), alpha_config
-    assert _answered_routes(recorder, deployment) == routes
+    assert _answered_routes(recorder, workspace) == routes
 
 
 def _containers(recorder, folder):
@@ -219,49 +219,47 @@ def _keep_up(redis_client, workflow, agents, until, timeout):
     return most
 
 
-def test_adding_a_workflow_restarts_none_of_the_others(recorder, deployment):
+def test_adding_a_workflow_restarts_none_of_the_others(recorder, workspace):
     canyonos(
         recorder,
         ["deploy", "--target", "docker", "alpha"],
-        cwd=deployment,
+        cwd=workspace,
         timeout=DEPLOY_TIMEOUT,
     )
-    group = record(deployment)
-    before = _containers(recorder, deployment / "alpha")
+    group = record(workspace)
+    before = _containers(recorder, workspace / "alpha")
 
-    (deployment / "beta" / "config" / "scaling.yaml").write_text(
-        yaml.safe_dump(SCALING)
-    )
+    (workspace / "beta" / "config" / "scaling.yaml").write_text(yaml.safe_dump(SCALING))
     canyonos(
         recorder,
         ["deploy", "beta", "--workflow-group", group.name],
-        cwd=deployment,
+        cwd=workspace,
         timeout=DEPLOY_TIMEOUT,
     )
 
     canyonos(
         recorder,
         ["deploy", "alpha", "--workflow-group", group.name, "--add"],
-        cwd=deployment,
+        cwd=workspace,
         timeout=DEPLOY_TIMEOUT,
     )
 
-    assert record(deployment) == group
-    workflows = group_settings(deployment / "alpha")["workflows"].values()
+    assert record(workspace) == group
+    workflows = group_settings(workspace / "alpha")["workflows"].values()
     assert sorted(entry["path"] for entry in workflows) == [
-        str(deployment / name) for name in ("alpha", "alpha", "beta")
+        str(workspace / name) for name in ("alpha", "alpha", "beta")
     ]
     routes = sorted(entry["workflow_id"] for entry in workflows)
-    assert _answered_routes(recorder, deployment) == routes
+    assert _answered_routes(recorder, workspace) == routes
     # alpha's replicas and the Global Controller are the same containers.
-    after = _containers(recorder, deployment / "alpha")
+    after = _containers(recorder, workspace / "alpha")
     assert {name: after.get(name) for name in before} == before
 
     # Swapping beta with new code replaces only beta's replicas, one at a time with an
     # extra one, so each of its agents keeps its replicas up.
     before = after
-    beta = workflow_name(deployment / "beta")
-    redis_client = workflow_group_redis(recorder, deployment / "alpha")
+    beta = workflow_name(workspace / "beta")
+    redis_client = workflow_group_redis(recorder, workspace / "alpha")
 
     def all_up():
         up, live = _replica_counts(redis_client, beta)
@@ -271,19 +269,19 @@ def test_adding_a_workflow_restarts_none_of_the_others(recorder, deployment):
         all_up, timeout=SWAP_TIMEOUT, what=f"{REPLICAS} replicas of every beta agent up"
     )
     agents = set(_replica_counts(redis_client, beta)[1])
-    agent = deployment / "beta" / "agents" / "my_agent.py"
+    agent = workspace / "beta" / "agents" / "my_agent.py"
     agent.write_text(agent.read_text() + "\n# changed\n")
     canyonos(
         recorder,
         ["deploy", "beta", "--workflow-group", group.name],
-        cwd=deployment,
+        cwd=workspace,
         timeout=DEPLOY_TIMEOUT,
     )
     in_beta = beta.replace(".", "-")
     beta_before = {name for name in before if in_beta in name}
 
     def all_replaced():
-        after = _containers(recorder, deployment / "alpha")
+        after = _containers(recorder, workspace / "alpha")
         replaced = {name for name in before if after.get(name) != before[name]}
         assert replaced <= beta_before, replaced
         return replaced == beta_before
@@ -294,7 +292,7 @@ def test_adding_a_workflow_restarts_none_of_the_others(recorder, deployment):
     # New code that never comes up leaves the old replicas serving; putting the code
     # back keeps them and removes the broken ones.
     def beta_containers():
-        listed = _containers(recorder, deployment / "alpha")
+        listed = _containers(recorder, workspace / "alpha")
         return {name: id for name, id in listed.items() if in_beta in name}
 
     serving = beta_containers()
@@ -306,7 +304,7 @@ def test_adding_a_workflow_restarts_none_of_the_others(recorder, deployment):
     canyonos(
         recorder,
         ["deploy", "beta", "--workflow-group", group.name],
-        cwd=deployment,
+        cwd=workspace,
         timeout=DEPLOY_TIMEOUT,
     )
     watched = time.monotonic() + BROKEN_WATCH
@@ -324,46 +322,46 @@ def test_adding_a_workflow_restarts_none_of_the_others(recorder, deployment):
     canyonos(
         recorder,
         ["deploy", "beta", "--workflow-group", group.name],
-        cwd=deployment,
+        cwd=workspace,
         timeout=DEPLOY_TIMEOUT,
     )
     _keep_up(
         redis_client, beta, agents, lambda: beta_containers() == serving, SWAP_TIMEOUT
     )
-    assert _answered_routes(recorder, deployment) == routes
+    assert _answered_routes(recorder, workspace) == routes
 
     ambiguous = canyonos(
         recorder,
         ["deploy", "alpha", "--workflow-group", group.name],
-        cwd=deployment,
+        cwd=workspace,
         check=False,
     )
     assert ambiguous.code != 0, ambiguous.output
     assert "has 2 workflows in" in ambiguous.output, ambiguous.output
-    unsynced = canyonos(recorder, ["sync", "."], cwd=deployment / "alpha", check=False)
+    unsynced = canyonos(recorder, ["sync", "."], cwd=workspace / "alpha", check=False)
     assert unsynced.code != 0, unsynced.output
     assert "pick the one to sync" in unsynced.output, unsynced.output
 
     # Cleaning beta, by the start of its ID, removes only its replicas and images.
-    before = _containers(recorder, deployment / "alpha")
+    before = _containers(recorder, workspace / "alpha")
     beta_id = next(e["workflow_id"] for e in workflows if e["path"].endswith("beta"))
     canyonos(
         recorder,
         ["clean", group.name, "--workflow", beta_id[:8]],
-        cwd=deployment,
+        cwd=workspace,
         timeout=DEPLOY_TIMEOUT,
     )
     listed = docker(recorder, ["images", "--format", "{{.Repository}}"]).output
     images = [i for i in listed.split() if i.startswith(f"canyonos-{group.name}-")]
     assert images and not [image for image in images if beta in image], images
     deadline = time.monotonic() + SWAP_TIMEOUT
-    while any(beta in name for name in _containers(recorder, deployment / "alpha")):
+    while any(beta in name for name in _containers(recorder, workspace / "alpha")):
         assert time.monotonic() < deadline, beta
         time.sleep(2)
-    after = _containers(recorder, deployment / "alpha")
+    after = _containers(recorder, workspace / "alpha")
     assert after == {name: id for name, id in before.items() if beta not in name}
     routes.remove(beta_id)
-    assert _answered_routes(recorder, deployment) == routes
+    assert _answered_routes(recorder, workspace) == routes
 
 
 def test_two_folders_of_the_same_name_are_two_workflows(recorder, images, tmp_path):

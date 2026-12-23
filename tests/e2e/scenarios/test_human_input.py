@@ -135,14 +135,12 @@ def human_input_deploy(recorder, images, tmp_path_factory):
         assert stop is None or stop.code == 0, stop.output[-2000:]
 
 
-def _waiting_status(recorder, deployment, request_id, count=1):
+def _waiting_status(recorder, deploy, request_id, count=1):
     """The request's `/status` once it has `count` questions waiting."""
-    url = f"{deployment.endpoint.url}/status/{request_id}"
+    url = f"{deploy.endpoint.url}/status/{request_id}"
 
     def waiting():
-        call = http(
-            recorder, "GET", url, headers=deployment.endpoint.headers, check=False
-        )
+        call = http(recorder, "GET", url, headers=deploy.endpoint.headers, check=False)
         if call.code != 200:
             return None
         status = call.json()
@@ -155,14 +153,14 @@ def _waiting_status(recorder, deployment, request_id, count=1):
     )
 
 
-def _listed_questions(recorder, deployment, request_id):
+def _listed_questions(recorder, deploy, request_id):
     """The questions the workflow's `GET .../questions` lists for `request_id`, as it
     lists them."""
     call = http(
         recorder,
         "GET",
-        deployment.endpoint.questions_url,
-        headers=deployment.endpoint.headers,
+        deploy.endpoint.questions_url,
+        headers=deploy.endpoint.headers,
     )
     return [
         question
@@ -209,24 +207,24 @@ def _span_failure(recorder, request_id):
     return None
 
 
-def _replica_container(deployment, address):
+def _replica_container(deploy, address):
     """The container of the replica at `address`."""
     [container] = [
         record["container_name"]
-        for key in deployment.store.scan_iter("agent_instance:*")
-        if (record := deployment.store.hgetall(key)).get("address") == address
+        for key in deploy.store.scan_iter("agent_instance:*")
+        if (record := deploy.store.hgetall(key)).get("address") == address
     ]
     return container
 
 
-def _replica_answers(recorder, deployment):
+def _replica_answers(recorder, deploy):
     """What a replica's gRPC server, at the address the API sends it calls, answers a
     caller with a certificate its CA signed, one in plaintext and one over TLS without a
     certificate."""
-    routed = deployment.store.hgetall("routing_table:addresses")
+    routed = deploy.store.hgetall("routing_table:addresses")
     assert "endpoint" not in routed, routed
     address = json.loads(next(iter(routed.values())))[0]
-    return grpc_answers(recorder, _replica_container(deployment, address), address)
+    return grpc_answers(recorder, _replica_container(deploy, address), address)
 
 
 # Sends Execute to a replica, from inside a container with that container's own

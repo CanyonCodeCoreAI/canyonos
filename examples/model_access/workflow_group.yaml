@@ -4,8 +4,8 @@
 # The settings every workflow of the workflow group shares. The workflow's agent and
 # route are in model_access/config/workflow_config.yaml.
 
-# Where the deployment runs: `docker` is Docker on this machine; `venv` is this machine
-# without Docker, one process per workflow.
+# Where the workflow group runs: `docker` is Docker on this machine; `venv` is this
+# machine without Docker, one process per workflow.
 target: docker
 
 # Where every replica runs: `local` (this machine).
