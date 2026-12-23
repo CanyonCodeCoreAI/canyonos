@@ -912,11 +912,11 @@ It does two things:
    replica count except stopped and autoscaled agents, and forgets the agents no longer
    configured.
 
-## gRPC services
+## gRPC service
 
 | Method        | Called by                                                  | Does                                                     |
 | ------------- | ---------------------------------------------------------- | -------------------------------------------------------- |
-| `Execute`     | the caller's `Future` (local), a Local Controller (remote), the CanyonOS API (a workflow call, to a replica of the route's agent) | admits the call and puts it on the request queue |
+| `Execute`     | the caller's `Future` (local), a Local Controller (remote), the CanyonOS API (a workflow call, to a replica of the route's agent), the Global Controller (a root call sent again) | admits the call and puts it on the request queue |
 | `WriteResult` | a Local Controller (to origin or consumer), the CanyonOS API (an answer, to the replica that asked), the Global Controller (a failed question, to the replica that asked) | `HSET future:<future_id>`, then fans out to its consumers |
 
 Every method takes and returns a `JsonResponse`, a single `string response`. The service is
@@ -947,7 +947,7 @@ All paths are under `packages/core/canyonos_core/`.
 | `controller/utils/human_input.py`         | `ask_human` and `review`, the agent side of [a question](#answering-a-question) |
 | `endpoint/__init__.py`                    | The `endpoint:` Redis keys and the route record's builder                |
 | `controller/lazy_values.py`               | The rewrite that lets agent code skip `.value()`                         |
-| `controller/proto/`                       | The gRPC definitions                                                     |
+| `controller/proto/`                       | The Local Controller's gRPC definition                                   |
 | `controller/utils/redis_memory.py`      | [Redis memory](#redis-memory): watching it, and making room in it        |
 | `controller/utils/internal_ca.py`, `internal_tls.py`, `grpc_options.py` | [Internal TLS](#internal-tls): signing, reading a certificate, mTLS channels and ports |
 | `controller/` (rest)                      | Governance, Kubernetes probes, the process supervisor, shared config     |
