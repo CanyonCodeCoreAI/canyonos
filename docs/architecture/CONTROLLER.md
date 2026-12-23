@@ -404,8 +404,10 @@ Startup on Docker and EC2:
    desired replica counts.
 3. Start the Reconciler and, when `otel.destinations` names a receiver, the OTel Collector.
    Replicas launch once the images are built.
-4. Wait up to 360 seconds for every agent's replicas to report `healthy`. A launch error
-   or a failed replica fails the deploy at once.
+4. Wait up to 360 seconds for every agent's replicas to report `healthy`, and for the
+   Reconciler to put every agent in `routing_table:up`, so a first call to an agent with
+   `requires` isn't refused with `DependencyDown`. A launch error or a failed replica
+   fails the deploy at once.
 
 Then it polls every 5 seconds (`poll_interval`): replica status and metrics, telemetry
 from each machine, scaling, and a restart of any supervised process that exited or of a

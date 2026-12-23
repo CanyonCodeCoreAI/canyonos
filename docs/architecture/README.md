@@ -51,7 +51,7 @@ On Docker and EC2:
 2. In the container, the build generates the stubs and Docker contexts and starts building the agent images, while the Global Controller starts.
 3. The Global Controller starts Redis and a metrics poller on its machine, publishes the config, and starts the Reconciler and, when `otel.destinations` names a receiver, the OTel Collector as supervised processes.
 4. When the images are built, the Reconciler starts any EC2 machines (each with its own Redis and metrics poller), launches the replicas, and publishes the routing table.
-5. The Global Controller waits for every replica to report healthy, then polls them until the deploy stops.
+5. The Global Controller waits for every replica to report healthy and for the Reconciler to count every agent up, then polls them until the deploy stops.
 
 On Kubernetes, `canyonos deploy --target kubernetes` uploads the workflow to a build pod. The pod builds and pushes the images, and the operator runs Redis, the Global Controller and one StatefulSet per agent. See [Operator](OPERATOR.md). Kubernetes deploys don't support multi-folder workflow groups yet.
 

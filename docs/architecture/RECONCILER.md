@@ -80,7 +80,7 @@ half-started replica is removed on the next pass, never left running and forgott
 | `machine_record:{launch_id}`                        | Reconciler, before the machine starts; `private_host` after   | Reconciler                                    |
 | `routing_table:agents` / `:addresses` / `:stateful` | Reconciler, on every machine's Redis, draining ones left out  | routing clients                               |
 | `routing_table:replicas`                            | Reconciler, every replica with a record, draining included    | Local Controller                              |
-| `routing_table:up`                                  | Reconciler, every pass, on every machine's Redis              | governance, CanyonOS API                      |
+| `routing_table:up`                                  | Reconciler, every pass, on every machine's Redis              | governance, CanyonOS API, Global Controller   |
 | `controller:{address}:metrics`                      | the replica's Local Controller (the heartbeat)                | Global Controller, Reconciler                 |
 | `controller:{address}:status`                       | the replica's Local Controller                                | Global Controller, Reconciler (`up` only)     |
 | `controller:{address}:draining`                     | Reconciler, the removal time                                  | the replica's Local Controller                |

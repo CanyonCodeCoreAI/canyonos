@@ -41,6 +41,7 @@ from canyonos_core.endpoint import (
 )
 from canyonos_shared.endpoint import IDENTITY_KEY
 from canyonos_shared.failure_codes import REQUEST_FINISHED, REQUEST_TIMED_OUT
+from canyonos_shared.routing import ROUTING_UP_KEY
 from canyonos_core.scaling import contract
 from canyonos_core.controller.utils import (
     otel_collector,
@@ -1069,8 +1070,9 @@ class GlobalController(ControllerContext):
     def _wait_for_healthy(
         self, timeout=CONTROLLER_READY_TIMEOUT_SECONDS, interval=0.5, agents=None
     ):
-        """Block until all controllers report healthy in Redis, or fail the deploy; a
-        replica that reports "failed" or "stopped" fails it at once."""
+        """Block until all controllers report healthy in Redis and the reconciler counts
+        every agent up, or fail the deploy; a replica that reports "failed" or "stopped"
+        fails it at once. An agent still not counted up at the timeout is only logged."""
         expected = {
             agent_spec["name"]: state.get_desired(
                 self.redis, agent_spec["name"], agent_spec["replicas"]
@@ -1079,6 +1081,13 @@ class GlobalController(ControllerContext):
             if agents is None or agent_spec["name"] in agents
         }
         total = sum(expected.values())
+        # Each agent that runs, and each one a toy bundle among them hosts.
+        wanted = {
+            spec["name"]
+            for agent_spec in self.agent_specs
+            if expected.get(agent_spec["name"])
+            for spec in [agent_spec, *agent_spec.get("agents", [])]
+        }
 
         started = time.time()
         deadline = started + timeout
@@ -1096,11 +1105,14 @@ class GlobalController(ControllerContext):
             replicas = list_replicas(self.redis)
             pending = []
             healthy = {}
+            not_up = set()
+            machine_redis_clients = {}
             for replica in replicas:
                 name = replica["agent_name"]
                 if agents is not None and name not in agents:
                     continue
                 machine_redis = self.orchestrator.machine_redis_for_replica(replica)
+                machine_redis_clients[id(machine_redis)] = machine_redis
                 # Unique per replica; local ones all share localhost and port 50051.
                 address = replica["address"]
                 status = machine_redis.get(f"controller:{address}:status")
@@ -1114,7 +1126,13 @@ class GlobalController(ControllerContext):
                     pending.append((replica, status))
 
             if all(healthy.get(name, 0) >= want for name, want in expected.items()):
-                return
+                not_up = {
+                    name
+                    for machine_redis in machine_redis_clients.values()
+                    for name in wanted - machine_redis.smembers(ROUTING_UP_KEY)
+                }
+                if not not_up:
+                    return
             # Before this run's reconciler starts a pass, the errors may be an earlier deploy's.
             reconciler_ran = (
                 float(self.redis.get(state.HEARTBEAT_KEY) or 0) > self._reconciler_since
@@ -1142,6 +1160,14 @@ class GlobalController(ControllerContext):
             time.sleep(interval)
 
         waited = int(time.time() - started)
+        if not_up:
+            logger.warning(
+                "The reconciler does not count %s up after %ds: calls to an agent "
+                "that requires one are refused with DependencyDown until it does.",
+                ", ".join(sorted(not_up)),
+                waited,
+            )
+            return
         for replica, status in pending:
             logger.warning(
                 "Controller %s (%s) is %s after %ds.",

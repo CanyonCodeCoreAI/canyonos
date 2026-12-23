@@ -331,8 +331,9 @@ def check():
 @pytest.fixture(scope="module")
 def governed(recorder, images, tmp_path_factory):
     """pr_review staged with the AWS keys from the environment and deployed without
-    the dashboard; the cases start once the reconciler counts every agent up. Stopped
-    afterwards, whatever the cases did to it."""
+    the dashboard; the deploy returns only once the reconciler counts every agent up,
+    so the cases start right away, as a user's first query would. Stopped afterwards,
+    whatever the cases did to it."""
     workflow = load_workflow("pr_review")
     switch_model = os.environ.get("BEDROCK_SWITCH_MODEL_ID") or DEFAULT_SWITCH_MODEL
     directory = stage(
@@ -359,12 +360,10 @@ def governed(recorder, images, tmp_path_factory):
             timeout=DEPLOY_TIMEOUT,
         )
         store = workflow_group_redis(recorder, directory)
-        poll(
-            lambda: agents <= store.smembers(UP_KEY),
-            timeout=UP_TIMEOUT,
-            interval=2,
-            what=f"every agent in {UP_KEY}: {sorted(agents)}",
-        )
+        # Else a call to MergeAgent, which requires TestRunnerAgent, is refused with
+        # DependencyDown.
+        not_up = agents - store.smembers(UP_KEY)
+        assert not not_up, f"the deploy returned with {sorted(not_up)} not in {UP_KEY}"
         seed_raw = store.get(CONFIG_KEY)
         yield Governed(
             dir=directory,
@@ -387,8 +386,8 @@ def test_the_query_passes_with_every_requirement_up(recorder, governed, check):
     """The positive control, through `canyonos query` with the text form of the PR
     that Workflow.review parses: with TestRunnerAgent up MergeAgent is admitted and
     the whole pipeline answers, the tests having read the title and the diff. It runs
-    as soon as the reconciler counts every agent up, with no wait for the Local
-    Controllers to re-read that, as a user's first query would."""
+    as soon as the deploy returns, with no wait for the Local Controllers to re-read
+    which agents are up, as a user's first query would."""
     call = canyonos(
         recorder,
         ["query", TEXT_QUERY, "--json", "--timeout", str(REQUEST_TIMEOUT)],

@@ -31,7 +31,6 @@ from ..workflows import load_check, load_workflow
 
 WORKFLOW = "portfolio"
 UP_KEY = "routing_table:up"
-UP_TIMEOUT = 120
 CALLS = (
     "IntentAgent.parse",
     "MetricsAgent.compute",
@@ -64,19 +63,15 @@ def toy(recorder, images, tmp_path):
 
 
 def test_one_replica_runs_every_agent(recorder, toy):
-    """Every agent counts as up and the query passes, though only one replica runs; the
-    query's calls reach each agent, and the gateway records the
-    tokens and the agent's own prompt version on each LLM call."""
+    """Every agent counts as up once the deploy returns and the query passes, though
+    only one replica runs; the query's calls reach each agent, and the gateway records
+    the tokens and the agent's own prompt version on each LLM call."""
     workflow = load_workflow(WORKFLOW)
     folder = workflow_dir(toy)
     store = workflow_group_redis(recorder, toy)
     agents = {qualified(folder, spec["name"]) for spec in manifest(folder)["agents"]}
-    poll(
-        lambda: agents <= store.smembers(UP_KEY),
-        timeout=UP_TIMEOUT,
-        interval=2,
-        what=f"every agent in {UP_KEY}: {sorted(agents)}",
-    )
+    not_up = agents - store.smembers(UP_KEY)
+    assert not not_up, f"the deploy returned with {sorted(not_up)} not in {UP_KEY}"
 
     query = query_for(workflow, folder)
     request_id, result = result_of(
