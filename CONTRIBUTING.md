@@ -9,24 +9,24 @@ Issues for newcomers are labeled `good first issue`; issues open to outside help
 
 ## Repository layout
 
-| Path                     | What it is                                                                       | Language                 |
-| ------------------------ | -------------------------------------------------------------------------------- | ------------------------ |
-| `packages/core`          | Runtime: controllers, LLM Gateway, policy, telemetry (`canyonos_core`)           | Python                   |
-| `packages/core/shared`   | Values the CLI, core and agent images share (`canyonos_shared`)                  | Python                   |
-| `packages/cli`           | The `canyonos` command line                                                      | Python                   |
-| `packages/api`           | The CanyonOS API: every call, deploy and read goes through it                    | TypeScript (Bun)         |
-| `packages/web`           | The dashboard: an optional web app on the CanyonOS API                           | TypeScript (React, Vite) |
-| `packages/ui`            | Shared React components for `web`                                                | TypeScript (React)       |
-| `packages/operator`      | Kubernetes operator and its Helm chart                                           | Go                       |
-| `packages/cli-usage-api` | The API that receives the CLI's usage reports and `canyonos feedback`            | TypeScript (Bun)         |
-| `packages/sdk`           | Typed TypeScript client for the `/v1` API, generated from its OpenAPI            | TypeScript               |
-| `packages/tsconfig`      | Shared TypeScript settings                                                       | JSON                     |
-| `skills/`                | Skills for coding agents; `canyonos convert` installs `converting-to-canyonos`   | Markdown, Python         |
-| `examples/`              | Sample workflows to deploy with `canyonos deploy`                                | Python                   |
-| `tests/`                 | End-to-end tests across packages                                                 | Python                   |
-| `scripts/`               | The dev shell, the kind cluster and release tooling                              | TypeScript, shell        |
-| `evals/`                 | Promptfoo evaluations of the skills                                              | JavaScript               |
-| `docs/`                  | This documentation, built with MkDocs                                            | Markdown                 |
+| Path                     | What it is                                                                     | Language                 |
+| ------------------------ | ------------------------------------------------------------------------------ | ------------------------ |
+| `packages/core`          | Runtime: controllers, LLM Gateway, policy, telemetry (`canyonos_core`)         | Python                   |
+| `packages/core/shared`   | Values the CLI, core and agent images share (`canyonos_shared`)                | Python                   |
+| `packages/cli`           | The `canyonos` command line                                                    | Python                   |
+| `packages/api`           | The CanyonOS API: every call, deploy and read goes through it                  | TypeScript (Bun)         |
+| `packages/web`           | The dashboard: an optional web app on the CanyonOS API                         | TypeScript (React, Vite) |
+| `packages/ui`            | Shared React components for `web`                                              | TypeScript (React)       |
+| `packages/operator`      | Kubernetes operator and its Helm chart                                         | Go                       |
+| `packages/cli-usage-api` | The API that receives the CLI's usage reports and `canyonos feedback`          | TypeScript (Bun)         |
+| `packages/sdk`           | Typed TypeScript client for the `/v1` API, generated from its OpenAPI          | TypeScript               |
+| `packages/tsconfig`      | Shared TypeScript settings                                                     | JSON                     |
+| `skills/`                | Skills for coding agents; `canyonos convert` installs `converting-to-canyonos` | Markdown, Python         |
+| `examples/`              | Sample workflows to deploy with `canyonos deploy`                              | Python                   |
+| `tests/`                 | End-to-end tests across packages                                               | Python                   |
+| `scripts/`               | The dev shell, the kind cluster and release tooling                            | TypeScript, shell        |
+| `evals/`                 | Promptfoo evaluations of the skills                                            | JavaScript               |
+| `docs/`                  | This documentation, built with MkDocs                                          | Markdown                 |
 
 ## Setup
 

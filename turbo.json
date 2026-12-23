@@ -59,6 +59,9 @@
       "cache": false
     },
     "format:check": {},
+    "//#format:check": {
+      "command": ["prettier", "--check", "*.md"]
+    },
     "canyonos#build": {
       "cache": true,
       "outputs": ["dist/**"],

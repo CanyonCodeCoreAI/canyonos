@@ -19,7 +19,7 @@
     "kubernetes-names:check": "uv run --no-project python scripts/kubernetes-names-check.py",
     "comment-rules:check": "uv run --no-project python scripts/comment-rules-check.py",
     "import-rules:check": "uv run --no-project python scripts/import-rules-check.py",
-    "format": "turbo run format",
+    "format": "turbo run format && prettier --write \"*.md\"",
     "dev": "turbo run dev",
     "build": "turbo run build",
     "build:sdk": "bun run --filter @canyonos/api build:sdk",

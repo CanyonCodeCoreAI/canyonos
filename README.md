@@ -14,6 +14,7 @@
 Maintained by [Canyon Code](https://canyoncode.ai/).
 
 ## Core Features
+
 - **Easy deployment**: Developers write agents in Python locally without any special features. CanyonOS instruments the code to simplify and automate the deploy.
 - **Complete Observability**: All metrics, logs, and traces from your runtime are collected and displayed, with OTel compatibility allowing connection to any OTel-compatible frontend. The CanyonOS API keeps them in its database, and an optional dashboard shows them.
 - **Fully Asynchronous**: Asynchronous execution for scale is built in, without modifying your workflow.
@@ -21,18 +22,19 @@ Maintained by [Canyon Code](https://canyoncode.ai/).
 
 ## Why CanyonOS is Better
 
-| | *Without* CanyonOS | *With* CanyonOS | What you do with CanyonOS |
-|---|---|---|---|
-| Existing workflows | Refactor the app into a service yourself | `canyonos convert` does this with your coding agent | Run one command and review: **around 10 to 20 minutes**, longer for larger repos; **none** if already in CanyonOS format ([Convert](docs/guides/CONVERT_WORKFLOW.md)) |
-| Cloud machines | Set up EC2 or ECS with Terraform, networking and permissions | `canyonos provision` creates an EC2 machine in your AWS account | Run one command: **about 5 minutes** ([EC2](docs/guides/EC2.md)) |
-| Orchestration | Set up Kubernetes or other infrastructure | `canyonos deploy` does this automatically | Run one command: **around 2 to 5 minutes** first time, **about 1 minute** to redeploy; longer for more agents or larger dependencies |
-| Security | Build API-key auth and set up HTTPS | Built in: HTTPS (Enterprise), and an API key on the CanyonOS API ([API key](docs/guides/AUTHORIZATION.md)) | Add `--api-key`: **about 1 minute**. HTTPS: **nothing to set up** |
-| Testing | Write tests and check the app handles load | `canyonos query` sends a request; CanyonOS is load tested, so a deploy handles concurrent requests without extra setup; the dashboard shows queues and replicas live | Run one command: **the workflow's own run time** |
-| Observability | Add Langfuse or other observability platforms | Built in, exports OTel anywhere | Nothing: open the dashboard the deploy starts |
-| Async Execution | Add Ray or other scaling frameworks | Built in, no code changes | Nothing for parallel calls. To autoscale, a five-line `scaling.yaml`, **about 2 minutes** ([Scaling](docs/guides/SCALING.md)) |
-| Cost Transparency | Difficult calculations and spreadsheets | Out of the box insights per workflow and per agent | Nothing to see cost. To cap it, one `llms.yaml` entry per model, **a few minutes** |
+|                    | _Without_ CanyonOS                                           | _With_ CanyonOS                                                                                                                                                      | What you do with CanyonOS                                                                                                                                             |
+| ------------------ | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Existing workflows | Refactor the app into a service yourself                     | `canyonos convert` does this with your coding agent                                                                                                                  | Run one command and review: **around 10 to 20 minutes**, longer for larger repos; **none** if already in CanyonOS format ([Convert](docs/guides/CONVERT_WORKFLOW.md)) |
+| Cloud machines     | Set up EC2 or ECS with Terraform, networking and permissions | `canyonos provision` creates an EC2 machine in your AWS account                                                                                                      | Run one command: **about 5 minutes** ([EC2](docs/guides/EC2.md))                                                                                                      |
+| Orchestration      | Set up Kubernetes or other infrastructure                    | `canyonos deploy` does this automatically                                                                                                                            | Run one command: **around 2 to 5 minutes** first time, **about 1 minute** to redeploy; longer for more agents or larger dependencies                                  |
+| Security           | Build API-key auth and set up HTTPS                          | Built in: HTTPS (Enterprise), and an API key on the CanyonOS API ([API key](docs/guides/AUTHORIZATION.md))                                                           | Add `--api-key`: **about 1 minute**. HTTPS: **nothing to set up**                                                                                                     |
+| Testing            | Write tests and check the app handles load                   | `canyonos query` sends a request; CanyonOS is load tested, so a deploy handles concurrent requests without extra setup; the dashboard shows queues and replicas live | Run one command: **the workflow's own run time**                                                                                                                      |
+| Observability      | Add Langfuse or other observability platforms                | Built in, exports OTel anywhere                                                                                                                                      | Nothing: open the dashboard the deploy starts                                                                                                                         |
+| Async Execution    | Add Ray or other scaling frameworks                          | Built in, no code changes                                                                                                                                            | Nothing for parallel calls. To autoscale, a five-line `scaling.yaml`, **about 2 minutes** ([Scaling](docs/guides/SCALING.md))                                         |
+| Cost Transparency  | Difficult calculations and spreadsheets                      | Out of the box insights per workflow and per agent                                                                                                                   | Nothing to see cost. To cap it, one `llms.yaml` entry per model, **a few minutes**                                                                                    |
 
 ## Requirements
+
 - Python 3.10+
 - Agents run on Python 3.13 by default. For another one (3.10 to 3.15), add a `.python-version` file with that version, such as `3.12`, to your workflow folder. `canyonos new-app` writes one.
 - _Optional_: A coding agent of your choice to convert an existing workflow
@@ -41,8 +43,7 @@ Maintained by [Canyon Code](https://canyoncode.ai/).
 
 ### A workflow is a program that delivers an outcome, and each agent is a specialist it trusts with one step.
 
->> A **workflow** can be defined as a map or graph of **agents**. You can think of these as a group of distributed programs that accomplish a more complex task through coordinated effort. In CanyonOS, your workflow is represented by your workflow folder.
-> 
+> > A **workflow** can be defined as a map or graph of **agents**. You can think of these as a group of distributed programs that accomplish a more complex task through coordinated effort. In CanyonOS, your workflow is represented by your workflow folder.
 
 Your code says what the application does, and the config says how it runs: how many replicas, what resources, which models.
 
@@ -88,7 +89,7 @@ class MyAgent:
         return f"MyAgent got: {query}"
 ```
 
-A workflow is also an agent. It receives the requests and calls the others. 
+A workflow is also an agent. It receives the requests and calls the others.
 
 > `agents/workflow.py`:
 
@@ -172,13 +173,13 @@ The complete path, including credentials, requests, and cleanup, is in the
 
 ## Commands
 
-| Command | What it does |
-|---|---|
-| `deploy` | Build Docker images, launch the workflow, start the CanyonOS API and the dashboard |
-| `stop` | Stop the workflow group and remove its containers |
-| `serve` | Open the dashboard, signed in with this workflow group's API key |
-| `convert` | Optional: convert an existing workflow to CanyonOS format using your coding agent |
-| `feedback` | Send feedback to developers | 
+| Command    | What it does                                                                       |
+| ---------- | ---------------------------------------------------------------------------------- |
+| `deploy`   | Build Docker images, launch the workflow, start the CanyonOS API and the dashboard |
+| `stop`     | Stop the workflow group and remove its containers                                  |
+| `serve`    | Open the dashboard, signed in with this workflow group's API key                   |
+| `convert`  | Optional: convert an existing workflow to CanyonOS format using your coding agent  |
+| `feedback` | Send feedback to developers                                                        |
 
 See the [full list of CLI commands](docs/guides/CLI.md).
 
@@ -191,7 +192,7 @@ See the [full list of CLI commands](docs/guides/CLI.md).
 
 ## Security and License
 
-Report security issues as described in [SECURITY.md](SECURITY.md). 
+Report security issues as described in [SECURITY.md](SECURITY.md).
 
 CanyonOS is licensed under the [GNU Affero General Public License v3.0](LICENSE).
 

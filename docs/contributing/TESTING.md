@@ -17,6 +17,7 @@ bun run format   # fix what Ruff and Prettier can
 | Python            | Ruff (`pyproject.toml`)                                 | `ruff format`, with lines of 88 characters; lint rules `E4`, `E7`, `E9` and `F` |
 | Python, Core only | ty (`pyproject.toml`)                                   | Type checks of `packages/core/canyonos_core`                                    |
 | TypeScript        | Prettier (`.prettierrc.mjs`), oxlint (`.oxlintrc.json`) | Lines of 100 characters, single quotes, sorted imports; lint warnings fail      |
+| Root `*.md` files | Prettier (`.prettierrc.mjs`)                            | Prettier's Markdown layout, such as aligned tables and `-` bullets              |
 | Go                | `go fmt`, `go vet`, golangci-lint                       | Run by `make fmt vet lint` in `packages/operator`                               |
 | Every source file | `reuse lint`                                            | The SPDX header; see [Style](STYLE.md#license-header)                           |
 
