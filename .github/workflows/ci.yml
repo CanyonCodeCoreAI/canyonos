@@ -62,6 +62,9 @@ jobs:
       - name: Run lint, type check, format check, and the copied-value checks
         run: bun run check
 
+      - name: Check the engineering skills
+        run: bun run skills:check
+
       - name: Check that every manifest carries the same version
         run: bun run version:check
 

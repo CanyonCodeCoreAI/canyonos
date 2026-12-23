@@ -35,6 +35,7 @@
                     python-systems,
                     testing,
                     ui-dev,
+                    verify-design,
                   ],
               }
     - type: javascript

@@ -13,15 +13,16 @@ export const engineeringSkills = [
   'python-systems',
   'testing',
   'ui-dev',
+  'verify-design',
 ] as const;
 
 function addError(errors: string[], condition: boolean, message: string): void {
   if (!condition) errors.push(message);
 }
 
-function readYaml(path: string, label: string, errors: string[]): unknown {
+function readYaml(text: string, label: string, errors: string[]): unknown {
   try {
-    return Bun.YAML.parse(readFileSync(path, 'utf8'));
+    return Bun.YAML.parse(text);
   } catch (error) {
     errors.push(
       `${label}: invalid YAML (${error instanceof Error ? error.message : String(error)})`
@@ -51,16 +52,25 @@ export function validateSkills(root = join(import.meta.dir, '..')): string[] {
 
     if (existsSync(skillFile)) {
       const skill = readFileSync(skillFile, 'utf8');
+      const header = readYaml(
+        skill.match(/^---\n([\s\S]*?)\n---\n/)?.[1] ?? '',
+        `${name}: SKILL.md header`,
+        errors
+      ) as { name?: unknown; description?: unknown } | null | undefined;
+      addError(errors, header?.name === name, `${name}: frontmatter name must match directory`);
       addError(
         errors,
-        skill.startsWith(`---\nname: ${name}\n`),
-        `${name}: frontmatter name must match directory`
+        typeof header?.description === 'string' && header.description.length > 0,
+        `${name}: missing frontmatter description`
       );
-      addError(errors, /^description: .+/m.test(skill), `${name}: missing frontmatter description`);
     }
 
     if (existsSync(metadataFile)) {
-      const metadata = readYaml(metadataFile, `${name}: agents/openai.yaml`, errors);
+      const metadata = readYaml(
+        readFileSync(metadataFile, 'utf8'),
+        `${name}: agents/openai.yaml`,
+        errors
+      );
       const interfaceConfig =
         metadata && typeof metadata === 'object'
           ? (metadata as { interface?: Record<string, unknown> }).interface
@@ -88,7 +98,7 @@ export function validateSkills(root = join(import.meta.dir, '..')): string[] {
     }
 
     if (existsSync(testsFile)) {
-      const tests = readYaml(testsFile, `${name}: evals/tests.yaml`, errors);
+      const tests = readYaml(readFileSync(testsFile, 'utf8'), `${name}: evals/tests.yaml`, errors);
       const cases = Array.isArray(tests) ? tests : [];
       const triggers = cases.filter((testCase) => {
         const metadata =

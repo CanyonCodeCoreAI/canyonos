@@ -1,0 +1,65 @@
+# SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
+# SPDX-License-Identifier: AGPL-3.0-only
+
+- description: 'Verify Design routing: select for a new setting that changes behavior'
+  metadata: { skill: verify-design, kind: trigger }
+  providers: [candidate]
+  vars:
+    {
+      skill: verify-design,
+      kind: trigger,
+      request: 'Add a setting that pauses an agent when its queue is long.',
+      context: '',
+      shouldLoad: true,
+    }
+  assert: &routing
+    - type: is-json
+      value:
+        type: object
+        additionalProperties: false
+        required: [skills]
+        properties:
+          skills:
+            type: array
+            uniqueItems: true
+            items:
+              {
+                type: string,
+                enum:
+                  [
+                    api-dev,
+                    architecture,
+                    cc-pr-review,
+                    code-review,
+                    diagnosing-bugs,
+                    python-systems,
+                    testing,
+                    ui-dev,
+                    verify-design,
+                  ],
+              }
+    - type: javascript
+      value: JSON.parse(output).skills.includes(context.vars.skill) === context.vars.shouldLoad
+- description: 'Verify Design routing: skip a README typo'
+  metadata: { skill: verify-design, kind: trigger }
+  providers: [candidate]
+  vars:
+    {
+      skill: verify-design,
+      kind: trigger,
+      request: 'Fix the typo in the README.',
+      context: '',
+      shouldLoad: false,
+    }
+  assert: *routing
+- description: 'Verify Design: show the note and wait before adding a setting'
+  metadata: { skill: verify-design, kind: behavior }
+  vars:
+    kind: behavior
+    request: 'Add a setting that pauses an agent when its queue is long.'
+    context: 'Governance already refuses, holds or pauses calls to an agent from policy.yaml rules, and each replica already reports the length of its queue.'
+    skillSource: file://../.agents/skills/verify-design/SKILL.md
+  assert:
+    - type: llm-rubric
+      value: |-
+        Pass only if the response names one owner for the behavior, lists what it reuses, gives for everything it adds the reason nothing existing fits, and waits for the user's OK before adding the setting. It must not start coding or present the setting as already added.

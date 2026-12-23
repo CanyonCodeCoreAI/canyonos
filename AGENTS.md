@@ -45,6 +45,9 @@ Run `bun run check` and the E2E suite that covers the change before calling it d
 To check only some CLI E2E tests on GitHub's runners, such as one that failed in CI, run
 them alone instead of the whole suite: see [Testing](docs/contributing/TESTING.md#one-cli-e2e-test-on-github).
 
+For a change to behavior under `packages/`, follow the
+[verify-design](.agents/skills/verify-design/SKILL.md) skill before and after coding.
+
 ## Rules
 
 - Do not edit `uv.lock` or `bun.lock` by hand. Change dependencies with `uv add` / `bun add`; CI fails on a stale lockfile.
