@@ -64,6 +64,7 @@ SKIP=(
   tests/e2e/scenarios/test_governance.py::test_a_scaling_policy_leaves_a_stopped_agent_stopped
   tests/e2e/scenarios/test_governance.py::test_a_crash_looping_requirement_counts_as_down
   tests/e2e/scenarios/test_human_input.py::test_a_stateful_replica_holds_a_request_until_it_is_cleaned_up
+  tests/e2e/scenarios/test_human_input.py::test_a_stateful_replica_drains_until_its_request_is_cleaned_up
   tests/e2e/scenarios/test_rerun.py
   tests/e2e/scenarios/test_two_workflows.py
   # Venv bugs.

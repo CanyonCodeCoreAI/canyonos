@@ -4,11 +4,12 @@
 """A workflow called through the CanyonOS API pauses for a person's answer, holds each
 call to an agent behind a review gate until a reviewer approves or rejects it, and
 recovers a failed result from the CanyonOS API's spans after its Redis result expires. Its stateful
-agent's replica holds each request it ran a call of until the request is cleaned up. The workflow
-group's internal traffic is mutual TLS, as every local deploy's is: its runtime refuses a
-caller without a certificate its CA signed, so each call and answer the API hands it
-proves the API presents one."""
+agent's replica holds each request it ran a call of until the request is cleaned up, which
+is also when its drain ends. The workflow group's internal traffic is mutual TLS, as every
+local deploy's is: its runtime refuses a caller without a certificate its CA signed, so
+each call and answer the API hands it proves the API presents one."""
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 import json
@@ -18,6 +19,9 @@ import time
 
 import pytest
 import redis
+
+from canyonos_core.reconciler.replicas import DRAIN_TIMEOUT_SECONDS
+from canyonos_core.reconciler.state import STOPPED_AGENTS_KEY
 
 from ..conftest import DEPLOY_TIMEOUT
 from ..fleet import routed_replicas
@@ -45,6 +49,9 @@ from ..harness import (
 from ..workflows import load_workflow
 
 CLEANUP_TIMEOUT = 240
+REPLACEMENT_TIMEOUT = 240
+# Two heartbeats and two reconciler passes at the default poll_interval.
+HOLD_SECONDS = 10
 QUESTION = "What should the workflow remember?"
 FAILURE = "the workflow failed after human input"
 REVIEWERS = "greeters"
@@ -367,6 +374,124 @@ def test_a_stateful_replica_holds_a_request_until_it_is_cleaned_up(
         interval=1,
         what=f"{agent} to let go of request {request_id} once it is cleaned up",
     )
+
+
+def _wait_for_replacement(deployment, agent, replica):
+    """Wait until a healthy replica of `agent` runs in place of `replica` and Workflow's
+    replica, which reads the routes right after each heartbeat, sends its calls there."""
+    store = deployment.store
+
+    def replaced():
+        routed = routed_replicas(store, agent)
+        return (
+            len(routed) == 1
+            and routed[0] != replica
+            and store.get(f"controller:{routed[0].address}:status") == "healthy"
+        )
+
+    poll(
+        replaced,
+        timeout=REPLACEMENT_TIMEOUT,
+        interval=1,
+        what=f"a healthy replica in place of {replica.replica_id}",
+    )
+    replaced_at = time.time()
+    [caller] = routed_replicas(store, deployment.endpoint.agent)
+    heartbeat = f"controller:{caller.address}:metrics"
+    poll(
+        lambda: float(store.hget(heartbeat, "observed_at")) > replaced_at,
+        timeout=30,
+        interval=1,
+        what=f"{caller.replica_id} to read the new routes",
+    )
+
+
+@pytest.mark.parametrize(
+    ("stopped_by", "exit_code"),
+    [("docker stop", "0"), ("agent stop", "137")],
+    ids=["docker-stop", "agent-stop"],
+)
+def test_a_stateful_replica_drains_until_its_request_is_cleaned_up(
+    recorder, human_input_deploy, stopped_by, exit_code
+):
+    """HelloAgent's replica starts to drain in the middle of a call, on its own after
+    `docker stop` or by the reconciler once its agent is stopped, and still answers it.
+    With cleanup held off, the finished request in `open_requests` alone keeps the
+    replica; let go, the drain ends well before its time limit. Exit code 0 means the
+    replica stopped itself, 137 that the reconciler removed it."""
+    store = human_input_deploy.store
+    endpoint = human_input_deploy.endpoint
+    agent = qualified(workflow_dir(human_input_deploy.directory), "HelloAgent")
+    [replica] = routed_replicas(store, agent)
+    docker_timeout = DRAIN_TIMEOUT_SECONDS + 60
+
+    def heartbeat():
+        return store.hgetall(f"controller:{replica.address}:metrics")
+
+    def only_the_request_is_left():
+        beat = heartbeat()
+        return (
+            beat.get("open_requests") == "1"
+            and beat["pending_requests"] == "0"
+            and beat["canyonos.agent.queue.length"] == "0"
+            and beat["canyonos.agent.requests"]
+            == beat["canyonos.agent.requests.completed"]
+        )
+
+    request_id = submit(recorder, endpoint, "greet Edsger")
+    [question] = _waiting_status(recorder, human_input_deploy, request_id)["questions"]
+    cleanup_lock = store.lock(
+        f"request:{request_id}:cleanup_lock", timeout=DRAIN_TIMEOUT_SECONDS
+    )
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool, cleanup_lock:
+            exited = pool.submit(
+                docker, recorder, ["wait", replica.container], timeout=docker_timeout
+            )
+            stopped_at = time.monotonic()
+            if stopped_by == "docker stop":
+                pool.submit(
+                    docker,
+                    recorder,
+                    ["stop", replica.container],
+                    timeout=docker_timeout,
+                )
+            else:
+                store.sadd(STOPPED_AGENTS_KEY, agent)
+            poll(
+                lambda: heartbeat().get("canyonos.agent.draining") == "1",
+                timeout=30,
+                interval=1,
+                what=f"{replica.replica_id} to start draining",
+            )
+            answer(
+                recorder,
+                endpoint,
+                request_id,
+                {"approve": True},
+                question=question["id"],
+            )
+            status = finished(recorder, endpoint, request_id, timeout=120)
+            assert status["status"] == "done", status
+            poll(
+                only_the_request_is_left,
+                timeout=30,
+                interval=1,
+                what=f"{replica.replica_id} to hold only request {request_id}",
+            )
+            time.sleep(HOLD_SECONDS)
+            assert not exited.done(), (
+                f"{replica.container} was gone before {request_id} was cleaned up"
+            )
+        drain_seconds = time.monotonic() - stopped_at
+        code = exited.result().output.strip()
+        assert drain_seconds < DRAIN_TIMEOUT_SECONDS, (
+            f"{replica.container} left after {drain_seconds:.0f} s, at the drain's limit"
+        )
+        assert code == exit_code, f"{replica.container} exited {code}"
+    finally:
+        store.srem(STOPPED_AGENTS_KEY, agent)
+        _wait_for_replacement(human_input_deploy, agent, replica)
 
 
 def test_a_reviewer_rejects_a_gated_call_after_a_malformed_answer(
