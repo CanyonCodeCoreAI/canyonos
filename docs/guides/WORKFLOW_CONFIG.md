@@ -464,9 +464,8 @@ PROFILE_DATABASE_URL=postgresql://user:password@host:5432/dbname
   `provider: local`, a database on the machine that runs `canyonos deploy` is
   `host.docker.internal`; on EC2 machines, see
   [EC2 workflow group](EC2.md#how-agents-behave-on-ec2).
-- A replica reads `.env` when it starts. A deploy that changes only `.env` leaves the
-  running replicas on the old URL; `canyonos stop`, then `canyonos deploy`, restarts
-  them with the new one, and so does a deploy that changes the workflow's code.
+- A replica reads `.env` when it starts. A deploy that changes `.env` replaces the
+  workflow's replicas one at a time, so each new one gets the new URL.
 
 ## Ports a deploy opens
 

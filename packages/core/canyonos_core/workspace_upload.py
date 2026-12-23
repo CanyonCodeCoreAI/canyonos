@@ -94,9 +94,9 @@ def _file_digest(path):
         return hashlib.sha256(f.read()).hexdigest()
 
 
-def code_fingerprints(workspace, digests):
-    """Each workflow's `code` fingerprint in `workspace`, by workflow, from its files'
-    `digests` (workspace_digests)."""
+def workflow_versions(workspace, digests):
+    """The version of each workflow in `workspace`, by workflow, from its files' `digests`
+    (workspace_digests): its code and its `.env`, which a replica reads only as it starts."""
     return {
         workflow: fingerprints(
             {
@@ -105,6 +105,7 @@ def code_fingerprints(workspace, digests):
                 if path.split("/")[0] == workflow
             }
         )["code"]
+        + digests.get(f"{workflow}/.env", "")
         for workflow in workflow_names(workspace)
     }
 

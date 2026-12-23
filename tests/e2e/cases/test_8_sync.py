@@ -5,8 +5,8 @@
 the reload applied, with no redeploy: a scaling policy it adds starts one more replica
 of every agent while the Global Controller and every other replica keep running. An
 agent whose new replica cannot start is named in `canyonos status` with the reason,
-its last launch error. `sync --json` names every problem with a config the deploy
-rejects, and ends when the new code's build fails. `canyonos query` queries the deploy a sync changed. The config a sync uploads
+its last launch error. A changed `.env` replaces every running replica. `sync --json`
+names every problem with a config the deploy rejects, and ends when the new code's build fails. `canyonos query` queries the deploy a sync changed. The config a sync uploads
 is the one the workflow group's record keeps for the workflow since its first deploy,
 which is the one the cases edit: a change made only in the workflow folder's `config/`
 is not uploaded, and the sync says so. Each case puts the config back as it was,
@@ -15,10 +15,12 @@ comments and all, and syncs it."""
 import contextlib
 import re
 
+import psutil
 import pytest
 import yaml
+from canyonos_core.reconciler.replicas import process_pid
 
-from ..fleet import agent_status, replica_containers
+from ..fleet import agent_status, replica_containers, store
 from ..harness import (
     as_argument,
     canyonos,
@@ -37,6 +39,8 @@ from ..harness import (
 pytestmark = pytest.mark.trait("lifecycle")
 
 SYNC_TIMEOUT = 120
+# Longer: each agent's replicas are replaced one at a time, each drained first.
+ENV_ROLLOUT_TIMEOUT = 300
 # More CPUs than any machine has, so Docker refuses to start the container.
 UNSCHEDULABLE_CPUS = 999
 UNKNOWN_REQUIREMENT = "requests==0.0.0"
@@ -210,6 +214,47 @@ def test_status_names_an_agent_that_cannot_start(recorder, deployed):
         assert status.code == 1, status.output
         expected = f"{agent} could not start a replica: Failed to launch {container}"
         assert expected in status.output, status.output
+
+
+def _env_value(recorder, container, name):
+    """The value of `name` in the env of the replica `container`, None when it has none."""
+    if recorder.target == "venv":
+        pid = process_pid(container)
+        return psutil.Process(pid).environ().get(name) if pid else None
+    call = docker(recorder, ["exec", container, "printenv", name], check=False)
+    return call.output.strip() if call.code == 0 else None
+
+
+def test_a_changed_env_replaces_the_running_replicas(recorder, deployed):
+    """Uploading a workflow whose `.env` alone changed, as `deploy` and `sync` do, moves
+    every running replica onto the new values."""
+    redis_client = store(recorder, deployed)
+    env_file = deployed.workflow_dir / ".env"
+
+    def every_replica_has(value):
+        records = [
+            redis_client.hgetall(key)
+            for key in redis_client.scan_iter("agent_instance:*")
+        ]
+        return records and all(
+            record.get("container_name")
+            and "draining_at" not in record
+            and _env_value(recorder, record["container_name"], "E2E_CHANGED") == value
+            for record in records
+        )
+
+    changed = env_file.read_text() + "\nE2E_CHANGED=yes\n"
+    with _synced(recorder, deployed, {env_file: changed}):
+        poll(
+            lambda: every_replica_has("yes"),
+            timeout=ENV_ROLLOUT_TIMEOUT,
+            what="every replica on the new .env",
+        )
+    poll(
+        lambda: every_replica_has(None),
+        timeout=ENV_ROLLOUT_TIMEOUT,
+        what="every replica back on the old .env",
+    )
 
 
 def test_sync_json_names_why_the_config_is_rejected(recorder, deployed):

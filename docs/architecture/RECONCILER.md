@@ -40,9 +40,9 @@ flowchart LR
 - **Scale-down drains the newest.** Replicas are sorted by `created_at`, so going from
   5 to 2 keeps the two oldest. A draining replica no longer counts, so its replacement
   starts in the same pass.
-- **New code rolls out one replica at a time.** Each agent's published spec carries its
-  workflow's code version, a hash of its code, and each replica records the version it
-  started from. While an agent has replicas on other code, it runs one extra replica,
+- **New code or a new `.env` rolls out one replica at a time.** Each agent's published
+  spec carries its workflow's code version, a hash of its code and `.env`, and each
+  replica records the version it started from. While an agent has replicas on other code, it runs one extra replica,
   and an old one drains only once every new one is up, one that isn't up first, so it
   never has fewer replicas up than desired. New code that never comes up leaves the old
   replicas serving. A scale-down meanwhile keeps the oldest old replicas, up to the

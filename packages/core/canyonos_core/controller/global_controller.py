@@ -71,9 +71,9 @@ from canyonos_core.reconciler.replicas import (
 )
 from canyonos_core.controller.utils.config_specs import write_config_specs
 from canyonos_core.workspace_upload import (
-    code_fingerprints,
     fingerprints,
     workspace_digests,
+    workflow_versions,
 )
 from canyonos_core.controller.utils.config_env import (
     expand_env_value,
@@ -414,9 +414,9 @@ class GlobalController(ControllerContext):
         validated `manifest`."""
         # In the spec, so the reconciler never sees a new code version with an old config.
         digests = workspace_digests(self.workspace)
-        code = code_fingerprints(self.workspace, digests)
+        versions = workflow_versions(self.workspace, digests)
         for agent_spec in self.agent_specs:
-            agent_spec["code_version"] = code.get(agent_spec.get("workflow"), "")
+            agent_spec["code_version"] = versions.get(agent_spec.get("workflow"), "")
         write_config_specs(self.agent_specs, self.redis)
         # Overwrites any CanyonOS API edits, except prompts: the API owns prompts:config.
         self._write_policies(*config_files)

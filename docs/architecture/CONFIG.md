@@ -169,7 +169,7 @@ On Docker, `canyonos sync` and `canyonos config` apply a change to the running w
 3. `reload_config` checks the config again and parses every config file before writing
    anything. It then republishes the config as at startup, deletes the desired count
    of any agent that was removed and wakes the Reconciler, without restarting the
-   agents that remain.
+   agents that remain, except those of a workflow whose `.env` changed.
 
 A reload applies the config only: a sync that changes code restarts the deploy instead. With no workflow group running, both commands say so, and the change applies
 on the next deploy. A `SIGHUP` that arrives while the deploy is still starting is
