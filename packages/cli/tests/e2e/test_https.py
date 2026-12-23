@@ -241,6 +241,9 @@ def _acme_overlay(folder: Path, minica: Path) -> Path:
     network at the public IP, asking Pebble instead of Let's Encrypt and trusting
     Pebble's test CA for it."""
     overlay = folder / "acme.compose.yml"
+    gateway = docker(
+        "network", "inspect", "bridge", "-f", "{{(index .IPAM.Config 0).Gateway}}"
+    )
     overlay.write_text(
         yaml.safe_dump(
             {
@@ -255,11 +258,12 @@ def _acme_overlay(folder: Path, minica: Path) -> Path:
                             "SSL_CERT_FILE": "/pebble-minica.pem",
                         },
                         "volumes": [f"{minica}:/pebble-minica.pem:ro"],
+                        "ports": [f"{gateway}:443:443"],
                     }
                 },
                 "networks": {"acme": {"external": True, "name": ACME_NETWORK}},
             }
-        )
+        ).replace("ports:", "ports: !override")
     )
     return overlay
 

@@ -204,7 +204,9 @@ def _cmd_deploy(args):
                 # First, so a config that won't load builds and rolls out nothing.
                 controller.parse_config()
                 _run_build(workspace)(build_processes)
-            controller.reload_config()
+            added = controller.reload_config()
+            if rebuild and added:
+                controller._wait_for_healthy(agents=added)
             logger.info("Config reloaded.")
         except subprocess.CalledProcessError:
             logger.error("Reload failed: %s", BUILD_FAILED)

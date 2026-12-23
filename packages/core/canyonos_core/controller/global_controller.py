@@ -406,6 +406,7 @@ class GlobalController(ControllerContext):
         self._collector_destinations = self._otel_destinations(
             self.config.get("otel", {}), self.config.get("workflow_group_id")
         )
+        return set(self.agent_specs_by_name) - previous
 
     def _apply_config(self, config_files, manifest):
         """Publish the loaded config to Redis: agent specs, replica counts, policies,
@@ -1065,7 +1066,9 @@ class GlobalController(ControllerContext):
                 logger.info("Stopped Redis %s on %s", container_name, host)
         return failures
 
-    def _wait_for_healthy(self, timeout=CONTROLLER_READY_TIMEOUT_SECONDS, interval=0.5):
+    def _wait_for_healthy(
+        self, timeout=CONTROLLER_READY_TIMEOUT_SECONDS, interval=0.5, agents=None
+    ):
         """Block until all controllers report healthy in Redis, or fail the deploy; a
         replica that reports "failed" or "stopped" fails it at once."""
         expected = {
@@ -1073,6 +1076,7 @@ class GlobalController(ControllerContext):
                 self.redis, agent_spec["name"], agent_spec["replicas"]
             )
             for agent_spec in self.agent_specs
+            if agents is None or agent_spec["name"] in agents
         }
         total = sum(expected.values())
 
@@ -1094,6 +1098,8 @@ class GlobalController(ControllerContext):
             healthy = {}
             for replica in replicas:
                 name = replica["agent_name"]
+                if agents is not None and name not in agents:
+                    continue
                 machine_redis = self.orchestrator.machine_redis_for_replica(replica)
                 # Unique per replica; local ones all share localhost and port 50051.
                 address = replica["address"]

@@ -117,7 +117,7 @@ def test_a_restarted_global_controller_keeps_finishing(recorder, finishing_deplo
     endpoint, controller = finishing_deploy.endpoint, finishing_deploy.controller
     starts = _starts(recorder, controller)
 
-    docker(recorder, ["restart", "-t", "0", controller])
+    docker(recorder, ["restart", "-s", "KILL", controller])
     poll(
         lambda: _starts(recorder, controller) > starts,
         timeout=START_TIMEOUT,
