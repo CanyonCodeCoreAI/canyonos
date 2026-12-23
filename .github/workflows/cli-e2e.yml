@@ -160,8 +160,27 @@ jobs:
       # nuitka is in the non-default "release" group, so a plain uv sync skips it.
       - run: uv sync --locked --package canyonos --group release
 
+      # Nuitka compiles its C files through ccache when it is installed.
+      - run: |
+          sudo apt-get install -y ccache
+          printf 'compiler_check = content\nmax_size = 500M\n' | sudo tee /etc/ccache.conf
+
+      - id: ccache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/Nuitka/ccache
+          key: standalone-ccache-${{ hashFiles('uv.lock') }}
+          restore-keys: standalone-ccache-
+
       - name: Build standalone binary
         run: bun run build:binary --filter=canyonos -- --output-filename=canyonos
+
+      # Only main writes the cache, as for the images.
+      - if: github.ref == 'refs/heads/main' && steps.ccache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/Nuitka/ccache
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
 
       - name: Run the standalone binary
         run: >-
