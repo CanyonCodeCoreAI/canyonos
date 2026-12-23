@@ -33,8 +33,6 @@ path = [
   # Session test vectors: ciphertext and a bare key, no room for a header.
   "packages/cli/tests/e2e/session_vectors/**",
   "packages/web/src/routeTree.gen.ts",
-  # Build output (gitignored), which `bun run check` may build while `reuse lint` runs.
-  "packages/*/dist/**",
   # Generated from packages/api/openapi.json by `bun run sdk:generate`.
   "packages/sdk/src/schema.ts",
   "packages/cli/canyonos/sdk/models.py",
