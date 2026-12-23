@@ -17,6 +17,7 @@ import (
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
@@ -51,6 +52,7 @@ func main() {
 	registryAliases := aliasFlag{}
 	var enableLeaderElection, secureMetrics, enableHTTP2, fixedUsers bool
 	var maxDrainSeconds int64
+	var agentTmpSize string
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0", "The address the metrics endpoint binds to. "+
 		"Use :8443 for HTTPS or :8080 for HTTP, or leave as 0 to disable the metrics service.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
@@ -92,6 +94,9 @@ func main() {
 		"The longest an agent's stopping replica may take from its pod's deletion before it fails "+
 			"the calls it still runs and stops; 0: its grace period. On spot machines, set it below "+
 			"the cloud's notice before it takes a machine back (e.g. 90 on AWS, which gives 120).")
+	flag.StringVar(&agentTmpSize, "agent-tmp-size", builders.DefaultAgentTmpSize,
+		"The most each agent replica may write to /tmp, the one place it may write (its root is read-only); "+
+			"Kubernetes evicts a pod that writes more.")
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
 	if apiNamespace == "" {
@@ -102,6 +107,11 @@ func main() {
 
 	if controllerImage == "" {
 		setupLog.Error(nil, "--controller-image is required: the canyonos-core image of this release")
+		os.Exit(1)
+	}
+	tmpSize, err := resource.ParseQuantity(agentTmpSize)
+	if err != nil || tmpSize.Sign() <= 0 {
+		setupLog.Error(err, "--agent-tmp-size must be a size such as 1Gi", "value", agentTmpSize)
 		os.Exit(1)
 	}
 
@@ -184,6 +194,7 @@ func main() {
 		RedisLogin:      projectRedis.Login,
 		PlatformUsers:   !fixedUsers,
 		MaxDrainSeconds: maxDrainSeconds,
+		AgentTmpSize:    tmpSize,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "canyonagent")
 		os.Exit(1)

@@ -33,7 +33,7 @@ Without a key, the deploy warns and anyone who reaches the API can call it. See
 The deploy then goes through four steps:
 
 1. It checks each workflow: it warns about keys in `.env.example` that `.env` leaves
-   missing or empty, and stops on any problem `canyonos validate` finds.
+   missing or empty, and stops on any error `canyonos validate` finds, printing its warnings.
 2. It shows each agent's CPU, memory, GPU and replicas. Choose **1. Deploy**, or
    **2. Configure an agent** to change them first.
 3. It starts the CanyonOS API and its database if they aren't running yet, builds an

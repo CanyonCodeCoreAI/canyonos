@@ -47,8 +47,8 @@ terminals. Otherwise it fails or lists the choices, as each command below says.
 - `convert -y` never asks: it takes `claude` and `local` for any you didn't give, and
   runs the agent unattended. `--install-only` installs the skill and exits.
 - `validate [folder]` checks another folder. `--json` prints only one JSON result, for
-  CI. Exit code: 0 when it finds nothing, 1 when it finds a problem, 2 when the check
-  could not run.
+  CI. Exit code: 0 when it finds no errors, even with warnings, 1 when it finds an
+  error, 2 when the check could not run.
 
 ## Deploy and run
 

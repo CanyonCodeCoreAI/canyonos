@@ -2,6 +2,7 @@
 name: converting-to-canyonos
 description: Port a Python agent workflow to CanyonOS by preparing and validating a `.canyon`. Also use to deploy, inspect, or change a running CanyonOS workflow from the `canyonos` command line.
 ---
+
 # Port an agent workflow to CanyonOS
 
 ## Scope
@@ -103,7 +104,8 @@ external stores and concurrency controls; follow the
 
 Run `canyonos validate` from the application root. Resolve
 [validation findings](https://raw.githubusercontent.com/CanyonCodeCoreAI/canyonos/main/docs/guides/IMAGES_AND_DEPENDENCIES.md#what-canyonos-validate-checks)
-until exit 0, or report the blocker. Check changes against the allowed scope.
+until exit 0, or report the blocker. Exit 0 can still list warnings: fix those the
+conversion caused, and report the rest. Check changes against the allowed scope.
 
 `canyonos convert` ends at static validation. Do not run `canyonos deploy` or
 `canyonos query` during this flow.

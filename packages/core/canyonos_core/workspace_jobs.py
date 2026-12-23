@@ -16,7 +16,13 @@ import yaml
 from canyonos_core.controller.utils.config_env import load_dotenv, read_dotenv
 from canyonos_core.graph import build_graph
 from canyonos_core.schema import CONFIG_PATH, DEPLOYMENT_CONFIG
-from canyonos_core.validate import ManifestNotFound, finding_text, validate_root
+from canyonos_core.validate import (
+    ERROR,
+    WARNING,
+    ManifestNotFound,
+    finding_text,
+    validate_root,
+)
 from canyonos_core.workspace_upload import (
     archive_digests,
     archive_entries,
@@ -89,7 +95,9 @@ def put_workflow(workspace, name, archive_path):
             with tempfile.TemporaryDirectory() as checked:
                 archive.extractall(checked, members, filter="tar")
                 warnings = _env_warnings(checked, name)
-                _validate(checked, name, warnings, _keys_in_secret(workspace))
+                warnings += _validate(
+                    checked, name, warnings, _keys_in_secret(workspace)
+                )
                 graph = _graph(checked, name)
             previous = _read_entries(workspace, name) or {}
             # Both uploads' entries, so the next upload cleans up an unpack cut short.
@@ -152,23 +160,26 @@ def _keys_in_secret(workspace):
 
 
 def _validate(workflow_dir, name, warnings, keys_in_secret):
-    """Raise CommandError with every finding `canyonos validate` reports for workflow
-    `name`, unpacked in `workflow_dir`, and `warnings`, unless it has none."""
+    """Return the text of each warning `canyonos validate` reports for workflow `name`,
+    unpacked in `workflow_dir`. Raise CommandError with each error it reports, and
+    `warnings` and its own, when it reports any."""
+    texts = {ERROR: [], WARNING: []}
     try:
-        findings = [
-            finding_text(finding._replace(path=os.path.join(name, finding.path)))
-            for finding in validate_root(workflow_dir, keys_in_secret)
-        ]
+        for finding in validate_root(workflow_dir, keys_in_secret):
+            texts[finding.level].append(
+                finding_text(finding._replace(path=os.path.join(name, finding.path)))
+            )
     except ManifestNotFound:
-        findings = [f"{name}/{CONFIG_PATH} is missing, so nothing was checked."]
-    if findings:
+        texts[ERROR] = [f"{name}/{CONFIG_PATH} is missing, so nothing was checked."]
+    if texts[ERROR]:
         raise CommandError(
             f"{name} was not uploaded: fix the errors `canyonos validate` reports, "
             "then rerun.",
             code="workflow_invalid",
-            findings=findings,
-            warnings=warnings,
+            findings=texts[ERROR],
+            warnings=[*warnings, *texts[WARNING]],
         )
+    return texts[WARNING]
 
 
 def _test_query(workflow_dir):

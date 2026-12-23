@@ -57,7 +57,10 @@ mode that doesn't need Docker.
 
 Check for local absolute paths and anything that needs a display. Files the app opens
 must be inside the workflow root to reach the image; see
-[What the copy includes](IMAGES_AND_DEPENDENCIES.md#what-the-copy-includes). An agent
+[What the copy includes](IMAGES_AND_DEPENDENCIES.md#what-the-copy-includes). Files it
+writes go under `/tmp`, as Python's `tempfile` puts them: on Kubernetes that is the only
+place an agent may write, and the workflow root, where relative paths point, is
+read-only; see [Where agents write](KUBERNETES.md#where-agents-write). An agent
 gets a GPU only when its entry asks for one with `resources.gpu`; see
 [Workflow config](WORKFLOW_CONFIG.md).
 

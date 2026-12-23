@@ -22,6 +22,7 @@ from canyonos.constants import (
 )
 from canyonos.docker_cmd import DOCKER_PULL_TIMEOUT, cleanup_docker, docker_is_local
 from canyonos.init import docker_running
+from canyonos_shared.findings import ERROR, LEVELS, WARNING
 
 # Distinct from 1 (findings) the way grep and diff use it: trouble, not a result.
 UNCHECKED = 2
@@ -102,20 +103,31 @@ def _docker_argv(root, name):
 
 
 def _is_finding(finding):
-    return isinstance(finding, dict) and all(
-        isinstance(finding.get(field), kind) for field, kind in FINDING_FIELDS.items()
+    return (
+        isinstance(finding, dict)
+        and all(
+            isinstance(finding.get(field), kind)
+            for field, kind in FINDING_FIELDS.items()
+        )
+        and finding.get("level", ERROR) in LEVELS
     )
 
 
 def _findings_from(stdout):
-    """The findings in the container's reply, or None when it is not one."""
+    """The findings in the container's reply, each with its level, or None when it is
+    not one. A core image from before levels sends none: each of its findings is an
+    error."""
     try:
         findings = json.loads(stdout)["findings"]
     except (ValueError, KeyError, TypeError):
         return None
     if not isinstance(findings, list) or not all(map(_is_finding, findings)):
         return None
-    return findings
+    return [{"level": ERROR, **finding} for finding in findings]
+
+
+def _count(findings, level):
+    return sum(finding["level"] == level for finding in findings)
 
 
 def _in_image(root):
@@ -166,8 +178,9 @@ def _in_image(root):
 
 
 def collect_findings(root):
-    """Return every contract the folder `root` breaks, checked here when core is
-    installed, else inside the core image. Raises RuntimeError when it can't be checked."""
+    """Return every contract the folder `root` breaks, or may, each with its `level`,
+    checked here when core is installed, else inside the core image. Raises
+    RuntimeError when it can't be checked."""
     findings = _in_process(root)
     return _in_image(root) if findings is None else findings
 
@@ -182,20 +195,26 @@ def _print_findings(findings, root):
         where = finding["path"]
         if where and finding["line"]:
             where = f"{where}:{finding['line']}"
-        ui.say(f"{finding['code']}  {where}".rstrip())
+        label = "warning: " if finding["level"] == WARNING else ""
+        ui.say(f"{label}{finding['code']}  {where}".rstrip())
         _say_wrapped(finding["summary"], "    ")
         _say_wrapped(finding["mechanism"], "      ")
         ui.blank()
 
-    if findings:
-        ui.fail(f"{len(findings)} error(s).")
+    errors, warnings = _count(findings, ERROR), _count(findings, WARNING)
+    tally = f"{warnings} warning(s)"
+    if errors:
+        ui.fail(f"{errors} error(s)" + (f", {tally}." if warnings else "."))
+    elif warnings:
+        ui.warn(f"{root}: no errors, {tally}.")
     else:
         ui.ok(f"{root}: clean.")
 
 
 def run_validate(root=None, as_json=False):
-    """Report every contract the given folder, or the workflow root, breaks. Returns
-    the exit status: 2 when there is no workflow here to check."""
+    """Report every contract the given folder, or the workflow root, breaks, or may.
+    Returns the exit status: 1 when it has an error, 0 when it has none, warnings or
+    not, and 2 when there is no workflow here to check."""
     ui.set_quiet(as_json)
     checks_workflow = root is None
     if checks_workflow:
@@ -220,6 +239,7 @@ def run_validate(root=None, as_json=False):
                             "code": "failed",
                             "root": os.path.abspath(root),
                             "errors": None,
+                            "warnings": None,
                             "error": str(e),
                             "findings": [],
                         },
@@ -231,14 +251,16 @@ def run_validate(root=None, as_json=False):
                 ui.fail(str(e))
             return UNCHECKED
 
+        errors = _count(findings, ERROR)
         if as_json:
             ui.write(
                 json.dumps(
                     {
-                        "ok": not findings,
-                        "code": "workflow_invalid" if findings else None,
+                        "ok": not errors,
+                        "code": "workflow_invalid" if errors else None,
                         "root": os.path.abspath(root),
-                        "errors": len(findings),
+                        "errors": errors,
+                        "warnings": _count(findings, WARNING),
                         "findings": findings,
                     },
                     indent=2,
@@ -247,6 +269,6 @@ def run_validate(root=None, as_json=False):
             )
         else:
             _print_findings(findings, root)
-        return 1 if findings else 0
+        return 1 if errors else 0
     finally:
         ui.set_quiet(False)

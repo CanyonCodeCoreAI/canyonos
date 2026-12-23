@@ -25,6 +25,9 @@
 #     one of the same name, is refused before anything of it is written, stopping it
 #     leaves the first alone, a CanyonProject applied by hand reports NamespaceInUse,
 #     and the first one's objects stay as they were and it keeps answering;
+#   - an agent runs with a read-only root: a write to a relative path, into /app, fails
+#     as read-only, while /tmp, an emptyDir of the operator's agentTmpSize, takes one;
+#     the deploy warns about that write, as `canyonos validate` does, and goes on;
 #   - the deploy forwards the CanyonOS API to 127.0.0.1:8080, calls reach the workflow
 #     again once its agent's pod is replaced, and `canyonos serve` keeps the
 #     dashboard on 8081 and returns, and another project's serve keeps it there;
@@ -156,6 +159,8 @@ EOF
   # For the replica-loss checks: "crash" ends the replica's process in the middle of
   # the call, with no cleanup, as an OOM kill does; "sleep" keeps the call running.
   # For the Redis restart check: "nap" answers after 40 seconds.
+  # For the read-only root check: "write" says how a write to a relative path, which
+  # lands in /app, and one to /tmp went.
   cat >> /hw/helloworld/agents/hello_agent.py <<'PY'
 
 
@@ -165,7 +170,19 @@ import time as _time
 _hello = HelloAgent.hello
 
 
+def _tried(write):
+    try:
+        write()
+    except OSError as error:
+        return error.strerror
+    return "written"
+
+
 def _hello_or_stop(self, name: str) -> str:
+    if name == "write":
+        relative = _tried(lambda: open("note.txt", "w").close())
+        tmp = _tried(lambda: open("/tmp/note.txt", "w").close())
+        return f"relative: {relative}; /tmp: {tmp}"
     if name == "crash":
         _time.sleep(3)
         _os._exit(1)
@@ -281,7 +298,7 @@ PY
   # The CanyonBuild is deleted once it succeeds: watch it while the deploy runs.
   as_deployer kubectl -n "${NS}" get canyonbuilds --watch -o yaml >/tmp/canyonbuilds.yaml 2>/dev/null &
   build_watch=$!
-  canyonos deploy helloworld --api-key "${api_key}" || fail "deploy"
+  canyonos deploy helloworld --api-key "${api_key}" 2>&1 | tee /tmp/deploy.log || fail "deploy"
   kill "${build_watch}" 2>/dev/null || true
 
   log "The project takes the key's sha256, and the key itself never reached the cluster"
@@ -428,6 +445,27 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
 
   log "Requests through the CanyonOS API"
   requests || fail "requests"
+
+  log "An agent writes only to /tmp: its root, /app included, is read-only"
+  grep -q "CANYON-RELATIVE-WRITE.*agents/hello_agent.py" /tmp/deploy.log \
+    || fail "the deploy did not warn about hello_agent.py's write to a relative path: $(cat /tmp/deploy.log)"
+  code="$(curl -s -m 10 -o /tmp/write.json -w '%{http_code}' -X POST "http://127.0.0.1:8080/${workflow_id}" \
+    -H "Authorization: Bearer ${api_key}" -H 'Content-Type: application/json' -d '{"query": "write"}')"
+  [ "${code}" = 202 ] || fail "the write call answered ${code}: $(cat /tmp/write.json)"
+  id="$(python -c 'import json; print(json.load(open("/tmp/write.json"))["request_id"])')"
+  answer=""
+  for _ in $(seq 60); do
+    answer="$(curl -s -m 5 -H "Authorization: Bearer ${api_key}" "http://127.0.0.1:8080/status/${id}")"
+    case "${answer}" in *'"done"'*) break ;; esac
+    sleep 0.5
+  done
+  echo "${answer}" | grep -q "relative: Read-only file system; /tmp: written" \
+    || fail "an agent's writes to a relative path and to /tmp answered: ${answer}"
+  tmp_sizes="$(as_admin kubectl -n "${NS}" get statefulsets \
+    -l "canyonos.canyoncode.ai/project=${project},canyonos.canyoncode.ai/agent" \
+    -o jsonpath='{range .items[*]}{.spec.template.spec.volumes[?(@.name=="tmp")].emptyDir.sizeLimit}{"\n"}{end}' \
+    | sort -u)"
+  [ "${tmp_sizes}" = 1Gi ] || fail "the agents' /tmp holds ${tmp_sizes:-no limit}, not the chart's 1Gi"
 
   log "The deploy's forward of the CanyonOS API takes the workflow at /<workflow_id>, the URL status gives, as on Docker"
   code="$(curl -s -m 10 -o /tmp/by-id.json -w '%{http_code}' -X POST "http://127.0.0.1:8080/${workflow_id}" \

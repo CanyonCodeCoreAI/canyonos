@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -101,7 +102,7 @@ func TestTwoProjectsShareNoNameOrPod(t *testing.T) {
 			"Role/gc":             GCRole(p).Name,
 			"RoleBinding/gc":      GCRoleBinding(p).Name,
 			"Secret/api-key":      APIKeySecret(p).Name,
-			"StatefulSet/agent":   AgentStatefulSet(p, agent, 0).Name,
+			"StatefulSet/agent":   AgentStatefulSet(p, agent, 0, resource.MustParse(DefaultAgentTmpSize)).Name,
 			"Service/agent":       AgentService(p, agent).Name,
 		}
 	}
@@ -129,7 +130,7 @@ func TestTwoProjectsShareNoNameOrPod(t *testing.T) {
 	podsOfB := []labels.Set{
 		RedisStatefulSet(b, RedisImage, "v1").Spec.Template.Labels,
 		GCDeployment(b, "core", "").Spec.Template.Labels,
-		AgentStatefulSet(b, agentB, 0).Spec.Template.Labels,
+		AgentStatefulSet(b, agentB, 0, resource.MustParse(DefaultAgentTmpSize)).Spec.Template.Labels,
 	}
 	agentA := &canyonosv1alpha1.CanyonAgent{
 		ObjectMeta: metav1.ObjectMeta{Name: AgentName(a.Name, testAgent)},

@@ -58,6 +58,9 @@ spec:
             {{- with .Values.maxDrainSeconds }}
             - --max-drain-seconds={{ . }}
             {{- end }}
+            {{- with .Values.agentTmpSize }}
+            - --agent-tmp-size={{ . }}
+            {{- end }}
             {{- with .Values.watchNamespaces }}
             - --watch-namespaces={{ join "," . }}
             {{- end }}

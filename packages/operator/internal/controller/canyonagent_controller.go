@@ -16,6 +16,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -48,6 +49,8 @@ type CanyonAgentReconciler struct {
 	// MaxDrainSeconds caps how long a stopping replica may take from its pod's
 	// deletion (builders.AgentEnv); 0: its grace period.
 	MaxDrainSeconds int64
+	// AgentTmpSize is what each replica may write to /tmp (builders.AgentStatefulSet).
+	AgentTmpSize resource.Quantity
 }
 
 // +kubebuilder:rbac:groups=canyonos.canyoncode.ai,resources=canyonagents,verbs=get;list;watch;update;patch
@@ -160,7 +163,7 @@ func (r *CanyonAgentReconciler) reconcileAgent(
 	if err := releaseLost(ctx, r.Client, agent.Namespace, replicas.selector); err != nil {
 		return false, "", "", err
 	}
-	want := builders.AgentStatefulSet(project, agent, r.MaxDrainSeconds)
+	want := builders.AgentStatefulSet(project, agent, r.MaxDrainSeconds, r.AgentTmpSize)
 	if r.PlatformUsers {
 		builders.UsePlatformUsers(&want.Spec.Template)
 	}

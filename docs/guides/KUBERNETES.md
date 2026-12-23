@@ -140,6 +140,7 @@ Set these with `--set` on `helm install`:
 | `controllerImage`                  | this release's `canyonos-core`    | The image that every workflow's Global Controller and endpoint, the in-cluster build, and the CanyonOS API's `core` container run.                                                                                                                                                                                          |
 | `image.repository`, `image.digest` | this release's operator           | The operator's own image. Prefer a digest.                                                                                                                                                                                                                                                                                  |
 | `maxDrainSeconds`                  | `0`                               | The longest a stopping agent replica may take, in seconds from its pod's deletion. It fails its unfinished calls and stops before then. `0`: the pod's grace period (180 s). On spot machines, set it below the cloud's notice, for example `90` on AWS.                                                                    |
+| `agentTmpSize`                     | `1Gi`                             | The most each agent replica may write to `/tmp`, the only place it may write: its root, `/app` included, is read-only. Kubernetes evicts a pod that writes more. See [Where agents write](#where-agents-write).                                                                                                             |
 | `redisImage`                       | the operator's default            | The image of each workflow's Redis, for a mirror.                                                                                                                                                                                                                                                                           |
 | `metrics.enabled`                  | `true`                            | Serves the operator's Prometheus metrics on `8443` over HTTPS. Callers need the `canyonos-metrics-reader` role.                                                                                                                                                                                                             |
 | `openshift`                        | detected                          | Whether the cluster is OpenShift. Unset, the chart checks for OpenShift's `security.openshift.io` API. Set it when the chart is rendered without the cluster's API versions (`helm template` without `--api-versions`). See [OpenShift](#openshift).                                                                        |
@@ -158,7 +159,8 @@ What CanyonOS asks of your cluster:
   [Internal TLS](../architecture/CONTROLLER.md#on-kubernetes)). It never lists Secrets.
 - It never changes an object it did not create.
 - Every pod it creates meets the `restricted` Pod Security profile. Agents get no
-  Kubernetes API token.
+  Kubernetes API token, and run with a read-only root; see
+  [Where agents write](#where-agents-write).
 - The builder's namespace, `canyonos-build`, is the one exception: it is `privileged`,
   because BuildKit's user namespaces need seccomp and AppArmor unconfined. Nothing else
   runs there, and only build pods may reach it.
@@ -298,6 +300,23 @@ The commands take the same options as on Docker, with these differences:
 - `deploy --api-key` and `--no-api-key` set the workflow group's key: for its workflows
   and its routes that read and change them on the cluster's CanyonOS API. The API reads
   each CanyonProject's `spec.auth.apiKeyHash` back when it starts.
+- An agent may write only to `/tmp`; see [Where agents write](#where-agents-write).
+
+### Where agents write
+
+An agent's container has a read-only root, `/app` (its copy of the workflow folder) and
+its installed packages included. It writes only to `/tmp`, an `emptyDir` that holds up
+to the operator's `agentTmpSize`, 1 GiB unless set, and starts empty in each new pod.
+`HOME` is `/tmp` too, so what libraries cache under `~` lands there.
+
+A write anywhere else fails with `OSError: [Errno 30] Read-only file system`, a write to
+a relative path included, since an agent runs in `/app`. Write scratch files under
+`/tmp`, as Python's `tempfile` does, and keep what must last in a store outside the
+replica. `canyonos validate` warns about such writes; see
+[What `canyonos validate` checks](IMAGES_AND_DEPENDENCIES.md#what-canyonos-validate-checks).
+
+A pod that writes more than `agentTmpSize` to `/tmp` is evicted, and the calls it was
+running fail. Raise it with `--set agentTmpSize=4Gi` on `helm upgrade`.
 
 ## Configuration
 
@@ -538,6 +557,11 @@ database of your own, point the agents at it through the workflow's `.env`, and 
 without the agent, since a deploy with one is refused. That deploy deletes its
 StatefulSet and Service. Its disk, the PersistentVolumeClaim `data-<project>-<agent>-0`,
 stays until you delete it.
+
+An upgrade from a release whose agents could write anywhere replaces every agent's pods
+once, a spare replica first as for a code change, to give them a read-only root and
+`/tmp` (see [Where agents write](#where-agents-write)). An agent that writes elsewhere
+fails from then on: run `canyonos validate` on each workflow first.
 
 Never delete a CRD: Kubernetes then deletes every resource of that kind in the cluster.
 Deleting the CanyonProject CRD takes down every workflow on it.
@@ -849,6 +873,8 @@ cluster.
 | "The image build failed"                                 | The error names the build's log: `kubectl -n <namespace> logs job/<build> -c build`. A failed CanyonBuild is kept so you can look at it.                                                                                                      |
 | The deploy waits with "no node to run on"                | The message gives the scheduler's reason: too little CPU or memory (see [Configuration](#configuration) for what each pod requests), a taint, or a `node_selector` that no node matches. On a local cluster, give Docker more CPU and memory. |
 | An agent fails the deploy at once                        | The operator can never start it as configured, or its image cannot be pulled or its container keeps crashing. The error gives the operator's reason.                                                                                          |
+| An agent fails with `Read-only file system`              | It wrote outside `/tmp`, such as to a relative path, which lands in `/app`. Write under `/tmp`; see [Where agents write](#where-agents-write). `canyonos validate` names such writes.                                                         |
+| An agent's pod is evicted for its `tmp` volume           | Kubernetes says `Usage of EmptyDir volume "tmp" exceeds the limit`: the agent wrote more than `agentTmpSize` to `/tmp`. Write less there, or raise `agentTmpSize`.                                                                            |
 | "Not ready after 10 minutes"                             | Look at `kubectl -n <namespace> get pods` and `kubectl -n <namespace> describe canyonagents`.                                                                                                                                                 |
 | The operator itself misbehaves                           | Read its logs: `kubectl -n canyonos-system logs deploy/canyonos-controller-manager`.                                                                                                                                                          |
 | `canyonos-db-0` stays `Pending`                          | Its PersistentVolumeClaim has no StorageClass to bind to: set `database.storageClassName`, or give the cluster a default one.                                                                                                                 |

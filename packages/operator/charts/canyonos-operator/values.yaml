@@ -55,6 +55,10 @@ fixedUsers: null
 # machine is gone, instead of waiting for a reply that never comes.
 maxDrainSeconds: 0
 
+# The most each agent replica may write to /tmp, the one place it may write: its root,
+# /app included, is read-only. Kubernetes evicts a pod that writes more.
+agentTmpSize: 1Gi
+
 # One operator serves the whole cluster (a second install is refused), one project per
 # namespace. Empty: it runs projects in any namespace (cluster-wide permissions).
 # A list: only in these namespaces, with its permissions granted in them alone; add a

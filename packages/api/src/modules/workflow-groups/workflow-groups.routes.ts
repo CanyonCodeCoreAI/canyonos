@@ -244,7 +244,7 @@ export const workflowGroupsRoutes = new Elysia({ prefix: PREFIX, name: 'workflow
           'Send the workflow folder as a gzip tar archive. The API validates it the same way ' +
           '`canyonos validate` does. It then unpacks the archive into the workspace of the ' +
           'workflow group. Files from the last upload that are missing from this archive are ' +
-          'deleted.\n\nReturns 400 for a bad archive, an unsafe path or a validation finding. In ' +
+          'deleted.\n\nReturns 400 for a bad archive, an unsafe path or a validation error. In ' +
           'that case the API keeps the old files. Returns 404 when the uploaded ' +
           '`workflow_group.yaml` has no workflow with this `workflow_id`.',
         requestBody: GZIP_BODY,

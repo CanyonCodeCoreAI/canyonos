@@ -13,6 +13,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 
@@ -26,6 +27,9 @@ const (
 	LabelAgent = "canyonos.canyoncode.ai/agent"
 	// AgentUID runs agent images as a non-root user; group 0 for OpenShift.
 	AgentUID = 1001
+	// DefaultAgentTmpSize is the most a replica may write to /tmp, the one place it
+	// may write, unless the operator is given another (--agent-tmp-size).
+	DefaultAgentTmpSize = "1Gi"
 )
 
 var notDNS = regexp.MustCompile(`[^a-z0-9-]+`)
@@ -96,11 +100,16 @@ func AgentService(p *canyonosv1alpha1.CanyonProject, agent *canyonosv1alpha1.Can
 // AgentStatefulSet runs one pod per replica, each with a LocalController and the
 // agent's code. StatefulSet: each replica keeps its name and address across
 // restarts, and the highest number goes first on scale-down, as CanyonOS expects.
-// maxDrainSeconds caps the replica's drain (AgentEnv).
+// maxDrainSeconds caps the replica's drain (AgentEnv); tmpSize, what it may write to
+// /tmp, past which Kubernetes evicts its pod (zero: DefaultAgentTmpSize).
 func AgentStatefulSet(
 	p *canyonosv1alpha1.CanyonProject, agent *canyonosv1alpha1.CanyonAgent, maxDrainSeconds int64,
+	tmpSize resource.Quantity,
 ) *appsv1.StatefulSet {
 	labels := agentLabels(p, agent)
+	if tmpSize.IsZero() {
+		tmpSize = resource.MustParse(DefaultAgentTmpSize)
+	}
 	probe := func(path string, period, failures int32) *corev1.Probe {
 		return &corev1.Probe{
 			ProbeHandler: corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{
@@ -135,13 +144,14 @@ func AgentStatefulSet(
 			LivenessProbe:  probe("/livez", 10, 6),
 			Lifecycle:      preStopPause(agentPreStop(p)),
 			Resources:      agent.Spec.Resources,
-			// Not a read-only root: the agent is the customer's code and may write
-			// where it runs. Everything else of the restricted profile applies.
-			SecurityContext: &corev1.SecurityContext{
-				AllowPrivilegeEscalation: new(false),
-				Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{dropAll}},
-			},
+			// A read-only root, /app and the installed packages included: the agent
+			// writes only to /tmp, where HOME and the LLM gateway's files are too.
+			VolumeMounts:    []corev1.VolumeMount{{Name: volumeTmp, MountPath: tmpDir}},
+			SecurityContext: restrictedContainer(),
 		}},
+		Volumes: []corev1.Volume{{Name: volumeTmp, VolumeSource: corev1.VolumeSource{
+			EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: &tmpSize},
+		}}},
 	}
 	applyPlacement(&pod, agent.Spec.Placement)
 	quickEviction(&pod)

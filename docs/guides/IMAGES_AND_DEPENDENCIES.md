@@ -114,10 +114,13 @@ A module of yours at the workflow root with one of those names is replaced.
 
 `canyonos validate` reads your code and the workflow config. It never builds an image,
 installs a package or serves a request. `canyonos deploy` runs the same checks first,
-and stops before building anything if they find a problem or can't run.
+and stops before building anything if they find an error or can't run. It builds
+anyway on warnings, and prints them.
 
 Unless `canyonos-core` is installed on this machine, `canyonos validate` runs in the
 CanyonOS core image, so it needs Docker running here; without it, it exits `2`.
+
+An error is code that fails in its image:
 
 | Code                       | What it checks                                                                        |
 | -------------------------- | ------------------------------------------------------------------------------------- |
@@ -129,8 +132,27 @@ CanyonOS core image, so it needs Docker running here; without it, it exits `2`.
 | `CANYON-PACKAGE-REEXPORT`  | No package `__init__.py` re-exports from an entrypoint that is a stub in other images |
 | `CANYON-FLAT-COLLISION`    | No module at the workflow root has the name of a runtime module                       |
 
-| Exit code | Meaning                  |
-| --------- | ------------------------ |
-| `0`       | No findings              |
-| `1`       | Findings, listed above   |
-| `2`       | The checks could not run |
+A warning is code that may fail in its image, or that runs differently there:
+
+| Code                    | What it reports                                                                                                                                               |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CANYON-RELATIVE-WRITE` | A write to a relative path, or one beside `__file__`. It lands in `/app`, read-only on Kubernetes; see [Where agents write](KUBERNETES.md#where-agents-write) |
+
+`CANYON-RELATIVE-WRITE` reads each entrypoint and the workflow modules it imports,
+through any number of files. It skips files nothing imports and the body of an
+`if __name__ == "__main__":` block. It reports these writes: `open` in a mode that
+writes; `Path`'s `write_text`, `write_bytes`, `mkdir`, `touch` and `open`;
+`os.makedirs`, `os.mkdir`, `shutil`'s copies and `move`; `sqlite3.connect`; logging's
+file handlers and `basicConfig(filename=...)`; and `to_csv`, `to_excel`, `to_json`,
+`to_parquet`, `to_pickle`, `savefig` and `save`. It follows a path through
+`os.path.join`, `Path`, `/`, an f-string and a name bound once in the file, and counts
+`os.getcwd()` and `Path.cwd()` as relative.
+
+Each finding names its file, and line when it has one, why the code breaks in the image
+and how to fix it. `--json` gives each one a `level`, `error` or `warning`, and counts both.
+
+| Exit code | Meaning                                 |
+| --------- | --------------------------------------- |
+| `0`       | No errors. Warnings, if any, are listed |
+| `1`       | Errors, listed with any warnings        |
+| `2`       | The checks could not run                |

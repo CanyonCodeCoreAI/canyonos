@@ -166,7 +166,7 @@ function stop_refusal({
 /** Checks the uploaded gzip tar of the workflow as `canyonos validate` does, then unpacks it
  * where the workflow group runs, under the name the uploaded workflow_group.yaml gives its
  * workflow_id, removing what its last upload had and this one lacks; on a 400 (bad archive,
- * unsafe path or findings) the old files stay. */
+ * unsafe path or validation errors) the old files stay. */
 export async function put_workflow(
   workflow_group_id: string,
   workflow_id: string,
