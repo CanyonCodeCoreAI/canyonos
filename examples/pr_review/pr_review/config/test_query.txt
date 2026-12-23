@@ -1,1 +1,2 @@
-{"pr": {"title": "Add retry", "diff": "+def retry(): ..."}}
+Add retry
++def retry(): ...
