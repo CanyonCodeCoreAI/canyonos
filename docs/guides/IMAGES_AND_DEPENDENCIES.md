@@ -99,13 +99,15 @@ win:
    `canyonos_request_end.py`, `grpc_options.py`,
    `log_entry.py`, `gpu_metrics.py`, `log_handler.py`, `human_input.py`,
    `canyonos_lazy.py` and `worker_controller.py`.
-2. Every agent's stub, at its `entrypoint` path and at the root under its basename;
-   see [Agent functions and stubs](RUNTIME_CONTRACT.md#agent-functions-and-stubs).
+2. Every agent's stub, at its `entrypoint` path and at the root under its file name,
+   unless another entrypoint has that file name; see
+   [Agent functions and stubs](RUNTIME_CONTRACT.md#agent-functions-and-stubs).
 3. The generated `*_pb2.py` and `*_pb2_grpc.py` modules, at the root.
 4. `canyonos_core/`, holding only the LLM Gateway and an `__init__.py` that sets
    `__version__`.
 5. `canyonos_shared/`, the values the runtime modules share with the CLI and core.
-6. The agent's own entrypoint, at the root.
+6. The agent's own entrypoint, at the root under its file name when its stub is
+   there too, else as `canyonos_agent_<name>.py`.
 
 A module of yours at the workflow root with one of those names is replaced.
 `canyonos validate` reports it as `CANYON-FLAT-COLLISION`.

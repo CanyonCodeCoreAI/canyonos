@@ -11,12 +11,15 @@ its endpoint gets a `DATABASE_URL`: CanyonOS gives agents no database. Deployed 
 empty key hash, prints its curl without an Authorization header, answers without a
 key, and `canyonos list` marks it `(unauthenticated)`. Its agent can import
 opencv-python, psycopg2-binary and psycopg, whose wheels load shared libraries the
-slim image lacks. A deploy that cannot come up names the reason: an agent whose
-replica cannot launch, a config file that is not valid YAML, with its line, a
-`.python-version` outside 3.10 to 3.15 or not saved as UTF-8, or a package that needs
-a protobuf CanyonOS does not install."""
+slim image lacks. Its agents can sit in different folders under one file name, each
+call still reaching its own agent. A deploy that cannot come up names the reason: an
+agent whose replica cannot launch, a config file that is not valid YAML, with its
+line, a `.python-version` outside 3.10 to 3.15 or not saved as UTF-8, or a package
+that needs a protobuf CanyonOS does not install."""
 
 import re
+import shutil
+import textwrap
 
 import pytest
 
@@ -172,6 +175,86 @@ def _replica_env(recorder, directory, replica):
     ]
     assert len(replicas) == 1, f"{replica} replicas: {replicas}"
     return docker(recorder, ["exec", replicas[0], "env"]).stdout.splitlines()
+
+
+# Three agents in files all named agent.py, one at the workflow root; each answers
+# with the agent its replica runs.
+SAME_FILE_NAME = {
+    "agent.py": """
+        from first_step.agent import FirstAgent
+
+
+        class Workflow:
+            def main(self, query: str) -> dict:
+                return {"answer": FirstAgent().run(query=query)}
+    """,
+    "first_step/agent.py": """
+        import os
+
+        from second_step.agent import SecondAgent
+
+
+        class FirstAgent:
+            def run(self, query: str) -> str:
+                second = SecondAgent().run(query=query)
+                return f"{os.environ['CANYONOS_AGENT_NAME']} > {second}"
+    """,
+    "second_step/agent.py": """
+        import os
+
+
+        class SecondAgent:
+            def run(self, query: str) -> str:
+                return f"{os.environ['CANYONOS_AGENT_NAME']} got: {query}"
+    """,
+    "config/workflow_config.yaml": """
+        agents:
+          - name: Workflow
+            entrypoint: agent.py
+            functions:
+              - name: main
+                arguments: [{name: query, type: str}]
+                returns: {type: dict}
+          - name: FirstAgent
+            entrypoint: first_step/agent.py
+            functions:
+              - name: run
+                arguments: [{name: query, type: str}]
+                returns: {type: str}
+          - name: SecondAgent
+            entrypoint: second_step/agent.py
+            functions:
+              - name: run
+                arguments: [{name: query, type: str}]
+                returns: {type: str}
+        endpoint:
+          routes:
+            - agent: Workflow
+              method: main
+    """,
+}
+
+
+def test_agents_in_different_folders_can_share_a_file_name(recorder, starter):
+    """Each image holds every agent's stub at its own path, so the root agent.py
+    reaches first_step/agent.py and it reaches second_step/agent.py through calls,
+    each answered on its own agent's replica, never by a real module left where
+    another agent's stub belongs."""
+    folder = workflow_dir(starter)
+    shutil.rmtree(folder / "agents")
+    for path, text in SAME_FILE_NAME.items():
+        (folder / path).parent.mkdir(parents=True, exist_ok=True)
+        (folder / path).write_text(textwrap.dedent(text).lstrip())
+    _deploy(recorder, starter)
+    call = _test(recorder, starter)
+    assert call.code == 0, call.output
+    result = call.json()["results"][0]["result"]
+    # venv runs a workflow's agents in one `<workflow>.toy` replica.
+    replicas = ("FirstAgent", "SecondAgent")
+    if recorder.target == "venv":
+        replicas = ("toy", "toy")
+    first, second = (qualified(folder, name) for name in replicas)
+    assert result == {"answer": f"{first} > {second} got: hello"}, call.stdout
 
 
 def test_new_app_agent_gets_no_database_url(recorder, starter):

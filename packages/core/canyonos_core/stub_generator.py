@@ -10,9 +10,11 @@ import hashlib
 import json
 import os
 import platform
+import posixpath
 import re
 import shutil
 import subprocess
+from collections import defaultdict
 from functools import partial
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
@@ -432,23 +434,30 @@ def _sweep_workflow_files(workflow_dir, exclude_dir=None):
     return swept
 
 
-def _stub_destination(stub_file, stub_entrypoints):
-    """Where a stub goes to overwrite the real file it replaces; raises if it can't."""
-    basename = os.path.basename(stub_file)
-    entrypoint = stub_entrypoints.get(basename)
-    if not entrypoint:
-        raise ValueError(
-            f"no entrypoint mapping for stub {basename}; known stubs: "
-            f"{sorted(stub_entrypoints) or 'none'}. The stub must overwrite the "
-            "agent's module in every other image."
-        )
+def _image_path(entrypoint):
+    """An entrypoint's path in the image, from /app; raises if it would land outside."""
     normalized = entrypoint.replace("\\", "/")
     if normalized.startswith("/") or ".." in normalized.split("/"):
         raise ValueError(
-            f"unsafe entrypoint '{entrypoint}' for stub {basename}: it must be a "
-            "relative path inside the image."
+            f"unsafe entrypoint '{entrypoint}': it must be a relative path inside "
+            "the image."
         )
-    return normalized
+    return posixpath.normpath(normalized)
+
+
+def _root_names(image_paths):
+    """{image path: its module's name at the image root}: an entrypoint at the root keeps
+    its own, else a file name goes to the one entrypoint that has it, or to none."""
+    sharing = defaultdict(set)
+    for image_path in image_paths:
+        sharing[posixpath.basename(image_path)].add(image_path)
+    root_names = {}
+    for name, paths in sharing.items():
+        if name in paths:
+            root_names[name] = name
+        elif len(paths) == 1:
+            root_names[paths.pop()] = name
+    return root_names
 
 
 def _copy_llm_gateway(output_dir, script_dir):
@@ -766,17 +775,17 @@ def build_gateway_venv(run):
 
 def generate_docker(
     agent_name,
-    agent_files,
+    entrypoints,
+    workflow_dir,
     output_dir=None,
     grpc_stubs_dir=None,
-    stub_files=None,
-    workflow_dir=None,
-    stub_entrypoints=None,
+    stubs=None,
     requirements=None,
 ):
     """Generate a Docker build context for an agent: a Dockerfile, requirements.txt and
     the files its replica runs, and for a toy bundle the script it starts with instead
-    of an image. `agent_files` maps each agent the replica runs to its Python file."""
+    of an image. `entrypoints` maps each agent the replica runs to its entrypoint, a path
+    from `workflow_dir`; `stubs` maps every agent's entrypoint to its stub file."""
     script_dir = os.path.dirname(os.path.abspath(__file__))
     core_root = os.path.join(script_dir, "..")
 
@@ -796,23 +805,26 @@ def generate_docker(
         f.write(requirements_txt)
 
     # Sweep the whole workflow first; the explicit list below is copied on top.
-    files_to_copy = []
-    if workflow_dir:
-        files_to_copy += _sweep_workflow_files(workflow_dir, exclude_dir=output_dir)
+    files_to_copy = _sweep_workflow_files(workflow_dir, exclude_dir=output_dir)
 
     files_to_copy += [
         (os.path.join(script_dir, *parts), destination)
         for destination, parts in FLAT_SOURCES.items()
     ]
 
-    # Stubs go flat, for `from price_agent import ...`, and over the agent's own file.
-    if stub_files:
-        for stub_file in stub_files:
-            flat_dest = os.path.basename(stub_file)
-            entrypoint_dest = _stub_destination(stub_file, stub_entrypoints or {})
-            files_to_copy.append((os.path.abspath(stub_file), flat_dest))
-            if entrypoint_dest != flat_dest:
-                files_to_copy.append((os.path.abspath(stub_file), entrypoint_dest))
+    # Stubs go over each agent's own file, and at its root name for `from price_agent import ...`.
+    stubs = stubs or {}
+    image_paths = {
+        entrypoint: _image_path(entrypoint)
+        for entrypoint in [*stubs, *entrypoints.values()]
+    }
+    root_names = _root_names(image_paths.values())
+    for entrypoint, stub_file in stubs.items():
+        image_path = image_paths[entrypoint]
+        files_to_copy.append((os.path.abspath(stub_file), image_path))
+        root_name = root_names.get(image_path, image_path)
+        if root_name != image_path:
+            files_to_copy.append((os.path.abspath(stub_file), root_name))
 
     if os.path.isdir(grpc_stubs_dir):
         for fname in os.listdir(grpc_stubs_dir):
@@ -823,16 +835,18 @@ def generate_docker(
     _copy_llm_gateway(output_dir, script_dir)
     _copy_shared(output_dir)
 
-    # After _copy_files, to win over swept copies; bundle names keep peers' flat stubs.
-    files_in_image = {
-        name: os.path.basename(path)
-        if name == agent_name
-        else f"canyonos_agent_{name.rsplit('.', 1)[-1]}.py"
-        for name, path in agent_files.items()
-    }
-    for name, path in agent_files.items():
+    # After _copy_files, to win over swept copies; `canyonos_agent_` names keep peers' stubs.
+    files_in_image = {}
+    for name, entrypoint in entrypoints.items():
+        root_name = root_names.get(image_paths[entrypoint])
+        files_in_image[name] = (
+            root_name
+            if name == agent_name and root_name
+            else f"canyonos_agent_{name.rsplit('.', 1)[-1]}.py"
+        )
         shutil.copy2(
-            os.path.abspath(path), os.path.join(output_dir, files_in_image[name])
+            os.path.join(workflow_dir, entrypoint),
+            os.path.join(output_dir, files_in_image[name]),
         )
 
     base_image = agent_base_image(workflow_dir)
@@ -856,7 +870,7 @@ CMD ["python", "canyonos_replica_output.py", "local_controller.py", "--port", "{
         f.write(dockerfile)
 
     # A toy bundle runs this on the base image; it installs each package set once.
-    if agent_name not in agent_files:
+    if agent_name not in entrypoints:
         install = _app_install_command(
             overrides, requirements or [], '--python "$env/app/bin/python"'
         )

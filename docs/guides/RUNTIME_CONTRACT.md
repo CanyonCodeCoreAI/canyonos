@@ -51,7 +51,7 @@ result = getattr(agent, method_name)(**args)
 | Synchronous calls | Methods are called synchronously. An `async def` is not awaited, and its coroutine's `repr` becomes the result (`CANYON-ADAPTER-ASYNC`)                                                                                                                                                                  |
 | Concurrency       | Calls run on up to 512 threads against one instance (`CANYONOS_MAX_WORKERS`), fewer when the replica's memory fits fewer calls or its CPU is full, and wait in line when all are busy. Keep state on `self` safe for that, or give the workflow no scaling policy, so the agent runs one replica, and use `stateful: true`                      |
 | Results           | A `dict` or `list` result is JSON-encoded. Anything else becomes `str(result)`                                                                                                                                                                                                                           |
-| Module loading    | The entrypoint is loaded from `/app/<basename>.py` as a top-level module, so its module-level code runs at container start, before any request                                                                                                                                                           |
+| Module loading    | The entrypoint is loaded as a top-level module from `/app/<file name>`, or from `/app/canyonos_agent_<name>.py` when [its stub has no copy there](#agent-functions-and-stubs), so its module-level code runs at container start, before any request                                                                                                                                                           |
 | Relative imports  | A relative import in the entrypoint fails with `attempted relative import with no known parent package`. Modules it imports absolutely keep theirs                                                                                                                                                       |
 | File names        | A segment that isn't a Python identifier, such as `06_agent.py`, loads, but a caller's `from steps.06_agent import X` is a `SyntaxError`                                                                                                                                                                 |
 
@@ -70,7 +70,7 @@ The stub imports nothing from your code, so argument and return types are limite
 builtins; see [Agent functions](WORKFLOW_CONFIG.md#agent-functions).
 
 Every image gets every agent's stub at two paths: the agent's `entrypoint` path, and the
-image root under that path's basename. The agent's own image then copies the real
+image root under that path's file name. The agent's own image then copies the real
 module to the root. For `entrypoint: pkg/agent.py`:
 
 | Image             | `/app/pkg/agent.py` | `/app/agent.py` |
@@ -82,6 +82,13 @@ The agent's container loads `/app/agent.py`; anything else in its image that imp
 `pkg.agent` gets the stub. An entrypoint at the workflow root has only one copy, and
 the real module wins there.
 
+Entrypoints in different folders may share a file name, such as `research/agent.py`
+and `writing/agent.py`. The root name then goes to the entrypoint at the workflow root,
+if one has that name, and to none of the others. Those get their stub only at their
+own path, so callers import them by it (`from research.agent import Researcher`), and
+each loads its real module from `/app/canyonos_agent_<name>.py`, `<name>` being the
+agent's `name`.
+
 The stub replaces one module. Everything around it is real:
 
 | Situation                                                           | Result                                                                                              |
@@ -90,7 +97,6 @@ The stub replaces one module. Everything around it is real:
 | A sibling module imports a package                                  | Only this entry's `requirements` are installed; add the package to the entry that ships the sibling |
 | Code uses a constant, helper or other class from the stubbed module | It doesn't exist in other agents' images: the stub defines only the declared class                  |
 | Two agents share an entrypoint                                      | The second stub overwrites the first. Nothing checks this up front                                  |
-| Two entrypoints in different folders share a basename               | They collide at the image root the same way. Nothing checks this up front                           |
 
 The stubs and `ask_human` are the only parts of CanyonOS your code imports. The
 `canyonos_core` package in an image holds only the LLM Gateway, so importing anything

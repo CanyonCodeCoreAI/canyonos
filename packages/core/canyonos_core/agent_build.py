@@ -110,25 +110,21 @@ def generate_build_contexts(manifest, config, workspace):
             for agent_spec in manifest.agents
             if agent_spec.workflow == workflow
         ]
-        stub_entrypoints = {
-            os.path.basename(agent_spec.entrypoint): agent_spec.entrypoint
-            for agent_spec in agent_specs
-        }
-        stub_paths = []
+        stubs = {}
         for agent_spec in agent_specs:
             output_path = os.path.join(workflow_dir, "stubs", agent_spec.entrypoint)
             os.makedirs(os.path.dirname(output_path), exist_ok=True)
             logger.info("Generating stub: %s -> %s", agent_spec.name, output_path)
             generate_stub(agent_spec, output_path)
-            stub_paths.append(output_path)
+            stubs[agent_spec.entrypoint] = output_path
 
         for agent_spec in config.get("agents", []):
             if agent_spec["workflow"] != workflow:
                 continue
             agent_name = agent_spec["name"]
             # The schema has checked every key read below, down to the file on disk.
-            agent_files = {
-                hosted["name"]: os.path.join(workflow_dir, hosted["entrypoint"])
+            entrypoints = {
+                hosted["name"]: hosted["entrypoint"]
                 for hosted in agent_spec.get("agents", [agent_spec])
             }
             docker_context = os.path.join(
@@ -137,13 +133,12 @@ def generate_build_contexts(manifest, config, workspace):
             logger.info("Generating Docker context for '%s'", agent_name)
             generate_docker(
                 agent_name,
-                agent_files,
+                entrypoints,
+                workflow_dir,
                 output_dir=docker_context,
                 grpc_stubs_dir=grpc_stubs_dir,
-                stub_files=stub_paths,
-                workflow_dir=workflow_dir,
+                stubs=stubs,
                 requirements=normalize_requirements(agent_spec),
-                stub_entrypoints=stub_entrypoints,
             )
 
             bake_targets.append(
