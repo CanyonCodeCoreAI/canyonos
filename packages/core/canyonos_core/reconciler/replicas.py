@@ -478,10 +478,12 @@ def private_ip_for_other_machines(controller):
 
 
 def _clear_stale_status(machine_redis, host, address, container):
-    """Delete the status and drain keys the container about to start will own."""
+    """Delete the status, heartbeat and drain keys the container about to start will own."""
     try:
         machine_redis.delete(
-            f"controller:{address}:status", f"controller:{address}:draining"
+            f"controller:{address}:status",
+            f"controller:{address}:metrics",
+            f"controller:{address}:draining",
         )
     except Exception as e:
         raise RuntimeError(

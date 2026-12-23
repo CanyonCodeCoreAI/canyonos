@@ -330,6 +330,21 @@ class ReplicaProvisioner(object):
         self._delete_controller_keys(replica)
         self._delete_replica_record(replica_id, replica)
         self.controller.remove_unused_redis_clients(list_replicas(self.redis))
+        self._publish_routing()
+        return True
+
+    def mark_draining_itself(self, replica):
+        """Record, in Redis and on `replica`, that a replica drains on its own, as on
+        SIGTERM (`docker stop`), and republish the routing table without it. Like a
+        drain started here, its `draining_at` leaves it out of routing and of its
+        agent's count, so a replacement starts; `draining_itself` says it exits on its
+        own once its drain ends, so it is removed only then."""
+        marks = {"draining_at": str(time.time()), "draining_itself": "1"}
+        self.redis.hset_multiple(f"agent_instance:{replica['replica_id']}", marks)
+        replica.update(marks)
+        self._publish_routing()
+
+    def _publish_routing(self):
         publish_routing_snapshot(
             self.controller.agent_specs
             if self._agent_specs is None
@@ -337,7 +352,6 @@ class ReplicaProvisioner(object):
             self.redis,
             self.controller.machine_redis,
         )
-        return True
 
     def _drain(self, key, replica):
         """Mark the replica draining and tell it when it will be removed; True once it

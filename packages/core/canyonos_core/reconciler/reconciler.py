@@ -31,6 +31,7 @@ from canyonos_core.reconciler.machine_provisioner import MachineProvisioner
 from canyonos_core.reconciler.parallel import run_in_parallel
 from canyonos_core.reconciler.redis_rotation import RedisPasswordRotation
 from canyonos_core.reconciler.replica_provisioner import ReplicaProvisioner
+from canyonos_core.reconciler.replicas import DRAIN_TIMEOUT_SECONDS
 from canyonos_core.reconciler.routing import publish_up_agents
 
 logging.basicConfig(level=logging.INFO)
@@ -174,9 +175,10 @@ class Reconciler(object):
             logger.warning("Failed to provision missing replicas: %s", e)
 
     def _remove_unwanted(self, agent_name):
-        """Remove an agent's unhealthy replicas and drain its surplus ones. Moves it onto new
-        code one replica at a time: one extra runs, and an old one drains once every new
-        one is up. Returns False when the agent is unknown."""
+        """Remove an agent's unhealthy replicas and drain its surplus ones. One draining
+        itself, on SIGTERM, is marked draining, so it is replaced at once. Moves it onto
+        new code one replica at a time: one extra runs, and an old one drains once every
+        new one is up. Returns False when the agent is unknown."""
         agent_spec = self.context.agent_specs_by_name.get(agent_name)
         if agent_spec is None:
             logger.warning(
@@ -194,6 +196,15 @@ class Reconciler(object):
         for replica in replicas:
             # Routing republishes fan out to machine_redis, so every machine needs a client first.
             self.context.machine_redis_for_replica(replica)
+        for replica in replicas:
+            # Every drain started here writes draining_at first, so this one is its own.
+            if "draining_at" not in replica and self._reports_draining(replica):
+                logger.info(
+                    "Replica %s is draining itself; routing around it, starting its "
+                    "replacement and removing it once it exits",
+                    replica["replica_id"],
+                )
+                self.replica_provisioner.mark_draining_itself(replica)
 
         live = sorted(
             (replica for replica in replicas if "draining_at" not in replica),
@@ -238,7 +249,7 @@ class Reconciler(object):
             reason = self._removal_reason(
                 replica, replica_id, desired, surplus, replace
             )
-            if reason == "unhealthy":
+            if reason in ("unhealthy", "stopped"):
                 self._remove_without_draining(replica_id, replica, reason)
             elif reason is not None:
                 self._drain_replica(replica_id, replica, reason)
@@ -253,8 +264,13 @@ class Reconciler(object):
         if replica_id in surplus:
             return f"surplus to desired count {desired}"
         if not self._is_healthy(replica, replica_id):
-            return "unhealthy"
+            return self._down_reason(replica)
         return None
+
+    def _down_reason(self, replica):
+        """Why a replica that no longer answers is removed: "stopped" when it reports
+        that it stopped itself, a clean exit, else "unhealthy"."""
+        return "stopped" if self._status(replica) == "stopped" else "unhealthy"
 
     def _remove_without_draining(self, replica_id, replica, reason):
         """Remove a replica without draining, first copying an unhealthy one's last output
@@ -343,14 +359,18 @@ class Reconciler(object):
             logger.warning("Failed to terminate machines: %s", e)
 
     def _drain_replica(self, replica_id, replica, reason):
-        """Take one step towards removing a replica, draining it first unless it is unhealthy
-        or a toy group's; one that stopped itself goes only once it has exited. Returns True
-        once removed."""
+        """Take one step towards removing a replica, draining it first unless it is
+        unhealthy, a toy group's or draining itself; one that stopped or drains itself
+        goes only once it has exited. Returns True once removed."""
+        if "draining_itself" in replica:
+            return self._remove_once_exited(replica_id, replica)
         if self.context.config["deploy_mode"] == "toy":
             return self._remove_without_draining(replica_id, replica, reason)
         # One that stopped answering has no requests left to finish.
         if not self._is_healthy(replica, replica_id):
-            return self._remove_without_draining(replica_id, replica, "unhealthy")
+            return self._remove_without_draining(
+                replica_id, replica, self._down_reason(replica)
+            )
 
         if "draining_at" not in replica:
             logger.info("Draining replica %s (%s)", replica_id, reason)
@@ -360,6 +380,18 @@ class Reconciler(object):
         self._seen_healthy.discard(replica_id)
         self._stale_since.pop(replica.get("address"), None)
         return True
+
+    def _remove_once_exited(self, replica_id, replica):
+        """Remove a replica draining itself once its container has exited, or
+        DRAIN_TIMEOUT_SECONDS after it was marked. Returns True once removed."""
+        draining_for = time.time() - float(replica["draining_at"])
+        if draining_for < DRAIN_TIMEOUT_SECONDS and runtime().is_running(
+            self.context, replica
+        ):
+            return False
+        return self._remove_without_draining(
+            replica_id, replica, self._down_reason(replica)
+        )
 
     def _is_healthy(self, replica, replica_id):
         """Return True if the replica answers on its port and reports fresh metrics, or
@@ -438,6 +470,17 @@ class Reconciler(object):
             and self._reports_are_fresh(replica)
             and runtime().is_running(self.context, replica)
         )
+
+    def _reports_draining(self, replica):
+        """Whether the replica's heartbeat says it is draining, whoever started the drain:
+        this reconciler, or the replica itself on SIGTERM. False if it can't be read."""
+        machine_redis = self.context.machine_redis_for_replica(replica)
+        key = f"controller:{replica['address']}:metrics"
+        try:
+            return machine_redis.hget(key, "canyonos.agent.draining") == "1"
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Failed to read whether %s is draining: %s", key, e)
+            return False
 
     def _status(self, replica):
         """The status the replica reports, or None if it can't be read."""

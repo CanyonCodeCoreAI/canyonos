@@ -5,7 +5,8 @@
 API adds replicas the controller starts, the new replicas take calls, and a second
 policy at the starting count drains them away again. `docker stop` on a replica in
 the middle of a call drains it as the reconciler would: the call finishes, the
-container exits 0, and the reconciler starts a replica in its place.
+container exits 0, and the reconciler, which takes it for draining, starts a replica
+in its place and logs its removal as a clean stop, not a crash.
 
 Deleting a policy does not lower replicas: the controller keeps the last count
 it was given until a restart or reload, so the cases scale back with a policy
@@ -13,6 +14,7 @@ first and only then delete it, or put back the workflow's own policy. A policy
 is set per workflow, at `/v1/workflow-groups/<workflow_group_id>/workflows/<workflow_id>/scaling`, and applies to every agent of it, so a port whose agents start at different counts is
 brought back to one replica each, not to its exact starting counts."""
 
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -206,7 +208,10 @@ def test_docker_stop_drains_a_replica_mid_call(recorder, deployed, check):
     Docker's kill at the end of the grace period exits 137, as does the reconciler's
     `docker rm -f` of a replica still exiting, which context-propagation's slow exit
     makes sure to catch. Once `canyonos status` reports the replacement, a request
-    sent then must be answered, not lost on the replica that is gone."""
+    sent then must be answered, not lost on the replica that is gone. The reconciler
+    marks the replica draining itself before it removes it, from the heartbeat that
+    still says draining after it exits, and logs the removal as `stopped`, with no
+    copy of its container log as a crashed replica gets."""
     endpoint_agent = deployed.endpoint.agent
     redis_client = store(recorder, deployed)
     desired, _, _ = agent_status(recorder, deployed, endpoint_agent)
@@ -222,6 +227,7 @@ def test_docker_stop_drains_a_replica_mid_call(recorder, deployed, check):
     ]
     assert held, f"{endpoint_agent} calls no other agent to hold the call on"
 
+    stopped_at = int(time.time()) - 1
     with ThreadPoolExecutor(max_workers=2) as pool:
         docker(recorder, ["pause", *held])
         try:
@@ -284,4 +290,24 @@ def test_docker_stop_drains_a_replica_mid_call(recorder, deployed, check):
     )
     assert status["status"] == "done", (
         f"a request sent once status reported the replacement failed: {status}"
+    )
+
+    controller = f"{deployed.group}-global-controller"
+    log = docker(recorder, ["logs", "--since", str(stopped_at), controller]).output
+    lines = log.splitlines()
+    marked = [
+        i
+        for i, line in enumerate(lines)
+        if f"Replica {stopped.replica_id} is draining itself" in line
+    ]
+    removals = [
+        line for line in lines if f"Removing replica {stopped.replica_id} (" in line
+    ]
+    assert marked and removals and marked[0] < lines.index(removals[0]), (
+        f"the reconciler did not take {stopped.replica_id} for draining itself "
+        f"before it removed it:\n{log[-4000:]}"
+    )
+    assert all("(stopped)" in line for line in removals), "\n".join(removals)
+    assert f"begin container log: {endpoint_agent} " not in log, (
+        f"{stopped.container}'s log was copied as a crashed one's:\n{log[-4000:]}"
     )

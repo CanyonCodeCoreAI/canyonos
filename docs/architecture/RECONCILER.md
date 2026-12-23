@@ -36,7 +36,9 @@ flowchart LR
   agent that already runs, which keeps its count.
 - **Each pass removes, then fills.** A replica that is no longer wanted drains before
   it is removed. An unhealthy replica is removed at once, unless it stopped itself
-  and its container is still exiting: that one is removed once it has exited.
+  and its container is still exiting: that one is removed once it has exited. A
+  replica draining itself on SIGTERM counts as draining, so its replacement starts at
+  once, and is removed once it has exited (see [On SIGTERM](#on-sigterm)).
 - **Scale-down drains the newest.** Replicas are sorted by `created_at`, so going from
   5 to 2 keeps the two oldest. A draining replica no longer counts, so its replacement
   starts in the same pass.
@@ -129,9 +131,11 @@ A replica is alive while it keeps writing a heartbeat.
 
 A dead replica is removed at once, with no drain, and a replacement starts in the same
 pass, unless it stopped itself and its container is still exiting (see
-[On SIGTERM](#on-sigterm)): that one is removed once it has exited. A replica is counted
-as up in `routing_table:up` when it is not draining, reports `healthy` and has a fresh
-heartbeat.
+[On SIGTERM](#on-sigterm)): that one is removed once it has exited. One that reports
+`stopped` exited cleanly, so it is logged as `stopped`; any other is logged as
+`unhealthy`, with the last lines of its container's log and its failure recorded for the
+CanyonOS API. A replica is counted as up in `routing_table:up` when it is not draining,
+reports `healthy` and has a fresh heartbeat.
 
 ## Draining a replica
 
@@ -170,9 +174,17 @@ involved. Docker sends it on `docker stop`, Kubernetes when it rolls or scales d
 `CANYONOS_SHUTDOWN_GRACE_SECONDS` tells the replica how long it has. The Reconciler
 starts containers with a matching `--stop-timeout` of 180 s, and the operator sets it
 from the pod's grace period. The replica drains until idle or until that time, then exits.
-It reports `stopped` and closes its port before its process ends, so on Docker and EC2
-the Reconciler leaves its container to exit, as long as its heartbeat is fresh, and only
-then removes it and starts a replacement. `docker rm -f` would kill it mid-exit.
+It reports `stopped` and closes its port before its process ends.
+
+On Docker and EC2, from its first heartbeat after SIGTERM, while it still drains, it
+reports `canyonos.agent.draining=1`, but its record has no `draining_at`, which every
+drain the Reconciler starts writes first. The
+Reconciler's next pass marks the record with `draining_at` and `draining_itself`, so
+routing leaves the replica out and its replacement starts at once. It then leaves the
+container to finish its drain and exit, and only then removes it, logged as `stopped`.
+`docker rm -f` would kill it mid-drain or mid-exit. One still running 180 s after it was
+marked is removed anyway. A launch clears the heartbeat left at its address, so a new
+replica is never taken for an old one draining itself.
 
 On spot machines, set the operator's `maxDrainSeconds` below the cloud's notice before it
 takes a machine back (for example 90 on AWS, which gives 120). The operator then gives
