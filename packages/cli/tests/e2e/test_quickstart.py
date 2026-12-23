@@ -18,9 +18,11 @@ import urllib.request
 from pathlib import Path
 
 import pexpect
+from canyonos_shared.agent_image import DEFAULT_IMAGE_PYTHON_VERSION
 
 from .harness import (
     DOCKER,
+    STARTER,
     CliCase,
     deploy_starter,
     docker,
@@ -236,6 +238,19 @@ def test_quickstart_makes_no_key_on_a_machine_with_none(cli_case: CliCase):
     assert not (cli_case.home / ".canyonos" / "api_key").exists()
     assert not list((cli_case.home / ".canyonos").glob("workflows/*/api_key"))
     assert not (cli_case.home / ".canyonos" / "auth").exists()
+
+
+@needs_docker
+def test_quickstart_pins_the_workflow_to_the_default_python(cli_case: CliCase):
+    """The workflow it copies keeps the Python it was copied on, so it does not
+    change Python when CanyonOS moves its default."""
+    shown, _status = _quickstart_until_the_deploy(cli_case)
+
+    assert DEPLOY_STEP in shown, shown
+    python_version = cli_case.cwd / STARTER / STARTER / ".python-version"
+    assert python_version.read_text(encoding="utf-8") == (
+        f"{DEFAULT_IMAGE_PYTHON_VERSION}\n"
+    )
 
 
 @needs_docker

@@ -14,6 +14,8 @@ import subprocess
 import sys
 import time
 
+from canyonos_shared.agent_image import DEFAULT_IMAGE_PYTHON_VERSION
+
 from canyonos import ui
 from canyonos.clean import run_clean
 from canyonos.auth import BEARER_PLACEHOLDER, bearer_header, group_api_key
@@ -137,7 +139,8 @@ def _bundled(name):
 
 
 def _starter_files(name):
-    """Yield (relative target path, bytes) for each file of bundled workflow `name`."""
+    """Yield (relative target path, bytes) for each file of bundled workflow `name`,
+    and a `.python-version` naming the default Python unless it ships its own."""
     root = str(_bundled(name))
     for directory, _, filenames in os.walk(root):
         for filename in filenames:
@@ -145,6 +148,9 @@ def _starter_files(name):
             relative = os.path.relpath(source, root)
             with open(source, "rb") as f:
                 yield relative.removesuffix(PYTHON_TEMPLATE_SUFFIX), f.read()
+    python_version = os.path.join(name, ".python-version")
+    if not os.path.isfile(os.path.join(root, python_version)):
+        yield python_version, f"{DEFAULT_IMAGE_PYTHON_VERSION}\n".encode()
 
 
 def _fetch(name, into=None):

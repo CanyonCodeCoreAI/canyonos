@@ -28,8 +28,9 @@ has no single root that serves both.
 
 Agent images run Python 3.13 by default, the newest most packages publish wheels
 for. For another one, add a `.python-version` file with that version, such as `3.12`,
-to the workflow root. `uv init` and `canyonos new-app` write one. CanyonOS tests 3.10
-to 3.15. A patch version is ignored: `3.12.4` runs on the same 3.12 as `3.12`.
+to the workflow root. `uv init`, `canyonos new-app` and `canyonos quickstart` write
+one. CanyonOS tests 3.10 to 3.15. A patch version is ignored: `3.12.4` runs on the
+same 3.12 as `3.12`.
 
 The image has no compilers, so a package with no wheel for the agents' Python fails
 the build. It does have the shared libraries `opencv-python` and `psycopg` load:
