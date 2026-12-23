@@ -37,7 +37,8 @@ with open(os.path.join(here, "bun.jsonl"), "a") as log:
     log.write(json.dumps(
         {"argv": sys.argv[1:], "cwd": os.getcwd(), "env": dict(os.environ)}
     ) + "\\n")
-# What the API answers a deploy or sync: the upload is applied as a reload.
+# What the API answers a deploy or sync: the upload is applied as a reload, and the
+# deploy runs with one route.
 APPLIED = {
     "running": True,
     "phase": "up",
@@ -45,6 +46,16 @@ APPLIED = {
     "applied_generation": 1,
     "last_apply": {"ok": True, "action": "reload", "error": None, "code": None},
     "workflows": [],
+    "endpoint": {
+        "routes": [
+            {
+                "url": "http://127.0.0.1:8080/v1/workflow-groups/g/workflows/w",
+                "arguments": ["query"],
+            }
+        ],
+        "webhooks": [],
+        "status_url": "http://127.0.0.1:8080/v1/workflow-groups/g/workflows/w",
+    },
 }
 
 
@@ -282,6 +293,77 @@ def test_stop_deletes_the_workflow_group_through_the_api(cli_case: CliCase, stop
         {"method": "DELETE", "path": f"/v1/workflow-groups/{WORKFLOW_GROUP_ID}"}
     ]
     assert len(_lines(records / "bun.jsonl")) == 1
+
+
+def _listed(case: CliCase, environment: dict[str, str]) -> tuple[str, dict]:
+    """The line `canyonos list` shows for the case's workflow group, and its entry in
+    `list --json --no-status`."""
+    name = workflow_group_record(case, case.cwd / "alpha").name
+    listed = case.run_cli(["list"], env=environment, timeout=60)
+    assert listed.returncode == 0, _said(listed)
+    [line] = [line for line in listed.stdout.splitlines() if name in line]
+    unchecked = case.run_cli(
+        ["list", "--json", "--no-status"], env=environment, timeout=60
+    )
+    assert unchecked.returncode == 0, _said(unchecked)
+    [entry] = json.loads(unchecked.stdout)["workflow_groups"]
+    return line, entry
+
+
+def test_list_shows_a_deploy_without_an_api_key_running_and_unauthenticated(
+    cli_case: CliCase, stop_api
+):
+    environment, _ = _venv_group(cli_case)
+    _deploy(cli_case, environment, "--no-api-key")
+
+    line, entry = _listed(cli_case, environment)
+
+    assert line.rsplit("  ", 1)[-1] == "running (unauthenticated)", line
+    assert entry["target"] == "venv", entry
+    assert entry["deployed"] is True, entry
+    assert entry["running"] == "unchecked", entry
+    assert entry["unauthenticated"] is True, entry
+
+
+def test_list_shows_a_deploy_with_an_api_key_running(cli_case: CliCase, stop_api):
+    environment, _ = _venv_group(cli_case)
+    _deploy(cli_case, environment, "--api-key", KEY)
+
+    line, entry = _listed(cli_case, environment)
+
+    assert line.rsplit("  ", 1)[-1] == "running", line
+    assert entry["deployed"] is True, entry
+    assert entry["unauthenticated"] is False, entry
+
+
+def test_list_shows_a_workflow_group_never_deployed_as_not_deployed(
+    cli_case: CliCase, stop_api
+):
+    """A deploy that fails before it writes the Global Controller's env leaves a record
+    of a workflow group that isn't deployed."""
+    environment, _ = _venv_group(cli_case, tools=("redis-server",))
+    result = cli_case.run_cli(
+        ["deploy", "alpha", "--yes", "--detach"], env=environment, timeout=60
+    )
+    assert result.returncode != 0, _said(result)
+
+    line, entry = _listed(cli_case, environment)
+
+    assert line.endswith(" not deployed"), line
+    assert entry["deployed"] is False and entry["running"] is None, entry
+
+
+def test_status_of_a_deploy_without_an_api_key_says_it_has_none(
+    cli_case: CliCase, stop_api
+):
+    environment, _ = _venv_group(cli_case)
+    _deploy(cli_case, environment, "--no-api-key")
+
+    result = cli_case.run_cli(["status"], env=environment, timeout=60)
+
+    assert result.returncode == 0, _said(result)
+    assert "None: anyone who reaches the API can call them" in _said(result)
+    assert "Bearer" not in _said(result), _said(result)
 
 
 def test_stop_all_stops_the_api_and_what_a_dead_controller_left(

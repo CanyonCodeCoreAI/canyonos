@@ -179,6 +179,11 @@ def state():
     }
 
 
+def deployed(name):
+    """None: nothing on this machine records a deploy in the cluster."""
+    return None
+
+
 def add_default_settings(config):
     if not config.get("kubernetes"):
         config["kubernetes"] = dict(LOCAL_KUBERNETES)

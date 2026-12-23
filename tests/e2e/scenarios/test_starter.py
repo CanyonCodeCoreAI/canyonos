@@ -120,7 +120,7 @@ def test_a_deploy_without_an_api_key_answers_anyone(recorder, starter):
         [
             "deploy",
             "--target",
-            "docker",
+            recorder.target,
             str(workflow_dir(starter)),
             "--no-api-key",
             "--serve",

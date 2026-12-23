@@ -24,6 +24,17 @@ def state():
     return load_state(deployment.state_path())
 
 
+def deployed(name):
+    """The `state.json` of the recorded workflow group `name`, which its deploy writes
+    and a stop removes, or None."""
+    from canyonos.init import load_state
+
+    try:
+        return load_state(deployment.state_path(name))
+    except FileNotFoundError:
+        return None
+
+
 def add_default_settings(config):
     pass
 

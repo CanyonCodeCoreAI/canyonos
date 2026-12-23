@@ -21,7 +21,7 @@ from pathlib import Path
 
 from uv import find_uv_bin
 
-from canyonos import deployment, internal_ca, ports, tools, ui
+from canyonos import deployment, internal_ca, ports, records, tools, ui
 from canyonos.api import (
     CLEAN_REQUEST_TIMEOUT_SECONDS,
     delete_workflow_group,
@@ -192,9 +192,44 @@ def _ensure_api():
     return port
 
 
+def _controller_env_path(workflow_group_id):
+    """Where a deploy writes the env the CanyonOS API starts the Global Controller of
+    workflow group `workflow_group_id` with."""
+    return WORKSPACE_DIR / workflow_group_id / ".canyonos" / "controller-env.json"
+
+
+def _controller_env(workflow_group_id):
+    """The env the last deploy of workflow group `workflow_group_id` wrote for its
+    Global Controller, or None before one did. A stop keeps it, and with it the Redis
+    password the next deploy reuses."""
+    path = _controller_env_path(workflow_group_id)
+    try:
+        controller_env = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as error:
+        raise CommandError(
+            f"Could not read {path}: {error}. Move or remove that file, then run "
+            "`canyonos deploy` again."
+        ) from None
+    if not isinstance(controller_env, dict):
+        raise CommandError(
+            f"{path} is invalid. Move or remove that file, then run `canyonos deploy` "
+            "again."
+        )
+    return controller_env
+
+
+def _without_key(controller_env):
+    """Whether the Global Controller env `controller_env` runs its deploy with no API
+    key, so the endpoint checks nothing."""
+    return not controller_env.get(API_KEY_HASH_ENV)
+
+
 def state():
     """This folder's workflow group as `canyonos.api` takes it on venv: this machine's
-    CanyonOS API, started unless it runs, called with this machine's deploy key.
+    CanyonOS API, started unless it runs, called with this machine's deploy key, and
+    `auth_disabled` when its last deploy set no API key.
     FileNotFoundError, as on Docker, when this folder has no workflow group."""
     workflow_group_id = read_config(deployment_config_path()).get("workflow_group_id")
     if not workflow_group_id:
@@ -203,10 +238,12 @@ def state():
 
 
 def _state_of(workflow_group_id):
+    controller_env = workflow_group_id and _controller_env(workflow_group_id)
     return {
         "api_url": f"http://127.0.0.1:{_ensure_api()}",
         "api_headers": docker_api_headers(),
         "workflow_group_id": workflow_group_id,
+        "auth_disabled": bool(controller_env) and _without_key(controller_env),
         "api_name": "this machine's CanyonOS API",
         "older_api_fix": "Restart it: kill the pid in ~/.canyonos/venv/api.json",
         "other_release": (
@@ -239,12 +276,8 @@ def bring_up(key, banner):
     Controller with, and register the workflow group with the API. A running
     Global Controller is stopped first when its env changes."""
     api = state()
-    env_path = (
-        WORKSPACE_DIR / api["workflow_group_id"] / ".canyonos" / "controller-env.json"
-    )
-    controller_env = (
-        json.loads(env_path.read_text(encoding="utf-8")) if env_path.exists() else {}
-    )
+    env_path = _controller_env_path(api["workflow_group_id"])
+    controller_env = _controller_env(api["workflow_group_id"]) or {}
     kept_port = int(controller_env.get(REDIS_PORT_ENV, DEFAULT_REDIS_PORT))
     redis_port = local_redis_port(existing_config_path())
     wanted = {
@@ -286,6 +319,17 @@ def bring_up(key, banner):
     )
     names = ", ".join(workflow["name"] for workflow in registered["workflows"])
     ui.ok(f"Registered {names} with the CanyonOS API")
+
+
+def deployed(name):
+    """The deploy of the recorded workflow group `name`, as the Global Controller env its
+    deploy wrote says, or None before one did. A stop keeps that env, so a stopped
+    workflow group lists as not running."""
+    workflow_group_id = records.workflow_group_id(name)
+    controller_env = workflow_group_id and _controller_env(workflow_group_id)
+    if not controller_env:
+        return None
+    return {"auth_disabled": _without_key(controller_env)}
 
 
 def reachable_url(url, state):

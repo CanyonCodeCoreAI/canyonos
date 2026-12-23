@@ -6,11 +6,13 @@ the one picked to act on from a folder that is no group's, kept by name in
 `~/.canyonos/context.json` beside the environment `--set-env` picked."""
 
 import json
+import os
 from pathlib import Path
 
 from canyonos import records, selection, ui
 from canyonos.deployment import deployments_dir
-from canyonos.api import ApiError, is_running, start_api_for, workflow_group_status
+from canyonos.api import is_running, require_state, workflow_group_status
+from canyonos.targets import target_named
 
 CONTEXT_FILE = Path.home() / ".canyonos" / "context.json"
 PICK_AGAIN = (
@@ -92,29 +94,43 @@ def selected_deployment():
     )
 
 
-def _running(recorded):
-    """Whether the deploy of `recorded` runs: None when it isn't deployed, "unknown"
-    when the CanyonOS API can't say."""
-    if recorded.state is None:
+def _deployed(recorded):
+    """The deploy of `recorded` as its own target finds it on this machine, without
+    asking the CanyonOS API: a dict whose `auth_disabled` is true when it has no API
+    key, or None when it isn't deployed."""
+    where = target_named(records.target(recorded.name) or "docker")
+    return where.deployed(recorded.name)
+
+
+def _running(recorded, deployed):
+    """Whether the deploy of `recorded` runs, as `canyonos status` asks its target's
+    CanyonOS API from its record: None when it isn't `deployed`, "unknown" when the API
+    can't say."""
+    if deployed is None:
         return None
+    here = os.getcwd()
     try:
-        start_api_for(recorded.state)
-        return is_running(workflow_group_status(recorded.state))
-    except ApiError:
+        records.enter(recorded.name)
+        return is_running(workflow_group_status(require_state()))
+    # An ApiError, or on venv an API that won't start.
+    except RuntimeError:
         return "unknown"
+    finally:
+        os.chdir(here)
 
 
 def _describe(recorded, selected_name):
     """One line of `canyonos list`: its name, ID, whether its deploy runs, unknown when
     the CanyonOS API can't say, and marks for a deploy with no API key and for the
     selected workflow group."""
-    running = _running(recorded)
+    deployed = _deployed(recorded)
+    running = _running(recorded, deployed)
     marks = [
         {None: "not deployed", True: "running", False: "not running"}.get(
             running, "unknown (API down)"
         )
     ]
-    if (recorded.state or {}).get("auth_disabled"):
+    if (deployed or {}).get("auth_disabled"):
         marks.append("(unauthenticated)")
     if recorded.name == selected_name:
         marks.append("(selected)")
@@ -125,17 +141,18 @@ def _entry(recorded, selected_name, status=True):
     """What `canyonos list --json` says of one workflow group: `running` is true, false,
     "unknown" when the CanyonOS API can't say, or null when it isn't deployed; without
     `status`, "unchecked" for a deployed one, as the API isn't asked."""
+    deployed = _deployed(recorded)
     if status:
-        running = _running(recorded)
+        running = _running(recorded, deployed)
     else:
-        running = None if recorded.state is None else "unchecked"
+        running = None if deployed is None else "unchecked"
     return {
         "name": recorded.name,
         "workflow_group_id": recorded.id,
         "record": recorded.folder,
-        "deployed": recorded.state is not None,
+        "deployed": deployed is not None,
         "running": running,
-        "unauthenticated": bool((recorded.state or {}).get("auth_disabled")),
+        "unauthenticated": bool((deployed or {}).get("auth_disabled")),
         "selected": recorded.name == selected_name,
         "target": records.target(recorded.name),
         "workflows": records.workflows(recorded.name),
