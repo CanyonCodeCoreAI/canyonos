@@ -27,6 +27,8 @@ class Config:
     redis_port: int
     # `host:port` of the main machine's Redis, which holds each request's budget; None uses this one.
     budget_redis: Optional[str]
+    # Where calls addressed to OpenAI go instead, such as a test's stand-in; empty for OpenAI itself.
+    openai_upstream_url: str
     # Where calls addressed to OpenRouter go instead, such as a test's fake; empty for OpenRouter itself.
     openrouter_upstream_url: str
 
@@ -51,6 +53,7 @@ class Config:
             redis_host=os.getenv("CANYONOS_REDIS_HOST", "localhost"),
             redis_port=int(os.getenv("CANYONOS_REDIS_PORT", "6379")),
             budget_redis=os.getenv("CANYONOS_BUDGET_REDIS"),
+            openai_upstream_url=os.getenv("OPENAI_UPSTREAM_URL", "").rstrip("/"),
             openrouter_upstream_url=os.getenv("OPENROUTER_UPSTREAM_URL", "").rstrip(
                 "/"
             ),

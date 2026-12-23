@@ -3,12 +3,17 @@
 
 # TradingAgents: 13 LangGraph agents (analysts, researchers, trader, risk debate,
 # portfolio manager) behind one Workflow endpoint. Runs before a release only:
-# one query takes about ten minutes of OpenAI calls.
+# one query makes many OpenAI calls, which the replay stand-in (tests/e2e/replay.py)
+# answers with the responses saved under tests/e2e/recordings/openai/. None are saved
+# yet: its source repo can't be cloned without credentials, so CI can't record them.
+# Record them from a machine that can clone it, as tests/e2e/README.md says.
 source:
   repo: CanyonCodeCoreAI/workflows
   ref: 461897badbd38513001df223b4e1be5957f98ba4
   path: TradingAgents
-secrets: [OPENAI_API_KEY]
+# Never sent to OpenAI: a recording run calls OpenAI with its own OPENAI_API_KEY.
+env:
+  OPENAI_API_KEY: not-a-real-openai-key
 traits: [llm, logs]
 timeout: 1800
 release_only: true

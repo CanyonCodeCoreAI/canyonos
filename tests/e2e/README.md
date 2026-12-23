@@ -18,6 +18,8 @@ setup error only point to that first trace.
 | `report.py` | Writes the run's `report.md` from every workflow's `junit.xml`, `collected.json` and traces. |
 | `fake_bedrock.py` | A stand-in for Bedrock that every staged workflow's LLM gateway sends its Bedrock calls to, with a fixed reply per prompt. |
 | `fake_openrouter.py` | A stand-in for OpenRouter that every staged workflow's LLM gateway sends its OpenRouter calls to: a few made-up providers, each with a price and a speed, chosen by the call's `provider` field. It also runs on its own, for a demo without a key. |
+| `replay.py` | A stand-in for the outside APIs with no fake of their own: OpenAI, which every staged workflow's LLM gateway sends its OpenAI calls to, and Yahoo Finance, whose prices portfolio's PriceAgent reads from it. It answers with the responses saved under `recordings/`; see [Replay and re-record](#replay-and-re-record). |
+| `recordings/` | The saved responses `replay.py` answers with: `openai/<hash>.json`, one per OpenAI call, and `yahoo-finance/<ticker>-<days>d.json`, one per price history. |
 | `gateway_check.py` | Copied into an agent replica by a case to check the LLM gateway from inside. |
 | `model_access_check.py` | Run by the model access scenario in a container of the agent base image, beside the checkout's LLM gateway, to check calls to `CANYONOS_MODEL_URL`'s host. |
 | `ec2_pool.sh`, `ec2_pool/` | The EC2 pool check. It is manual, needs AWS access to run machines, and no workflow runs it. |
@@ -33,8 +35,8 @@ Put the secrets a workflow declares in the environment or in `tests/e2e/.env`,
 which git ignores and which is read the way the CLI reads its own `.env`. Portfolio needs `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`,
 and so does the governance scenario, which also reads `BEDROCK_SWITCH_MODEL_ID`
 (default `meta.llama3-8b-instruct-v1:0`). Their Bedrock calls go to `fake_bedrock.py`,
-not AWS, so any keys work. TradingAgents
-needs `OPENAI_API_KEY`. Without the
+not AWS, so any keys work. No workflow needs an OpenAI key or Yahoo Finance: their
+calls get saved responses, as [Replay and re-record](#replay-and-re-record) says. Without the
 `CANYONOS_*_IMAGE` variables the run builds the core, api and web images itself.
 
 The CLI runs with your HOME, so a run writes to your `~/.canyonos` like any
@@ -59,6 +61,48 @@ Before a release, run that workflow by
 hand with `release` to add the rest. Run by hand with workflow names, it runs only
 those workflows and skips the scenarios. It does not run on pull requests from forks
 or from Dependabot, which get no secrets.
+
+## Replay and re-record
+
+Bedrock and OpenRouter calls go to their fakes, and `replay.py` answers OpenAI and
+Yahoo Finance calls with real responses saved once under `recordings/`:
+
+- OpenAI: every staged workflow's `.env` sets `OPENAI_UPSTREAM_URL`, so its LLM gateway
+  sends each call addressed to `api.openai.com` to `replay.py`, which finds the saved
+  response by a hash of the call's method, path and JSON body. The gateway still prices
+  and records the call as OpenAI's. TradingAgents' `OPENAI_API_KEY` is a placeholder.
+- Yahoo Finance: portfolio's PriceAgent, in the port next to its `workflow.yaml`, reads
+  a ticker's daily closes from `replay.py` at `PRICE_HISTORY_URL`, as the example's
+  PriceAgent would get them from `yfinance`, instead of fetching them live.
+
+The same request always gets the same saved response. A request with none fails the
+call with a message naming the missing recording and saying to re-record; nothing
+falls back to the live API or to made-up prices.
+
+Re-record when a workflow's requests change, such as a new prompt, model, query or
+ticker, or a TradingAgents commit. With `E2E_RECORD=1`, `replay.py` sends each request
+to the real API, saves the response, and answers with it. OpenAI calls go with the
+`OPENAI_API_KEY` of the run's environment, and prices are fetched with `yfinance`, which
+`uv run --with` adds for the run. Delete the API's folder under `recordings/` first,
+so no recording that nothing asks for is left behind, then commit what the run writes:
+
+```bash
+rm -rf tests/e2e/recordings/yahoo-finance
+E2E_RECORD=1 uv run --with yfinance pytest tests/e2e/cases --workflow=portfolio
+
+rm -rf tests/e2e/recordings/openai
+E2E_RECORD=1 OPENAI_API_KEY=sk-... uv run pytest tests/e2e/cases --workflow=tradingagents
+```
+
+Then run the same workflow again without `E2E_RECORD` to see it pass on the recordings
+alone. CI only replays: `e2e.yml` sets no `E2E_RECORD` and passes no OpenAI key.
+
+Recording needs network access to the API, and an OpenAI key for OpenAI. To record
+prices on GitHub's runners instead, push a throwaway branch on which
+`replay.recording()` returns true, `RECORDINGS` is `$ARTIFACTS/recordings` and
+`_yfinance_history` installs `yfinance` before importing it. Run E2E on that branch by
+hand with `portfolio` as the workflow, then copy `portfolio/recordings/` from the run's
+`e2e-portfolio` artifact. The saved prices were recorded that way.
 
 ## Add a workflow
 

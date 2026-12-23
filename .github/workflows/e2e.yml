@@ -157,7 +157,6 @@ jobs:
           CANYONOS_API_IMAGE: canyonos-api:ci
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           WORKFLOW: ${{ matrix.workflow }}
           ARTIFACTS: ${{ runner.temp }}/e2e/${{ matrix.workflow }}
         run: |
@@ -221,7 +220,6 @@ jobs:
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           BEDROCK_SWITCH_MODEL_ID: ${{ vars.BEDROCK_SWITCH_MODEL_ID || 'meta.llama3-8b-instruct-v1:0' }}
           SUITE: ${{ matrix.suite }}
           E2E_ARTIFACTS_DIR: ${{ runner.temp }}/venv-${{ matrix.suite }}

@@ -3,11 +3,12 @@
 
 """The LLM gateway and proxy inside an agent replica, checked from inside its
 container against a fake provider: calls reach the gateway, streams arrive chunk
-by chunk, a child process is caught, other calls pass through, a call or log line
-after its future was deleted leaves no key behind, published prices load, calls whose cost
-can't be recorded are counted, and a killed gateway comes back. Then, with Redis paused, a call's tokens are kept
-by the gateway and arrive once Redis is back. It kills a gateway and pauses Redis, so it
-runs after the queries.
+by chunk, a child process is caught, other calls pass through, OpenAI calls go to the
+replay stand-in, a call or log line after its future was deleted leaves no key behind,
+published prices load, calls whose cost can't be recorded are counted, and a killed
+gateway comes back. Then, with Redis paused, a call's tokens are kept by the gateway and
+arrive once Redis is back. It kills a gateway and pauses Redis, so it runs after the
+queries.
 
 The check runs as its own process in the replica, outside the agent's, so it sets
 the future-id header itself; that the agent's own calls carry it is shown by the

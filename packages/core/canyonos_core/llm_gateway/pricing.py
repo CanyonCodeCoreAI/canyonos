@@ -15,11 +15,12 @@ DEFAULT_PRICES_PATH = os.path.join(os.path.dirname(__file__), "llm_prices.json")
 LLM_PRICES_KEY = "llm_prices:models"
 # Each Azure OpenAI resource has its own host ending in this, so Azure is listed by it.
 AZURE_OPENAI_HOSTS = ".openai.azure.com"
+OPENAI_HOST = "api.openai.com"
 # The one host whose calls take a `provider` field, naming who may serve the model.
 OPENROUTER_HOST = "openrouter.ai"
 # Known LLM API hosts and LiteLLM's prefix for each; None prices the plain model id.
 LLM_HOSTS = {
-    "api.openai.com": None,
+    OPENAI_HOST: None,
     "api.anthropic.com": None,
     OPENROUTER_HOST: "openrouter",
     AZURE_OPENAI_HOSTS: "azure",

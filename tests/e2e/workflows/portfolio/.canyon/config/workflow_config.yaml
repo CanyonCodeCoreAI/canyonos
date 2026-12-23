@@ -19,8 +19,8 @@ agents:
     resources:
       cpu: 1
       memory: 256
-    requirements:
-      - yfinance>=0.2.40,<2.0
+    # Reads saved prices from the E2E check's replay stand-in, with the standard library.
+    requirements: []
     functions:
       - name: get_history
         arguments:

@@ -35,7 +35,7 @@ import requests
 import yaml
 from canyonos_core.reconciler.replicas import PROCESSES_DIR
 
-from . import fake_bedrock, fake_openrouter
+from . import fake_bedrock, fake_openrouter, replay
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 API_CONTAINER = "canyonos-api"
@@ -673,11 +673,12 @@ def stage(recorder: Recorder, workflow, parent: Path, secrets: dict[str, str]) -
     at its pinned commit, with the `workflow_group.yaml` of the workflow group folder a
     source from this repo sits in; then its committed port as `.canyon`; then its
     overlay files; then its `workflow_group.yaml`, if any, moved up into the workflow group
-    folder; then the workflow's `env` and `secrets`, and the fake Bedrock's address as
-    `BEDROCK_UPSTREAM_URL` and the fake OpenRouter's as `OPENROUTER_UPSTREAM_URL`, added
-    to the workflow folder's `.env`. The workflow group folder's `workflow_group.yaml`
-    gets the run's `target`; on venv also a one-second `poll_interval` and no fixed
-    Redis port, and the fakes answer at 127.0.0.1."""
+    folder; then the workflow's `env` and `secrets`, the fake Bedrock's address as
+    `BEDROCK_UPSTREAM_URL`, the fake OpenRouter's as `OPENROUTER_UPSTREAM_URL`, and the
+    replay stand-in's OpenAI as `OPENAI_UPSTREAM_URL` and its saved Yahoo Finance prices
+    as `PRICE_HISTORY_URL`, added to the workflow folder's `.env`. The workflow group
+    folder's `workflow_group.yaml` gets the run's `target`; on venv also a one-second
+    `poll_interval` and no fixed Redis port, and the fakes answer at 127.0.0.1."""
     from .workflows import Git
 
     deployment = parent / workflow.name
@@ -708,6 +709,8 @@ def stage(recorder: Recorder, workflow, parent: Path, secrets: dict[str, str]) -
     fakes = {
         "BEDROCK_UPSTREAM_URL": fake_bedrock.url(),
         "OPENROUTER_UPSTREAM_URL": fake_openrouter.url(),
+        "OPENAI_UPSTREAM_URL": f"{replay.url()}/openai",
+        "PRICE_HISTORY_URL": f"{replay.url()}/yahoo-finance/history",
     }
     group_file = deployment / "workflow_group.yaml"
     settings = (

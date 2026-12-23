@@ -1,8 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-# examples/portfolio with the port committed next to this file: five agents, real
-# yfinance prices and two Bedrock calls through the LLM gateway.
+# examples/portfolio with the port committed next to this file: five agents, Yahoo
+# Finance prices saved under tests/e2e/recordings/ and two Bedrock calls through the
+# LLM gateway.
 source: examples/portfolio/portfolio
 port: .canyon
 # Its port's workflow group settings: Redis on 6379, telemetry to the dashboard.

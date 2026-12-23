@@ -3,10 +3,11 @@
 
 """Fail unless a portfolio workflow result came from the real pipeline.
 
-Every stage of the example has a quiet fallback: PriceAgent switches to
-synthetic prices when yfinance fails, and AdvisorAgent returns a templated
-summary when Bedrock fails. A result built from either still has the right
-shape, so this checks where the data came from, not just that it is there.
+The port's PriceAgent reads the Yahoo Finance prices saved under
+tests/e2e/recordings/ and fails without them, but the example's AdvisorAgent
+returns a templated summary when Bedrock fails. A result built that way still
+has the right shape, so this checks where the data came from, not just that it
+is there.
 
 Holdings and weights are checked against the fixed query in config/test_query.txt,
 40% Apple, 35% Microsoft and 25% Nvidia, the query every case sends.

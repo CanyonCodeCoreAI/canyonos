@@ -6,7 +6,8 @@
 Runs a fake OpenAI-compatible server in the container, reached by the container's
 hostname so calls go through the proxy, and checks that LLM calls reach the gateway
 (their tokens land on the future in Redis), that streams arrive chunk by chunk, that a
-child process is caught too, that other calls pass through, that a call or log line that
+child process is caught too, that other calls pass through, that a call addressed to
+OpenAI goes to the suite's replay stand-in instead, that a call or log line that
 ends after its future expired leaves no key behind, that the prices the global controller
 published load, that the model and provider the workflow's router picks for
 an agent function replace the ones its calls ask for, that a future's copy is cleaned up
@@ -50,6 +51,11 @@ USAGE = {"prompt_tokens": 3, "completion_tokens": 5, "total_tokens": 8}
 PROVIDER = "Fake"
 # Goes to the suite's OpenRouter stand-in, whose fastest provider is Swift, cheapest Thrift.
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+# Goes to the suite's replay stand-in, tests/e2e/replay.py, which marks every answer
+# with REPLAY_HEADER; it has no saved response for NOT_RECORDED_MODEL.
+OPENAI_URL = "https://api.openai.com/v1/chat/completions"
+REPLAY_HEADER = "X-E2E-Replay"
+NOT_RECORDED_MODEL = "e2e-not-recorded"
 ROUTER_URLS_KEY = "router:urls"
 # The fake provider's replies as the workflow's router, by workflow group and function.
 ROUTES = {}
@@ -869,6 +875,18 @@ def main():
     check(
         "a non-LLM POST skips the gateway",
         tokens(future) is None and REDIS.hkeys(f"future:{future}") == ["id"],
+    )
+
+    body = {"model": NOT_RECORDED_MODEL, "messages": []}
+    try:
+        with post(OPENAI_URL, body, new_future()) as response:
+            headers = response.headers
+    except urllib.error.HTTPError as error:
+        headers = error.headers
+    check(
+        "a call addressed to OpenAI goes to the replay stand-in",
+        headers.get(REPLAY_HEADER) is not None,
+        dict(headers),
     )
     check_late_writes()
     check_copied_futures_are_cleaned()

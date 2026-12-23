@@ -83,6 +83,7 @@ boto3.client("bedrock-runtime").invoke_model(
 | `GATEWAY_CONNECT_TIMEOUT` / `GATEWAY_READ_TIMEOUT` | `10` / `600` | upstream timeouts (s) |
 | `BEDROCK_REGION` (or `AWS_REGION`) | `us-east-1` | Bedrock region |
 | `BEDROCK_UPSTREAM_URL` | `https://bedrock-runtime.<region>.amazonaws.com` | override Bedrock address |
+| `OPENAI_UPSTREAM_URL` | unset | send calls addressed to OpenAI (`api.openai.com`) here instead, such as a test's stand-in |
 | `OPENROUTER_UPSTREAM_URL` | unset | send calls addressed to OpenRouter here instead, such as a test's stand-in |
 | `CANYONOS_MODEL_URL` | unset | the CanyonOS model passthrough the workflow calls; calls to its host under its path are read like a known LLM host's, priced as Baseten, and get the workflow attribution headers |
 
