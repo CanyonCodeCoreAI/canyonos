@@ -29,13 +29,13 @@ canyonos-shared = { workspace = true }
 
 [dependency-groups]
 dev = [
-    "ruff==0.16.10",
+    "ruff==0.17.7",
     "ty==0.0.85",
     "canyonos-core",
     "canyonos",
-    "reuse==6.2.0",
+    "reuse==6.3.0",
     "requests>=2.34.2",
-    "pyyaml>=6.0.3",
+    "pyyaml>=6.0.5",
     "datamodel-code-generator==0.88.0",
 ]
 
