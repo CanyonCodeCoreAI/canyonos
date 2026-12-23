@@ -234,17 +234,19 @@ def _curl_example(url, body, keyed):
 
 def summary_body(dashboard_url, endpoint, keyed, workflow_group_id):
     body = Text()
-    body.append("Dashboard  ", "dim")
-    if dashboard_url:
-        body.append(dashboard_url, f"bold {GREEN}")
-    else:
-        body.append(
-            "Not running -- run `canyonos serve` to bring it up for telemetry",
-            "yellow",
-        )
+    if target().has_dashboard():
+        body.append("Dashboard  ", "dim")
+        if dashboard_url:
+            body.append(dashboard_url, f"bold {GREEN}")
+        else:
+            body.append(
+                "Not running -- run `canyonos serve` to bring it up for telemetry",
+                "yellow",
+            )
+        body.append("\n\n")
 
     if endpoint:
-        body.append("\n\nmessage           ", "dim")
+        body.append("message           ", "dim")
         for index, route in enumerate(endpoint["routes"]):
             if index:
                 body.append("\n                  ")

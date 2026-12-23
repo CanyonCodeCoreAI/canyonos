@@ -116,16 +116,6 @@ def group_api_key(name: str | None = None) -> str | None:
     return _read_key(api_key_path(name))
 
 
-def workflow_group_api_key(workflow_group_id: str) -> str | None:
-    """The API key of the workflow group whose ID is `workflow_group_id`, as
-    `group_api_key` finds it; None when no record has that ID, so a request about a
-    workflow group this machine does not know carries no other workflow group's key."""
-    name = records.resolve(workflow_group_id, missing_ok=True)
-    if name is None:
-        return None
-    return group_api_key(name)
-
-
 def hash_api_key(key: str | None) -> str:
     """The SHA-256 of `key` in lowercase hex, as the verifiers hold it; "" for no key."""
     if not key:

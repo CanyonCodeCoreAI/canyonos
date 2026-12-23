@@ -341,6 +341,10 @@ def router_api_url():
     return state()["api_url"]
 
 
+def has_dashboard():
+    return False
+
+
 def dashboard_running():
     return True
 

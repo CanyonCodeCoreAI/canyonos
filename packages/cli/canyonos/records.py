@@ -202,7 +202,10 @@ def _create(seed, folders, name=None):
     workflow_group_id = read_config(config_path)["workflow_group_id"]
     name = f"{deployment.normalise(base)}-{workflow_group_id[:ID_PREFIX_LENGTH]}"
     record = os.path.join(deployment.deployments_dir(), name)
-    os.rename(staging, record)
+    # A deploy from outside a record leaves its state there without a config.
+    holds_state = os.path.isdir(record)
+    shutil.copytree(staging, record, dirs_exist_ok=True)
+    shutil.rmtree(staging)
     typed_in = os.getcwd()
     enter(name)
     try:
@@ -212,7 +215,10 @@ def _create(seed, folders, name=None):
     except BaseException:
         # Out of it first: Windows refuses to remove the folder a process runs in.
         os.chdir(typed_in)
-        shutil.rmtree(record)
+        if holds_state:
+            os.unlink(os.path.join(record, DEPLOYMENT_CONFIG))
+        else:
+            shutil.rmtree(record)
         raise
     finally:
         os.chdir(typed_in)

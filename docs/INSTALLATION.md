@@ -3,7 +3,8 @@
 ## Requirements
 
 - **Must have:** [Docker](https://docs.docker.com/get-docker/) with Compose v2, unless you
-  deploy [without Docker](guides/LOCAL.md#without-docker) with `target: venv`.
+  deploy [without Docker](guides/LOCAL.md#without-docker) with `target: venv`, as
+  `canyonos quickstart` does on macOS and Linux.
 - **Optional**, each only for its task:
     - A coding agent that runs in your terminal, such as Claude Code or Codex, to
       [convert an existing workflow](guides/CONVERT_WORKFLOW.md).
@@ -90,8 +91,8 @@ plain `DATABASE_URL`.
 
 [Start from scratch](guides/FROM_SCRATCH.md) builds and deploys your first workflow, step by step. To bring an app built with another
 framework, see [Convert an existing workflow](guides/CONVERT_WORKFLOW.md). For a guided
-first run with a ready-made workflow, run `canyonos quickstart`; its first workflow,
-Hello World, needs no key.
+first run with a ready-made workflow, run `canyonos quickstart`; it needs Docker
+only on Windows, and its first workflow, Hello World, needs no key.
 
 To use CanyonOS from Claude Code, Codex or Cursor, install the [MCP server](guides/MCP.md).
 <!-- Until CanyonOS Desktop is released:

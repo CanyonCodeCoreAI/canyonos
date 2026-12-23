@@ -15,20 +15,17 @@ import subprocess
 import urllib.error
 import urllib.request
 from collections.abc import Iterator
-from pathlib import Path
 
 import pytest
-
-from canyonos.quickstart import _fetch
 
 from .harness import (
     API_CONTAINER,
     CLEAN_TIMEOUT,
     DOCKER,
-    STARTER,
     CliCase,
     deploy_starter,
     docker,
+    docker_starter,
     needs_a_runtime,
     run_ok,
     runtime_environment,
@@ -199,7 +196,7 @@ def _stack_call(case: CliCase, function: str) -> None:
 def test_a_deploy_moves_the_old_stack_and_keeps_its_data_and_keys(
     cli_case: CliCase, old_stack: dict[str, str]
 ):
-    folder = Path(_fetch(STARTER, into=cli_case.cwd))
+    folder = docker_starter(cli_case)
     try:
         _, output = deploy_starter(cli_case, folder)
         assert f"Moved the CanyonOS database from {OLD_DB} to {DB_VOLUME}" in output

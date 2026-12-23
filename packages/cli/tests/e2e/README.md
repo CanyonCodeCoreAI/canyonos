@@ -20,9 +20,12 @@ prunes to the last three runs. CI sets that directory with `--basetemp` and
 uploads `artifacts/` when the job fails.
 
 This isolation does not cover workflow group's fixed Docker names, ports, networks,
-volumes, or the shared daemon. The runtime cases (`test_quickstart.py`,
-`test_api_lifecycle.py`, `test_deploy_checks.py`) deploy for real with the images in
-`CANYONOS_CORE_IMAGE` and `CANYONOS_API_IMAGE`, through the helpers in `harness.py`,
-and skip without a Docker engine and a Core image; each stops what it started.
+volumes, or the shared daemon. The runtime cases (`test_api_lifecycle.py`,
+`test_deploy_checks.py`, `test_https.py`, `test_stack_upgrade.py`) deploy for real with
+the images in `CANYONOS_CORE_IMAGE` and `CANYONOS_API_IMAGE`, through the helpers in
+`harness.py`, and skip without a Docker engine and a Core image. `test_quickstart.py`
+deploys for real without Docker, with the CanyonOS API from this checkout, which `bun`
+runs, and this machine's `redis-server`; on Linux without one, it builds the release's
+in Docker first. Each case stops what it started.
 Correctness tests should keep query concurrency low; load tests belong in the separate
 performance suite.

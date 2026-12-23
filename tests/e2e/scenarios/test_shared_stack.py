@@ -854,20 +854,6 @@ def test_redeploy_keeps_the_api_and_the_workflow_id(recorder, fleet):
     _reads_own_redis(recorder, fleet, "portfolio")
 
 
-def test_the_cli_sends_the_api_key_to_add_sample_data(recorder, fleet):
-    """What quickstart's last stage calls: example runs go in with the API key of the
-    workflow group they are for, here the one portfolio's record keeps."""
-    added = cli_value(
-        recorder,
-        fleet.dirs["portfolio"],
-        f"add_sample_data({workflow_group_id(fleet.dirs['portfolio'])!r}, "
-        f"{fleet.ids['portfolio']!r}, 'portfolio')",
-        "from canyonos.registration import add_sample_data",
-        keyed=False,
-    )
-    assert added["spans"] > 0, added
-
-
 def test_last_stop_stops_the_stack_and_keeps_it(recorder, fleet):
     _stop(recorder, fleet.dirs["portfolio"])
     for group in fleet.groups.values():

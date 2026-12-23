@@ -161,7 +161,7 @@ describe.each([...WORKFLOWS])('sample data for %s', (workflow) => {
       const newest = BigInt(range!.newest);
 
       // The dashboard's default view is the last week, so the run has to land inside it wherever and
-      // whenever the quickstart runs -- the fixture stores ages, never dates. Several days wide, so
+      // whenever it is added -- the fixture stores ages, never dates. Several days wide, so
       // the history reads as a week of use rather than one busy afternoon.
       expect(now - oldest).toBeLessThan(7n * NANOS_PER_DAY);
       expect(now - oldest).toBeGreaterThan(3n * NANOS_PER_DAY);

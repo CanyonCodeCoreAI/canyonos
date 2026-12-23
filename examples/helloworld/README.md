@@ -28,7 +28,7 @@ This folder's `workflow_group.yaml` configures the workflow group, and the workf
 
 ## Before you start
 
-- Docker is running.
+- Docker is running. The copy `canyonos quickstart` makes on macOS and Linux has `target: venv` in its `workflow_group.yaml` instead, so it needs no Docker and has no dashboard; see [Without Docker](../../docs/guides/LOCAL.md#without-docker).
 - This example is already in CanyonOS format, so skip `canyonos convert`. It needs no `.env`.
 - It runs on this machine (`provider: local`). To run it on EC2, use [helloworld-ec2-assign](../helloworld-ec2-assign/README.md).
 - Deploying writes nothing into this folder: it fills default resources into the record's copy of `workflow_config.yaml`.

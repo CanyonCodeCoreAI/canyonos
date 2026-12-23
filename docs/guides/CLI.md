@@ -39,6 +39,8 @@ terminals. Otherwise it fails or lists the choices, as each command below says.
 | `convert`    | Convert an existing workflow to the CanyonOS format with your coding agent      |
 | `validate`   | Check the workflow folder against the CanyonOS contract                         |
 
+- `quickstart` deploys its sample workflow [without Docker](LOCAL.md#without-docker), on
+  Windows with it.
 - `convert --agent <name>` picks the coding agent instead of asking: `claude`, `codex`,
   `gemini`, `opencode`, `pi`, `copilot`, `cursor`, `droid`, `grok`, `devin`, `mastra`,
   `deepagents`, `vibe` or `cline`.

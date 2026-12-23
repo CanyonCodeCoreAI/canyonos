@@ -16,21 +16,15 @@ import time
 
 from canyonos_shared.agent_image import DEFAULT_IMAGE_PYTHON_VERSION
 
-from canyonos import ui
-from canyonos.clean import run_clean
+from canyonos import deployment, records, targets, ui
 from canyonos.auth import BEARER_PLACEHOLDER, bearer_header, group_api_key
 from canyonos.constants import (
     CANYON_DIR,
+    DEPLOYMENT_CONFIG,
     workflow_config_path,
     workflow_folder,
 )
-from canyonos.registration import (
-    RegistrationError,
-    add_sample_data,
-    register_workflows,
-)
 from canyonos.api import ApiError, await_request, deploy_status, is_running
-from canyonos.stack import dashboard_url, running_web_port
 from canyonos.status import run_status
 from canyonos.deploy import run_deploy
 from canyonos.init import load_state
@@ -155,7 +149,9 @@ def _starter_files(name):
 
 def _fetch(name, into=None):
     """Copy the bundled workflow `name`, with its `workflow_group.yaml`, into a folder
-    of its own under `into` and return that folder."""
+    of its own under `into` and return that folder. The copy deploys without Docker,
+    except on Windows, where only Docker runs a workflow group. A folder that already
+    holds the workflow stays as it is."""
     destination = os.path.join(into or os.getcwd(), name)
 
     if os.path.exists(destination):
@@ -182,6 +178,8 @@ def _fetch(name, into=None):
             with open(target, "wb") as f:
                 f.write(contents)
 
+    if os.name != "nt":
+        deployment.set_target("venv", os.path.join(destination, DEPLOYMENT_CONFIG))
     return destination
 
 
@@ -198,7 +196,7 @@ def _choose_starter():
 
 
 def _get_starter():
-    """Run stages 2 and 3: pick a workflow and copy it onto disk. Returns
+    """Run stages 1 and 2: pick a workflow and copy it onto disk. Returns
     `(name, folder)`, or None after showing why the run cannot go on."""
     if not can_prompt():
         ui.fail("`canyonos quickstart` needs a terminal to ask what to deploy.")
@@ -261,16 +259,23 @@ def _prepare_workflow(folder):
     )
 
 
+def _deploy_as_typed(name):
+    """Deploy the workflow folder `name` as `canyonos deploy` does: from its workflow
+    group's record, which the rest of the run then acts on."""
+    folders, replaced = records.enter_for_deploy([name])
+    return run_deploy(folders, banner=False, replaced=replaced)
+
+
 def _deploy(folder):
     """Run stage 3: deploy the starter's workflow from its workflow group folder
-    `folder`, the current one, with its API key when it has one, then check
-    it and show the dashboard address. Returns True when it is up and healthy."""
+    `folder`, the current one, with its API key when it has one, then check it.
+    Returns True when it is up and healthy."""
     _step(3)
     name = os.path.basename(folder)
     deployed = _typed(
         f"canyonos deploy {name}",
-        lambda: run_deploy([name], banner=False),
-        "deploy the workflow, building each agent's image",
+        lambda: _deploy_as_typed(name),
+        "deploy the workflow on this machine",
     )
     if deployed is None:
         return False
@@ -278,10 +283,7 @@ def _deploy(folder):
     ui.blank()
     ui.ok("Workflow deployed successfully.")
 
-    if not _health_check():
-        return False
-    _show_dashboard()
-    return True
+    return _health_check()
 
 
 def _health_check():
@@ -307,7 +309,8 @@ def _deploy_is_up():
     """Whether a deploy is running right now. Asked on the way out of an
     interrupted run, so it can say what it left behind."""
     try:
-        return is_running(deploy_status(load_state()))
+        deployed = targets.target().deployed(deployment.deployment_name())
+        return deployed is not None and is_running(deploy_status(load_state()))
     except (KeyError, OSError, RuntimeError, ValueError):
         return False
 
@@ -315,10 +318,17 @@ def _deploy_is_up():
 def _offer_clean():
     """Close the run by offering `canyonos clean`. Always True."""
     ui.blank()
+    name = deployment.deployment_name()
     result = _typed(
         "canyonos clean",
-        run_clean,
-        "stop the workflow and remove what the deploy created",
+        lambda: targets.clean(
+            all_deployments=False,
+            refs=[name],
+            from_folder=True,
+            yes=False,
+            dry_run=False,
+        ),
+        "stop the workflow",
         optional=True,
     )
 
@@ -347,18 +357,6 @@ def _sample_query(folder="."):
         if query:
             return query, path
     return None, None
-
-
-def _show_dashboard(caption="Watch it run in the dashboard:"):
-    """Show the dashboard address in the terminal, or say how to start it."""
-    port = running_web_port()
-    if port is None:
-        ui.warn("The dashboard is not running -- start it with `canyonos serve`.")
-        return
-
-    ui.blank()
-    ui.say(caption)
-    ui.command(f"  {dashboard_url(port)}")
 
 
 def _curl_for(endpoint, folder, keyed):
@@ -449,34 +447,11 @@ def _send_request(command, endpoint, key):
     return False
 
 
-def _first_request(workflow, folder):
+def _first_request(folder):
     _step(5)
     answered = _send_first_request(folder)
-    _add_sample_data(workflow)
-    _show_dashboard("See your request and the example runs in the dashboard:")
     _offer_clean()
     return answered
-
-
-def _add_sample_data(workflow):
-    """Ask the CanyonOS API to add `workflow`'s example runs to each workflow of this
-    workflow group, whether or not the first request worked. Never fails the run."""
-    try:
-        state = load_state()
-        registered = register_workflows(state)
-        ui.blank()
-        ui.say("Adding example runs to the dashboard...")
-        spans = sum(
-            add_sample_data(state["workflow_group_id"], entry["workflow_id"], workflow)[
-                "spans"
-            ]
-            for entry in registered
-        )
-    except (KeyError, OSError, RuntimeError, ValueError, RegistrationError) as e:
-        ui.warn(f"The CanyonOS API kept only this run's trace: {e}")
-        return
-
-    ui.ok(f"Added example runs ({spans} spans).")
 
 
 def _send_first_request(folder):
@@ -549,12 +524,12 @@ def _quickstart():
     if not _deploy(folder):
         return False
 
-    if not _first_request(name, os.path.join(folder, name)):
+    if not _first_request(os.path.join(folder, name)):
         return False
 
     ui.blank()
     ui.ok("CanyonOS quickstart completed.")
     ui.blank()
     ui.say("Do you want to build your own workflow?")
-    ui.hint(f"  CHECK OUT:{FROM_SCRATCH_URL}")
+    ui.hint(f"  CHECK OUT: {FROM_SCRATCH_URL}")
     return True

@@ -28,6 +28,9 @@ import pexpect
 import pytest
 import yaml
 
+from canyonos.deployment import set_target
+from canyonos.quickstart import _fetch
+
 _INHERITED_ENVIRONMENT = (
     "LANG",
     "LC_ALL",
@@ -559,9 +562,6 @@ needs_a_runtime = pytest.mark.skipif(
     not CORE_IMAGE or not _docker_is_usable(DOCKER),
     reason="needs Docker and CANYONOS_CORE_IMAGE pointing at a core image",
 )
-needs_docker = pytest.mark.skipif(
-    not _docker_is_usable(DOCKER), reason="needs a Docker engine with compose"
-)
 
 
 def installed_cli(case: CliCase, installation: str) -> Path:
@@ -608,6 +608,14 @@ def run_ok(case: CliCase, args: list[str], **options) -> str:
     output = result.stdout + result.stderr
     assert result.returncode == 0, output
     return output
+
+
+def docker_starter(case: CliCase) -> Path:
+    """The bundled workflow group folder in `case`'s own folder, as the quickstart copies
+    it but set to deploy on Docker."""
+    folder = Path(_fetch(STARTER, into=str(case.cwd)))
+    set_target("docker", str(folder / "workflow_group.yaml"))
+    return folder
 
 
 def deploy_starter(

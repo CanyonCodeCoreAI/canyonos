@@ -1,35 +1,46 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""The bundled Hello World, copied out of the package as `canyonos quickstart` does and
-deployed for real, plus the endpoint API key checks that need a real runtime. What a
-deploy does with the CanyonOS API is in `test_api_lifecycle.py`.
-"""
+"""`canyonos quickstart` in a terminal, on a machine whose `docker` always fails, and the
+bundled Hello World it copies out of the package deployed for real with `target: venv`,
+with the endpoint's API key checks. Each case's CanyonOS API runs from this checkout, in
+the case's own home. What a deploy on Docker does is in `test_api_lifecycle.py`."""
 
 from __future__ import annotations
 
 import json
 import os
+import platform
 import re
+import shutil
+import signal
+import subprocess
+import sys
+import tarfile
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 import pexpect
+import pytest
+import yaml
 from canyonos_shared.agent_image import DEFAULT_IMAGE_PYTHON_VERSION
+from uv import find_uv_bin
+
+from canyonos.quickstart import _fetch
 
 from .harness import (
+    CLEAN_TIMEOUT,
+    DEPLOY_TIMEOUT,
     DOCKER,
     STARTER,
     CliCase,
+    _docker_is_usable,
     deploy_starter,
-    docker,
-    needs_a_runtime,
-    needs_docker,
-    runtime_environment,
-    workflow_group_id,
+    run_ok,
 )
 
 REQUEST_TIMEOUT = 120
@@ -42,6 +53,80 @@ OPEN_WARNING = (
     "This workflow group has no API key: anyone who reaches the CanyonOS API can call "
     "its workflows and read or change them. Set one with --api-key <key>."
 )
+BUILD_REDIS = Path(__file__).parents[4] / "scripts" / "build-redis.sh"
+
+
+def _add_program(case: CliCase, name: str, script: str) -> None:
+    """Put the shell script `script` first on `case`'s PATH as the program `name`."""
+    bin_dir = case.root / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    (bin_dir / name).write_text(f"#!/bin/sh\n{script}\n")
+    (bin_dir / name).chmod(0o755)
+    if not case.env["PATH"].startswith(f"{bin_dir}{os.pathsep}"):
+        case.env["PATH"] = f"{bin_dir}{os.pathsep}{case.env['PATH']}"
+
+
+def _share_downloads(case: CliCase) -> None:
+    """Have `case`'s home keep uv's packages and Pythons and the OpenTelemetry Collector
+    where this machine does, or each case would download them all again."""
+    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    shared = {".canyonos/tools": cache / "canyonos-e2e-tools"}
+    for link, kind in ((".cache/uv", "cache"), (".local/share/uv/python", "python")):
+        found = subprocess.run(
+            [find_uv_bin(), kind, "dir"], capture_output=True, text=True, check=True
+        )
+        shared[link] = Path(found.stdout.strip())
+    for link, folder in shared.items():
+        folder.mkdir(parents=True, exist_ok=True)
+        (case.home / link).parent.mkdir(parents=True, exist_ok=True)
+        (case.home / link).symlink_to(folder)
+
+
+@pytest.fixture
+def no_docker(cli_case: CliCase) -> Iterator[CliCase]:
+    """A case on a machine whose `docker` always fails. After it, `canyonos stop --all`
+    must stop the CanyonOS API it started and every workflow group on it."""
+    _add_program(cli_case, "docker", "exit 1")
+    _share_downloads(cli_case)
+    yield cli_case
+    if (cli_case.home / ".canyonos" / "venv" / "api.json").exists():
+        run_ok(cli_case, ["stop", "--all"], timeout=CLEAN_TIMEOUT)
+
+
+@pytest.fixture(scope="session")
+def redis_server(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The `redis-server` a deploy without Docker runs: this machine's, else the one a
+    release ships, built here in Docker. Skips the case when it can have neither."""
+    installed = shutil.which("redis-server")
+    if installed:
+        return Path(installed)
+    if sys.platform != "linux" or not _docker_is_usable(DOCKER):
+        pytest.skip("needs redis-server, or Docker on Linux to build it")
+    folder = tmp_path_factory.mktemp("redis")
+    machine = platform.machine().replace("aarch64", "arm64")
+    subprocess.run(
+        [BUILD_REDIS, f"linux-{machine}", folder],
+        env={**os.environ, **DOCKER},
+        check=True,
+    )
+    with tarfile.open(folder / f"canyonos-redis-linux-{machine}.tar.gz") as archive:
+        archive.extract("redis-server", folder, filter="data")
+    return folder / "redis-server"
+
+
+@pytest.fixture
+def can_deploy(no_docker: CliCase, redis_server: Path) -> CliCase:
+    """A `no_docker` case that has what a deploy without Docker runs from a checkout."""
+    if shutil.which("bun") is None:
+        pytest.skip("needs bun, which runs the CanyonOS API from a checkout")
+    (no_docker.root / "bin" / "redis-server").symlink_to(redis_server)
+    return no_docker
+
+
+@pytest.fixture
+def starter(can_deploy: CliCase) -> tuple[CliCase, Path]:
+    """A case and the bundled workflow group folder in it, as the quickstart copies it."""
+    return can_deploy, Path(_fetch(STARTER, into=str(can_deploy.cwd)))
 
 
 def _bearer(api_key: str | None) -> dict[str, str]:
@@ -99,27 +184,18 @@ def _assert_refused(answer: tuple[int, dict], status: int, code: str) -> None:
     assert answer[1].get("error_name") == code, answer
 
 
-@needs_a_runtime
-def test_the_bundled_workflow_deploys_and_answers(deployed_workflow):
+def test_the_bundled_workflow_deploys_and_answers(starter):
     """What a first run reaches: the copy out of the package deploys with an API key,
     the endpoint it publishes answers that key with the agent's greeting, and
     nothing without it or with another, `canyonos query` sends the stored key and
     answers with the greeting too, the key is never shown, and no coding agent is
     launched."""
-    case, folder = deployed_workflow
-    bin_dir = case.root / "bin"
-    bin_dir.mkdir()
+    case, folder = starter
     launched = case.root / "agent-was-launched"
     for name in ("claude", "codex"):
-        agent = bin_dir / name
-        agent.write_text(f"#!/bin/sh\ntouch '{launched}'\n")
-        agent.chmod(0o755)
-    runtime = {
-        **runtime_environment(),
-        "PATH": f"{bin_dir}{os.pathsep}{case.env['PATH']}",
-    }
+        _add_program(case, name, f"touch '{launched}'")
 
-    endpoint, output = deploy_starter(case, folder, "--api-key", API_KEY, env=runtime)
+    endpoint, output = deploy_starter(case, folder, "--api-key", API_KEY)
     assert API_KEY not in output, output
 
     answered = _answer(endpoint, "CanyonOS", API_KEY)
@@ -128,18 +204,15 @@ def test_the_bundled_workflow_deploys_and_answers(deployed_workflow):
     _assert_refused(_post(endpoint, "CanyonOS", None), 401, "auth.missing_key")
     _assert_refused(_post(endpoint, "CanyonOS", NEXT_API_KEY), 401, "auth.invalid_key")
 
-    test = case.run_cli(
-        ["query", "--json"], timeout=REQUEST_TIMEOUT, env=runtime, cwd=folder
-    )
+    test = case.run_cli(["query", "--json"], timeout=REQUEST_TIMEOUT, cwd=folder)
     assert not launched.exists()
     assert test.returncode == 0, test.stdout + test.stderr
     assert "greeting" in json.loads(test.stdout)["results"][0]["result"]
     assert API_KEY not in test.stdout + test.stderr
 
 
-@needs_a_runtime
-def test_a_new_api_key_refuses_the_old_one(deployed_workflow):
-    case, folder = deployed_workflow
+def test_a_new_api_key_refuses_the_old_one(starter):
+    case, folder = starter
     endpoint, _ = deploy_starter(case, folder, "--api-key", API_KEY)
     assert _post(endpoint, "CanyonOS", API_KEY)[0] == 202
 
@@ -151,9 +224,8 @@ def test_a_new_api_key_refuses_the_old_one(deployed_workflow):
     assert answered.get("status") == "done", answered
 
 
-@needs_a_runtime
-def test_no_api_key_opens_the_deploy_until_a_key_is_set_again(deployed_workflow):
-    case, folder = deployed_workflow
+def test_no_api_key_opens_the_deploy_until_a_key_is_set_again(starter):
+    case, folder = starter
     deploy_starter(case, folder, "--api-key", API_KEY)
 
     endpoint, output = deploy_starter(case, folder, "--no-api-key")
@@ -169,95 +241,128 @@ def test_no_api_key_opens_the_deploy_until_a_key_is_set_again(deployed_workflow)
     assert _post(endpoint, "CanyonOS", API_KEY)[0] == 202
 
 
-@needs_a_runtime
-def test_a_paused_redis_is_a_quick_502_not_a_hang(deployed_workflow):
-    case, folder = deployed_workflow
+def test_a_paused_redis_is_a_quick_502_not_a_hang(starter):
+    case, folder = starter
     endpoint, _ = deploy_starter(case, folder, "--api-key", API_KEY)
-    redis = docker(
-        "ps",
-        "--filter",
-        f"name={workflow_group_id(case, folder)[:8]}-redis-localhost",
-        "--format",
-        "{{.Names}}",
-    )
-    assert redis, "no Redis container for the deploy"
+    [pid_file] = (case.home / ".canyonos" / "processes").glob("*-redis-localhost/pid")
+    redis = int(pid_file.read_text())
 
-    docker("pause", redis)
+    os.kill(redis, signal.SIGSTOP)
     try:
         started = time.monotonic()
         refused = _post(endpoint, "CanyonOS", API_KEY)
         took = time.monotonic() - started
     finally:
-        docker("unpause", redis)
+        os.kill(redis, signal.SIGCONT)
 
     _assert_refused(refused, 502, "registry.controller_unreachable")
     assert took < NOT_READY_WITHIN, took
     assert _post(endpoint, "CanyonOS", API_KEY)[0] == 202
 
 
-# Prompt phrases to wait for, cut before the 80-column terminal wraps them.
-DEPLOY_STEP = "deploy the workflow"
 PROMPT = "canyonos-quickstart \\$"
 STARTER_MENU = "Select a workflow to get started"
-RESOURCES_MENU = "Set the upper limit on what its replicas can use"
+# What the prompts say they run, cut before the 80-column terminal wraps them.
+DEPLOY_STEP = "deploy the workflow"
+CLEAN_STEP = "stop the workflow"
+CTRL_C = "\x03"
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
-def _quickstart_until_the_deploy(case: CliCase) -> tuple[str, int | None]:
-    """Run `canyonos quickstart` in a terminal, pressing enter at every prompt up to
-    the deploy's, where it stops with ctrl-c so nothing is deployed. Returns what
-    it showed, without colors, and its exit status."""
-    case.env.update(DOCKER)
-    terminal = case.spawn_cli(["quickstart"], timeout=120)
-    child = terminal.child
+def _quickstart(
+    case: CliCase, typed: Mapping[str, str] | None = None
+) -> tuple[str, int | None]:
+    """Run `canyonos quickstart` in a terminal, where it picks Hello World, and press
+    enter at every prompt but those whose text holds a key of `typed`: send its value
+    there. Returns what it showed, without colors, and its exit status."""
+    child = case.spawn_cli(["quickstart"], timeout=DEPLOY_TIMEOUT).child
     shown = []
-    at_the_deploy = False
     while True:
-        index = child.expect(
-            [DEPLOY_STEP, PROMPT, STARTER_MENU, RESOURCES_MENU, pexpect.EOF]
-        )
-        shown.append(child.before + (child.after if index < 4 else ""))
-        if index == 4:
+        index = child.expect([PROMPT, STARTER_MENU, pexpect.EOF])
+        text = " ".join(ANSI.sub("", child.before).split())
+        shown.append(text)
+        if index == 2:
             break
-        if index == 0:
-            at_the_deploy = True
-        elif at_the_deploy and index == 1:
-            child.send("\x03")
-        else:
-            child.send("\r")
+        answers = (typed or {}).items()
+        child.send(next((keys for step, keys in answers if step in text), "\r"))
     child.close()
-    return " ".join(ANSI.sub("", "".join(shown)).split()), child.exitstatus
+    return "\n".join(shown), child.exitstatus
 
 
-@needs_docker
-def test_quickstart_makes_no_key_on_a_machine_with_none(cli_case: CliCase):
-    shown, _status = _quickstart_until_the_deploy(cli_case)
+def _listed(case: CliCase) -> dict:
+    """The one workflow group `canyonos list --json` lists."""
+    output = case.run_cli(["list", "--json"], timeout=60).stdout
+    [group] = json.loads(output)["workflow_groups"]
+    return group
 
-    assert DEPLOY_STEP in shown, shown
+
+def test_quickstart_reaches_a_first_answer_without_docker(can_deploy: CliCase):
+    shown, status = _quickstart(can_deploy)
+
+    assert status == 0, shown
+    assert "Hello, CanyonOS! I'm the HelloAgent!" in shown, shown
+    assert "CanyonOS quickstart completed." in shown, shown
+    assert "dashboard" not in shown.lower(), shown
+    copied = can_deploy.cwd / STARTER / "workflow_group.yaml"
+    assert yaml.safe_load(copied.read_text())["target"] == "venv"
+    group = _listed(can_deploy)
+    assert group["target"] == "venv", group
+    assert group["running"] is False, group
+
+
+@pytest.mark.parametrize(
+    ("typed", "exit_code", "said"),
+    [
+        pytest.param("skip\r", 0, "left running", id="skipped"),
+        pytest.param(CTRL_C, 1, "the workflow is still running", id="interrupted"),
+    ],
+)
+def test_what_quickstart_leaves_running_is_cleaned_from_the_folder_it_ran_in(
+    can_deploy: CliCase, typed: str, exit_code: int, said: str
+):
+    shown, status = _quickstart(can_deploy, {CLEAN_STEP: typed})
+
+    assert status == exit_code, shown
+    assert said in shown, shown
+    assert _listed(can_deploy)["running"] is True
+
+    run_ok(can_deploy, ["clean"], timeout=CLEAN_TIMEOUT)
+
+    assert _listed(can_deploy)["running"] is False
+
+
+def test_quickstart_stopped_before_the_deploy_starts_and_stores_nothing(
+    no_docker: CliCase,
+):
+    shown, status = _quickstart(no_docker, {DEPLOY_STEP: CTRL_C})
+
+    assert status == 1, shown
+    assert "Stopped." in shown, shown
+    assert "still running" not in shown, shown
     assert "canyonos keys" not in shown, shown
-    assert not (cli_case.home / ".canyonos" / "api_key").exists()
-    assert not list((cli_case.home / ".canyonos").glob("workflows/*/api_key"))
-    assert not (cli_case.home / ".canyonos" / "auth").exists()
+    canyonos_home = no_docker.home / ".canyonos"
+    assert not (canyonos_home / "venv").exists()
+    assert not (canyonos_home / "api_key").exists()
+    assert not list(canyonos_home.glob("workflows/*/api_key"))
+    assert not (canyonos_home / "auth").exists()
 
 
-@needs_docker
-def test_quickstart_pins_the_workflow_to_the_default_python(cli_case: CliCase):
+def test_quickstart_pins_the_workflow_to_the_default_python(no_docker: CliCase):
     """The workflow it copies keeps the Python it was copied on, so it does not
     change Python when CanyonOS moves its default."""
-    shown, _status = _quickstart_until_the_deploy(cli_case)
+    shown, _status = _quickstart(no_docker, {DEPLOY_STEP: CTRL_C})
 
     assert DEPLOY_STEP in shown, shown
-    python_version = cli_case.cwd / STARTER / STARTER / ".python-version"
+    python_version = no_docker.cwd / STARTER / STARTER / ".python-version"
     assert python_version.read_text(encoding="utf-8") == (
         f"{DEFAULT_IMAGE_PYTHON_VERSION}\n"
     )
 
 
-@needs_docker
-def test_quickstart_leaves_an_older_machine_key_until_a_deploy(cli_case: CliCase):
-    stored = _store_machine_key(cli_case, API_KEY)
+def test_quickstart_leaves_an_older_machine_key_until_a_deploy(no_docker: CliCase):
+    stored = _store_machine_key(no_docker, API_KEY)
 
-    shown, _status = _quickstart_until_the_deploy(cli_case)
+    shown, _status = _quickstart(no_docker, {DEPLOY_STEP: CTRL_C})
 
     assert DEPLOY_STEP in shown, shown
     assert API_KEY not in shown, shown

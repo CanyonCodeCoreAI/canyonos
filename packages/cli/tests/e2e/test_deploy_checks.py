@@ -308,13 +308,15 @@ def test_a_workflow_group_is_a_name_the_first_deploy_of_it_makes(cli_case: CliCa
     assert "No workflow group is named `nothing`" in _said(unknown), _said(unknown)
 
 
+@pytest.mark.parametrize("records_folder", ["deployments", "workflows"])
 def test_deploy_moves_an_older_cli_s_records_into_the_workflow_group(
-    cli_case: CliCase,
+    cli_case: CliCase, records_folder: str
 ):
     """A workflow group folder an older CLI deployed from: its workflow_group.yaml
     keeps the workflow_group_id and each workflow's, with paths from that folder, and
-    its records are under `~/.canyonos/deployments/`. The first deploy from it moves
-    them into the new record, with the workflow paths made absolute."""
+    its records are under `~/.canyonos/deployments/`, or where an older quickstart left
+    them, in the record's own folder. The first deploy from it keeps them in the new
+    record, with the workflow paths made absolute."""
     group = cli_case.cwd / "shop"
     _workflow(group / "echo")
     workflow_group_id, workflow_id = str(uuid.uuid4()), str(uuid.uuid4())
@@ -325,7 +327,7 @@ def test_deploy_moves_an_older_cli_s_records_into_the_workflow_group(
         f"    workflow_id: {workflow_id}\n"
     )
     name = f"shop-{workflow_group_id[:8]}"
-    legacy = cli_case.home / ".canyonos" / "deployments" / name
+    legacy = cli_case.home / ".canyonos" / records_folder / name
     (legacy / "ca").mkdir(parents=True)
     (legacy / "ca" / "ca.pem").write_text("the older CLI's CA")
     state = json.dumps(
@@ -339,7 +341,7 @@ def test_deploy_moves_an_older_cli_s_records_into_the_workflow_group(
     assert record.name == name, record
     assert (record / "ca" / "ca.pem").read_text() == "the older CLI's CA"
     assert (record / "state.json").read_text() == state
-    assert not legacy.exists()
+    assert legacy == record or not legacy.exists()
     settings = _settings(record)
     assert settings["workflow_group_id"] == workflow_group_id, settings
     assert settings["workflows"] == {

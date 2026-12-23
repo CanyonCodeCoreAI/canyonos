@@ -100,6 +100,10 @@ def reachable_url(url, state):
     return url
 
 
+def has_dashboard():
+    return True
+
+
 def dashboard_running():
     return stack.running_web_port() is not None
 

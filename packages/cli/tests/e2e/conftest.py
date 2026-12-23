@@ -13,9 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from canyonos.quickstart import _fetch
-
-from .harness import CLEAN_TIMEOUT, STARTER, CliCase, runtime_environment
+from .harness import CLEAN_TIMEOUT, CliCase, docker_starter, runtime_environment
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -52,14 +50,14 @@ def cli_case(
 
 @pytest.fixture
 def deployed_workflow(cli_case: CliCase) -> Iterator[tuple[CliCase, Path]]:
-    """The bundled workflow group folder on disk, as the quickstart copies it,
-    torn down after the test either way.
+    """The bundled workflow group folder on disk, set to deploy on Docker, torn down
+    after the test either way.
 
     The teardown is checked rather than attempted: containers and images this
     case leaves behind carry the fixed Docker names, so they would reach every
     run after it.
     """
-    folder = Path(_fetch(STARTER, into=cli_case.cwd))
+    folder = docker_starter(cli_case)
     try:
         yield cli_case, folder
     finally:

@@ -74,4 +74,4 @@ esac
 
 echo
 echo "Next: canyonos quickstart"
-echo "      Walks you from here to your first trace in the dashboard."
+echo "      Walks you from here to your first request."

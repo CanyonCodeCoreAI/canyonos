@@ -210,6 +210,10 @@ def router_api_url():
     return f"http://{service_name}.{namespace}.svc:{API_PORT}"
 
 
+def has_dashboard():
+    return True
+
+
 def dashboard_running():
     """True: the cluster's dashboard runs there, whether or not it is forwarded here."""
     return True

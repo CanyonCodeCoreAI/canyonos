@@ -120,8 +120,8 @@ curl -H "Authorization: Bearer <your api key>" http://127.0.0.1:8080/v1/workflow
   signature instead. Another workflow group's key gets `404`, as for a
   workflow that is not there: it is a good key, and that workflow is not its own.
 - The `curl` lines the CLI prints show the `<your api key>` placeholder, never the key.
-- `canyonos query`, `canyonos chat`, quickstart's own requests and the
-  dashboard's sample data send the key of the workflow group they act on themselves.
+- `canyonos query`, `canyonos chat` and quickstart's own request send the key of the
+  workflow group they act on themselves.
 - The scheme matches in any case (`bearer`), and spaces around the key are dropped.
 
 ## Sign in to the dashboard

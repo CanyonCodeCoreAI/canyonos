@@ -24,7 +24,7 @@ SECTIONS = (
         (
             (
                 "quickstart",
-                "Guided first run, from a starter workflow to your first trace",
+                "Guided first run, from a starter workflow to your first request",
             ),
             ("new-app", "Create a starter CanyonOS workflow with two agents"),
             ("convert", "Optional: convert an existing workflow with a coding agent"),

@@ -66,8 +66,9 @@ also has Homebrew and an install script.
 canyonos quickstart
 ```
 
-It picks a sample workflow, deploys it on your machine and sends it a first request. Its
-first workflow, Hello World, needs no key.
+It picks a sample workflow, deploys it on your machine and sends it a first request. On
+macOS and Linux it needs nothing installed but CanyonOS, not even Docker; on Windows it
+needs Docker. Its first workflow, Hello World, needs no key.
 
 ## Build a new workflow
 
