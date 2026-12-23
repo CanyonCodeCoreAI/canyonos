@@ -74,7 +74,8 @@
 #     The kind registry takes any login or none, so this does not prove the Secret's
 #     credentials are the ones the push used.
 #
-# Usage: scripts/kind/e2e.sh   (CANYONOS_KIND_CLUSTER names another cluster than canyonos)
+# Usage: scripts/kind/e2e.sh [recovery|api|workflows]   (all of them by default;
+# CANYONOS_KIND_CLUSTER names another cluster than canyonos)
 # Needs docker, kind, kubectl, bun and git on this machine; everything else runs in a
 # container on the kind network, so it runs the same on Linux, macOS, Windows (Git Bash)
 # and in CI.
@@ -95,7 +96,7 @@ log() { printf '\n== %s\n' "$*"; }
 # ------------------------------------------------------------------------------------
 # Inside the container: the test itself.
 # ------------------------------------------------------------------------------------
-inside() {
+setup() {
   ADMIN="/kube/admin"
   DEPLOYER="/tmp/deployer"
   ADMIN_TOKEN="/tmp/admin-token"
@@ -247,9 +248,27 @@ PY
     printf 'kubernetes:\n  namespace: %s\n  registry: %s\n' "$2" "${REGISTRY}" >> "$1/workflow_group.yaml"
   }
 
-  cp -r /w/examples/helloworld /tmp/Target_Check
-  kubernetes_block /tmp/Target_Check target-check
+  record_of() {  # folder deployed from: the workflow_group.yaml of the record its deploy made
+    /w/.venv/bin/python -c '
+import glob, os, sys, yaml
+inside = sys.argv[1].rstrip("/") + "/"
+for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group.yaml")):
+    workflows = (yaml.safe_load(open(path)) or {}).get("workflows") or {}
+    if any(entry["path"].startswith(inside) for entry in workflows.values()):
+        print(path)' "$1"
+  }
+  workflow_in() {  # folder deployed from: the name the deploy gave its one workflow
+    # The folder's name and the start of its workflow_id, as in helloworld-3f9a2c1b.
+    /w/.venv/bin/python -c 'import sys, yaml; print(*yaml.safe_load(open(sys.argv[1]))["workflows"])' \
+      "$(record_of "$1")"
+  }
+  workflow_id_in() {  # folder deployed from: its one workflow's workflow_id
+    /w/.venv/bin/python -c 'import sys, yaml; print(*(w["workflow_id"] for w in yaml.safe_load(open(sys.argv[1]))["workflows"].values()))' \
+      "$(record_of "$1")"
+  }
+}
 
+refusals() {
   log "deploy refuses an empty kubernetes: block"
   cp -r /w/examples/helloworld /tmp/Empty_Block
   sed -i 's/^target: docker$/target: kubernetes/' /tmp/Empty_Block/workflow_group.yaml
@@ -285,7 +304,9 @@ PY
   printf 'kubernetes: [\n' >> /tmp/Bad_Yaml/workflow_group.yaml
   said="$(canyonos_in "${ADMIN}" /tmp/Bad_Yaml stop 2>&1)" && fail "stop passed with a config that is not YAML: ${said}"
   echo "${said}" | grep -q "Could not read" || fail "stop did not say it could not read the config: ${said}"
+}
 
+first_deploy() {
   kubernetes_block /hw "${NS}"
   # A receiver a config written for Docker names, which no cluster reaches.
   printf 'otel:
@@ -309,28 +330,10 @@ PY
   grep -qF "${api_key}" /tmp/canyonbuilds.yaml && fail "the CanyonBuild holds the API key"
   as_deployer kubectl -n "${NS}" get canyonproject -o yaml | grep -qF "${api_key}" \
     && fail "the CanyonProject holds the API key"
-  record_of() {  # folder deployed from: the workflow_group.yaml of the record its deploy made
-    /w/.venv/bin/python -c '
-import glob, os, sys, yaml
-inside = sys.argv[1].rstrip("/") + "/"
-for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group.yaml")):
-    workflows = (yaml.safe_load(open(path)) or {}).get("workflows") or {}
-    if any(entry["path"].startswith(inside) for entry in workflows.values()):
-        print(path)' "$1"
-  }
   record="$(record_of /hw)"
   [ -n "${record}" ] || fail "the deploy made no record under ~/.canyonos/workflows for /hw"
   project_id="$(grep -E '^workflow_group_id:' "${record}" | awk '{print $2}')" \
     || fail "${record} has no workflow_group_id"
-  workflow_in() {  # folder deployed from: the name the deploy gave its one workflow
-    # The folder's name and the start of its workflow_id, as in helloworld-3f9a2c1b.
-    /w/.venv/bin/python -c 'import sys, yaml; print(*yaml.safe_load(open(sys.argv[1]))["workflows"])' \
-      "$(record_of "$1")"
-  }
-  workflow_id_in() {  # folder deployed from: its one workflow's workflow_id
-    /w/.venv/bin/python -c 'import sys, yaml; print(*(w["workflow_id"] for w in yaml.safe_load(open(sys.argv[1]))["workflows"].values()))' \
-      "$(record_of "$1")"
-  }
   workflow="$(workflow_in /hw)"
   [ -n "${workflow}" ] || fail "the deploy wrote no workflow to ${record}"
   # The workflow's calls and its routes take its own id, never the workflow group's.
@@ -397,18 +400,6 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
   [[ "${replica}" =~ ^${workflow}\.HelloAgent-[0-9a-f]{8}$ ]] || fail "replica ID ${replica} is not <agent>-<8 hex>"
   canyonos logs "${replica}" --no-follow --tail 5 >/dev/null || fail "logs ${replica}"
 
-  log "The agent's pod is replaced: requests below reach the workflow through its new one"
-  agent="$(as_deployer kubectl -n "${NS}" get canyonagents -l "canyonos.canyoncode.ai/project=${project}" \
-    -o jsonpath='{.items[0].metadata.name}')"
-  selector="canyonos.canyoncode.ai/agent=${agent}"
-  as_deployer kubectl -n "${NS}" delete pods -l "${selector}" --wait=true >/dev/null \
-    || fail "could not delete the agent's pod"
-  as_deployer kubectl -n "${NS}" wait pods -l "${selector}" --for=condition=Ready --timeout=5m >/dev/null \
-    || fail "the agent's new pod is not ready"
-  # The operator routes a replica just after its pod is ready, then marks its CanyonAgent ready.
-  as_deployer kubectl -n "${NS}" wait "canyonagent/${agent}" --for=condition=Ready --timeout=1m >/dev/null \
-    || fail "the agent's new pod is not routed"
-
   requests() {  # with the API key, through the CanyonOS API's forward
     local ok=0 id sent answer
     workflow_up "${api}" "${workflow_id}" "${api_key}" || return 1
@@ -432,6 +423,21 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
     curl -s -m 10 -o /tmp/query.json -w '%{http_code}' -X POST "http://127.0.0.1:8080/${workflow_id}" \
       -H "Authorization: Bearer $1" -H 'Content-Type: application/json' -d '{"query": "e2e"}'
   }
+}
+
+recovery() {
+  log "The agent's pod is replaced: requests below reach the workflow through its new one"
+  agent="$(as_deployer kubectl -n "${NS}" get canyonagents -l "canyonos.canyoncode.ai/project=${project}" \
+    -o jsonpath='{.items[0].metadata.name}')"
+  selector="canyonos.canyoncode.ai/agent=${agent}"
+  as_deployer kubectl -n "${NS}" delete pods -l "${selector}" --wait=true >/dev/null \
+    || fail "could not delete the agent's pod"
+  as_deployer kubectl -n "${NS}" wait pods -l "${selector}" --for=condition=Ready --timeout=5m >/dev/null \
+    || fail "the agent's new pod is not ready"
+  # The operator routes a replica just after its pod is ready, then marks its CanyonAgent ready.
+  as_deployer kubectl -n "${NS}" wait "canyonagent/${agent}" --for=condition=Ready --timeout=1m >/dev/null \
+    || fail "the agent's new pod is not routed"
+
   log "Agent images are named as every registry takes them, OpenShift's included"
   images="$(as_deployer kubectl -n "${NS}" get canyonagents -o jsonpath='{range .items[*]}{.spec.image}{"\n"}{end}')"
   [ -n "${images}" ] || fail "no CanyonAgent has an image"
@@ -689,7 +695,9 @@ EOF
     || fail "the second CanyonProject was not deleted"
   [ "$(first)" = "${before}" ] || fail "the first workflow group changed: ${before} -> $(first)"
   requests || fail "requests after the second workflow group stopped"
+}
 
+api() {
   log "canyonos query sends the workflow group's API key and never shows it"
   said="$(canyonos query 2>&1)" || fail "canyonos query: ${said}"
   echo "${said}" | grep -qF "${api_key}" && fail "canyonos query showed the API key: ${said}"
@@ -941,6 +949,8 @@ print((status["last_apply"] or {}).get("action"))'
   curl -sf -m 5 -o /dev/null http://127.0.0.1:8081/ || fail "the dashboard is not on 127.0.0.1:8081"
 
   log "another project's serve keeps the running dashboard on its port"
+  cp -r /w/examples/helloworld /tmp/Target_Check
+  kubernetes_block /tmp/Target_Check target-check
   printf 'dashboard_port: 9000\n' >> /tmp/Target_Check/workflow_group.yaml
   said="$(canyonos_in "${ADMIN}" /tmp/Target_Check serve)" || fail "serve from another project: ${said}"
   echo "${said}" | grep -q "127.0.0.1:8081" || fail "serve moved the running dashboard: ${said}"
@@ -1008,7 +1018,9 @@ EOF
   done
   [ -z "${left}" ] || fail "left behind: ${left}"
   as_admin kubectl get namespace "${NS}" >/dev/null || fail "clean deleted the namespace"
+}
 
+workflows() {
   log "Two workflows in a workflow group: a code change rolls out only the changed one's agents"
   mkdir -p /multi && cp /w/examples/helloworld/workflow_group.yaml /multi/ && kubernetes_block /multi "${NS}"
   cp -r /w/examples/helloworld/helloworld /alpha
@@ -1143,19 +1155,29 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
   echo "${answer}" | grep -q "Hello, toy! I'm the HelloAgent!" || fail "toy answered: ${answer}"
   canyonos_in "${DEPLOYER}" /toy stop || fail "toy stop"
 
-  as_admin kubectl delete namespace "${NS}" --wait=false >/dev/null
-
-  log "E2E PASS"
 }
 
 if [ "${1:-}" = "--inside" ]; then
-  inside
+  setup
+  case "${2}" in
+    recovery) refusals; first_deploy; recovery ;;
+    api) first_deploy; api ;;
+    workflows) workflows ;;
+    all) refusals; first_deploy; recovery; api; workflows ;;
+  esac
+  as_admin kubectl delete namespace "${NS}" --wait=false >/dev/null
+  log "E2E PASS"
   exit
 fi
 
 # ------------------------------------------------------------------------------------
 # On this machine: the images, then the test in a container on the kind network.
 # ------------------------------------------------------------------------------------
+SUITE="${1:-all}"
+case "${SUITE}" in
+  recovery | api | workflows | all) ;;
+  *) echo "Unknown suite '${SUITE}': recovery, api, workflows or all" >&2; exit 1 ;;
+esac
 command -v kind >/dev/null || { echo "Missing 'kind' on PATH (scripts/kind/up.sh needs it too)" >&2; exit 1; }
 command -v bun >/dev/null || { echo "Missing 'bun' on PATH: it builds the images (bun run canyonos:dev --images-only)" >&2; exit 1; }
 kind get clusters 2>/dev/null | grep -qx "${CLUSTER_NAME}" || { echo "No kind cluster ${CLUSTER_NAME}: run scripts/kind/up.sh" >&2; exit 1; }
@@ -1173,4 +1195,4 @@ kind get kubeconfig --internal --name "${CLUSTER_NAME}" > "${kube}/admin"
 git -C "${REPO}" ls-files -co --exclude-standard -z > "${kube}/files"
 docker run --rm --network kind \
   -v "${REPO}:/src:ro" -v "$(cd "${kube}" && { pwd -W 2>/dev/null || pwd; }):/kube:ro" \
-  python:3.12-slim bash /src/scripts/kind/e2e.sh --inside
+  python:3.12-slim bash /src/scripts/kind/e2e.sh --inside "${SUITE}"

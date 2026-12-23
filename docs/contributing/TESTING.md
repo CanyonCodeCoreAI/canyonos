@@ -70,7 +70,8 @@ gh workflow run cli-e2e.yml --ref <branch> -f tests=test_https_against_pebble
 ## Kubernetes
 
 ```bash
-scripts/kind/e2e.sh
+scripts/kind/e2e.sh            # everything
+scripts/kind/e2e.sh workflows  # one suite: recovery, api or workflows
 ```
 
 `e2e.sh` tests the whole path, on the cluster from [Kubernetes on
@@ -81,6 +82,7 @@ included), `scripts/kind` or `scripts/canyonos-dev.ts`. It builds the images wit
 `examples/helloworld` with the checkout's CLI from the container's venv as a user who
 may only edit one namespace. In an interactive dev shell, that CLI is `cli-dev`.
 The test checks requests, the dashboard, a Redis password rotation, `stop` and `clean`.
+CI runs each suite as its own job.
 Everything but the image builds runs in a container on the kind network, so it runs
 the same on any OS.
 
