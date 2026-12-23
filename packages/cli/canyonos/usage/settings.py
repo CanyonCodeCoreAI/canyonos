@@ -3,7 +3,7 @@
 
 """
 Your usage reporting choice, in `~/.canyonos/usage/settings.json`, written with the
-first usage event or by `canyonos contact`. Every file here is private to you and
+first usage event or by `canyonos usage`. Every file here is private to you and
 replaced in one step.
 """
 

@@ -34,12 +34,13 @@ REPORTED_COMMANDS = frozenset(
         "convert",
         "validate",
         "deploy",
-        "test",
+        "query",
         "serve",
         "stop",
         "clean",
-        # Old names of `convert` and `stop`, in events an older CLI queued.
+        # Old names of `convert`, `query` and `stop`, in events an older CLI queued.
         "build",
+        "test",
         "quit",
     }
 )

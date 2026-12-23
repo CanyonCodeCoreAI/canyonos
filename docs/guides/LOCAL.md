@@ -5,8 +5,8 @@ Docker containers on the machine that runs `canyonos deploy`. Without a `target`
 [without Docker](#without-docker). This page covers what a deploy starts, the ports it
 opens, and how to check, change and stop it.
 
-You need CanyonOS [installed](../INSTALLATION.md) and Docker running; `canyonos doctor`
-checks Docker. No Docker? [Without Docker](#without-docker) runs the same workflow with
+You need CanyonOS [installed](../INSTALLATION.md) and Docker; `canyonos deploy`
+starts it when it isn't running. No Docker? [Without Docker](#without-docker) runs the same workflow with
 nothing but CanyonOS installed.
 
 ## Deploy
@@ -101,10 +101,9 @@ and `<id>` is the start of its `workflow_group_id`.
 ## Check it
 
 ```bash
-canyonos status          # is it running, and where to send requests
+canyonos status          # is it running and healthy, and where to send requests
 canyonos logs            # follow the Global Controller's logs
 canyonos logs <agent>    # the last lines of one agent's replicas, also those that stopped
-canyonos doctor          # check the Global Controller, Redis, agents, endpoint, API and dashboard
 ```
 
 The [dashboard](DASHBOARD.md) shows each request, its traces, logs, errors and cost.
@@ -125,7 +124,7 @@ To give each of the workflow group's Redis users a new password, without restart
 Redis:
 
 ```bash
-canyonos rotate-redis-password
+canyonos config rotate-redis-password
 ```
 
 It waits until the old passwords stop working. See
@@ -171,7 +170,7 @@ What differs from a Docker deploy:
 - The first deploy on a machine downloads Redis, the CanyonOS API and the Python
   packages each workflow needs, once.
 
-`canyonos status`, `test`, `logs` and `stop` work as on Docker. `canyonos stop` leaves
+`canyonos status`, `query`, `logs` and `stop` work as on Docker. `canyonos stop` leaves
 the CanyonOS API running; `canyonos stop --all` stops it too.
 
 **Estimated time:** a small workflow is live in about 20 seconds. The first deploy on a

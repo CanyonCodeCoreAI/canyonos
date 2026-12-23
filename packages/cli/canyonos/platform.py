@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from canyonos import session as session_store
 from canyonos import ui
 from canyonos.env import VERSION
+from canyonos.errors import CommandError
 
 DEFAULT_PLATFORM_URL = "https://app.canyonos.ai/api"
 PLATFORM_URL_ENV = "CANYONOS_PLATFORM_URL"
@@ -23,13 +24,19 @@ MANAGED_FILE = "config.json"
 REQUEST_TIMEOUT_SECONDS = 10
 
 
-class PlatformError(Exception):
+class PlatformError(CommandError):
     """The platform could not be reached or refused a request. `status` is the HTTP
     status when it answered; `code` and `message` are the API's own when it said
     why."""
 
-    def __init__(self, status: int | None, code: str | None, message: str):
-        super().__init__(message)
+    def __init__(
+        self,
+        status: int | None,
+        code: str | None,
+        message: str,
+        error_code: str | None = None,
+    ):
+        super().__init__(message, error_code)
         self.status = status
         self.code = code
         self.message = message
@@ -141,7 +148,11 @@ def _send(
         raise _refusal(platform, error) from error
     except urllib.error.URLError as error:
         raise PlatformError(
-            None, None, f"Could not reach the platform at {platform}: {error.reason}"
+            None,
+            None,
+            f"Could not reach the platform at {platform}: {error.reason}. "
+            "Check your connection and --platform-url, then try again.",
+            "unreachable",
         ) from error
     except ValueError as error:
         raise PlatformError(
@@ -149,7 +160,11 @@ def _send(
         ) from error
     except (OSError, http.client.HTTPException) as error:
         raise PlatformError(
-            None, None, f"Could not reach the platform at {platform}: {error}"
+            None,
+            None,
+            f"Could not reach the platform at {platform}: {error}. "
+            "Check your connection and --platform-url, then try again.",
+            "unreachable",
         ) from error
 
 
@@ -186,8 +201,15 @@ def request(
     `PlatformError` too, with no status."""
     try:
         access_token = session_store.access_token(session)
-    except (session_store.SessionEnded, session_store.SessionRefreshFailed) as error:
-        raise PlatformError(None, None, str(error)) from error
+    except session_store.SessionEnded as error:
+        raise PlatformError(None, None, str(error), "not_signed_in") from error
+    except session_store.SessionRefreshFailed as error:
+        raise PlatformError(
+            None,
+            None,
+            f"{error}. Check your connection, then try again.",
+            "unreachable",
+        ) from error
     answer = _send(platform, method, path, access_token, body)
     if not isinstance(answer, dict):
         raise PlatformError(

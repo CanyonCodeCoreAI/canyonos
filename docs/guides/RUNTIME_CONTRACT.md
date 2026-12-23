@@ -209,7 +209,7 @@ limit: it checks calls made with httpx (the OpenAI and Anthropic SDKs) and boto3
 gateway counts but doesn't check calls made any other way. An agent's own code can get
 around it. A bad body
 is one that isn't valid JSON or a JSON object, or that lacks a declared argument, so an
-empty body works only for a method with no arguments. `canyonos test`, the `curl`
+empty body works only for a method with no arguments. `canyonos query`, the `curl`
 example `canyonos deploy` prints, and the dashboard take the argument names from the
 method's `functions` entry, not from its signature.
 
@@ -363,7 +363,7 @@ before the method runs, asks the person who sent the request, like `ask_human`:
 webhooks as `endpoint`, each with its URL, plus `status_url`. Every URL starts with the
 API's own public URL, `API_URL`. On Docker, that is
 `http://<this machine's public IP or 127.0.0.1>:<API port>`. The CLI uses them for
-`canyonos test`, `canyonos status` and the deploy summary. The dashboard reads them at
+`canyonos query`, `canyonos status` and the deploy summary. The dashboard reads them at
 `GET /v1/workflow-groups/:workflow_group_id/workflows/:workflow_id/monitoring/endpoint`.
 
 The API reads them from the workflow group's Redis

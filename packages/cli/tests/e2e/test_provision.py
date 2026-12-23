@@ -27,7 +27,7 @@ PROVISIONER_MENU = re.compile(r"What should be (provisioned|torn down)\?")
 CREDENTIALS_MENU = "Which AWS credentials should provisioning use?"
 ESC = "\x1b"
 PROVISION, TEAR_DOWN = "1", "2"
-EC2, ROSA = "1", "2"
+EC2, ROSA, LOCAL = "1", "2", "3"
 
 
 def _path_with_kubectl(folder: Path) -> str:
@@ -106,6 +106,38 @@ def test_tearing_down_rosa_with_no_cluster_provisioned_says_so(cli_case: CliCase
     assert status == 0, shown
 
 
+def test_rosa_teardown_dry_run_deletes_nothing(cli_case: CliCase, tmp_path: Path):
+    """It lists what goes with the chosen cluster, without signing in to AWS."""
+    folder = cli_case.home / ".canyonos" / "clusters" / "demo"
+    folder.mkdir(parents=True)
+    (folder / "cluster.json").write_text(
+        json.dumps(
+            {
+                "name": "demo",
+                "platform": "rosa",
+                "region": "us-east-1",
+                "account": "123456789012",
+                "context": "canyonos-demo",
+            }
+        )
+    )
+    child = cli_case.spawn_cli(["provision", "--dry-run"], timeout=30).child
+    child.expect_exact(ACTION_MENU)
+    child.send(TEAR_DOWN)
+    child.expect(PROVISIONER_MENU)
+    child.send(ROSA)
+    child.expect_exact("Which cluster should be torn down?")
+    child.send("1")
+    child.expect(pexpect.EOF)
+    shown = " ".join(ANSI.sub("", child.before).split())
+    child.close()
+
+    assert child.exitstatus == 0, shown
+    assert "Would remove cluster demo in account 123456789012, us-east-1" in shown
+    assert "Would remove kubectl context canyonos-demo" in shown
+    assert CREDENTIALS_MENU not in shown and folder.is_dir(), shown
+
+
 def test_provision_without_a_terminal_fails(cli_case: CliCase):
     result = cli_case.run_cli(["provision"])
 
@@ -140,7 +172,45 @@ def test_provision_without_a_terminal_says_how_to_run_it_without_one(
     result = cli_case.run_cli(["provision", "aws"])
 
     assert result.returncode != 0, _said(result)
-    assert "pass `aws` or `teardown` and --yes" in _said(result)
+    assert "pass `aws`, `local` or `teardown <aws|local>`, and --yes" in _said(result)
+
+
+def test_teardown_without_a_terminal_must_name_what_to_remove(cli_case: CliCase):
+    result = cli_case.run_cli(["provision", "teardown", "--yes", "--json"])
+
+    assert result.returncode == 1, _said(result)
+    answer = json.loads(result.stdout)
+    assert answer["code"] == "invalid_input", answer
+    assert "teardown aws" in answer["errors"][0], answer
+    assert "teardown local" in answer["errors"][0], answer
+
+
+def test_the_menus_offer_the_local_cluster(cli_case: CliCase, tmp_path: Path):
+    """Torn down with no cluster there, so nothing is deleted."""
+    kind = tmp_path / "kind"
+    kind.write_text("#!/bin/sh\nexit 0\n")
+    kind.chmod(0o755)
+
+    shown, status = _run(
+        cli_case,
+        TEAR_DOWN,
+        LOCAL,
+        cancel_at_sign_in=False,
+        path=f"{tmp_path}:/usr/bin:/bin",
+    )
+
+    assert "No kind or k3d cluster canyonos" in shown, shown
+    assert status == 0, shown
+
+
+def test_each_provisioned_thing_has_its_own_help(cli_case: CliCase):
+    local = cli_case.run_cli(["provision", "local", "--help"])
+    teardown = cli_case.run_cli(["provision", "teardown", "aws", "--help"])
+
+    assert "--k3d" in local.stdout and "--vpc" not in local.stdout, _said(local)
+    assert "--machine" in teardown.stdout and "--vpc" not in teardown.stdout, _said(
+        teardown
+    )
 
 
 def test_provision_json_without_an_action_fails_and_names_both(cli_case: CliCase):
@@ -148,9 +218,9 @@ def test_provision_json_without_an_action_fails_and_names_both(cli_case: CliCase
 
     assert result.returncode != 0, _said(result)
     answer = json.loads(result.stdout)
-    assert answer["ok"] is False
-    assert "provision aws --yes" in answer["errors"][0]
-    assert "provision teardown --yes" in answer["errors"][0]
+    assert answer["ok"] is False and answer["code"] == "invalid_input", answer
+    for command in ("provision aws", "provision local", "provision teardown"):
+        assert command in answer["errors"][0], answer
 
 
 def test_provision_json_asks_nothing_and_reports_refused_credentials(
@@ -165,11 +235,21 @@ def test_provision_json_asks_nothing_and_reports_refused_credentials(
     assert not (cli_case.home / ".ssh").exists()
 
 
+def test_provision_dry_run_only_goes_with_teardown(cli_case: CliCase):
+    result = cli_case.run_cli(
+        ["provision", "aws", "--dry-run", "--json"], env=_no_aws(), timeout=60
+    )
+
+    assert result.returncode == 1, _said(result)
+    [error] = json.loads(result.stdout)["errors"]
+    assert "canyonos provision teardown --dry-run" in error
+
+
 def test_teardown_json_asks_nothing_and_reports_refused_credentials(
     cli_case: CliCase,
 ):
     result = cli_case.run_cli(
-        ["provision", "teardown", "--yes", "--json", "--region", "us-east-1"],
+        ["provision", "teardown", "aws", "--yes", "--json", "--region", "us-east-1"],
         env=_no_aws(),
         timeout=60,
     )

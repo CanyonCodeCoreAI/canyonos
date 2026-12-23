@@ -13,87 +13,209 @@ from canyonos.theme import GREEN, WHITE
 # The single source of truth for command descriptions: cli.py registers every
 # subparser through this table, so a command can't be added to one and missed
 # in the other.
-CORE_COMMANDS = (
-    (
-        "deploy",
-        "Build and launch workflows as one workflow group, then open the dashboard",
-    ),
-    ("config", "Configure the workflow group's settings in workflow_group.yaml"),
+DEPLOY = (
+    "deploy",
+    "Build and launch workflows as one workflow group, then open the dashboard",
 )
 
-UTIL_COMMANDS = (
-    ("chat", "Send queries to your running workflows and answer their questions"),
+SECTIONS = (
     (
-        "clean",
-        "Stop the workflow group, then delete its agents' images and its records",
+        "Build and set up",
+        (
+            (
+                "quickstart",
+                "Guided first run, from a starter workflow to your first trace",
+            ),
+            ("new-app", "Create a starter CanyonOS workflow with two agents"),
+            ("convert", "Optional: convert an existing workflow with a coding agent"),
+            ("validate", "Check the workflow against the CanyonOS contract"),
+            (
+                "context",
+                "List, pick or delete the environment to deploy to, or pick the workflow group",
+            ),
+            (
+                "provision",
+                "Make or tear down what you deploy to: an EC2 machine, a local cluster, a ROSA cluster",
+            ),
+            ("upgrade", "Upgrade the canyonos CLI to the latest release"),
+        ),
     ),
     (
-        "cluster",
-        "Make or delete a local Kubernetes cluster with CanyonOS (kind, or k3d with --k3d)",
+        "Run",
+        (
+            (
+                "config",
+                "View or change the workflow group's settings, or rotate its Redis passwords",
+            ),
+            (
+                "sync",
+                "Apply workflow changes to the running workflow group; code changes restart it",
+            ),
+            (
+                "serve",
+                "Start the CanyonOS API and the dashboard if they're down, and open it signed in",
+            ),
+            (
+                "stop",
+                "Stop the workflow group and remove its containers, keeping its images",
+            ),
+            (
+                "clean",
+                "Stop and delete the workflow group, or one of its workflows with --workflow",
+            ),
+        ),
     ),
     (
-        "context",
-        "List, pick or delete the environment to deploy to, or pick the workflow group",
-    ),
-    ("convert", "Optional: convert an existing workflow with a coding agent"),
-    (
-        "curl",
-        "POST one JSON body to the workflow group's workflow and print the answer",
-    ),
-    ("dashboard", "Open the dashboard, signed in with this workflow group's API key"),
-    ("doctor", "Check what deploying needs and, once deployed, every part of it"),
-    ("list", "List the workflow groups on this machine and the selected one"),
-    (
-        "login",
-        "Sign in to the Canyon Code platform, sharing the session with the desktop app",
+        "Use",
+        (
+            (
+                "query",
+                "Send a prompt or a JSON body to your running workflows and show the answers",
+            ),
+            (
+                "chat",
+                "Send queries to your running workflows and answer their questions",
+            ),
+        ),
     ),
     (
-        "logout",
-        "Sign out of the Canyon Code platform on this machine and the desktop app",
-    ),
-    ("logs", "Follow the running workflow group's logs"),
-    ("new-app", "Create a starter CanyonOS workflow with two agents"),
-    ("quickstart", "Guided first run, from a starter workflow to your first trace"),
-    (
-        "provision",
-        "Provision or tear down a cloud machine or cluster (AWS EC2, ROSA) to deploy with",
-    ),
-    (
-        "remove",
-        "Remove one workflow from the workflow group; its other workflows keep running",
+        "Inspect",
+        (
+            (
+                "status",
+                "Check whether a workflow group is running and healthy, and where it answers",
+            ),
+            ("list", "List the workflow groups on this machine and the selected one"),
+            ("logs", "Follow the running workflow group's logs"),
+        ),
     ),
     (
-        "rotate-redis-password",
-        "Give each user of the workflow group's Redis a new password, without restarting it",
+        "Account",
+        (
+            (
+                "login",
+                "Sign in to the Canyon Code platform, sharing the session with the desktop app",
+            ),
+            (
+                "logout",
+                "Sign out of the Canyon Code platform on this machine and the desktop app",
+            ),
+            (
+                "whoami",
+                "Show who is signed in to the Canyon Code platform and in which org",
+            ),
+        ),
     ),
-    ("serve", "Start the local CanyonOS API, its database and the dashboard"),
-    ("status", "Check whether a workflow group is running and where it answers"),
-    ("stop", "Stop the workflow group and remove its containers, keeping its images"),
     (
-        "sync",
-        "Apply workflow changes to the running workflow group; code changes restart it",
+        "Usage and feedback",
+        (
+            ("usage", "See or change whether the CLI shares usage with Canyon Code"),
+            ("feedback", "Send a message to Canyon Code"),
+        ),
     ),
-    ("test", "Send one prompt to every workflow of the running workflow group"),
-    ("upgrade", "Upgrade the canyonos CLI to the latest release"),
-    ("validate", "Check the workflow against the CanyonOS contract"),
-    ("whoami", "Show who is signed in to the Canyon Code platform and in which org"),
 )
 
-CONTACT_COMMANDS = (
-    ("contact", "See or change whether the CLI shares usage with Canyon Code"),
-    ("feedback", "Send a message to Canyon Code"),
-)
-
-_ALL_COMMANDS = CORE_COMMANDS + UTIL_COMMANDS + CONTACT_COMMANDS
+_ALL_COMMANDS = (DEPLOY, *(command for _, commands in SECTIONS for command in commands))
 DESCRIPTIONS = dict(_ALL_COMMANDS)
+
+# Shown at the end of `canyonos <command> --help`.
+EXAMPLES = {
+    "deploy": (
+        "canyonos deploy ./my-workflow                 # deploy it, open the dashboard",
+        "canyonos deploy ./my-workflow --yes --json    # ask nothing, print JSON",
+        "canyonos deploy ./my-workflow --yes --detach  # return once it has started",
+    ),
+    "new-app": (
+        "canyonos new-app         # create a starter in this empty folder",
+        "canyonos new-app --json  # print the result as JSON",
+    ),
+    "convert": (
+        "canyonos convert                       # convert the workflow in this folder",
+        "canyonos convert --yes --agent codex   # ask nothing",
+        "canyonos convert --yes --install-only  # only install the skill",
+    ),
+    "validate": (
+        "canyonos validate                       # check this workflow",
+        "canyonos validate ./my-workflow --json  # check another folder, print JSON",
+    ),
+    "context": (
+        "canyonos context                          # list the environments",
+        "canyonos context --set-group my-workflow  # pick the workflow group to act on",
+        "canyonos context --json                   # list them as JSON",
+    ),
+    "provision": (
+        "canyonos provision                           # pick what to make or tear down",
+        "canyonos provision local                     # make a local Kubernetes cluster",
+        "canyonos provision aws --yes --json          # launch a billed EC2 machine, no menus",
+        "canyonos provision teardown local --dry-run  # show what teardown removes",
+    ),
+    "config": (
+        "canyonos config                        # view or change it in a menu",
+        "canyonos config set KEY VALUE          # set one value",
+        "canyonos config rotate-redis-password  # give each Redis user a new password",
+    ),
+    "sync": (
+        "canyonos sync ./my-workflow         # apply this workflow's changes",
+        "canyonos sync ./my-workflow --json  # print the result as JSON",
+    ),
+    "serve": (
+        "canyonos serve            # open the dashboard, starting it if it's down",
+        "canyonos serve --restart  # also restart the CanyonOS API",
+        "canyonos serve --json     # print the sign-in link as JSON",
+    ),
+    "stop": (
+        "canyonos stop                        # stop this folder's workflow group",
+        "canyonos stop my-workflow --dry-run  # show what it would remove",
+        "canyonos stop my-workflow --json     # stop it by name, print JSON",
+    ),
+    "clean": (
+        "canyonos clean                         # clean this folder's workflow group",
+        "canyonos clean --workflow my-workflow  # clean one workflow, keep the others",
+        "canyonos clean my-group --dry-run      # show what it would remove",
+        "canyonos clean my-group --json         # clean it by name, print JSON",
+    ),
+    "query": (
+        "canyonos query                            # send each workflow its test query",
+        'canyonos query "What can you do?"         # send your own prompt',
+        "canyonos query --body '{\"days\": 3}'       # send a JSON body as it is",
+        'canyonos query "What can you do?" --json  # print the answers as JSON',
+    ),
+    "status": (
+        "canyonos status              # show this folder's workflow group",
+        "canyonos status my-workflow  # show one by name, from any folder",
+        "canyonos status --json       # print it as JSON",
+    ),
+    "list": (
+        "canyonos list         # list every workflow group",
+        "canyonos list --json  # print them as JSON",
+    ),
+    "logs": (
+        "canyonos logs                        # stream logs until Ctrl-C",
+        "canyonos logs my-workflow.MyAgent    # print one agent's logs",
+        "canyonos logs --no-follow --tail 50  # print the last 50 lines and exit",
+    ),
+    "login": (
+        "canyonos login           # sign in with your browser",
+        "canyonos login --device  # sign in with a code, without a browser",
+    ),
+    "whoami": (
+        "canyonos whoami         # show who is signed in",
+        "canyonos whoami --json  # print it as JSON",
+    ),
+    "usage": (
+        "canyonos usage      # see your choice and change it",
+        "canyonos usage off  # stop sharing usage, ask nothing",
+    ),
+    "feedback": ('canyonos feedback "The logs stop early"  # send a message',),
+}
 
 
 _NAME_WIDTH = max(len(name) for name, _ in _ALL_COMMANDS)
 _DESCRIPTION_WIDTH = max(len(description) for _, description in _ALL_COMMANDS)
 
 
-def _command_table(commands):
-    table = Table(show_header=False, border_style="dim", padding=(0, 2))
+def _command_table(commands, border_style="dim"):
+    table = Table(show_header=False, border_style=border_style, padding=(0, 2))
     table.add_column(style=f"bold {GREEN}", width=_NAME_WIDTH)
     table.add_column(style=WHITE, width=_DESCRIPTION_WIDTH)
     for name, description in commands:
@@ -108,34 +230,22 @@ def print_custom_help():
     )
     ui.panel(Panel(title + subtitle, border_style=GREEN, padding=(1, 2)))
 
-    ui.console.print(f"\n[bold {GREEN}]Core Commands[/]")
-    ui.console.print(_command_table(CORE_COMMANDS))
-
-    ui.console.print(f"\n[bold {GREEN}]Utils[/]")
-    ui.console.print(_command_table(UTIL_COMMANDS))
-
-    ui.console.print(f"\n[bold {GREEN}]Contact[/]")
-    ui.console.print(_command_table(CONTACT_COMMANDS))
-
+    ui.console.print(f"\n[bold {GREEN}]Start here[/]")
+    ui.console.print(_command_table([DEPLOY], border_style=GREEN))
     ui.console.print(f"\n[bold {GREEN}]Quick Start:[/]")
     ui.console.print(
-        "  [dim]Converting an existing workflow? Run canyonos convert in its folder "
-        "first (opens coding agent).[/dim]"
+        "  Converting an existing workflow? Run canyonos convert in its folder "
+        "first (opens coding agent)."
     )
     ui.console.print(
-        f"  [dim]1.[/dim] canyonos deploy [{GREEN}]path/to/my-workflow[/] "
-        "(from any folder; UI automatically starts)"
-    )
-    ui.console.print(
-        "  [dim]2.[/dim] canyonos deploy --workflow-group my-workflow "
-        "(redeploy it by name, from anywhere)"
+        f"  [{GREEN}]canyonos quickstart[/] "
+        "(pick a sample workflow, deploy it and send its first request)"
     )
 
-    ui.console.print(
-        "  [dim]3.[/dim] canyonos context --set-env stage "
-        "(deploy, list, status and stop then act on Stage)"
-    )
+    for title, commands in SECTIONS:
+        ui.console.print(f"\n[bold {GREEN}]{title}[/]")
+        ui.console.print(_command_table(commands))
 
     ui.console.print(
-        f"[dim]For command-specific help: [{GREEN}]canyonos <command> --help[/][/dim]\n"
+        f"\n[dim]For command-specific help: [{GREEN}]canyonos <command> --help[/][/dim]\n"
     )

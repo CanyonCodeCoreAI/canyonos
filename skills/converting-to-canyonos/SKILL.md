@@ -106,12 +106,12 @@ Run `canyonos validate` from the application root. Resolve
 until exit 0, or report the blocker. Check changes against the allowed scope.
 
 `canyonos convert` ends at static validation. Do not run `canyonos deploy` or
-`canyonos test` during this flow.
+`canyonos query` during this flow.
 
 Report the validation result, blockers, chosen defaults and required credential
 names in the developer's language. Link to [Commands](https://canyonos.readthedocs.io/en/latest/#commands)
 for next steps, including deploying from the workflow folder with `canyonos deploy .`,
-then `canyonos test` from that folder, which sends `.canyon/config/test_query.txt`.
+then `canyonos query` from that folder, which sends `.canyon/config/test_query.txt`.
 Claim success only after validation exits 0 with no open blocker.
 
 ## After the conversion: run the deploy
@@ -130,7 +130,7 @@ attached. Run every command from the workflow folder:
 - `canyonos status --json`: `running`, `endpoint`, `dashboard_url`, per agent the
   desired and running replicas and last launch error, each machine type's last
   start error, and `errors` for any part it could not read. Exits 1 if nothing runs.
-- `canyonos test --json`: send each route its workflow's `config/test_query.txt`, else
+- `canyonos query --json`: send each route its workflow's `config/test_query.txt`, else
   `hello`.
 - `canyonos logs --no-follow`: print the last 200 log lines and exit.
 - `canyonos logs <workflow>.<agent>`: print the last 200 lines of each of that agent's
@@ -155,4 +155,4 @@ When a `canyonos` command fails because of CanyonOS itself, not the workflow, as
 your user whether to report it. Only if they agree, run
 `canyonos feedback --yes "<what you ran, what you expected, what happened>"`.
 `--yes` stands for their agreement; never pass it without asking. Leave out
-paths, keys, prompts and code. Never change usage reporting with `canyonos contact`.
+paths, keys, prompts and code. Never change usage reporting with `canyonos usage`.

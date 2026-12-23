@@ -904,13 +904,14 @@ ROSA = RosaPlatform()
 platform = ROSA
 
 
-def provision():
+def provision(_answers):
     """Walk through making a ROSA cluster in the terminal. Returns True once it is
     ready, False if you backed out or a step failed."""
     return cluster_provision.run_provision(ROSA)
 
 
-def teardown():
+def teardown(answers):
     """Walk through deleting a ROSA cluster provisioned from this machine. Returns True
-    once it is gone or there was none, False if you backed out or a step failed."""
-    return cluster_provision.run_teardown(ROSA)
+    once it is gone or there was none, False if you backed out or a step failed. With
+    `answers.dry_run`, only reports what would be deleted."""
+    return cluster_provision.run_teardown(ROSA, answers.dry_run)

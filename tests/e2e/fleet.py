@@ -120,7 +120,7 @@ def root_future(redis_client: redis.Redis, request_id: str) -> dict:
 def agent_status(recorder, deployed, agent: str) -> tuple[int, int, str | None]:
     """`agent`'s desired and running replica counts and its launch error, from one
     `canyonos status --json`."""
-    call = canyonos(recorder, ["status", "--json"], cwd=deployed.dir)
+    call = canyonos(recorder, ["status", "--json"], cwd=deployed.dir, check=False)
     [spec] = [listed for listed in call.json()["agents"] if listed["name"] == agent]
     return spec["desired_replicas"], spec["running_replicas"], spec["launch_error"]
 

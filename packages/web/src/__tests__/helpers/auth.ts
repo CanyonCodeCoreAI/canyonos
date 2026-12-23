@@ -14,7 +14,7 @@ export const AUTH_STORAGE_KEY = 'cc-auth-storage';
 /**
  * The API key of the workflow groups the API seeds (`SEED_DEV_API_KEY_HASH` in
  * `playwright.config.ts`). Its space, `+`, `&`, `=` and `%` make every sign-in link
- * percent-encode it, as `canyonos dashboard` does.
+ * percent-encode it, as `canyonos serve` does.
  */
 export const TEST_API_KEY = 'canyonos e2e+key&=%2B';
 

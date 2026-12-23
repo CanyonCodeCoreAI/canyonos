@@ -3,7 +3,7 @@
 
 """Queries through the CanyonOS API: a queued query answers 202, and the test
 query gives a result the workflow's own check accepts, through the REST API and
-through `canyonos test`, which sends its default query when given none in a
+through `canyonos query`, which sends its default query when given none in a
 workflow group folder; twenty queries sent at once all finish; a finished request stays readable after cleanup; a bad body and an unknown
 request are refused; a plain hex string is not taken for a Future on workflows that
 take any text; and a failing agent is named in the error.
@@ -47,7 +47,7 @@ def _problems(check, result, **context):
 
 
 def cli_query(deployed) -> str:
-    """The query as `canyonos test` takes it: workflow.yaml's `cli_query` when the
+    """The query as `canyonos query` takes it: workflow.yaml's `cli_query` when the
     workflow reads the command line's text in its own form, else the REST query."""
     return deployed.workflow.cli_query or as_argument(deployed.endpoint, deployed.query)
 
@@ -56,7 +56,7 @@ def _canyonos_test(recorder, deployed, *query):
     timeout = deployed.workflow.timeout
     call = canyonos(
         recorder,
-        ["test", *query, "--json", "--timeout", str(timeout)],
+        ["query", *query, "--json", "--timeout", str(timeout)],
         cwd=deployed.dir,
         timeout=timeout + 120,
     )
@@ -272,7 +272,7 @@ def test_canyonos_test_sends_the_key_and_never_shows_it(recorder, deployed):
     timeout = deployed.workflow.timeout
     call = canyonos(
         recorder,
-        ["test", cli_query(deployed), "--timeout", str(timeout)],
+        ["query", cli_query(deployed), "--timeout", str(timeout)],
         cwd=deployed.dir,
         timeout=timeout + 120,
     )

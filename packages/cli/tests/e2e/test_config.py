@@ -1,15 +1,18 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Change in `canyonos config`, on a terminal through the installed command: its menus
-delete a value, go into a section and quit from there, and `workflow_group.yaml`
-keeps what was saved."""
+"""`canyonos config` through the installed command: its menus on a terminal delete a
+value, go into a section and quit from there; `get`, `set` and `unset` read and change
+one value without a terminal; and `workflow_group.yaml` keeps what was saved."""
 
 from __future__ import annotations
 
+import json
 import re
+from pathlib import Path
 
 import pexpect
+import pytest
 import yaml
 
 from .harness import CliCase
@@ -54,3 +57,119 @@ def test_change_deletes_a_value_and_quits_from_a_section(cli_case: CliCase):
     assert "Saved 1 change(s)" in shown, shown
     saved = yaml.safe_load(config_path.read_text(encoding="utf-8"))
     assert saved == {key: CONFIG[key] for key in ("workflow_group_id", "otel")}, saved
+
+
+SECRET = "Bearer s3cret"
+COMMENTED = f"""\
+# Which group this is.
+workflow_group_id: 5c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f
+https: false # Off until the domain is ready.
+otel:
+  destinations:
+    - name: collector
+      endpoint: http://collector:4318
+      headers:
+        Authorization: {SECRET}
+"""
+
+
+@pytest.fixture
+def config_path(cli_case: CliCase) -> Path:
+    """The case's `workflow_group.yaml`, holding COMMENTED."""
+    path = cli_case.cwd / "workflow_group.yaml"
+    path.write_text(COMMENTED, encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize(
+    "key, text, value",
+    [
+        ("https", "false", False),
+        (
+            "otel.destinations.0.endpoint",
+            "http://collector:4318",
+            "http://collector:4318",
+        ),
+    ],
+)
+def test_get_prints_one_value(cli_case: CliCase, config_path, key, text, value):
+    shown = cli_case.run_cli(["config", "get", key])
+    assert (shown.returncode, shown.stdout) == (0, f"{text}\n"), shown.stderr
+
+    # --json works before the action too.
+    for args in (["config", "get", key, "--json"], ["config", "--json", "get", key]):
+        result = json.loads(cli_case.run_cli(args).stdout)
+        assert result == {"ok": True, "code": None, "errors": [], "value": value}
+
+
+@pytest.mark.parametrize(
+    "key", [[], ["otel"], ["otel.destinations.0.headers.Authorization"]]
+)
+def test_get_hides_header_values(cli_case: CliCase, config_path, key):
+    for flags in ([], ["--json"]):
+        shown = cli_case.run_cli(["config", "get", *key, *flags])
+        assert shown.returncode == 0, shown.stderr
+        assert "<hidden>" in shown.stdout, shown.stdout
+        assert "s3cret" not in shown.stdout + shown.stderr
+
+
+def test_set_saves_typed_values_and_keeps_comments(cli_case: CliCase, config_path):
+    result = cli_case.run_cli(["config", "set", "https", "true"])
+    assert result.returncode == 0, result.stderr
+    assert "canyonos sync" in result.stdout, result.stdout
+    # The comment stays in its column.
+    changed = COMMENTED.replace("https: false", "https: true ")
+    assert config_path.read_text(encoding="utf-8") == changed
+
+    # A new key in a section that is there.
+    key = "otel.destinations.0.timeout"
+    result = cli_case.run_cli(["config", "set", key, "3", "--json"])
+    assert json.loads(result.stdout) == {
+        "ok": True,
+        "code": None,
+        "errors": [],
+        "key": key,
+        "value": 3,
+    }
+    saved = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    assert saved["otel"]["destinations"][0]["timeout"] == 3, saved
+
+
+def test_set_a_date_prints_it_in_json(cli_case: CliCase, config_path):
+    result = cli_case.run_cli(["config", "set", "retired", "2026-12-22", "--json"])
+
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["value"] == "2026-12-22", result.stdout
+
+
+def test_unset_removes_one_value(cli_case: CliCase, config_path):
+    result = cli_case.run_cli(["config", "unset", "otel.destinations.0", "--json"])
+
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["key"] == "otel.destinations.0"
+    saved = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    assert saved["otel"] == {"destinations": []}, saved
+    assert saved["https"] is False, saved
+
+
+@pytest.mark.parametrize(
+    "args, code, next_step",
+    [
+        (["get", "nope"], "not_found", "canyonos config get"),
+        (["get", "otel.destinations.7"], "not_found", "canyonos config get"),
+        (["unset", "nope"], "not_found", "canyonos config get"),
+        (["set", "nope.deeper", "1"], "not_found", "canyonos config get"),
+        (["set", "https", "[a"], "invalid_input", "Quote text"),
+        ([], "needs_terminal", "canyonos config set KEY VALUE"),
+    ],
+)
+def test_failures_name_the_next_step(
+    cli_case: CliCase, config_path, args, code, next_step
+):
+    shown = cli_case.run_cli(["config", *args])
+    assert shown.returncode == 1, shown.stdout
+    assert next_step in shown.stderr, shown.stderr
+
+    result = json.loads(cli_case.run_cli(["config", *args, "--json"]).stdout)
+    assert (result["ok"], result["code"]) == (False, code), result
+    assert config_path.read_text(encoding="utf-8") == COMMENTED

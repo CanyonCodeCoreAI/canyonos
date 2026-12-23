@@ -22,6 +22,7 @@ from canyonos.constants import (
     workflow_folder,
     write_config,
 )
+from canyonos.errors import CommandError
 from canyonos.deployment import ID_PREFIX_LENGTH
 from utils.tui import can_prompt, select_menu
 
@@ -130,15 +131,17 @@ def resolve(ref, missing_ok=False):
     if len(matches) == 1:
         return matches[0]
     if len(matches) > 1:
-        raise RuntimeError(
+        raise CommandError(
             f"`{ref}` matches {len(matches)} workflow groups ({', '.join(matches)}); "
-            "name one by its ID."
+            "name one by its ID.",
+            "ambiguous",
         )
     if missing_ok:
         return None
-    raise RuntimeError(
+    raise CommandError(
         f"No workflow group is named `{ref}` or has an ID starting with it. See them "
-        "with `canyonos list`."
+        "with `canyonos list`.",
+        "not_found",
     )
 
 
@@ -262,9 +265,10 @@ def pick_workflow(name, path, action="replace"):
         return ids[0]
     listed = ", ".join(workflow_id[:ID_PREFIX_LENGTH] for workflow_id in ids)
     if not can_prompt():
-        raise RuntimeError(
+        raise CommandError(
             f"{path} has {len(ids)} workflows in {name} ({listed}): run this from a "
-            f"terminal to pick the one to {action}."
+            f"terminal to pick the one to {action}.",
+            "needs_terminal",
         )
     picked = select_menu(
         [(workflow_id, workflow_id) for workflow_id in ids],
@@ -275,32 +279,40 @@ def pick_workflow(name, path, action="replace"):
     return picked
 
 
+def find_for_deploy(folders, ref=None):
+    """The record `canyonos deploy` acts on for these arguments (see
+    `enter_for_deploy`), or None when it would make a new one."""
+    if ref:
+        name = resolve(ref, missing_ok=True)
+        if name is None and not folders:
+            raise CommandError(
+                f"No workflow group is named `{ref}`. Make it by giving its workflow "
+                f"folders: `canyonos deploy <folder>... --workflow-group {ref}`.",
+                "not_found",
+            )
+        return name
+    if not folders:
+        raise CommandError(
+            "Name the workflow folders to deploy, or the workflow group to "
+            "redeploy with --workflow-group.",
+            "invalid_input",
+        )
+    seed = _seed()
+    seed_id = read_config(seed).get("workflow_group_id") if seed else None
+    return (seed_id and _by_id(seed_id)) or _by_paths(
+        set(map(os.path.abspath, folders))
+    )
+
+
 def enter_for_deploy(folders, ref=None, add=False):
     """Enter the record `canyonos deploy` acts on, making it if needed; return the
     record's and `folders`' absolute workflow folders, and the workflow_ids `folders`
     replace: None without `folders`, none with `add`. `ref` is the --workflow-group."""
     paths = {os.path.abspath(folder) for folder in folders}
     seed = _seed()
-    if ref:
-        name = resolve(ref, missing_ok=True)
-        if name is None and not folders:
-            raise RuntimeError(
-                f"No workflow group is named `{ref}`. Make it by giving its workflow "
-                f"folders: `canyonos deploy <folder>... --workflow-group {ref}`."
-            )
-        if name is None:
-            name = _create(seed, [os.path.abspath(f) for f in folders], name=ref)
-            seed = None
-    else:
-        if not folders:
-            raise RuntimeError(
-                "Name the workflow folders to deploy, or the workflow group to "
-                "redeploy with --workflow-group."
-            )
-        seed_id = read_config(seed).get("workflow_group_id") if seed else None
-        name = (seed_id and _by_id(seed_id)) or _by_paths(paths)
+    name = find_for_deploy(folders, ref)
     if name is None:
-        name = _create(seed, [os.path.abspath(folder) for folder in folders])
+        name = _create(seed, [os.path.abspath(f) for f in folders], name=ref)
     elif seed:
         ui.note(
             f"Deploying {name} as {os.path.join(deployment.deployments_dir(), name, DEPLOYMENT_CONFIG)} "
@@ -310,8 +322,10 @@ def enter_for_deploy(folders, ref=None, add=False):
     replaced = None
     if not folders:
         if not recorded:
-            raise RuntimeError(
-                f"{name} records no workflow folder: name the ones to deploy."
+            raise CommandError(
+                f"{name} records no workflow folder: name the ones to deploy, "
+                f"`canyonos deploy <folder>... --workflow-group {name}`.",
+                "invalid_input",
             )
         folders = sorted(recorded)
     else:
@@ -338,9 +352,10 @@ def pick(here, selected):
     if selected is not None and (not here or selected in here):
         return selected
     if here:
-        raise RuntimeError(
+        raise CommandError(
             f"This folder belongs to {len(here)} workflow groups ({', '.join(here)}): "
-            "name one, or pick one with `canyonos context --set-group <workflow group>`."
+            "name one, or pick one with `canyonos context --set-group <workflow group>`.",
+            "ambiguous",
         )
     return None
 

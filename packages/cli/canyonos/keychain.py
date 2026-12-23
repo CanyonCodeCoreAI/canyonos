@@ -16,6 +16,8 @@ import threading
 from collections.abc import Callable
 from typing import TypeVar
 
+from canyonos.env import is_test
+
 SERVICE = "canyonos"
 ACCOUNT = "session-key"
 KEY_BYTES = 32
@@ -168,10 +170,16 @@ _BY_PLATFORM: dict[str, tuple[Callable[[], str | None], Callable[[str], bool]]] 
 }
 
 
+def _access() -> tuple[Callable[[], str | None], Callable[[str], bool]] | None:
+    """How to read and write this OS's keychain, or None without one. Tests get None:
+    their temporary HOME has no keychain, so macOS would ask the person for one."""
+    return None if is_test else _BY_PLATFORM.get(sys.platform)
+
+
 def get() -> bytes | None:
     """The session key the keychain holds, or None when there is no keychain, no
     entry, or the entry is not a key."""
-    access = _BY_PLATFORM.get(sys.platform)
+    access = _access()
     if access is None:
         return None
     password = _within_timeout(access[0])
@@ -186,7 +194,7 @@ def get() -> bytes | None:
 
 def set(key: bytes) -> bool:
     """Keep `key` in the keychain; return whether it was stored."""
-    access = _BY_PLATFORM.get(sys.platform)
+    access = _access()
     if access is None:
         return False
     password = base64.b64encode(key).decode()

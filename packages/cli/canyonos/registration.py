@@ -3,7 +3,7 @@
 
 """Register a workflow group with the local CanyonOS API as its Global Controller is
 created: join the API to the group's network, then have it store each workflow's name
-and the group's Redis. Deploy stops if this fails: status and curl need it."""
+and the group's Redis. Deploy stops if this fails: status and query need it."""
 
 from __future__ import annotations
 

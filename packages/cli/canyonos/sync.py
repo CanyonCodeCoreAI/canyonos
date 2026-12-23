@@ -9,7 +9,6 @@ apply. The API deletes files the last upload had and this one lacks, but not its
 
 import contextlib
 import os
-import shutil
 import tarfile
 import tempfile
 import time
@@ -105,7 +104,11 @@ def _wait_for_apply(state, generation):
                 raise ApiError(last_apply["error"], code=last_apply["code"])
             return status
         time.sleep(1)
-    raise ApiError("Could not reach the CanyonOS API.")
+    raise ApiError(
+        "Could not reach the CanyonOS API. Check it with `canyonos status`, then try "
+        "again.",
+        code="unreachable",
+    )
 
 
 def run_sync(workflows, keep_other_workflows=False, api_key_hash=None, only=None):
@@ -218,66 +221,32 @@ def _report_apply(state, status):
         )
 
 
-def run_sync_and_reload(folders):
+def run_sync_and_reload(folders, dry_run=False):
     """Run `canyonos sync`: upload the group's config and the workflows in `folders`,
     keeping its others, and have the Global Controller apply them. True once applied or
-    when no deploy is recorded; raises ApiError when applying fails."""
-    state = _running_state()
-    if state is None:
-        return True
+    when no deploy is recorded; raises ApiError when applying fails. `dry_run`
+    only reports what would be uploaded."""
+    state = None
+    if not dry_run:
+        state = _running_state()
+        if state is None:
+            return True
     ids = deployment.workflow_ids(folders, new=False)
     name = deployment.deployment_name()
     picked = {records.pick_workflow(name, path, "sync") for path in set(ids.values())}
     workflows = deployment.workflow_folders(
         {workflow_id: ids[workflow_id] for workflow_id in picked}
     )
+    if dry_run:
+        ui.would_change(f"upload the settings of {name}")
+        for workflow, folder in workflows.items():
+            ui.would_change(f"upload workflow {workflow} from {folder}")
+        ui.hint(f"If {name} is running, applying this may reload or restart it.")
+        return True
     records.import_workflow_configs(workflows, prune=False)
     status = run_sync(workflows, keep_other_workflows=True)
     if not status:
         return False
     records.mark_deployed(workflows)
-    _report_apply(state, status)
-    return True
-
-
-def run_remove(ref):
-    """Run `canyonos remove`: drop the workflow `ref` names, by name, workflow_id (or
-    its start) or folder, from the workflow group's record, with its `config/`, then
-    from the running workflow group, whose other workflows keep running. Returns True
-    once applied; raises when `ref` names no single workflow, or its only one."""
-    name = deployment.deployment_name()
-    entries = records.workflows(name)
-    ids = [
-        entry["workflow_id"]
-        for entry in entries
-        if ref == entry["name"] or entry["workflow_id"].startswith(ref)
-    ]
-    if not ids and any(entry["path"] == ref for entry in entries):
-        ids = [records.pick_workflow(name, ref, "remove")]
-    if len(ids) != 1:
-        raise RuntimeError(
-            f"`{ref}` names {len(ids)} workflows of {name}: name one by its name, its "
-            "ID (or its start) or its folder."
-        )
-    kept = {
-        entry["workflow_id"]: entry["path"]
-        for entry in entries
-        if entry["workflow_id"] != ids[0]
-    }
-    removed = deployment.workflow_names_by_id()[ids[0]]
-    if not kept:
-        raise RuntimeError(
-            f"{removed} is {name}'s only workflow: stop the workflow group with "
-            "`canyonos stop` instead."
-        )
-    deployment.save_workflows(DEPLOYMENT_CONFIG, kept)
-    shutil.rmtree(os.path.join(deployment.state_dir(), removed), ignore_errors=True)
-    ui.ok(f"Removed {removed} from {name}.")
-    state = _running_state()
-    if state is None:
-        return True
-    status = run_sync(deployment.workflow_folders(kept), only=set())
-    if not status:
-        return False
     _report_apply(state, status)
     return True

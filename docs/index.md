@@ -49,12 +49,12 @@ With CanyonOS [installed](INSTALLATION.md), run these:
 mkdir my-workflow && cd my-workflow
 canyonos new-app                                # writes a starter workflow with two small agents
 canyonos deploy . --api-key <your api key>      # runs it
-canyonos test "hello"                           # sends it one request
+canyonos query "hello"                           # sends it one request
 ```
 
 `<your api key>` is any string you choose; every request must then carry it. The deploy
 shows each agent's resources first: choose **1. Deploy**. It ends with **Deploy is
-live**, and the test with **Test passed** and the workflow's answer.
+live**, and the query with **Query answered** and the workflow's answer.
 
 **Estimated time:** a few minutes with Docker running. The deploy is live in under a
 minute for a small workflow once the CanyonOS images are on the machine; the first

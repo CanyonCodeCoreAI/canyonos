@@ -117,7 +117,7 @@ instead.
   its own pull request.
 - Say each fact once, on the page that owns it, and link to it from the others.
 - Commands, flags, file names, config keys, and ports go in code formatting:
-  `canyonos test`, `--json`, `workflow_config.yaml`, `replicas`, `8080`.
+  `canyonos query`, `--json`, `workflow_config.yaml`, `replicas`, `8080`.
 - Commands and requests a reader will run go in fenced blocks with a language tag
   (`bash`, `yaml`, `python`).
 - Keep fenced blocks out of lists. The docs site renders a block inside a list item

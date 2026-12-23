@@ -892,6 +892,10 @@ class _AwsProvision:
         for resource, users in plan["kept"].items():
             verb = "uses" if len(users) == 1 else "use"
             ui.say(f"Keeping {resource}: {', '.join(users)} still {verb} it.")
+        if self.answers.dry_run:
+            for line in describe_plan(plan, with_tags=True):
+                ui.would_remove(line)
+            return
         ui.say("This removes:")
         for line in describe_plan(plan, with_tags=True):
             ui.say(f"  {line}")
@@ -941,7 +945,7 @@ class _AwsProvision:
         private keys saved for them, or keep them: a key may be in use somewhere AWS
         can't see, such as GitHub."""
         names = ", ".join(key_names)
-        if self.answers.yes:
+        if self.answers.yes or self.answers.dry_run:
             return self.answers.remove_key_pair
         return pick(
             [

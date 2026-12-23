@@ -11,10 +11,8 @@ Run these from one of your workflow group's workflow folders:
 
 - `canyonos --version` shows which version you have installed.
 - `docker info` confirms Docker is running.
-- `canyonos doctor` checks that this machine can deploy and that every part of the
-  deploy is up.
 - `canyonos status` shows whether the workflow group is running, its workflow and
-  dashboard URLs, and any agent that couldn't start. Use these URLs rather than the
+  dashboard URLs, any agent that couldn't start, and each unhealthy part with its fix. Use these URLs rather than the
   default ports, which change when they're already taken.
 - `canyonos logs --no-follow --tail 50` shows recent errors, including some that other
   commands don't print.
@@ -81,7 +79,7 @@ or with their input or output redirected, nobody can answer, so they stop.
 
 **Solution:** run them yourself in a terminal window. In scripts and CI, use
 `canyonos new-app` followed by `canyonos deploy .`, which don't ask questions, and
-`canyonos provision aws --yes` or `canyonos provision teardown --yes` for an EC2
+`canyonos provision aws --yes` or `canyonos provision teardown aws --yes` for an EC2
 machine; see [Without a terminal](EC2.md#without-a-terminal).
 
 ## Configuration
@@ -297,7 +295,7 @@ canyonos deploy <workflow folder>... --api-key <your api key>
 the call to the workflow group.
 
 **Solution:** right after a deploy, wait a few seconds and send it again. If it lasts,
-run `canyonos doctor`, and `canyonos logs` for the Global Controller's error.
+run `canyonos status`, and `canyonos logs` for the Global Controller's error.
 
 ## Agents and model calls
 
@@ -319,7 +317,7 @@ in your shell aren't passed to them.
 cp .env.example .env
 # edit .env: OPENAI_API_KEY=sk-...   (no quotes, no export)
 canyonos deploy .    # from the workflow folder
-canyonos test "replace_with_your_query"
+canyonos query "replace_with_your_query"
 ```
 
 ### An agent fails with an error from your code
@@ -391,7 +389,7 @@ Redis.
 off. `NOPERM` means the `agent` user may not touch that key; see
 [Redis users and passwords](../architecture/CONTROLLER.md#redis-users-and-passwords).
 
-### `test` times out, but the request keeps running
+### `query` times out, but the request keeps running
 
 `The workflow did not finish within <n>s.`
 
@@ -501,7 +499,7 @@ gets a new ID and shows up as its own workflow group.
 **Cause:** the CanyonOS API refused the key the browser holds (`auth.invalid_key`,
 `401`), usually because the workflow group was deployed again with another key.
 
-**Solution:** sign in with the workflow group's current key, or run `canyonos dashboard`
+**Solution:** sign in with the workflow group's current key, or run `canyonos serve`
 from one of its workflow folders on the machine that holds it.
 
 ### The dashboard shows `registry.redis_auth_failed` for a workflow group
@@ -542,7 +540,7 @@ canyonos deploy
 registry there to receive the images.
 
 **Solution:** check that the address and port in the `registry:` line of
-`workflow_group.yaml` are right, then deploy. With `canyonos cluster up`, the
+`workflow_group.yaml` are right, then deploy. With `canyonos provision local`, the
 registry is `localhost:5001`.
 
 ## Stopping and reset
@@ -598,8 +596,7 @@ Start at step 1 and stop at the first step that fixes your problem.
 
 Include these so the team can reproduce it:
 
-- The output of `canyonos --version`, `canyonos status`, `canyonos doctor` and
-  `docker info`
+- The output of `canyonos --version`, `canyonos status` and `docker info`
 - Your OS, CPU (Intel, Apple Silicon or ARM) and Python version
 - The exact command you ran and the full error text
 - For deploy problems, the output of `canyonos deploy -v`. For runtime or config

@@ -333,7 +333,7 @@ var _ = Describe("CanyonProject controller: Redis", func() {
 		Expect(login()).NotTo(Equal(gcBefore))
 	})
 
-	// A rotation asked for on the project, as `canyonos rotate-redis-password` asks.
+	// A rotation asked for on the project, as `canyonos config rotate-redis-password` asks.
 	askRotation := func(request string) {
 		project := &canyonosv1alpha1.CanyonProject{}
 		get(project, testProjectName)

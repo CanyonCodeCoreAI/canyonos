@@ -3,40 +3,59 @@
 
 """
 Logic for `canyonos status`: reports whether a deploy is currently running,
-and if so, where the workflow (and, if up, the dashboard) answer.
+and if so, where the workflow (and, if up, the dashboard) answer and which of its
+parts are unhealthy.
 """
 
-import json
-
-from canyonos import deployment, ui
+from canyonos import deployment, records, ui
 from canyonos.api import (
     ApiError,
     NoDeployError,
+    deploy_health,
     docker_api_url,
     reachable_endpoint,
     require_state,
     workflow_group_status,
 )
+from canyonos.context import run_list
 from canyonos.deploy import summary_body
 from canyonos.errors import CommandError
 from canyonos.rotate_redis_password import report_rotation
 from canyonos.targets import target
 
 
-def run_status(as_json=False):
-    """Run `canyonos status`: show whether a deploy is running, where to reach and
-    query it, and each agent's last launch error, or with `as_json` print it as one JSON
-    object. Returns True when running; raises when the status can't be read."""
-    ui.set_quiet(as_json)
-    try:
-        report, failure = _read_status()
-    finally:
-        ui.set_quiet(False)
-    if as_json:
-        ui.write(json.dumps(report, indent=2) + "\n")
+def run_status():
+    """Run `canyonos status`: show whether a deploy is running, where to reach and query
+    it, each agent's last launch error and each failed health check. Returns 0 when it
+    is healthy, 1 when a check fails, 3 when none runs; raises when it can't be read."""
+    report, failure = _read_status()
+    ui.json_result.update(report)
     if failure is not None:
         raise failure
-    return report["running"]
+    if not report["running"]:
+        return NoDeployError.exit_code
+    checks = _health_checks()
+    ui.json_result["checks"] = checks
+    failed = [check for check in checks if not check["ok"]]
+    for check in failed:
+        line = f"{check['name']}: {check['detail']}"
+        report["errors"].append(line)
+        ui.fail(line)
+        if check["fix"]:
+            ui.hint(f"  -> {check['fix']}")
+    return 1 if failed else 0
+
+
+def _health_checks():
+    """The running deploy's checks, each with its `name`, `ok`, `detail` and `fix`: the
+    CanyonOS API's of the workflow group, then its target's own."""
+    try:
+        checks = deploy_health(require_state())["checks"]
+    except ApiError as e:
+        checks = [
+            {"name": "Workflow group", "ok": False, "detail": str(e), "fix": None}
+        ]
+    return checks + target().health_checks()
 
 
 def _report_status():
@@ -70,7 +89,16 @@ def _read_status():
         status = workflow_group_status(state) or {}
         report.update(status)
     except NoDeployError as e:
-        ui.warn(e)
+        if deployment.in_record() or not records.names():
+            ui.warn(e)
+            return report, None
+        unnamed = (
+            "This folder belongs to no workflow group and none is selected. Name one: "
+            "`canyonos status <workflow group>`."
+        )
+        report["errors"].append(unnamed)
+        ui.warn(unnamed)
+        run_list()
         return report, None
     except (ApiError, RuntimeError) as e:
         report["errors"].append(str(e))

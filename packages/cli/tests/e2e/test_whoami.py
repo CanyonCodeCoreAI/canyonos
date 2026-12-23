@@ -57,10 +57,31 @@ def test_whoami_prints_the_account(cli_case: CliCase):
     assert json.loads(call.body) == {}
 
 
+def test_whoami_json_gives_the_account(cli_case: CliCase):
+    with PlatformStub(issuer="http://unused") as platform:
+        write_session(cli_case.home, platform.url)
+        result = cli_case.run_cli(["whoami", "--json"], timeout=30)
+    assert result.returncode == 0, _said(result)
+    shown = json.loads(result.stdout)
+    assert shown["ok"] is True
+    assert shown["account"] == DEFAULT_ACCOUNT
+    assert (shown["platform"], shown["environment"]) == (platform.url, "local")
+
+
 def test_whoami_needs_a_session(cli_case: CliCase):
     result = cli_case.run_cli(["whoami"], timeout=30)
     assert result.returncode == 1, _said(result)
     assert "Not signed in. Run `canyonos login`." in _said(result)
+
+
+def test_whoami_json_says_why_it_failed(cli_case: CliCase):
+    signed_out = cli_case.run_cli(["whoami", "--json"], timeout=30)
+    write_session(cli_case.home, "http://127.0.0.1:1")
+    no_answer = cli_case.run_cli(["whoami", "--json"], timeout=30)
+
+    assert signed_out.returncode == no_answer.returncode == 1, _said(no_answer)
+    assert json.loads(signed_out.stdout)["code"] == "not_signed_in"
+    assert json.loads(no_answer.stdout)["code"] == "unreachable", _said(no_answer)
 
 
 def test_whoami_retires_the_old_session_file(cli_case: CliCase):

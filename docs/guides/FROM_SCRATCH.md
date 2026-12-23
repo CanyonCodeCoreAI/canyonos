@@ -209,7 +209,7 @@ By default the workflow runs locally, without Docker: for that, go on to
 | Locally, with Docker | Set `target: docker` in `workflow_group.yaml`                                                                                          | [Local](LOCAL.md)           |
 | Locally, without Docker | Nothing; it's the default: no Docker, Postgres or Redis needed, the quickest way to try it | [Without Docker](LOCAL.md#without-docker) |
 | EC2                  | Run `canyonos provision` to create a machine on AWS to deploy from, copy the workflow there, and set `provider` in `workflow_group.yaml`   | [EC2](EC2.md)               |
-| Kubernetes           | Set `target: kubernetes` in `workflow_group.yaml` for your cluster; `canyonos cluster up` makes a local one to try it                  | [Kubernetes](KUBERNETES.md) |
+| Kubernetes           | Set `target: kubernetes` in `workflow_group.yaml` for your cluster; `canyonos provision local` makes a local one to try it                  | [Kubernetes](KUBERNETES.md) |
 
 [Where a workflow deploys](LOCAL.md#where-a-workflow-deploys) explains the `target` and
 `provider` settings behind these.
@@ -222,7 +222,7 @@ Kubernetes deploys don't support multi-folder workflow groups yet.
 ```bash
 canyonos validate                         # check the layout and the workflow config
 canyonos deploy . --api-key <your api key>  # deploy and keep it running
-canyonos test "your query"                # send one request
+canyonos query "your query"                # send one request
 ```
 
 `<your api key>` is any string you choose. `--api-key` sets it as the key every request
@@ -230,8 +230,8 @@ must carry; later deploys reuse it (see [API key](AUTHORIZATION.md)).
 
 `canyonos deploy` first shows each agent's CPU, memory, GPU and replicas. Choose
 **1. Deploy**, or **2. Configure an agent** to change them first. When the terminal
-shows **Deploy is live**, the workflow is up. `canyonos test` then ends with **Test
-passed** and the workflow's answer.
+shows **Deploy is live**, the workflow is up. `canyonos query` then ends with **Query
+answered** and the workflow's answer.
 
 The deploy keeps the workflow group's `workflow_group.yaml` in its record,
 `~/.canyonos/workflows/my-workflow-<id>/`, not in `my-workflow/`, and copies `config/`

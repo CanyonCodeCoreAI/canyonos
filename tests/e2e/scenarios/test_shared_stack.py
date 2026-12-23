@@ -9,7 +9,7 @@ publishes the port it pins, neither runtime publishes a port for HTTP, since eve
 workflow is called through the CanyonOS API, and the API reads each one's Redis.
 Each Redis takes only its own workflow group's password, and no container's command shows one. helloworld's
 workflow_group.yaml has no `otel:` block, so its traces reach the CanyonOS API by the
-default destination; portfolio keeps its own. `canyonos test` in another workflow group
+default destination; portfolio keeps its own. `canyonos query` in another workflow group
 folder named helloworld, with nothing deployed from it, refuses rather than test the
 running one. With the CanyonOS API's database stopped, its workflow routes and both workflow
 groups' status answer 503 and `status` and `sync` name the database and the fix; once
@@ -21,7 +21,7 @@ helloworld with `endpoint.api_port` is refused, naming it, runs nothing, and `ca
 clean` removes what it left; the stopped one, redeployed without `redis.port`, moves
 past the other's Redis port, keeps its machine metrics in
 its own Redis, and is told the running dashboard ignores its `dashboard_port`.
-`canyonos serve` re-registers on a new api container, a redeploy keeps the API, the
+`canyonos serve --restart` re-registers on a new api container, a redeploy keeps the API, the
 workflow's id and the workflow group's CA, example
 runs go in with the workflow group's own API key, and the
 last stop stops the stack while keeping its containers. Last, `canyonos serve`
@@ -584,7 +584,7 @@ def test_helloworld_without_an_otel_block_sends_traces_to_the_api(recorder, flee
 def test_test_in_another_folder_of_the_same_name_refuses(recorder, fleet):
     twin = stage(recorder, load_workflow("helloworld"), fleet.parent / "twin", {})
     assert twin.name == fleet.dirs["helloworld"].name, twin
-    call = canyonos(recorder, ["test", "twin", "--json"], cwd=twin, check=False)
+    call = canyonos(recorder, ["query", "twin", "--json"], cwd=twin, check=False)
     assert call.code != 0, call.output
     assert call.json()["error"].startswith(
         "No workflow group of this folder is running."
@@ -820,14 +820,22 @@ def test_redeploy_without_fixed_ports_moves_past_the_other_workflow_group(
 
 
 def test_serve_registers_again_on_a_new_api(recorder, fleet):
-    call = canyonos(recorder, ["serve"], cwd=fleet.dirs["portfolio"], timeout=600)
+    call = canyonos(
+        recorder,
+        ["serve", "--restart"],
+        cwd=fleet.dirs["portfolio"],
+        timeout=600,
+        keyed=False,
+    )
     registered = (
         f"Registered {workflow_name(workflow_dir(fleet.dirs['portfolio']))} with"
     )
     assert registered in call.output, call.output
+    key = fleet.keys["portfolio"]
+    assert call.stdout.strip().endswith(f"/login#key={key}"), call.stdout
     fleet.api_after_serve = _api_container(recorder)
     assert fleet.api_after_serve != fleet.api_after_both_deploys, (
-        "canyonos serve kept the api container"
+        "canyonos serve --restart kept the api container"
     )
     _reads_own_redis(recorder, fleet, "portfolio")
 

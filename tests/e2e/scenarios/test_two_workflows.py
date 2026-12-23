@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """Two `canyonos new-app` workflows deployed as one workflow group from the folder that
-holds them, each answer at their own route, `canyonos curl` with no `--route` and no
+holds them, each answer at their own route, `canyonos query --body` with no `--route` and no
 terminal names both routes instead of waiting on a menu, `canyonos sync` of one leaves
 the other in the workflow group, and a redeploy of one of them into the workflow group,
 by `--workflow-group`, reuses the Global Controller, replaces that workflow and keeps
@@ -80,20 +80,20 @@ def _workflow_ids(folders):
 
 
 def _answered_routes(recorder, folder):
-    """The route paths `canyonos test` got an answer from."""
+    """The route paths `canyonos query` got an answer from."""
     call = canyonos(
-        recorder, ["test", "--json"], cwd=folder, timeout=TEST_TIMEOUT, check=False
+        recorder, ["query", "--json"], cwd=folder, timeout=TEST_TIMEOUT, check=False
     )
     assert call.code == 0, call.output
     return sorted(r["url"].split("/", 3)[3] for r in call.json()["results"])
 
 
-def _assert_curl_asks_for_a_route(recorder, folder, workflows):
-    """`canyonos curl` without `--route` and with no terminal fails at once, naming
-    the route of each of `workflows` to pick, instead of opening a menu."""
+def _assert_a_body_needs_a_route(recorder, folder, workflows):
+    """`canyonos query --body` without `--route` fails at once, naming the route of
+    each of `workflows` to pick."""
     call = canyonos(
         recorder,
-        ["curl", '{"query": "hello"}'],
+        ["query", "--body", '{"query": "hello"}'],
         cwd=folder,
         timeout=CURL_TIMEOUT,
         check=False,
@@ -136,7 +136,7 @@ def test_two_workflows_share_a_workflow_group_and_sync_one(recorder, deployment)
         assert (kept / "workflow_config.yaml").is_file(), kept
     routes = _workflow_ids([deployment / name for name in WORKFLOWS])
     assert _answered_routes(recorder, deployment) == routes
-    _assert_curl_asks_for_a_route(
+    _assert_a_body_needs_a_route(
         recorder, deployment, [workflow_name(deployment / name) for name in WORKFLOWS]
     )
 
@@ -344,15 +344,18 @@ def test_adding_a_workflow_restarts_none_of_the_others(recorder, deployment):
     assert unsynced.code != 0, unsynced.output
     assert "pick the one to sync" in unsynced.output, unsynced.output
 
-    # Removing beta, by the start of its ID, stops only its replicas.
+    # Cleaning beta, by the start of its ID, removes only its replicas and images.
     before = _containers(recorder, deployment / "alpha")
     beta_id = next(e["workflow_id"] for e in workflows if e["path"].endswith("beta"))
     canyonos(
         recorder,
-        ["remove", beta_id[:8], "--workflow-group", group.name],
+        ["clean", group.name, "--workflow", beta_id[:8]],
         cwd=deployment,
         timeout=DEPLOY_TIMEOUT,
     )
+    listed = docker(recorder, ["images", "--format", "{{.Repository}}"]).output
+    images = [i for i in listed.split() if i.startswith(f"canyonos-{group.name}-")]
+    assert images and not [image for image in images if beta in image], images
     deadline = time.monotonic() + SWAP_TIMEOUT
     while any(beta in name for name in _containers(recorder, deployment / "alpha")):
         assert time.monotonic() < deadline, beta

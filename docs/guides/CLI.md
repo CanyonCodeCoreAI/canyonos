@@ -13,12 +13,11 @@ its folder. Run the other commands from one of its workflow folders. A typical s
 
 ```bash
 cd my-workflow
-canyonos doctor                       # can this machine deploy?
 # build the images, start the workflow, save its workflow group's API key, open the dashboard
 canyonos deploy . --api-key <your api key>
-canyonos test "hello"                 # send one query end to end
+canyonos query "hello"                 # send one query end to end
 canyonos logs my-workflow.MyAgent     # print one agent's logs
-canyonos dashboard                    # open the dashboard, signed in
+canyonos serve                        # open the dashboard, signed in
 canyonos stop                         # take the deploy down, keeping its images
 ```
 
@@ -39,7 +38,6 @@ terminals. Otherwise it fails or lists the choices, as each command below says.
 | `new-app`    | Create a starter workflow with two agents in an empty folder                    |
 | `convert`    | Convert an existing workflow to the CanyonOS format with your coding agent      |
 | `validate`   | Check the workflow folder against the CanyonOS contract                         |
-| `doctor`     | Check that this machine can deploy and, once deployed, every part of the deploy |
 
 - `convert --agent <name>` picks the coding agent instead of asking: `claude`, `codex`,
   `gemini`, `opencode`, `pi`, `copilot`, `cursor`, `droid`, `grok`, `devin`, `mastra`,
@@ -57,16 +55,13 @@ terminals. Otherwise it fails or lists the choices, as each command below says.
 | Command     | What it does                                                                           |
 | ----------- | -------------------------------------------------------------------------------------- |
 | `deploy`    | Build an image per agent, start the workflow, and open the dashboard                   |
-| `test`      | Send one query end to end and show the answer                                          |
-| `curl`      | POST one JSON body to the workflow and print what it answers                           |
+| `query`     | Send a prompt or a JSON body to the running workflows and show the answers             |
 | `chat`      | Send queries to the running workflows and answer their questions                       |
-| `status`    | Show whether a workflow group is running, where it answers, and how to query it        |
+| `status`    | Show whether a workflow group is running and healthy, and where it answers             |
 | `logs`      | Stream the Global Controller's logs until Ctrl-C                                       |
 | `config`    | View or edit `workflow_group.yaml`; `sync` applies the changes                         |
 | `sync`      | Apply changes you made by hand in the record's `config/` to the running workflow group |
-| `remove`    | Remove one workflow from the workflow group; its other workflows keep running          |
-| `serve`     | Start the local CanyonOS API, its database and the dashboard on their own              |
-| `dashboard` | Open the running dashboard, signed in with the workflow group's key                    |
+| `serve`     | Start the CanyonOS API and the dashboard if they're down, and open it signed in        |
 
 - `deploy <folder>...` deploys the workflow folders it names as one workflow group: the
   recorded one that has exactly those folders, by absolute path, else a new one. Two
@@ -90,8 +85,8 @@ terminals. Otherwise it fails or lists the choices, as each command below says.
   folders, the ones it records; with folders, it adds each new one as a workflow, and a
   folder it already has replaces that workflow, keeping its workflow_id (asking which,
   when it has several). `--add` adds it as another workflow instead. Its other
-  workflows keep running as they are. `remove <workflow>` removes one, by name, ID or
-  folder. `canyonos list` shows each one's name and ID, deployed or not.
+  workflows keep running as they are. `clean --workflow <workflow>` removes one, by
+  name, ID or folder. `canyonos list` shows each one's name and ID, deployed or not.
 - An older CLI's records, `~/.canyonos/deployments/<workflow group>/`, move into the
   workflow group's record on its first deploy.
 - `deploy --serve false` doesn't open the dashboard. On Docker, `-v` streams the full
@@ -103,31 +98,23 @@ terminals. Otherwise it fails or lists the choices, as each command below says.
   runs the workflow group open. Without a key, `deploy` warns that anyone who reaches
   the CanyonOS API can call its workflows and read or change them. `serve` takes no
   key. See [API key](AUTHORIZATION.md).
-- `test` sends the workflow group's API key with each request.
+- `query` sends the workflow group's API key with each request.
 - `deploy -y` deploys the resources the config sets, without the resource picker.
   `--detach` returns once the deploy has started, without the dashboard; `status`
   says when it is up and `logs` follows it.
-- `test "your query"` sends that query to every route. Without one, each route gets its
+- `query "your query"` sends that query to every route. Without one, each route gets its
   workflow's `config/test_query.txt`, else `hello`.
-- `test` queries every route of this folder's workflow group. It never
+- `query` acts on every route of this folder's workflow group. It never
   deploys, and fails when none runs.
-- `test` on Kubernetes queries the workflow already deployed there.
-- `test --timeout SECONDS` sets the wait (default 300), which restarts after each answer
+- `query` on Kubernetes queries the workflow already deployed there.
+- `query --timeout SECONDS` sets the wait (default 300), which restarts after each answer
   you give. `--json` prints one JSON result, for CI.
-- `curl '<json>'` POSTs that body to the workflow's route on the CanyonOS API, with the
-  workflow group's API key, and prints the answer, indented when it is JSON:
-  `canyonos curl '{"query": "World"}'` prints the queued request's `request_id`. It
-  sends that one request and waits for nothing more; `/status/<request_id>` has the
-  result. It exits 0 on a 2xx answer, else 1 with the status code. A body that is not
-  JSON is refused.
-- `curl` calls this folder's workflow group, else the selected one; with neither, it
-  fails and points to `canyonos list` and `canyonos context --set-group`. It calls Docker
-  workflow groups.
-- `curl --route <workflow>/<agent>/<method>` picks the route of a workflow group that serves
-  several; `<agent>/<method>`, `<method>` or the route's URL work too. Without it, a
-  terminal shows a menu of the routes, and a run with no terminal fails listing them.
-- `curl --print` prints the equivalent `curl` command instead of sending it, with
-  `<your api key>` in place of the key.
+- `query --body '<json>'` sends that JSON object as it is instead of a prompt, for a method
+  that takes several arguments: `canyonos query --body '{"city": "Paris", "days": 3}'`.
+- `query --route <workflow>/<agent>/<method>` queries only that route; `<agent>/<method>`,
+  `<method>` or the route's URL work too. `--body` needs it when the workflow group serves
+  several routes. To send a request without waiting for the answer, use the `curl` command
+  `status` prints.
 - `status --json` prints one JSON object: the workflow group, its target, the deploy's
   `phase` (`starting`, `up`, `failed` or `stopped`, on Docker), the address of the
   CanyonOS API it read them from (`controller_url`) and each agent's replica counts. On
@@ -148,25 +135,58 @@ terminals. Otherwise it fails or lists the choices, as each command below says.
   workflow group asks which one to sync. `sync` and `config` change a deploy on Docker
   only; on Kubernetes, run `deploy` again. See
   [Configure your workflow](CONFIGURE.md#apply-a-change) for which command applies what.
-- `dashboard` opens the dashboard signed in, with the workflow group's API key in the
+- `config` opens a menu, so it needs a terminal. `config get [KEY]`, `config set KEY VALUE`
+  and `config unset KEY` print, set and remove one value without one, and `config get`
+  alone prints the whole config. `KEY` is a dotted path, where a number picks a list item:
+  `otel.destinations.0.endpoint`. `VALUE` is read as YAML, so `true`, `3` and `[a, b]`
+  get their types. `set` adds a missing key only to a section that is there. `get` shows
+  the names of OTel headers and hides their values. `sync` applies the changes.
+- `serve` opens the dashboard signed in, with the workflow group's API key in the
   link's `#key=` fragment, which the browser never sends to a server; the sign-in screen saves it and
   drops the fragment. For a workflow group with no key, it opens the dashboard as it is.
-- `deploy`, `sync`, `stop`, `clean`, `logs`, `doctor` and `provision` take `--json`:
-  they print one JSON object, `ok`, the `errors` they hit, a `code` and their result,
+  On Docker, `serve --restart` starts the CanyonOS API in a new container.
+- `stop`, `clean`, `provision teardown` and `context --delete`
+  take `--dry-run`: they show what they would remove, and remove nothing. With `--json`,
+  `would_remove` lists it. `stop` and `clean` don't ask the CanyonOS API, so machines
+  other than this one are not listed one by one. `stop --env <name>` checks the IDs against
+  the environment's deployments. To preview a ROSA cluster's teardown, run
+  `provision --dry-run` in a terminal and pick it.
+- `deploy` and `sync` take `--dry-run` too: they show which workflows they would add,
+  replace or upload, in `would_change` with `--json`. They don't check whether the workflow
+  group is running, or whether its config is valid; `validate` does that.
+- `deploy`, `sync`, `stop`, `clean`, `logs`, `status`, `list`,
+  `context`, `serve`, `provision`, `new-app`, `whoami`,
+  `logout`, `config`, `login`, `upgrade`, `convert`, `usage` and
+  `feedback` take `--json`: they print one JSON object, `ok`, the `errors` they hit, a `code` and their result,
   and nothing else. `code` is null on success, else why it failed, such as `no_deploy`,
   `docker_unavailable`, `workflow_invalid`, `deploy_failed`,
   `rebuild_failed` (the version before it still runs), `version_mismatch` or, on
-  Kubernetes, `canyonos_missing`: the cluster has no CanyonOS API (`cluster up` sets it
-  up on a local cluster). `deploy` adds what `status --json` prints under `status`,
+  Kubernetes, `canyonos_missing`: the cluster has no CanyonOS API (`provision local` sets it
+  up on a local cluster). Any command can also fail with `not_found` (no such workflow
+  group, workflow, environment or folder), `ambiguous` (it could mean several, so name
+  one by its ID), `invalid_input` (a flag, value or setting to correct), `needs_terminal`
+  (it would ask a question; the error says how to answer it up front), `not_signed_in`
+  (run `canyonos login`), `tool_missing` (a program to install, such as `kubectl`) or
+  `unreachable` (an API, the platform or the cluster doesn't answer). Anything else is
+  `failed`, and `errors` says why. A mistyped command or flag is `invalid_input` too, and
+  exits 2. `deploy` adds what `status --json` prints under `status`,
   `stop` and `clean` the `workflow_groups` they acted on, `logs` the lines it read under
-  `logs`, `doctor` its `checks`, `sync` the `reload` it applied, `provision aws` the
-  `machine` it launched (ID, address, region, SSH user and key) and `provision teardown`
-  what it `removed`.
-- After upgrading the CLI, run `deploy` again: `status`, `sync`, `test`, `logs` and
-  `doctor` refuse a deploy started by another release (`stop` still works).
-- Exit code: 3 when no deploy is running, for `status`, `logs` and `test`, or when
+  `logs`, `status` its health `checks`, `sync` the `reload` it applied, `provision aws` the
+  `machine` it launched (ID, address, region, SSH user and key) and `provision teardown aws`
+  what it `removed`. `whoami` adds the `account`, its `platform` and the `environment`,
+  and `serve` the `dashboard_url`, its sign-in link, without opening it; it can hold the API
+  key, so keep it like a password. `config get` adds the `value`, `config set` the `key`
+  and `value`, and `config unset` the `key`. `login` adds the `username` and `platform`,
+  and shows the link or code to sign in with on stderr. `upgrade` says whether it
+  `upgraded`, or gives the `reinstall_command` to run. `convert` runs the agent unattended
+  and adds the `agent`, the `skill` folder and the `log`. `usage`
+  adds `usage_reporting` and the `installation_id`, and `feedback` the `feedback_id`. `query` and `validate` print their own object, also with
+  `ok` and `code`.
+- After upgrading the CLI, run `deploy` again: `status`, `sync`, `query` and `logs`
+  refuse a deploy started by another release (`stop` still works).
+- Exit code: 3 when no deploy is running, for `status`, `logs` and `query`, or when
   `sync` finds the deploy's Global Controller gone; 4 when Docker can't be used, for
-  `deploy`; 1 for any other failure.
+  `deploy`; 1 for any other failure, a failed health check in `status` included.
 
 ## Pick a workflow group
 
@@ -192,11 +212,12 @@ canyonos context --clear                           # forget it
   the workflow groups recorded in `~/.canyonos/workflows/`, the Docker ones on this
   machine.
 - `context --set-group` takes a name, ID or the start of an ID, as `stop` does.
-- Without a name, `stop`, `clean`, `status`, `logs`, `test`, `sync`, `curl`, `config`
-  and `doctor` act on the workflow group of the folder they run from: one of its
+- Without a name, `stop`, `clean`, `status`, `logs`, `query`, `sync` and
+  `config` act on the workflow group of the folder they run from: one of its
   workflow folders, a folder inside one, or a folder that holds one. Else they act on
   the selected workflow group. A folder that belongs to several workflow groups, with
-  none selected, is an error.
+  none selected, is an error. `status <workflow group>` shows one from any folder, and
+  `status` with none to act on lists them.
 - A selected workflow group that is no longer recorded is an error until you pick
   another or `--clear` it.
 
@@ -238,9 +259,8 @@ canyonos context --delete stage-1   # delete Stage 1 from the desktop app
   selected, Development is selected.
 - `context --delete` needs a desktop app that can delete environments. With an older
   app it fails and says to update the app.
-- `contexts` and `select-context` still work as old names for `context`.
-- `context --json` prints `{"environments": [{"name", "label", "kind", "selected"}],
-"selected": "<name>"}`. Development is `{"name": "local", "label": "Development",
+- `context --json` adds `"environments": [{"name", "label", "kind", "selected"}]` and
+  `"selected": "<name>"`. Development is `{"name": "local", "label": "Development",
 "kind": "local"}`.
 - On an environment, `deploy [folder ...]` runs `canyonos-app deploy`. It passes each
   workflow folder as an absolute path and `--workflow-group` when given. `--upload`
@@ -250,10 +270,10 @@ canyonos context --delete stage-1   # delete Stage 1 from the desktop app
   app's. `deploy --json` prints `ok`, `code`, `errors`, `environment` and the app's
   `deployment`.
 - On an environment, `list` and `status` show the environment's deployments. With
-  `--json` they print `{"environment": "<name>", "deployments": [...]}`.
+  `--json` they print `ok`, `code`, `errors`, `environment` and `deployments`.
 - On an environment, `stop <id> [<id> ...]` stops your deployments with those IDs.
   `stop --all` works only on Development.
-- `test`, `curl`, `chat`, `logs`, `sync`, `serve`, `doctor`, `clean` and `config`
+- `query`, `chat`, `logs`, `sync`, `serve`, `clean` and `config`
   always run on Development. When another environment is selected, they say so.
 - `context` shows where each environment comes from: your IT team, a platform or
   controller you're connected to, added by you, or built in.
@@ -348,6 +368,9 @@ group>/`, its `workflow_group.yaml` and each workflow's `config/`
   that is not deployed, it also offers to remove that folder's `.canyon` and the skills
   `convert` installed there. It leaves a skill that `convert --scope global` installed.
   When the stop fails or is refused, `clean` removes nothing.
+- `clean [<workflow group>] --workflow <workflow>` removes only that workflow, its `config/`
+  in the record and, on Docker, its agents' images, which waits up to 4 minutes for its
+  replicas to finish their requests. The other workflows keep running.
 - `stop --all` stops every workflow group on this machine, even one whose workflow
   folders are deleted, and the CanyonOS API. [Without Docker](LOCAL.md#without-docker),
   it also stops the processes a crashed workflow group left running.
@@ -362,20 +385,21 @@ group>/`, its `workflow_group.yaml` and each workflow's `config/`
 
 | Command     | What it does                                                            |
 | ----------- | ----------------------------------------------------------------------- |
-| `cluster`   | Make (`up`) or delete (`down`) a local Kubernetes cluster with CanyonOS |
-| `provision` | Set up or tear down an AWS EC2 machine or a ROSA cluster to deploy with |
+| `provision` | Make or tear down an EC2 machine, a local Kubernetes cluster or a ROSA cluster |
 
-- `cluster up --workers N` sets a new cluster's worker count (default 1). `cluster up`
-  again keeps the cluster and upgrades CanyonOS on it to the CLI's release.
-  `cluster up --k3d` makes the cluster with k3d instead of kind. `cluster down` deletes
-  either, and `--all` also removes the local registry and its images. See
+- `provision local` makes a local Kubernetes cluster with CanyonOS on it. Run again, it
+  keeps the cluster and upgrades CanyonOS on it to the CLI's release. `--workers N` sets a
+  new cluster's worker count (default 1), and `--k3d` makes it with k3d instead of kind.
+  `provision teardown local` deletes either, and `--all` also removes the local registry
+  and its images. See
   [Kubernetes workflow group](KUBERNETES.md#set-up-the-cluster).
-- `provision` asks whether to provision or tear down, then what: an
+- `provision` alone asks whether to provision or tear down, then what: the local cluster, an
   [AWS EC2 machine](EC2.md#create-the-deploying-machine) to deploy from, or a Red Hat
   OpenShift on AWS (ROSA) cluster with CanyonOS on it, which `kubectl` then points at.
-  Nothing is made or deleted until you confirm the summary.
-- `provision aws` and `provision teardown` skip the first questions and act on the EC2
-  machine. With `--yes` or `--json` they ask nothing, for scripts; see
+  In AWS, nothing is made or deleted until you confirm the summary.
+- `provision aws` and `provision teardown aws` skip the first questions and act on the EC2
+  machine. `provision teardown` alone asks what to tear down. With
+  `--yes` or `--json` they ask nothing, for scripts; see
   [Without a terminal](EC2.md#without-a-terminal). A ROSA cluster is made and torn down
   only through the menus.
 - ROSA needs `kubectl`. `provision` signs in to AWS and to Red Hat (a service account or
@@ -383,7 +407,7 @@ group>/`, its `workflow_group.yaml` and each workflow's `config/`
   or later), and checks the account's limits and permissions before it makes anything.
   It keeps the cluster's Terraform state in `~/.canyonos/clusters/`, so tear it down
   from the same machine. Then deploy to it as in [OpenShift](KUBERNETES.md#openshift).
-- `deploy`, `status`, `test`, `logs`, `serve`, `doctor`, `stop` and `clean` use the
+- `deploy`, `status`, `query`, `logs`, `serve`, `stop` and `clean` use the
   `target` in the workflow group's `workflow_group.yaml`, else `docker`. See
   [Kubernetes workflow group](KUBERNETES.md) and [EC2 workflow group](EC2.md).
 
@@ -392,16 +416,16 @@ group>/`, its `workflow_group.yaml` and each workflow's `config/`
 | Command                 | What it does                                                          |
 | ----------------------- | --------------------------------------------------------------------- |
 | `upgrade`               | Upgrade the CLI to the latest release, when installed with `uv tool`  |
-| `rotate-redis-password` | Give the workflow group's Redis users new passwords, with no downtime |
-| `contact`               | See or change whether the CLI shares usage reporting with Canyon Code |
+| `usage`                 | See or change whether the CLI shares usage reporting with Canyon Code |
 | `feedback`              | Send a message to Canyon Code                                         |
 | `-v`, `--version`       | Print the installed version                                           |
 
 - `upgrade` on a CLI not installed with `uv tool` changes nothing and prints the
   command that reinstalls it.
-- `rotate-redis-password` waits until the old passwords stop working; see
+- `config rotate-redis-password` gives the workflow group's Redis users new passwords,
+  with no downtime, and waits until the old passwords stop working; see
   [Redis users and passwords](../architecture/CONTROLLER.md#redis-users-and-passwords).
-- `contact --usage on|off` changes usage reporting without asking; see
+- `usage on|off` changes usage reporting without asking; see
   [Usage reporting](#usage-reporting).
 - `feedback "message" -y` sends without asking; see [Feedback](#feedback).
 
@@ -411,19 +435,19 @@ Usage reporting is on by default. Before the first event is recorded, the CLI pr
 notice on stderr, once. It says that the command that just finished will be reported,
 what is sent and which command turns reporting off, and links to this section. That
 first event is not sent until your next `canyonos` command, so running
-`canyonos contact --usage off` right after the notice deletes it and nothing is ever
+`canyonos usage off` right after the notice deletes it and nothing is ever
 sent.
 
-Each run of `new-app`, `convert`, `validate`, `deploy`, `test`, `serve`, `stop` or
+Each run of `new-app`, `convert`, `validate`, `deploy`, `query`, `serve`, `stop` or
 `clean` records one event: the command name, whether it succeeded, when it ran, the CLI
 version and a random installation id. No sensitive information is sent: never your
 arguments, paths, prompts, code, environment variables, credentials or anything else.
 Events are sent in the background, so sending never slows your commands down or changes
 their output. An event is deleted only once the API has stored it.
 
-`canyonos contact --usage off` turns reporting off, deletes the unsent events and
-forgets the installation id. `canyonos contact` shows your choice and, in a terminal,
-lets you change it. `canyonos contact --usage on` turns reporting on again under a new
+`canyonos usage off` turns reporting off, deletes the unsent events and
+forgets the installation id. `canyonos usage` shows your choice and, in a terminal,
+lets you change it. `canyonos usage on` turns reporting on again under a new
 id.
 
 Each event holds only these fields:

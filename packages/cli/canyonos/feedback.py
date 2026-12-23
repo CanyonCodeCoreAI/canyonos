@@ -11,6 +11,7 @@ import uuid
 
 from canyonos import env, ui
 from canyonos.env import USAGE_URL_VAR, VERSION
+from canyonos.errors import CommandError
 from canyonos.usage.consent import is_interactive
 from canyonos.usage.delivery import post_json
 from canyonos.usage.settings import load_settings
@@ -44,17 +45,19 @@ def run_feedback(message, yes=False):
             f"Feedback can't be sent: {USAGE_URL_VAR} is not set to a usable URL."
         )
     if not 0 < len(message) <= MAX_MESSAGE_LENGTH:
-        raise RuntimeError(
-            f"Feedback must be 1 to {MAX_MESSAGE_LENGTH} characters; yours is {len(message)}."
+        raise CommandError(
+            f"Feedback must be 1 to {MAX_MESSAGE_LENGTH} characters; yours is {len(message)}.",
+            "invalid_input",
         )
 
     settings = load_settings()
     reporting = settings is not None and settings.usage_reporting
     if not reporting and not yes:
-        if not is_interactive():
-            raise RuntimeError(
+        if ui.console.quiet or not is_interactive():
+            raise CommandError(
                 "Feedback without an installation id asks before sending. Run it in a "
-                "terminal, or add --yes to send it anonymously."
+                "terminal, or add --yes to send it anonymously.",
+                "needs_terminal",
             )
         if not _confirm_anonymous_send():
             ui.say("Nothing was sent.")
@@ -70,5 +73,8 @@ def run_feedback(message, yes=False):
     if reporting:
         feedback["installation_id"] = settings.installation_id
     if not post_json(env.usage_url + FEEDBACK_PATH, feedback):
-        raise RuntimeError("Could not send your feedback. Try again later.")
+        raise CommandError(
+            "Could not send your feedback. Try again later.", "unreachable"
+        )
+    ui.json_result["feedback_id"] = feedback["feedback_id"]
     ui.ok("Thanks, your feedback was sent.")

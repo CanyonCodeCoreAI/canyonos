@@ -165,20 +165,23 @@ def check_api_key_options(api_key: str | None, no_api_key: bool) -> None:
     another key than `--api-key` or `--no-api-key` set, which later commands would send
     instead; a deploy checks this before it changes anything."""
     if api_key is not None and not api_key.strip():
-        raise RuntimeError(
-            "--api-key needs a key. To run without one, pass --no-api-key instead"
+        raise CommandError(
+            "--api-key needs a key. To run without one, pass --no-api-key instead",
+            "invalid_input",
         )
     env_key = os.environ.get(API_KEY_ENV, "").strip()
     if env_key and no_api_key:
-        raise RuntimeError(
+        raise CommandError(
             f"{API_KEY_ENV} holds a key, which later commands would send to this "
-            f"workflow group. Unset {API_KEY_ENV}, then run this again"
+            f"workflow group. Unset {API_KEY_ENV}, then run this again",
+            "invalid_input",
         )
     if env_key and api_key is not None and env_key != api_key.strip():
-        raise RuntimeError(
+        raise CommandError(
             f"{API_KEY_ENV} holds another key, which later commands would send "
             f"instead of this one. Unset {API_KEY_ENV} or set it to the new key, "
-            "then run this again"
+            "then run this again",
+            "invalid_input",
         )
 
 
@@ -191,7 +194,7 @@ def resolve_api_key(
     check_api_key_options(api_key, no_api_key)
     _adopt_machine_key(deployment.deployment_name())
     if https and (no_api_key or (api_key is None and group_api_key() is None)):
-        raise RuntimeError(HTTPS_NEEDS_KEY)
+        raise CommandError(HTTPS_NEEDS_KEY, "invalid_input")
     if no_api_key:
         _remove()
         key = None

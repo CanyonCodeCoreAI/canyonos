@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """The starter `canyonos new-app` writes deploys from a workflow group folder of its own
-and answers as it is, with no LLM, through `canyonos test`, with the binary files
+and answers as it is, with no LLM, through `canyonos query`, with the binary files
 macOS hides in config/ next to it, and keeps the workflow group's id out of the
 workflow's manifest, in the workflow_group.yaml of the workflow group's record, and
 writes none in the folder it deploys from. With no `.env`, neither its agent nor
@@ -71,7 +71,7 @@ def _deploy(recorder, directory, check=True):
 def _test(recorder, directory, keyed=True):
     return canyonos(
         recorder,
-        ["test", "--json"],
+        ["query", "--json"],
         cwd=directory,
         timeout=TEST_TIMEOUT,
         check=False,

@@ -72,17 +72,10 @@ canyonos --version
 
 It prints the installed version.
 
-## Check your machine
+A deploy with `target: docker` also needs Docker with Compose v2. `canyonos deploy` checks
+for it, starts it when it isn't running, and tells you how to fix what it can't.
 
-```bash
-canyonos doctor
-```
-
-It checks that Docker is installed, that it's running, and that it has Compose v2. If a
-check fails, it tells you how to fix it.
-
-**Estimated time:** about 2 minutes for the install and `canyonos doctor`, with Docker
-already installed.
+**Estimated time:** about 2 minutes.
 
 ## The CanyonOS API's database
 
@@ -95,8 +88,7 @@ plain `DATABASE_URL`.
 
 ## Next
 
-Once `canyonos doctor` passes, [Start from scratch](guides/FROM_SCRATCH.md) builds and
-deploys your first workflow, step by step. To bring an app built with another
+[Start from scratch](guides/FROM_SCRATCH.md) builds and deploys your first workflow, step by step. To bring an app built with another
 framework, see [Convert an existing workflow](guides/CONVERT_WORKFLOW.md). For a guided
 first run with a ready-made workflow, run `canyonos quickstart`; its first workflow,
 Hello World, needs no key.

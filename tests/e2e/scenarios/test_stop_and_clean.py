@@ -7,11 +7,11 @@ of helloworld deploy from folders both named `helloworld`, so only their IDs tel
 them apart. Without a terminal, a stop that would have to ask names both and stops
 neither, and the shared folder name is refused as ambiguous. In a terminal, `clean`
 lists both and cleans only the one ticked with space and confirmed with enter.
-`canyonos list` shows both running; once one is selected, `status` and `test`
+`canyonos list` shows both running; once one is selected, `status` and `query`
 outside every folder act on it, while a folder's own workflow group still wins, and a
 selected workflow group whose record is gone makes `stop` fail rather than stop the
 other.
-`canyonos dashboard` prints a link whose fragment carries the API key that signs
+`canyonos serve` prints a link whose fragment carries the API key that signs
 the dashboard in. Once
 the other's Global Controller is gone, a stop with one workflow left acts without
 asking, reports it already gone and removes the Redis and replicas it left, keeping its
@@ -229,9 +229,9 @@ def test_the_shared_folder_name_is_refused_as_ambiguous(recorder, fleet):
 
 
 def _tested_workflows(recorder, cwd: Path) -> set[str]:
-    """The workflow ids `canyonos test` in `cwd` got its answers from, the path of
+    """The workflow ids `canyonos query` in `cwd` got its answers from, the path of
     each route it called."""
-    call = canyonos(recorder, ["test", "Ada", "--json"], cwd=cwd, timeout=300)
+    call = canyonos(recorder, ["query", "Ada", "--json"], cwd=cwd, timeout=300)
     return {
         urlsplit(result["url"]).path.strip("/") for result in call.json()["results"]
     }
@@ -277,10 +277,10 @@ def test_the_selected_deployment_is_the_one_commands_act_on_outside_its_folder(
         canyonos(recorder, ["context", "--clear"], cwd=fleet.outside)
 
 
-def test_dashboard_without_a_terminal_prints_a_link_that_signs_in_with_the_key(
+def test_serve_without_a_terminal_prints_a_link_that_signs_in_with_the_key(
     recorder, fleet
 ):
-    call = canyonos(recorder, ["dashboard"], cwd=fleet.outside)
+    call = canyonos(recorder, ["serve"], cwd=fleet.outside)
 
     link = urlsplit(call.stdout.strip())
     assert link.path == "/login" and not link.query, call.stdout

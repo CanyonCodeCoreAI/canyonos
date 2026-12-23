@@ -8,13 +8,12 @@ through the installed command, each case in its own HOME."""
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import socket
 import subprocess
 from pathlib import Path
-from urllib.parse import quote, urlsplit
 
+import pytest
 
 from .harness import CliCase
 
@@ -25,16 +24,6 @@ FIRST_ID = "8a3f6c1e-2b4d-4e5f-9a7b-1c2d3e4f5a6b"
 SECOND_ID = "0f9e8d7c-6b5a-4c3d-8e2f-1a0b9c8d7e6f"
 THIRD_ID = "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f"
 PICK_AGAIN = "`canyonos context --set-group <workflow group>`"
-DASHBOARD_PORT = 8095
-# Characters a URL fragment has to escape, so the link proves the key is encoded.
-API_KEY = "e2e key/with+chars&=#%"
-FAKE_DOCKER = f"""#!/bin/sh
-if [ "$1 $2 $3" = "container inspect canyonos-dashboard" ]; then
-  echo '[{{"NetworkSettings": {{"Ports": {{"8080/tcp": [{{"HostIp": "127.0.0.1", "HostPort": "{DASHBOARD_PORT}"}}]}}}}}}]'
-  exit 0
-fi
-exit 1
-"""
 
 
 def _said(result: subprocess.CompletedProcess[str]) -> str:
@@ -101,17 +90,6 @@ def _outside(case: CliCase) -> Path:
     folder = case.cwd / "outside"
     folder.mkdir(exist_ok=True)
     return folder
-
-
-def _with_a_running_dashboard(case: CliCase) -> dict[str, str]:
-    """The environment that puts a `docker` on PATH which reports the dashboard's web
-    container on DASHBOARD_PORT and no other container."""
-    bin_dir = case.root / "bin"
-    bin_dir.mkdir(exist_ok=True)
-    docker = bin_dir / "docker"
-    docker.write_text(FAKE_DOCKER)
-    docker.chmod(0o755)
-    return {"PATH": f"{bin_dir}{os.pathsep}{case.env['PATH']}"}
 
 
 def test_list_with_no_deployment_says_how_to_deploy(cli_case: CliCase):
@@ -203,13 +181,10 @@ def test_context_group_refuses_a_deployment_it_cannot_tell(cli_case: CliCase):
     _record(cli_case, "app-abcz", FIRST_ID)
 
     missing = cli_case.run_cli(["context", "--set-group", "nope"])
-    unnamed = cli_case.run_cli(["select-context"])
 
     assert missing.returncode == 1, _said(missing)
     assert "No workflow group is named `nope`" in _said(missing)
     assert "canyonos list" in _said(missing)
-    assert unnamed.returncode == 1, _said(unnamed)
-    assert "--clear" in _said(unnamed)
     assert not (cli_case.home / ".canyonos" / "context.json").exists()
 
 
@@ -226,6 +201,31 @@ def test_a_command_outside_a_deployment_folder_runs_from_the_selected_one(
     assert API_DOWN in result.stderr, _said(result)
 
 
+def test_status_takes_a_workflow_group_by_name_from_any_folder(cli_case: CliCase):
+    name = _record(cli_case, "app-abcz", FIRST_ID)
+    _record(cli_case, "app-xyza", SECOND_ID)
+
+    for ref in (name, FIRST_ID[:10]):
+        result = cli_case.run_cli(["status", ref, "--json"], cwd=_outside(cli_case))
+        assert result.returncode == 1, _said(result)
+        assert json.loads(result.stdout)["workflow_group"] == name, result.stdout
+    unknown = cli_case.run_cli(["status", "nope", "--json"], cwd=_outside(cli_case))
+    assert json.loads(unknown.stdout)["code"] == "not_found", _said(unknown)
+
+
+def test_status_with_no_workflow_group_to_act_on_lists_them(cli_case: CliCase):
+    names = [
+        _record(cli_case, "app-abcz", FIRST_ID),
+        _record(cli_case, "app-xyza", SECOND_ID),
+    ]
+
+    result = cli_case.run_cli(["status"], cwd=_outside(cli_case))
+
+    assert result.returncode == 3, _said(result)
+    assert "`canyonos status <workflow group>`" in _said(result), _said(result)
+    assert all(name in result.stdout for name in names), _said(result)
+
+
 def test_status_without_the_canyonos_api_fails_and_names_it(cli_case: CliCase):
     _record(cli_case, "app-abcz", FIRST_ID)
     api_url = _api_down(cli_case)
@@ -238,17 +238,17 @@ def test_status_without_the_canyonos_api_fails_and_names_it(cli_case: CliCase):
     assert "Traceback" not in result.stderr, result.stderr
 
 
-def test_curl_outside_a_workflow_group_folder_calls_the_selected_one(
+def test_query_outside_a_workflow_group_folder_calls_the_selected_one(
     cli_case: CliCase,
 ):
     name = _record(cli_case, "app-abcz", FIRST_ID)
     assert cli_case.run_cli(["context", "--set-group", name]).returncode == 0
 
-    result = cli_case.run_cli(["curl", '{"query": "World"}'], cwd=_outside(cli_case))
+    result = cli_case.run_cli(["query", "World"], cwd=_outside(cli_case))
 
     assert result.returncode == 1, _said(result)
     assert f"Acting on {name}" in result.stderr, _said(result)
-    assert API_DOWN in result.stderr, _said(result)
+    assert API_DOWN in _said(result), _said(result)
     assert "No workflow group is selected" not in _said(result)
 
 
@@ -260,7 +260,7 @@ def test_a_selected_deployment_that_is_gone_is_an_error_that_says_what_to_do(
     shutil.rmtree(_record_dir(cli_case, name))
     outside = _outside(cli_case)
 
-    for command in (["status"], ["stop"], ["test"]):
+    for command in (["status"], ["stop"], ["query"]):
         result = cli_case.run_cli(command, cwd=outside)
         assert result.returncode == 1, _said(result)
         assert f"`{name}` is no longer recorded" in _said(result)
@@ -355,10 +355,38 @@ def test_stop_in_a_folder_of_two_workflow_groups_refuses_and_stops_neither(
     _record(cli_case, "app-abcz", FIRST_ID)
     _record(cli_case, "app-xyza", SECOND_ID, deployed=False)
 
-    result = cli_case.run_cli(["stop"], env=NO_DOCKER, timeout=30)
+    result = cli_case.run_cli(["stop", "--json"], env=NO_DOCKER, timeout=30)
 
     assert result.returncode == 1, _said(result)
+    assert json.loads(result.stdout)["code"] == "ambiguous", _said(result)
     assert "belongs to 2 workflow groups" in _said(result), _said(result)
+
+
+@pytest.mark.parametrize(
+    ("command", "code", "next_step"),
+    [
+        (["stop"], "needs_terminal", "canyonos stop <name or ID>"),
+        (["stop", FIRST_ID[:4]], "ambiguous", "name one by its ID"),
+        (["stop", "nope"], "not_found", "canyonos list"),
+        (["context", "--set-group", "nope"], "not_found", "canyonos list"),
+        (["clean", FIRST_ID, "--workflow", "nope"], "not_found", "by its name"),
+    ],
+)
+def test_json_says_why_a_workflow_group_was_not_picked(
+    cli_case: CliCase, command: list[str], code: str, next_step: str
+):
+    _record(cli_case, "app-abcz", FIRST_ID)
+    _record(cli_case, "app-xyza", f"{FIRST_ID[:4]}{SECOND_ID[4:]}")
+
+    result = cli_case.run_cli(
+        [*command, "--json"], cwd=_outside(cli_case), env=NO_DOCKER, timeout=30
+    )
+
+    assert result.returncode == 1, _said(result)
+    answer = json.loads(result.stdout)
+    assert answer["ok"] is False and answer["code"] == code, answer
+    [error] = answer["errors"]
+    assert next_step in error, answer
 
 
 def test_clean_removes_the_whole_record_of_a_workflow_group(cli_case: CliCase):
@@ -371,47 +399,3 @@ def test_clean_removes_the_whole_record_of_a_workflow_group(cli_case: CliCase):
     assert (cli_case.cwd / "app-abcz" / "config").is_dir()
     listed = cli_case.run_cli(["list"])
     assert "No workflow group on this machine" in _said(listed), _said(listed)
-
-
-def test_dashboard_prints_a_link_that_signs_in_with_the_api_key(cli_case: CliCase):
-    env = {**_with_a_running_dashboard(cli_case), "CANYONOS_API_KEY": API_KEY}
-
-    result = cli_case.run_cli(["dashboard"], env=env)
-
-    assert result.returncode == 0, _said(result)
-    link = urlsplit(result.stdout.strip())
-    assert link.port == DASHBOARD_PORT, result.stdout
-    assert link.path == "/login" and not link.query, result.stdout
-    assert link.fragment == f"key={quote(API_KEY, safe='')}", result.stdout
-    assert API_KEY not in result.stderr, result.stderr
-
-
-def test_dashboard_signs_in_with_the_key_of_the_workflow_group_it_runs_from(
-    cli_case: CliCase,
-):
-    """Each workflow group's record keeps its own key: the link from one workflow
-    group's folder signs in with that one's, never the other's."""
-    env = _with_a_running_dashboard(cli_case)
-    keys = {"app-abcz": API_KEY, "app-xyza": "e2e other group's key"}
-    for (folder, key), deployment_id in zip(keys.items(), (FIRST_ID, SECOND_ID)):
-        name = _record(cli_case, folder, deployment_id)
-        (_record_dir(cli_case, name) / "api_key").write_text(f"{key}\n")
-
-    for folder, key in keys.items():
-        result = cli_case.run_cli(["dashboard"], env=env, cwd=cli_case.cwd / folder)
-
-        assert result.returncode == 0, _said(result)
-        link = urlsplit(result.stdout.strip())
-        assert link.fragment == f"key={quote(key, safe='')}", result.stdout
-        assert "this workflow group's API key" in _said(result), _said(result)
-
-
-def test_dashboard_without_an_api_key_prints_the_bare_dashboard_url(
-    cli_case: CliCase,
-):
-    result = cli_case.run_cli(["dashboard"], env=_with_a_running_dashboard(cli_case))
-
-    assert result.returncode == 0, _said(result)
-    link = urlsplit(result.stdout.strip())
-    assert link.port == DASHBOARD_PORT, result.stdout
-    assert link.path in ("", "/") and not link.fragment, result.stdout

@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 from canyonos import context, ui
+from canyonos.errors import CommandError
 
 APP_VAR = "CANYONOS_APP"
 ENVIRONMENT_VAR = "CANYONOS_ENVIRONMENT"
@@ -31,14 +32,11 @@ BACK_TO_DEVELOPMENT = "Run `canyonos context --set-env local` to use Development
 FORWARDED_COMMANDS = ("deploy", "list", "status", "stop")
 # Commands that act on one workflow group of this machine and always run on Development.
 DEVELOPMENT_ONLY_COMMANDS = (
-    "test",
-    "curl",
+    "query",
     "chat",
     "logs",
     "sync",
-    "remove",
     "serve",
-    "doctor",
     "clean",
     "config",
 )
@@ -176,20 +174,16 @@ def source_label(source):
     }.get(kind, source)
 
 
-def run_contexts(as_json=False):
+def run_contexts():
     """Run `canyonos context`: list Development and each environment the desktop app
-    has, marking the one in effect. With `as_json`, print one JSON object instead."""
+    has, marking the one in effect."""
     selected = in_effect()
     app = find_app()
     listed = [{"name": LOCAL, "label": DEVELOPMENT, "kind": LOCAL}]
     if app is not None:
         listed += app_environments(app)
     entries = [{**entry, "selected": entry["name"] == selected} for entry in listed]
-    if as_json:
-        ui.write(
-            json.dumps({"environments": entries, "selected": selected}, indent=2) + "\n"
-        )
-        return True
+    ui.json_result.update(environments=entries, selected=selected)
     width = max(len(entry["label"]) for entry in entries)
     for entry in entries:
         mark = "  (selected)" if entry["selected"] else ""
@@ -208,8 +202,8 @@ def run_contexts(as_json=False):
 
 def run_select_environment(name):
     """Run `canyonos context --set-env`: keep `name` as the environment `deploy`,
-    `list`, `status` and `stop` act on, or go back to Development for `local`. Returns
-    False when the desktop app is missing or has no environment `name`."""
+    `list`, `status` and `stop` act on, or go back to Development for `local`. Raises
+    when the desktop app is missing or has no environment `name`."""
     name = normalize(name)
     if name == LOCAL:
         context.save_environment(None)
@@ -218,11 +212,8 @@ def run_select_environment(name):
         return True
     app = find_app()
     if app is None:
-        ui.fail(INSTALL_APP)
-        return False
+        raise CommandError(INSTALL_APP, "tool_missing")
     picked = _find(app_environments(app), name)
-    if picked is None:
-        return False
     context.save_environment(picked["name"])
     ui.ok(f"Selected {picked['label']} ({picked['name']}).")
     ui.hint(
@@ -234,37 +225,45 @@ def run_select_environment(name):
 
 
 def _find(environments, name):
-    """The environment of `environments` named `name`, by name or label. Says which
-    names there are and returns None when there is none."""
+    """The environment of `environments` named `name`, by name or label. Raises, saying
+    which names there are, when there is none."""
     picked = next((e for e in environments if e["name"] == name), None) or next(
         (e for e in environments if e["label"].lower() == name.lower()), None
     )
     if picked is None:
         names = ", ".join([LOCAL] + [e["name"] for e in environments])
-        ui.fail(f"No environment is named `{name}`. The environments are {names}.")
+        raise CommandError(
+            f"No environment is named `{name}`. The environments are {names}.",
+            "not_found",
+        )
     return picked
 
 
-def run_delete_environment(name, yes=False):
+def run_delete_environment(name, yes=False, dry_run=False):
     """Run `canyonos context --delete`: delete environment `name` from the desktop app,
     after asking unless `yes`; the app refuses while deployments run there. Selects
-    Development when it was selected. Returns False when nothing was deleted."""
+    Development when it was selected. Returns False when nothing was deleted.
+    `dry_run` only reports the environment."""
     name = normalize(name)
     if name == LOCAL:
-        ui.fail(f"{DEVELOPMENT} is this machine. It can't be deleted.")
-        return False
+        raise CommandError(
+            f"{DEVELOPMENT} is this machine. It can't be deleted. Name another "
+            "environment; `canyonos context` lists them.",
+            "invalid_input",
+        )
     app = find_app()
     if app is None:
-        ui.fail(INSTALL_APP)
-        return False
+        raise CommandError(INSTALL_APP, "tool_missing")
     picked = _find(app_environments(app), name)
-    if picked is None:
-        return False
     label = f"{picked['label']} ({picked['name']})"
+    if dry_run:
+        ui.would_remove(f"environment {label}")
+        return True
     if not yes:
-        if not sys.stdin.isatty():
-            ui.fail(f"Pass --yes to delete {label} without asking.")
-            return False
+        if ui.console.quiet or not sys.stdin.isatty():
+            raise CommandError(
+                f"Pass --yes to delete {label} without asking.", "needs_terminal"
+            )
         answer = ui.ask(f"Delete {label} from the CanyonOS desktop app? [y/N]")
         if answer.lower() not in {"y", "yes"}:
             ui.say(f"{label} was not deleted.")
@@ -372,16 +371,13 @@ def _unsupported(app, command, name):
 def run_on_environment(name, args):
     """Run `deploy`, `list`, `status` or `stop` on environment `name` through
     `canyonos-app`. Returns the exit code."""
+    ui.json_result["environment"] = name
     app = find_app()
     if app is None:
-        ui.fail(INSTALL_APP)
-        ui.hint(BACK_TO_DEVELOPMENT)
-        return 1
+        raise CommandError(f"{INSTALL_APP} {BACK_TO_DEVELOPMENT}", "tool_missing")
     problem = _unsupported(app, args.command, name)
     if problem:
-        ui.fail(problem)
-        ui.hint(BACK_TO_DEVELOPMENT)
-        return 1
+        raise CommandError(f"{problem} {BACK_TO_DEVELOPMENT}")
     if args.command == "deploy":
         return _deploy(app, name, args)
     if args.command == "stop":
@@ -391,15 +387,14 @@ def run_on_environment(name, args):
 
 def _refuse_local_options(name, options, doing):
     """Fail on the first option in `options`, `(flag, given)` pairs, that was given:
-    it only works on Development. Returns whether one was."""
+    it only works on Development."""
     for flag, given in options:
         if given:
-            ui.fail(
+            raise CommandError(
                 f"{flag} only works on {DEVELOPMENT}. "
-                f"Remove it to {doing} on {label_of(name)}."
+                f"Remove it to {doing} on {label_of(name)}.",
+                "invalid_input",
             )
-            return True
-    return False
 
 
 def _print_json_result(code, name, **result):
@@ -420,7 +415,7 @@ def _print_json_result(code, name, **result):
 
 
 def _deploy(app, name, args):
-    if _refuse_local_options(
+    _refuse_local_options(
         name,
         (
             ("--target", args.target),
@@ -429,23 +424,26 @@ def _deploy(app, name, args):
             ("--serve", args.serve is not None),
             ("--verbose", args.verbose),
             ("--detach", args.detach),
+            ("--dry-run", args.dry_run),
         ),
         "deploy",
-    ):
-        return 1
+    )
     app_args = ["deploy", "--env", name]
     if args.folders:
         folders = [os.path.abspath(folder) for folder in args.folders]
         for folder in folders:
             if not os.path.isdir(folder):
-                ui.fail(f"No workflow folder at {folder}.")
-                return 1
-            if "," in folder:
-                ui.fail(
-                    f"The path {folder} has a comma. "
-                    "Move the workflow to a folder without one to deploy it."
+                raise CommandError(
+                    f"No workflow folder at {folder}. Name one that exists: "
+                    "`canyonos deploy <folder>...`.",
+                    "not_found",
                 )
-                return 1
+            if "," in folder:
+                raise CommandError(
+                    f"The path {folder} has a comma. "
+                    "Move the workflow to a folder without one to deploy it.",
+                    "invalid_input",
+                )
         app_args += ["--workflows", ",".join(folders)]
     if args.workflow_group:
         app_args += ["--workflow-group", args.workflow_group]
@@ -472,18 +470,20 @@ def _deploy(app, name, args):
 
 def _stop(app, name, args):
     if args.all:
-        ui.fail(
+        raise CommandError(
             f"--all only works on {DEVELOPMENT}. "
-            f"Name the deployments to stop on {label_of(name)}."
+            f"Name the deployments to stop on {label_of(name)}.",
+            "invalid_input",
         )
-        return 1
     if not args.deployments:
-        ui.fail(
+        raise CommandError(
             f"Name the deployments to stop on {label_of(name)}. "
-            "See their IDs with `canyonos list`."
+            "See their IDs with `canyonos list`.",
+            "invalid_input",
         )
-        return 1
     ids = [part for ref in args.deployments for part in ref.split(",") if part]
+    if args.dry_run:
+        return _preview_stop(app, name, ids, args.json)
     done = _run_app(
         app, ["stop", "--env", name, "--id", ",".join(ids)], capture=args.json
     )
@@ -498,6 +498,43 @@ def _stop(app, name, args):
     return done.returncode
 
 
+def _preview_stop(app, name, ids, as_json):
+    """Report the deployments `ids` that `stop` would stop on environment `name`. Raises
+    when one isn't there. Returns the exit code."""
+    code, deployments = _read_deployments(app, name)
+    missing = set(ids) - {str(d.get("id")) for d in deployments or []}
+    if code == 0 and missing:
+        raise CommandError(
+            f"No deployment {', '.join(sorted(missing))} on {label_of(name)}. "
+            "See their IDs with `canyonos list`.",
+            "not_found",
+        )
+    stopped = [f"deployment {i} on {label_of(name)}" for i in ids] if code == 0 else []
+    if as_json:
+        _print_json_result(code, name, dry_run=True, would_remove=stopped)
+        return code
+    for deployment in stopped:
+        ui.would_remove(deployment)
+    return code
+
+
+def _read_deployments(app, name):
+    """The app's exit code when asked for the deployments on environment `name`, and the
+    deployments, None when it failed."""
+    done = _run_app(app, ["deployments", "--env", name, "--json"], capture=True)
+    if done.returncode != 0:
+        ui.fail(f"Could not list the deployments on {label_of(name)}.")
+        return done.returncode, None
+    deployments = _read_json(done, "a deployment list")
+    if not isinstance(deployments, list) or not all(
+        isinstance(d, dict) for d in deployments
+    ):
+        raise RuntimeError(
+            "The CanyonOS desktop app sent a deployment list the CLI cannot read."
+        )
+    return 0, deployments
+
+
 def _deployment_row(deployment):
     return [
         str(deployment.get("id") or ""),
@@ -509,27 +546,19 @@ def _deployment_row(deployment):
 
 
 def _list(app, name, args):
-    if _refuse_local_options(
-        name, (("--no-status", getattr(args, "no_status", False)),), "list deployments"
-    ):
-        return 1
-    done = _run_app(app, ["deployments", "--env", name, "--json"], capture=True)
-    if done.returncode != 0:
-        ui.fail(f"Could not list the deployments on {label_of(name)}.")
-        return done.returncode
-    deployments = _read_json(done, "a deployment list")
-    if not isinstance(deployments, list) or not all(
-        isinstance(d, dict) for d in deployments
-    ):
-        raise RuntimeError(
-            "The CanyonOS desktop app sent a deployment list the CLI cannot read."
-        )
+    _refuse_local_options(
+        name,
+        (
+            ("--no-status", getattr(args, "no_status", False)),
+            ("Naming a workflow group", getattr(args, "workflow_group", None)),
+        ),
+        "list deployments",
+    )
+    code, deployments = _read_deployments(app, name)
     if args.json:
-        ui.write(
-            json.dumps({"environment": name, "deployments": deployments}, indent=2)
-            + "\n"
-        )
-        return 0
+        _print_json_result(code, name, deployments=deployments)
+    if args.json or deployments is None:
+        return code
     label = label_of(name)
     if not deployments:
         ui.say(f"No deployments on {label}.")

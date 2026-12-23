@@ -122,7 +122,7 @@ CANYONOS_MODEL_ID=deepseek-ai/DeepSeek-V4.1-Flash
 ### 3. Deploy and send a request
 
 Deploy as usual, for example `canyonos deploy <workflow folder>`, then send a request
-with `canyonos test`. The model call shows on that request in the
+with `canyonos query`. The model call shows on that request in the
 [dashboard](DASHBOARD.md), with its tokens and cost.
 
 CanyonOS passes `.env` to every replica. A change to `CANYONOS_MODEL_URL` takes a

@@ -6,7 +6,6 @@ The `canyonos` command line for [CanyonOS](https://canyonos.ai): convert a workf
 
 ```bash
 uv tool install canyonos
-canyonos doctor   # check Docker and Compose are available
 ```
 
 ## Use

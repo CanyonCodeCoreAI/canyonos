@@ -14,6 +14,7 @@ import time
 import uuid
 from urllib.parse import urlsplit
 
+import yaml
 from rich.panel import Panel
 from rich.text import Text
 
@@ -40,6 +41,7 @@ from canyonos.api import (
     deploy_status,
     reachable_endpoint,
 )
+from canyonos.errors import CommandError
 from canyonos.targets import target
 from canyonos.theme import GREEN, WHITE
 from canyonos.init import load_state
@@ -92,18 +94,56 @@ def require_deployment_id(config_path):
     the Kubernetes resource names take it as written."""
     config = read_config(config_path)
     if isinstance(config, dict) and "deployment_id" in config:
-        raise RuntimeError(
-            f"deployment_id in {config_path} is now called workflow_group_id: rename it."
+        raise CommandError(
+            f"deployment_id in {config_path} is now called workflow_group_id: rename it.",
+            "invalid_input",
         )
     value = config.get("workflow_group_id") if isinstance(config, dict) else None
     if not value or is_workflow_id(value):
         return
-    raise RuntimeError(
+    raise CommandError(
         f"workflow_group_id {value!r} in {config_path} is not a valid ID: it must be a "
         "lowercase, hyphenated UUID (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx), the form "
         "`canyonos deploy` writes. Write it in that form, or delete the line and the "
-        "deploy makes a new one."
+        "deploy makes a new one.",
+        "invalid_input",
     )
+
+
+def preview_deploy(folders, ref, add, target_name, api_key, no_api_key):
+    """Run `canyonos deploy --dry-run`: report what the deploy would do to which workflow
+    group, reading only this machine's files. Raises when a folder is no workflow."""
+    check_api_key_options(api_key, no_api_key)
+    name = records.find_for_deploy(folders, ref)
+    names, replaced = {}, None
+    if name:
+        folders, replaced = records.enter_for_deploy(folders, ref, add=bool(add))
+        names = deployment.workflow_names_by_id()
+    require_deployment_id(deployment_config_path())
+    ids = deployment.workflow_ids(folders, add=add)
+    deployment.workflow_folders(ids)
+    config_path = deployment_config_path()
+    if target_name:
+        where = target_name
+    elif os.path.isfile(config_path):
+        where = deployment.configured_target(config_path)
+    else:
+        where = yaml.safe_load(deployment_template())["target"]
+    ui.json_result.update(workflow_group=name, target=where)
+    ui.would_change(f"deploy {name or 'a new workflow group'} on {where}")
+    for workflow_id, folder in ids.items():
+        workflow = names.get(workflow_id)
+        if workflow is None:
+            ui.would_change(f"add a workflow from {folder}")
+        elif replaced is None or workflow_id in replaced:
+            ui.would_change(f"replace workflow {workflow} with {folder}")
+    if api_key is not None:
+        ui.would_change("set the workflow group's API key")
+    if no_api_key:
+        ui.would_change("remove the workflow group's API key")
+    if name:
+        ui.hint(f"If {name} is running, applying this may reload or restart it.")
+    return True
 
 
 def run_deploy(

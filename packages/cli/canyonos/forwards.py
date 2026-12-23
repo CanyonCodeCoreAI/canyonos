@@ -145,7 +145,9 @@ def open_forward(
     close_forward(name)
     raise CommandError(
         f"Could not keep {service} in {namespace} on 127.0.0.1:{record['port']}: "
-        f"{error or 'kubectl port-forward did not start'}"
+        f"{error or 'kubectl port-forward did not start'}. Check the cluster with "
+        f"`kubectl get pods -n {namespace}`, then try again.",
+        "unreachable",
     )
 
 

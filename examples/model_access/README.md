@@ -33,7 +33,7 @@ in the key and the model, then deploy and test:
 
 ```bash
 canyonos deploy model_access --api-key <your api key>
-canyonos test "Say hello in one short sentence."
+canyonos query "Say hello in one short sentence."
 ```
 
 The answer is the model's. The request's tokens and cost show in the

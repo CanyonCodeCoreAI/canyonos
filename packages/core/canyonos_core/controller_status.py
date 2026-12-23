@@ -54,8 +54,7 @@ def health(workspace):
             _check(
                 "Workflow agents",
                 partial(_agents_at_desired, workspace),
-                "run `canyonos logs <agent>` to see why, or `canyonos status` for its "
-                "launch error",
+                "run `canyonos logs <agent>` to see why",
             ),
         ]
     }
@@ -63,7 +62,7 @@ def health(workspace):
 
 def _check(name, probe, fix):
     """Run one health probe, which returns (ok, detail); one that raises fails with its
-    error as the detail. Returns the check as `canyonos doctor` shows it."""
+    error as the detail. Returns the check as `canyonos status` shows it."""
     try:
         ok, detail = probe()
     except Exception as e:  # noqa: BLE001

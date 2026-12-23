@@ -6,7 +6,7 @@ the reload applied, with no redeploy: a scaling policy it adds starts one more r
 of every agent while the Global Controller and every other replica keep running. An
 agent whose new replica cannot start is named in `canyonos status` with the reason,
 its last launch error. `sync --json` names every problem with a config the deploy
-rejects, and ends when the new code's build fails. `canyonos test` queries the deploy a sync changed. The config a sync uploads
+rejects, and ends when the new code's build fails. `canyonos query` queries the deploy a sync changed. The config a sync uploads
 is the one the workflow group's record keeps for the workflow since its first deploy,
 which is the one the cases edit: a change made only in the workflow folder's `config/`
 is not uploaded, and the sync says so. Each case puts the config back as it was,
@@ -206,7 +206,8 @@ def test_status_names_an_agent_that_cannot_start(recorder, deployed):
         )
         assert running == desired, (running, error)
         assert f"Failed to launch {container}" in error, error
-        status = canyonos(recorder, ["status"], cwd=deployed.dir)
+        status = canyonos(recorder, ["status"], cwd=deployed.dir, check=False)
+        assert status.code == 1, status.output
         expected = f"{agent} could not start a replica: Failed to launch {container}"
         assert expected in status.output, status.output
 
@@ -265,7 +266,7 @@ def test_sync_ends_when_the_rebuild_fails(recorder, deployed):
 
 
 def test_canyonos_test_runs_on_a_synced_config(recorder, deployed, check):
-    """`canyonos test` queries a deploy whose config `canyonos sync` changed."""
+    """`canyonos query` queries a deploy whose config `canyonos sync` changed."""
     edited = _config(deployed).read_text() + "# synced by the E2E check\n"
     query = deployed.workflow.cli_query or as_argument(
         deployed.endpoint, deployed.query
@@ -274,7 +275,7 @@ def test_canyonos_test_runs_on_a_synced_config(recorder, deployed, check):
     with _synced(recorder, deployed, {_config(deployed): edited}):
         call = canyonos(
             recorder,
-            ["test", query, "--json", "--timeout", timeout],
+            ["query", query, "--json", "--timeout", timeout],
             cwd=deployed.dir,
             timeout=deployed.workflow.timeout + 120,
         )

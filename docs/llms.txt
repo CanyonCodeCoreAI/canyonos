@@ -14,7 +14,7 @@ for the CanyonOS part only, not for writing or fixing the application itself.
 
 | Task                                      | What you do                                                  | Your time       | Waiting                                                                                                                                                     |
 | ----------------------------------------- | ------------------------------------------------------------ | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Install                                   | `uv tool install canyonos`, then `canyonos doctor`           | About 2 minutes | None                                                                                                                                                        |
+| Install                                   | `uv tool install canyonos`                                   | About 2 minutes | None                                                                                                                                                        |
 | Deploy a workflow on Docker               | `canyonos deploy .`                                          | One command     | Under a minute for a small workflow once the images are on the machine                                                                                      |
 | Deploy a workflow without Docker | `target: venv` in `workflow_group.yaml`, then `canyonos deploy .` | One command | About 20 seconds for a small workflow, plus downloads on the first deploy |
 | Convert an existing app                   | `canyonos convert`, then review its output                   | A few minutes   | Around 10 to 20 minutes while the coding agent works, longer for larger repos (Measured run on Agentless workflow, about 8,600 lines: took about 9 minutes) |
@@ -27,13 +27,13 @@ for the CanyonOS part only, not for writing or fixing the application itself.
 | Run agents in parallel                    | Nothing: a call to another agent returns a `Future`          | None            | None                                                                                                                                                        |
 | Async HTTP endpoint with a request ID     | Nothing: every deploy has one                                | None            | None                                                                                                                                                        |
 | Deploy on EC2                             | `canyonos provision`, copy the folder, `canyonos deploy`     | A few commands  | About 5 minutes to provision, then around 2 to 5 minutes for the first deploy and about 1 minute to redeploy                                                |
-| Local Kubernetes cluster                  | `canyonos cluster up`                                        | One command     | About 10 minutes the first time                                                                                                                             |
+| Local Kubernetes cluster                  | `canyonos provision local`                                        | One command     | About 10 minutes the first time                                                                                                                             |
 | Serve over HTTPS (Enterprise)             | Nothing: built in                                            | None            | None                                                                                                                                                        |
 | Handle load                               | Nothing: CanyonOS is load tested                             | None            | None                                                                                                                                                        |
 
 ## Docs
 
-- [Installation](https://canyonos.readthedocs.io/en/latest/INSTALLATION/): requirements, install and `canyonos doctor`
+- [Installation](https://canyonos.readthedocs.io/en/latest/INSTALLATION/): requirements and install
 - [MCP server](https://canyonos.readthedocs.io/en/latest/guides/MCP/): install the MCP server for Claude Code, Codex, Cursor and VS Code
 <!-- Until CanyonOS Desktop is released:
 - [Desktop app](https://canyonos.readthedocs.io/en/latest/guides/DESKTOP_APP/): install CanyonOS Desktop

@@ -1,12 +1,13 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""`canyonos cluster up --k3d` and `cluster down` through the installed command, with
+"""`canyonos provision local` and `provision teardown local` through the installed command, with
 stand-ins for docker, kubectl, kind and k3d on a PATH of their own, so no cluster is
 made or deleted."""
 
 from __future__ import annotations
 
+import json
 import subprocess
 
 from .harness import CliCase
@@ -33,18 +34,21 @@ def _calls(case: CliCase) -> str:
     return log.read_text() if log.exists() else ""
 
 
-def test_cluster_up_k3d_without_k3d_says_how_to_install_it(cli_case: CliCase):
+def test_provision_local_k3d_without_k3d_says_how_to_install_it(cli_case: CliCase):
     env = _tools(cli_case, {"docker": "exit 0", "kubectl": "exit 0"})
 
-    result = cli_case.run_cli(["cluster", "up", "--k3d"], env=env, timeout=60)
+    result = cli_case.run_cli(
+        ["provision", "local", "--k3d", "--json"], env=env, timeout=60
+    )
 
-    assert result.returncode != 0, _said(result)
+    assert result.returncode == 1, _said(result)
+    assert json.loads(result.stdout)["code"] == "tool_missing", _said(result)
     assert "k3d is needed" in _said(result)
     assert "brew install k3d" in _said(result)
     assert "kind is needed" not in _said(result)
 
 
-def test_cluster_up_k3d_refuses_while_a_kind_cluster_is_there(cli_case: CliCase):
+def test_provision_local_k3d_refuses_while_a_kind_cluster_is_there(cli_case: CliCase):
     env = _tools(
         cli_case,
         {
@@ -55,14 +59,14 @@ def test_cluster_up_k3d_refuses_while_a_kind_cluster_is_there(cli_case: CliCase)
         },
     )
 
-    result = cli_case.run_cli(["cluster", "up", "--k3d"], env=env, timeout=60)
+    result = cli_case.run_cli(["provision", "local", "--k3d"], env=env, timeout=60)
 
     assert result.returncode != 0, _said(result)
     assert "A kind cluster canyonos is already here" in _said(result)
     assert "k3d cluster create" not in _calls(cli_case)
 
 
-def test_cluster_down_deletes_a_k3d_cluster(cli_case: CliCase):
+def test_teardown_local_deletes_a_k3d_cluster(cli_case: CliCase):
     env = _tools(
         cli_case,
         {
@@ -72,14 +76,47 @@ def test_cluster_down_deletes_a_k3d_cluster(cli_case: CliCase):
         },
     )
 
-    result = cli_case.run_cli(["cluster", "down"], env=env, timeout=60)
+    result = cli_case.run_cli(["provision", "teardown", "local"], env=env, timeout=60)
 
     assert result.returncode == 0, _said(result)
     assert "Deleted the k3d cluster canyonos" in _said(result)
     assert "k3d cluster delete canyonos" in _calls(cli_case)
 
 
-def test_cluster_up_names_the_container_on_the_registry_port(cli_case: CliCase):
+def test_provision_local_dry_run_deletes_and_makes_nothing(cli_case: CliCase):
+    env = _tools(
+        cli_case,
+        {
+            "k3d": 'if [ "$1 $2" = "cluster list" ]; then echo \'[{"name": "canyonos"}]\'; fi',
+            "docker": "exit 0",
+            "kubectl": "exit 0",
+        },
+    )
+
+    down = cli_case.run_cli(
+        ["provision", "teardown", "local", "--all", "--dry-run", "--json"],
+        env=env,
+        timeout=60,
+    )
+    up = cli_case.run_cli(
+        ["provision", "local", "--k3d", "--dry-run"], env=env, timeout=60
+    )
+
+    assert down.returncode == 0, _said(down)
+    listed = json.loads(down.stdout)
+    assert listed["dry_run"] is True
+    assert (
+        "k3d cluster canyonos and every workflow group on it" in listed["would_remove"]
+    )
+    assert any(entry.startswith("registry ") for entry in listed["would_remove"])
+    assert up.returncode == 1, _said(up)
+    assert "--dry-run only works when tearing down" in _said(up)
+    calls = _calls(cli_case)
+    assert "cluster delete" not in calls and "cluster create" not in calls, calls
+    assert "docker rm" not in calls, calls
+
+
+def test_provision_local_names_the_container_on_the_registry_port(cli_case: CliCase):
     env = _tools(
         cli_case,
         {
@@ -90,18 +127,18 @@ def test_cluster_up_names_the_container_on_the_registry_port(cli_case: CliCase):
         },
     )
 
-    result = cli_case.run_cli(["cluster", "up"], env=env, timeout=60)
+    result = cli_case.run_cli(["provision", "local"], env=env, timeout=60)
 
     assert result.returncode != 0, _said(result)
     assert "taken by the container k3d-canyonos-registry" in _said(result)
-    assert "cluster up --k3d" in _said(result)
+    assert "provision local --k3d" in _said(result)
 
 
-def test_cluster_up_k3d_signs_in_with_a_token_and_makes_the_local_namespace(
+def test_provision_local_k3d_signs_in_with_a_token_and_makes_the_local_namespace(
     cli_case: CliCase,
 ):
     """On a k3d cluster that's already there (as the platform's local stack makes it),
-    `cluster up --k3d` has the context sign in with a token, which canyonos can send,
+    `provision local --k3d` has the context sign in with a token, which canyonos can send,
     and makes the namespace `deploy --target kubernetes` deploys to by default: the
     cluster's CanyonOS API doesn't make a missing one."""
     applied = cli_case.root / "tools" / "applied.yaml"
@@ -122,7 +159,7 @@ def test_cluster_up_k3d_signs_in_with_a_token_and_makes_the_local_namespace(
         },
     )
 
-    result = cli_case.run_cli(["cluster", "up", "--k3d"], env=env, timeout=120)
+    result = cli_case.run_cli(["provision", "local", "--k3d"], env=env, timeout=120)
 
     assert result.returncode == 0, _said(result)
     calls = _calls(cli_case)
@@ -140,8 +177,8 @@ def test_cluster_up_k3d_signs_in_with_a_token_and_makes_the_local_namespace(
     )
 
 
-def test_cluster_up_k3d_waits_for_k3s_to_make_metrics_server(cli_case: CliCase):
-    """k3s makes metrics-server a little after its nodes are Ready: `cluster up --k3d`
+def test_provision_local_k3d_waits_for_k3s_to_make_metrics_server(cli_case: CliCase):
+    """k3s makes metrics-server a little after its nodes are Ready: `provision local --k3d`
     waits for it to be there before waiting for it to roll out, rather than failing on
     a deployment not made yet."""
     seen = cli_case.root / "tools" / "seen"
@@ -168,7 +205,7 @@ def test_cluster_up_k3d_waits_for_k3s_to_make_metrics_server(cli_case: CliCase):
         },
     )
 
-    result = cli_case.run_cli(["cluster", "up", "--k3d"], env=env, timeout=120)
+    result = cli_case.run_cli(["provision", "local", "--k3d"], env=env, timeout=120)
 
     assert result.returncode == 0, _said(result)
     assert seen.read_text().count("x") == 3, _calls(cli_case)

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Logic for `canyonos contact`: see and change what the CLI shares with Canyon Code."""
+"""Logic for `canyonos usage`: see and change what the CLI shares with Canyon Code."""
 
 from canyonos import ui
 from canyonos.usage.consent import (
@@ -26,17 +26,17 @@ def _save(enabled):
         ui.hint(WHAT_IS_SENT)
 
 
-def run_contact(usage=None):
-    """Run `canyonos contact`: set usage reporting from `--usage on|off`, or show whether
+def run_usage(choice=None):
+    """Run `canyonos usage`: set usage reporting to `choice`, `on` or `off`, or show whether
     it is on and, at a terminal, ask whether to change it. Turning it off deletes the
     events not sent yet; turning it back on starts a new installation id."""
-    if usage is not None:
-        _save(usage == "on")
+    if choice is not None:
+        _save(choice == "on")
         return
 
     show_settings(load_settings())
-    if not is_interactive():
-        ui.hint("Run `canyonos contact --usage on` or `canyonos contact --usage off`.")
+    if ui.console.quiet or not is_interactive():
+        ui.hint("Run `canyonos usage on` or `canyonos usage off`.")
         return
 
     answer = ask_usage_reporting()

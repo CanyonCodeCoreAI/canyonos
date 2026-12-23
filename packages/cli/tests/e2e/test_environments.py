@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""`canyonos context` (list, `--set-env`, `--delete`, `--set-group`, `--clear`), its old names
-`contexts` and `select-context`, and `deploy`, `list`, `status` and `stop` on an
+"""`canyonos context` (list, `--set-env`, `--delete`, `--set-group`, `--clear`),
+and `deploy`, `list`, `status` and `stop` on an
 environment of the CanyonOS desktop app, through the installed command. A stand-in
 `canyonos-app`, named by CANYONOS_APP, records each call it gets and answers with
 canned JSON. It keeps its environments in a file, so `environments delete` can remove
@@ -14,6 +14,8 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
+
+import pytest
 
 from .harness import CliCase
 from .platform_stub import PlatformStub
@@ -179,6 +181,9 @@ def test_context_without_the_app_lists_only_development(cli_case: CliCase):
 
     assert result.returncode == 0, _said(result)
     assert json.loads(result.stdout) == {
+        "ok": True,
+        "code": None,
+        "errors": [],
         "environments": [
             {"name": "local", "label": "Development", "kind": "local", "selected": True}
         ],
@@ -229,20 +234,6 @@ def test_context_set_without_the_app_fails(cli_case: CliCase):
     assert not (cli_case.home / ".canyonos" / "context.json").exists()
 
 
-def test_old_names_contexts_and_select_context_still_work(cli_case: CliCase):
-    _fake_app(cli_case)
-
-    picked = cli_case.run_cli(["select-context", "--env", "stage-2"])
-    listed = cli_case.run_cli(["contexts", "--json"])
-    unnamed = cli_case.run_cli(["select-context"])
-
-    assert picked.returncode == 0, _said(picked)
-    assert listed.returncode == 0, _said(listed)
-    assert json.loads(listed.stdout)["selected"] == "stage-2"
-    assert unnamed.returncode == 1, _said(unnamed)
-    assert "Name the workflow group to select" in _said(unnamed)
-
-
 def test_context_delete_deletes_the_environment_and_selects_development(
     cli_case: CliCase,
 ):
@@ -286,6 +277,67 @@ def test_context_delete_refuses_development_and_unknown_names(cli_case: CliCase)
     assert unknown.returncode == 1, _said(unknown)
     assert "No environment is named `qa`" in _said(unknown)
     assert not any(call[1:2] == ["delete"] for call in _calls(calls))
+
+
+@pytest.mark.parametrize(
+    ("command", "code"),
+    [
+        (["context", "--delete", "stage"], "needs_terminal"),
+        (["context", "--delete", "local", "--yes"], "invalid_input"),
+        (["context", "--set-env", "qa"], "not_found"),
+        (["deploy", "--env", "stage", "--detach"], "invalid_input"),
+        (["stop", "--env", "stage"], "invalid_input"),
+    ],
+)
+def test_json_says_why_an_environment_command_failed(
+    cli_case: CliCase, command: list[str], code: str
+):
+    _fake_app(cli_case)
+
+    result = cli_case.run_cli([*command, "--json"])
+
+    assert result.returncode == 1, _said(result)
+    answer = json.loads(result.stdout)
+    assert answer["ok"] is False and answer["code"] == code, answer
+    assert len(answer["errors"]) == 1, answer
+
+
+def test_json_without_the_app_says_it_is_missing(cli_case: CliCase):
+    _no_app(cli_case)
+
+    result = cli_case.run_cli(["list", "--json"], env={"CANYONOS_ENVIRONMENT": "stage"})
+
+    assert result.returncode == 1, _said(result)
+    answer = json.loads(result.stdout)
+    assert answer["code"] == "tool_missing" and answer["environment"] == "stage"
+    assert "canyonos context --set-env local" in answer["errors"][0], answer
+
+
+def test_dry_run_deletes_and_stops_nothing_on_an_environment(cli_case: CliCase):
+    calls = _fake_app(cli_case)
+
+    delete = cli_case.run_cli(["context", "--delete", "stage", "--dry-run", "--json"])
+    pick = cli_case.run_cli(["context", "--set-env", "stage", "--dry-run"])
+    stop = cli_case.run_cli(
+        ["stop", "dep-1a2b", "--env", "stage", "--dry-run", "--json"]
+    )
+    unknown = cli_case.run_cli(
+        ["stop", "dep-nope", "--env", "stage", "--dry-run", "--json"]
+    )
+    deploy = cli_case.run_cli(["deploy", "--env", "stage", "--dry-run"])
+
+    assert delete.returncode == 0, _said(delete)
+    assert json.loads(delete.stdout)["would_remove"] == ["environment Stage (stage)"]
+    assert pick.returncode == 1, _said(pick)
+    assert "--dry-run only works with --delete." in _said(pick)
+    assert stop.returncode == 0, _said(stop)
+    assert json.loads(stop.stdout)["would_remove"] == ["deployment dep-1a2b on Stage"]
+    assert json.loads(unknown.stdout)["code"] == "not_found", _said(unknown)
+    assert "--dry-run only works on Development." in _said(deploy)
+    assert not any(
+        c[0] in ("stop", "deploy") or c[1:2] == ["delete"] for c in _calls(calls)
+    )
+    assert not (cli_case.home / ".canyonos" / "context.json").exists()
 
 
 def test_context_delete_shows_why_the_app_refused(cli_case: CliCase):
@@ -448,6 +500,9 @@ def test_list_and_status_on_an_environment_show_its_deployments(cli_case: CliCas
     assert row and "live" in row[0] and "portfolio" in row[0], listed.stdout
     assert status.returncode == 0, _said(status)
     assert json.loads(status.stdout) == {
+        "ok": True,
+        "code": None,
+        "errors": [],
         "environment": "stage-2",
         "deployments": [DEPLOYMENT],
     }
@@ -484,7 +539,7 @@ def test_canyonos_environment_local_wins_over_the_selected_environment(
     listed = cli_case.run_cli(
         ["list", "--json", "--no-status"], env={"CANYONOS_ENVIRONMENT": "local"}
     )
-    tested = cli_case.run_cli(["test"], env={"CANYONOS_ENVIRONMENT": "local"})
+    tested = cli_case.run_cli(["query"], env={"CANYONOS_ENVIRONMENT": "local"})
 
     assert listed.returncode == 0, _said(listed)
     assert "workflow_groups" in json.loads(listed.stdout)
@@ -496,7 +551,7 @@ def test_a_development_only_command_says_where_it_runs(cli_case: CliCase):
     _fake_app(cli_case)
     _select(cli_case, "stage-2")
 
-    result = cli_case.run_cli(["test"])
+    result = cli_case.run_cli(["query"])
 
     assert f"{DEVELOPMENT_ONLY} Stage 2." in _said(result)
 

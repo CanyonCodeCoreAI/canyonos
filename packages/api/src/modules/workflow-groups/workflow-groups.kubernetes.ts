@@ -1312,10 +1312,7 @@ export const kubernetes_target: WorkflowGroupTarget = {
         name: 'Workflow agents',
         ok: short.length === 0,
         detail: short.join('; ') || `${agents.length} agent(s) running`,
-        fix:
-          short.length === 0
-            ? null
-            : 'run `canyonos logs <agent>` to see why, or `canyonos status` for its launch error',
+        fix: short.length === 0 ? null : 'run `canyonos logs <agent>` to see why',
       },
     ];
     return { ok: checks.every(({ ok }) => ok), checks };

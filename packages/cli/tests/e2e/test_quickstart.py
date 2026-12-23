@@ -101,7 +101,7 @@ def _assert_refused(answer: tuple[int, dict], status: int, code: str) -> None:
 def test_the_bundled_workflow_deploys_and_answers(deployed_workflow):
     """What a first run reaches: the copy out of the package deploys with an API key,
     the endpoint it publishes answers that key with the agent's greeting, and
-    nothing without it or with another, `canyonos test` sends the stored key and
+    nothing without it or with another, `canyonos query` sends the stored key and
     answers with the greeting too, the key is never shown, and no coding agent is
     launched."""
     case, folder = deployed_workflow
@@ -127,7 +127,7 @@ def test_the_bundled_workflow_deploys_and_answers(deployed_workflow):
     _assert_refused(_post(endpoint, "CanyonOS", NEXT_API_KEY), 401, "auth.invalid_key")
 
     test = case.run_cli(
-        ["test", "--json"], timeout=REQUEST_TIMEOUT, env=runtime, cwd=folder
+        ["query", "--json"], timeout=REQUEST_TIMEOUT, env=runtime, cwd=folder
     )
     assert not launched.exists()
     assert test.returncode == 0, test.stdout + test.stderr

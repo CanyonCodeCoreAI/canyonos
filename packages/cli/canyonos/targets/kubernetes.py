@@ -58,12 +58,6 @@ class CanyonOSMissingError(CommandError):
     error_code = "canyonos_missing"
 
 
-KUBERNETES_DASHBOARD_KEY = (
-    "The cluster's dashboard is shared by every workflow group: each one's workflows "
-    "open with that workflow group's own API key (`canyonos deploy --api-key` sets it)."
-)
-
-
 def current_context():
     """The kubectl context commands use, or None when there is none."""
     found = kubectl(["config", "current-context"], check=False)
@@ -161,7 +155,7 @@ def state():
         raise CanyonOSMissingError(
             f"CanyonOS isn't installed on the cluster {current_context() or ''}: it has "
             f"no svc/{service_name} in {namespace}. {UPGRADE_CHART} (canyonos "
-            f"cluster up, on a local cluster). ({error})"
+            f"provision local, on a local cluster). ({error})"
         ) from None
     return {
         "api_url": f"http://127.0.0.1:{port}",
@@ -217,12 +211,12 @@ def start_dashboard_in_background():
     pass
 
 
-def stop(refs, from_folder):
-    return delete_each(refs, _delete)
+def stop(refs, from_folder, dry_run):
+    return delete_each(refs, _delete, dry_run)
 
 
-def clean(refs):
-    return delete_each(refs, _delete)
+def clean(refs, dry_run):
+    return delete_each(refs, _delete, dry_run)
 
 
 def _delete():
@@ -240,31 +234,30 @@ def _delete():
         close_forward(DASHBOARD)
 
 
-def serve(port=None):
-    """Run `canyonos serve` on Kubernetes: port-forward the cluster's dashboard here in
-    the background until `canyonos stop`."""
-    ui.hint(KUBERNETES_DASHBOARD_KEY)
-    port = _forward_dashboard(port)
-    ui.ok(f"Dashboard: http://127.0.0.1:{port} (until canyonos stop)")
-    return 0
+def workflow_images(name, workflow):
+    return []
 
 
-def open_dashboard():
+def serve(restart):
+    """Keep the cluster's dashboard on 127.0.0.1 here through a port-forward in the
+    background, until `canyonos stop`. Only who may port-forward into its namespace can
+    open it."""
     return f"http://127.0.0.1:{_forward_dashboard()}", None
 
 
 def start_dashboard():
-    return open_dashboard()[0]
+    return f"http://127.0.0.1:{_forward_dashboard()}"
 
 
 def dashboard_url():
-    """The cluster's dashboard, once `canyonos serve` or `dashboard` forwarded it here."""
+    """The cluster's dashboard, once `canyonos serve` forwarded it here."""
     port = forward_port(DASHBOARD)
     return f"http://127.0.0.1:{port}" if port else None
 
 
-def _forward_dashboard(port=None):
-    """Forward the cluster's dashboard as `canyonos serve` does; returns the local port."""
+def _forward_dashboard():
+    """Forward the cluster's dashboard here, on the project's `dashboard_port`, else 8081
+    or the next free one; returns the local port."""
     namespace, service_name, error = _locate(DASHBOARD_LOCATIONS)
     if error:
         raise RuntimeError(
@@ -274,8 +267,7 @@ def _forward_dashboard(port=None):
             "open it there "
             f"({error})"
         )
-    if port is None:
-        port = read_config(deployment_config_path()).get("dashboard_port")
+    port = read_config(deployment_config_path()).get("dashboard_port")
     return open_forward(
         DASHBOARD,
         namespace,
@@ -306,12 +298,7 @@ def upload_warnings(config_text):
     return []
 
 
-def doctor_before_deploy():
-    ui.say("No workflow group running -- run `canyonos deploy <workflow folder>...`")
-    return True
-
-
-def doctor_after_deploy():
+def health_checks():
     return []
 
 

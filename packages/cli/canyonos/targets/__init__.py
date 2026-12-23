@@ -31,15 +31,14 @@ class Target(Protocol):
     def router_api_url(self): ...
     def dashboard_running(self): ...
     def start_dashboard_in_background(self): ...
-    def stop(self, refs, from_folder): ...
-    def clean(self, refs): ...
-    def serve(self): ...
-    def open_dashboard(self): ...
+    def stop(self, refs, from_folder, dry_run): ...
+    def clean(self, refs, dry_run): ...
+    def workflow_images(self, name, workflow): ...
+    def serve(self, restart): ...
     def start_dashboard(self): ...
     def dashboard_url(self): ...
     def upload_warnings(self, config_text): ...
-    def doctor_before_deploy(self): ...
-    def doctor_after_deploy(self): ...
+    def health_checks(self): ...
     def place(self): ...
 
 
@@ -57,40 +56,44 @@ def target_named(name) -> Target:
     return cast(Target, importlib.import_module(TARGETS[name]))
 
 
-def stop(all_deployments, refs, from_folder):
+def stop(all_deployments, refs, from_folder, dry_run):
     """Run `canyonos stop` on each workflow group's own target, or with `all_deployments`
-    on every workflow group and CanyonOS API on this machine; True once all are done."""
+    on every workflow group and CanyonOS API on this machine; True once all are done.
+    `dry_run` only reports what would be removed."""
     if all_deployments:
         from canyonos import stack
         from canyonos.targets import docker, venv
 
-        stopped = venv.stop_all()
+        stopped = venv.stop_all(dry_run)
         if venv.VENV_DIR.exists() and not stack.has_started():
             return stopped
-        return docker.stop_all() and stopped
+        return docker.stop_all(dry_run) and stopped
     return _run_on_each_target(
-        lambda where, refs: where.stop(refs, from_folder), refs, from_folder
+        lambda where, refs: where.stop(refs, from_folder, dry_run), refs, from_folder
     )
 
 
-def clean(all_deployments, refs, from_folder, yes):
+def clean(all_deployments, refs, from_folder, yes, dry_run):
     """Run `canyonos clean` on each workflow group's own target, or remove everything
     CanyonOS put on this machine with `all_deployments`, asked first unless `yes`; True
-    once all are done."""
+    once all are done. `dry_run` only reports what would be removed."""
     if all_deployments:
         from canyonos.stop import confirm_clean_all
         from canyonos.targets import docker, venv
 
-        if not yes and not confirm_clean_all():
+        if not dry_run and not yes and not confirm_clean_all():
             return False
-        return venv.stop_all() and docker.clean_all()
-    return _run_on_each_target(lambda where, refs: where.clean(refs), refs, from_folder)
+        return venv.stop_all(dry_run) and docker.clean_all(dry_run)
+    return _run_on_each_target(
+        lambda where, refs: where.clean(refs, dry_run), refs, from_folder
+    )
 
 
-def delete_each(refs, delete):
+def delete_each(refs, delete, dry_run):
     """For `canyonos stop` or `clean`: run `delete` for this folder's workflow group, or
     from the record of each one `refs` names. A failure raises, or with several names is
-    reported and the next goes on. True once each is deleted."""
+    reported and the next goes on. True once each is deleted. `dry_run` only reports
+    each."""
     from canyonos import records, ui
     from canyonos.deployment import deployment_name
 
@@ -101,7 +104,10 @@ def delete_each(refs, delete):
         if name:
             records.enter(name)
         try:
-            delete()
+            if dry_run:
+                ui.would_remove(f"workflow group {deployment_name()} and its replicas")
+            else:
+                delete()
         except RuntimeError as error:
             if len(names) < 2:
                 raise
@@ -115,7 +121,8 @@ def delete_each(refs, delete):
 def _run_on_each_target(command: Callable[[Target, list], bool], refs, from_folder):
     """Run `command(target, refs)` on this folder's target when `refs` is empty or
     `from_folder`, else once per target the named groups run on, merging their `--json`
-    groups; names it can't resolve go to Docker. True when every run returns True."""
+    groups; names it can't resolve go to Docker. A failure raises, or with several
+    targets is reported and the next goes on. True when every run returns True."""
     from canyonos import records, ui
 
     if not refs or from_folder:
@@ -133,6 +140,11 @@ def _run_on_each_target(command: Callable[[Target, list], bool], refs, from_fold
         ui.json_result.pop("workflow_groups", None)
         try:
             ok = command(target_named(named_target), target_refs) and ok
+        except RuntimeError as error:
+            if len(refs_by_target) < 2:
+                raise
+            ui.fail(error)
+            ok = False
         finally:
             listed.extend(ui.json_result.get("workflow_groups", []))
             ui.json_result["workflow_groups"] = listed

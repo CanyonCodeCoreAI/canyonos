@@ -161,8 +161,8 @@ def _next_step(state, code):
     if code in API_KEY_REFUSALS:
         return (
             f" This workflow group's API key is in {api_key_path()}; "
-            "`canyonos deploy --api-key <key>` sets it. `canyonos serve` restarts the "
-            "CanyonOS API with this machine's deploy key."
+            "`canyonos deploy --api-key <key>` sets it. `canyonos serve --restart` "
+            "restarts the CanyonOS API with this machine's deploy key."
         )
     if code == DATABASE_UNAVAILABLE:
         return _database_hint(state)
@@ -202,17 +202,19 @@ def _open(state, method, path, action, data=None, headers=None, timeout=None):
     except TimeoutError:
         raise ApiError(
             f"{action} failed: the CanyonOS API at {base_url} did not answer within "
-            f"{timeout}s"
+            f"{timeout}s. Check it with `canyonos status`, then try again.",
+            code="unreachable",
         ) from None
     except OSError as e:
         reason = getattr(e, "reason", e)
         hint = (
-            ""
+            "Check it with `canyonos status`, then try again."
             if _api_elsewhere(state)
             else "Run `canyonos deploy` or `canyonos serve` to start it."
         )
         raise ApiError(
-            f"Could not reach the CanyonOS API at {base_url}: {reason}. {hint}".strip()
+            f"Could not reach the CanyonOS API at {base_url}: {reason}. {hint}",
+            code="unreachable",
         ) from None
 
 
@@ -607,7 +609,7 @@ def test_queries(state):
 
 
 def deploy_health(state):
-    """Return the health of the running deploy for `canyonos doctor`: `ok`, and under
+    """Return the health of the running deploy for `canyonos status`: `ok`, and under
     `checks` each part of it with its `name`, `ok`, `detail` and `fix`; raise ApiError
     when the API can't say, including when no deploy runs."""
     return _request(state, "GET", _group_path(state, "/health"), "Health check")

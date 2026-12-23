@@ -216,6 +216,8 @@ def run_validate(root=None, as_json=False):
                 ui.write(
                     json.dumps(
                         {
+                            "ok": False,
+                            "code": "failed",
                             "root": os.path.abspath(root),
                             "errors": None,
                             "error": str(e),
@@ -233,6 +235,8 @@ def run_validate(root=None, as_json=False):
             ui.write(
                 json.dumps(
                     {
+                        "ok": not findings,
+                        "code": "workflow_invalid" if findings else None,
                         "root": os.path.abspath(root),
                         "errors": len(findings),
                         "findings": findings,

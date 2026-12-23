@@ -1,9 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""`canyonos cluster up` and `down`: a local cluster for `target: kubernetes` from the
-released CLI alone: kind, or with `--k3d` the one the platform's local stack shares.
-`up` installs CanyonOS from this CLI's release chart, with Helm in a container."""
+"""`canyonos provision local` and `provision teardown local`: a local cluster for
+`target: kubernetes` from the released CLI alone: kind, or with `--k3d` the one the
+platform's local stack shares, with CanyonOS from this CLI's release chart."""
 
 import json
 import os
@@ -16,13 +16,14 @@ from pathlib import Path
 import yaml
 
 from canyonos import env, ui
+from canyonos.errors import CommandError
 from canyonos.forwards import close_forwards_to
 from canyonos.kubectl import ADMIN_ACCOUNT, kubectl
 
-# Default `kubernetes:` block for `canyonos cluster up`'s cluster; not an org namespace.
+# Default `kubernetes:` block for `canyonos provision local`'s cluster; not an org namespace.
 LOCAL_KUBERNETES = {"namespace": "canyonos-local-dev", "registry": "localhost:5001"}
 CLUSTER_ENV = "CANYONOS_KIND_CLUSTER"
-# What makes the cluster: kind by default, k3d with `cluster up --k3d`.
+# What makes the cluster: kind by default, k3d with `provision local --k3d`.
 KIND, K3D = "kind", "k3d"
 ENGINES = (KIND, K3D)
 # The same Kubernetes release as NODE_IMAGE.
@@ -174,7 +175,10 @@ def _run(argv, *, input_text=None, timeout=600, what=None):
             timeout=timeout,
         )
     except FileNotFoundError:
-        raise RuntimeError(f"{argv[0]} is not installed or not on PATH") from None
+        raise CommandError(
+            f"{argv[0]} is not installed or not on PATH: {TOOL_HINTS[argv[0]]}",
+            "tool_missing",
+        ) from None
     except subprocess.TimeoutExpired:
         raise RuntimeError(f"{what or argv[0]} timed out after {timeout}s") from None
     if result.returncode:
@@ -200,7 +204,7 @@ def _require_tools(engine=KIND):
         try:
             subprocess.run([tool, "version"], capture_output=True, timeout=30)
         except (FileNotFoundError, subprocess.TimeoutExpired):
-            raise RuntimeError(f"{tool} is needed: {hint}") from None
+            raise CommandError(f"{tool} is needed: {hint}", "tool_missing") from None
     info = subprocess.run(
         ["docker", "info", "--format", "{{.NCPU}} {{.MemTotal}}"],
         capture_output=True,
@@ -208,7 +212,10 @@ def _require_tools(engine=KIND):
         timeout=60,
     )
     if info.returncode:
-        raise RuntimeError("Docker is not running: start Docker Desktop and try again")
+        raise CommandError(
+            "Docker is not running: start Docker Desktop and try again",
+            "docker_unavailable",
+        )
     cpus, memory = (int(n) for n in info.stdout.split())
     if cpus < MIN_CPUS or memory // 2**20 < MIN_MEMORY_MIB:
         ui.warn(
@@ -259,10 +266,10 @@ def _ensure_registry(engine=KIND, name=None):
         raise RuntimeError(
             f"localhost:{REGISTRY_PORT} is taken by the container {holder}. "
             + (
-                "It's k3d's registry: make the cluster with canyonos cluster up --k3d, "
+                "It's k3d's registry: make the cluster with canyonos provision local --k3d, "
                 "or remove it first."
                 if holder.startswith("k3d-")
-                else "It's kind's registry: canyonos cluster down --all removes it."
+                else "It's kind's registry: canyonos provision teardown local --all removes it."
                 if holder == REGISTRY_NAME
                 else "Stop it, then try again."
             )
@@ -299,7 +306,10 @@ def _keep_cluster(engine, name, workers):
         )
     ui.say(f"Cluster {name} already exists, with {have} worker(s)")
     if workers is not None and have != workers:
-        ui.hint("--workers applies to a new cluster: canyonos cluster down, then up")
+        ui.hint(
+            "--workers applies to a new cluster: run canyonos provision teardown local "
+            "first"
+        )
 
 
 def _create_cluster(name, workers):
@@ -526,7 +536,7 @@ def _wait_until_made(k, namespace, resource, timeout=300):
         if time.monotonic() > deadline:
             raise RuntimeError(
                 f"The cluster didn't make {resource} in {namespace} within {timeout}s: "
-                "run canyonos cluster up again"
+                "run canyonos provision local again"
             )
         time.sleep(2)
 
@@ -559,23 +569,23 @@ def _install_canyonos(engine, name, version):
         )  # fmt: skip
 
 
-def run_cluster_up(workers=None, engine=KIND):
-    """Run `canyonos cluster up`: the local registry, the cluster (kind, or k3d with
-    `engine`) and CanyonOS of this CLI's release on it, ready to deploy to. Safe to
+def provision(answers):
+    """Run `canyonos provision local`: the local registry, the cluster (kind, or k3d with
+    `answers.k3d`) and CanyonOS of this CLI's release on it, ready to deploy to. Safe to
     re-run: what exists is kept, and CanyonOS is upgraded to this CLI's release."""
+    workers, engine = answers.workers, K3D if answers.k3d else KIND
     if env.is_development:
         raise RuntimeError(
             "This CLI runs from a checkout: run scripts/kind/up.sh there, which installs "
-            "CanyonOS built from it (cluster up installs a published release)."
+            "CanyonOS built from it (this installs a published release)."
         )
     if workers is not None and workers < 1:
-        raise RuntimeError("--workers takes 1 or more")
+        raise CommandError("--workers takes 1 or more", "invalid_input")
     name, version = cluster_name(), env.VERSION
     other = K3D if engine == KIND else KIND
     if shutil.which(other) and name in _clusters(other):
         raise RuntimeError(
-            f"A {other} cluster {name} is already here: canyonos cluster down, then "
-            f"cluster up{' --k3d' if engine == K3D else ''}."
+            f"A {other} cluster {name} is already here: run canyonos provision teardown local first."
         )
     _require_tools(engine)
     with ui.status(f"Starting the local registry on localhost:{REGISTRY_PORT}..."):
@@ -631,19 +641,25 @@ def run_cluster_up(workers=None, engine=KIND):
     ui.say(
         "Deploy to it: set `target: kubernetes` and a `kubernetes:` section in the "
         "workflow group's workflow_group.yaml, then run canyonos deploy <workflow "
-        "folder>..., and canyonos serve for the dashboard. canyonos cluster down removes "
-        "the cluster."
+        "folder>..., and canyonos serve for the dashboard. canyonos provision teardown "
+        "local removes the cluster."
     )
     return True
 
 
-def run_cluster_down(remove_registry=False):
-    """Run `canyonos cluster down`: delete the local cluster, made by kind or k3d, and
-    with `remove_registry` the registry container and the images in it."""
+def teardown(answers):
+    """Run `canyonos provision teardown local`: delete the local cluster, made by kind or
+    k3d, and with `answers.all` the registry container and the images in it.
+    `answers.dry_run` only reports what would be deleted."""
+    dry_run = answers.dry_run
     name = cluster_name()
     deleted = False
     for engine in ENGINES:
         if not shutil.which(engine) or name not in _clusters(engine):
+            continue
+        if dry_run:
+            ui.would_remove(f"{engine} cluster {name} and every workflow group on it")
+            deleted = True
             continue
         with ui.status(f"Deleting the {engine} cluster {name}..."):
             if engine == KIND:
@@ -660,8 +676,15 @@ def run_cluster_down(remove_registry=False):
         deleted = True
     if not deleted:
         ui.say(f"No kind or k3d cluster {name}")
-    if remove_registry:
+    if answers.all:
         for registry in (REGISTRY_NAME, registry_name(K3D, name)):
+            if dry_run:
+                found = subprocess.run(
+                    ["docker", "container", "inspect", registry], capture_output=True
+                )
+                if found.returncode == 0:
+                    ui.would_remove(f"registry {registry} and the images in it")
+                continue
             removed = subprocess.run(
                 ["docker", "rm", "-f", registry], capture_output=True
             )

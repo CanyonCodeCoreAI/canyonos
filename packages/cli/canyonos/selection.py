@@ -12,6 +12,7 @@ from dataclasses import dataclass
 
 from canyonos import deployment, records, ui
 from canyonos.constants import DEPLOYMENT_CONFIG, deployment_config_path, read_config
+from canyonos.errors import CommandError
 from canyonos.init import load_state
 from canyonos.usage.consent import is_interactive
 from utils.tui import multi_select_menu
@@ -68,7 +69,7 @@ def recorded_deployments():
 class Choice:
     """The workflow groups a command acts on. `confirmed` when the user named or ticked
     them, rather than they being the only candidate; `ok` is False when a ref failed,
-    the choice was cancelled, or there was no terminal to ask in."""
+    or the choice was cancelled."""
 
     deployments: list[Deployment]
     confirmed: bool
@@ -88,7 +89,8 @@ def current_deployment():
 def _resolve(refs, candidates):
     """The candidates `refs` name, as Docker resolves a container: a full ID, name or
     folder name first, else the start of an ID. A ref matching no candidate or
-    several is reported. Returns the named candidates, and False when a ref failed."""
+    several raises, or among several refs is reported. Returns the named candidates,
+    and False when a ref failed."""
     chosen, resolved = [], True
     for ref in dict.fromkeys(refs):
         matches = [p for p in candidates if p.named(ref)] or [
@@ -98,36 +100,42 @@ def _resolve(refs, candidates):
             if matches[0] not in chosen:
                 chosen.append(matches[0])
             continue
-        resolved = False
         if not matches:
-            ui.fail(
-                f"No workflow group is named `{ref}` or has an ID starting with it."
+            error = CommandError(
+                f"No workflow group is named `{ref}` or has an ID starting with it. "
+                "See them with `canyonos list`.",
+                "not_found",
             )
         else:
-            ui.fail(
+            error = CommandError(
                 f"`{ref}` matches {len(matches)} workflow groups; name one by its ID:\n- "
-                + "\n- ".join(f"{p.id or p.name} · {p.label}" for p in matches)
+                + "\n- ".join(f"{p.id or p.name} · {p.label}" for p in matches),
+                "ambiguous",
             )
+        if len(refs) == 1:
+            raise error
+        resolved = False
+        ui.fail(error)
     return chosen, resolved
 
 
 def choose(command, refs, candidates):
     """The `Choice` of candidates `canyonos <command>` acts on: those `refs` name, else
     the only one, else those ticked in a menu, where the current folder's workflow group
-    starts ticked."""
+    starts ticked. Raises when there is no terminal to ask in."""
     if refs:
         chosen, resolved = _resolve(refs, candidates)
         return Choice(chosen, True, resolved)
     if len(candidates) <= 1:
         return Choice(candidates, False, True)
     if not is_interactive():
-        ui.fail(
+        raise CommandError(
             f"`canyonos {command}` can act on {len(candidates)} workflow groups, and there "
             "is no terminal to ask which:\n- "
             + "\n- ".join(f"{p.id or p.name} · {p.label}" for p in candidates)
+            + f"\nName the ones to {command}: `canyonos {command} <name or ID>...`.",
+            "needs_terminal",
         )
-        ui.hint(f"Name the ones to {command}: `canyonos {command} <name or ID>...`.")
-        return Choice([], False, False)
     here = records.matching_cwd()
     chosen = multi_select_menu(
         [(p, p.label) for p in candidates],

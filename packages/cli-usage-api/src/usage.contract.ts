@@ -10,7 +10,7 @@ import { z } from 'zod';
 
 /**
  * The `canyonos` commands whose outcome is reported: the ones that act on an app or its
- * workflow. Help, version, `status`, `logs`, `config`, `doctor` and the consent commands only
+ * workflow. Help, version, `status`, `logs`, `config` and the consent commands only
  * show or set local state, so they are never reported.
  */
 export const REPORTED_COMMANDS = [
@@ -18,12 +18,14 @@ export const REPORTED_COMMANDS = [
   'convert',
   'validate',
   'deploy',
-  'test',
+  'query',
   'serve',
   'stop',
   'clean',
-  // Events from before `build` was renamed `convert`, and `quit` folded into `stop`.
+  // Events from before `build` was renamed `convert`, `test` renamed `query`, and `quit`
+  // folded into `stop`.
   'build',
+  'test',
   'quit',
 ] as const;
 

@@ -42,7 +42,7 @@ def set_quiet(quiet):
 @contextmanager
 def to_stderr():
     """Show the block's messages on stderr, so stdout carries only what `result`
-    writes, such as the sign-in link `canyonos dashboard` prints."""
+    writes, such as the sign-in link `canyonos serve` prints."""
     global _messages
     _messages = err_console
     try:
@@ -100,6 +100,20 @@ def fail(message):
     """Show an error message on stderr, marked with a red ✗, and keep it in `failures`."""
     failures.append(str(message))
     _emit(message, "bold red", "✗", err_console)
+
+
+def would_remove(what):
+    """Show one thing `--dry-run` found that the command would remove, and list it under
+    `would_remove` in the `--json` result."""
+    json_result.setdefault("would_remove", []).append(what)
+    say(f"Would remove {what}")
+
+
+def would_change(what):
+    """Show one thing `--dry-run` found that `deploy` or `sync` would do, and list it
+    under `would_change` in the `--json` result."""
+    json_result.setdefault("would_change", []).append(what)
+    say(f"Would {what}")
 
 
 def root_cause(message):

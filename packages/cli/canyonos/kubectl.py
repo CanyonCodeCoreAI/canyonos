@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""kubectl on the current context, for the Kubernetes target, `canyonos cluster` and
-`canyonos provision`: one command, a port-forward kept up, and the admin sign-in."""
+"""kubectl on the current context, for the Kubernetes target and `canyonos
+provision`: one command, a port-forward kept up, and the admin sign-in."""
 
 import contextlib
 import subprocess
@@ -54,7 +54,8 @@ def kubectl(args, *, input_text=None, check=True, timeout=120):
         )
     except FileNotFoundError:
         raise CommandError(
-            "kubectl is not installed or not on PATH: https://kubernetes.io/docs/tasks/tools/"
+            "kubectl is not installed or not on PATH: https://kubernetes.io/docs/tasks/tools/",
+            "tool_missing",
         ) from None
     if check and result.returncode:
         raise CommandError(

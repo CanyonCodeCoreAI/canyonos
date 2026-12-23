@@ -7,6 +7,12 @@ deploy here goes through, and the dashboard's web app, which a deploy also start
 unless --serve is set to false.
 """
 
+import json
+import sys
+import urllib.request
+import webbrowser
+from urllib.parse import quote
+
 from canyonos import env, ui
 from canyonos.api import (
     ApiError,
@@ -15,10 +21,12 @@ from canyonos.api import (
     probe,
     workflow_group_status,
 )
-from canyonos.auth import hash_api_key
+from canyonos.auth import group_api_key, hash_api_key
 from canyonos.constants import dashboard_port, deployment_config_path
 from canyonos.docker_cmd import DOCKER_QUICK_TIMEOUT, run_docker
 from canyonos.init import docker_env, load_state
+from canyonos.os_support import is_terminal
+from canyonos.targets import target
 from .registration import RegistrationError, register_workflows
 from .stack import (
     API_SERVICES,
@@ -47,7 +55,7 @@ def register_with_api(state: dict, *, required: bool = False) -> None:
         if required:
             raise RuntimeError(
                 f"Could not register this workflow group with the CanyonOS API: {e}. "
-                "Its status and `canyonos curl` read it through the API; fix "
+                "Its status and `canyonos query` read it through the API; fix "
                 "that and run `canyonos deploy` again."
             ) from None
         ui.warn(f"The CanyonOS API won't show this workflow group: {e}")
@@ -57,7 +65,7 @@ def register_with_api(state: dict, *, required: bool = False) -> None:
     ui.ok(f"Registered {names} with the CanyonOS API")
 
 
-def _register_running_workflows() -> None:
+def register_running_workflows() -> None:
     """Register this folder's running workflow group with the CanyonOS API again, for
     `canyonos serve`, whose new API container must rejoin its network. Does nothing
     without a readable deploy state or a running deploy."""
@@ -223,17 +231,59 @@ def start_api_if_down(state: dict) -> None:
         ui.warn(str(e))
 
 
-def run_serve() -> int:
-    """Run `canyonos serve`: start the CanyonOS API in a new container, with its
-    database and the dashboard, register this folder's running deploy, and show
-    the dashboard's URL in the terminal. Returns 0 or 1."""
-    result = serve_stack(renewed=("api",), https=api_https())
-    if not result.ok:
-        return 1
+def _requires_key(api_url: str | None) -> bool:
+    """False when the dashboard's API at `api_url` answers that it checks no API key;
+    True otherwise, also when it can't say or there is none."""
+    if api_url is None:
+        return True
+    try:
+        with urllib.request.urlopen(f"{api_url}/v1/auth/status", timeout=5) as response:
+            return (
+                json.loads(response.read()).get("api_key_required", True) is not False
+            )
+    except (OSError, ValueError, AttributeError):
+        return True
 
-    _register_running_workflows()
-    ui.ok(f"Dashboard: {result.url}")
-    return 0
+
+def _open(url: str, shown: str) -> bool:
+    """Open `url` in the browser from a terminal, saying `shown` instead of it; print
+    `url` alone on stdout when there is no terminal or no browser. Returns whether it
+    opened. `--json` gives the `dashboard_url` instead."""
+    ui.json_result["dashboard_url"] = url
+    if not ui.console.quiet and is_terminal(sys.stdout) and webbrowser.open(url):
+        ui.ok(f"Opened the dashboard: {shown}")
+        return True
+    ui.result(url)
+    return False
+
+
+def run_serve(restart: bool) -> None:
+    """Run `canyonos serve`: start the dashboard, then open it signed in with the API key
+    of the workflow group this command acts on, or show its URL and how to sign in when
+    it has no key. The key is in the URL's fragment, which the browser never sends to a
+    server."""
+    with ui.to_stderr():
+        served = target().serve(restart)
+        if served is None:
+            return
+        url, api_url = served
+        key = group_api_key()
+        requires_key = _requires_key(api_url)
+        if not requires_key or key is None:
+            _open(url, url)
+            if requires_key:
+                ui.say(
+                    "This workflow group has no API key, so sign in with the key of the "
+                    "workflow group to see: `canyonos deploy --api-key <key>` sets one"
+                )
+            return
+        opened = _open(f"{url}/login#key={quote(key, safe='')}", url)
+        ui.hint("Signed in with this workflow group's API key.")
+        if not opened:
+            ui.hint(
+                "The link above holds the API key and signs in whoever opens it: keep "
+                "it like a password."
+            )
 
 
 def run_serve_at_boot() -> int:

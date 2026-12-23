@@ -293,12 +293,12 @@ def test_a_machine_key_skips_a_workflow_group_last_deployed_with_no_key(
 
 
 def test_only_a_deploy_moves_the_machine_key(cli_case: CliCase):
-    """A command that only reads a key, `canyonos dashboard` here, leaves an older CLI's
+    """A command that only reads a key, `canyonos serve` here, leaves an older CLI's
     `~/.canyonos/api_key` where it is: the next deploy moves it into the records."""
     _deploy(cli_case)
     _machine_key_file(cli_case).write_text(f"{API_KEY}\n", encoding="utf-8")
 
-    result = cli_case.run_cli(["dashboard"], timeout=60, env=NO_DOCKER)
+    result = cli_case.run_cli(["serve"], timeout=60, env=NO_DOCKER)
 
     assert ADOPTED not in _said(result), _said(result)
     assert _machine_key_file(cli_case).exists()

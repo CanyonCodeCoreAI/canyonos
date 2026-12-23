@@ -66,4 +66,4 @@ uv run pytest tests/e2e/cases --workflow=portfolio # real deploy and query; need
 ```
 
 For controller, gateway, or Reconciler work, deploy `examples/portfolio`, query
-with `canyonos test`, and inspect the logs when the required environment exists.
+with `canyonos query`, and inspect the logs when the required environment exists.

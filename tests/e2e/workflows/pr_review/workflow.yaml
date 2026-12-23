@@ -8,7 +8,7 @@ source: examples/pr_review/pr_review
 query:
   title: Add retry
   diff: "+def retry(): ..."
-# The same pull request as `canyonos test` sends it: text, its title, then its diff.
+# The same pull request as `canyonos query` sends it: text, its title, then its diff.
 cli_query: "Add retry\n+def retry(): ..."
 calls:
   Workflow.review: 1

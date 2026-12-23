@@ -13,6 +13,7 @@ from canyonos import records, selection, ui
 from canyonos.deployment import deployments_dir
 from canyonos.api import is_running, require_state, workflow_group_status
 from canyonos.targets import target_named
+from canyonos.errors import CommandError
 
 CONTEXT_FILE = Path.home() / ".canyonos" / "context.json"
 PICK_AGAIN = (
@@ -88,9 +89,10 @@ def selected_deployment():
     for recorded in selection.recorded_deployments():
         if recorded.name == name:
             return recorded
-    raise RuntimeError(
+    raise CommandError(
         f"The selected workflow group `{name}` is no longer recorded on this machine. "
-        + PICK_AGAIN
+        + PICK_AGAIN,
+        "not_found",
     )
 
 
@@ -175,24 +177,16 @@ def _show(recorded, selected_name):
 
 
 def run_list(as_json=False, status=True):
-    """Run `canyonos list`; `as_json` prints one JSON object for scripts and the desktop
-    app, and `status` asks the CanyonOS API whether each deploy runs (on Kubernetes, a
-    port-forward each)."""
+    """Run `canyonos list`; `as_json` puts it in the `--json` result for scripts and the
+    desktop app, and `status` asks the CanyonOS API whether each deploy runs (on
+    Kubernetes, a port-forward each)."""
     recorded = selection.recorded_deployments()
     selected_name = _selected_name()
     if as_json:
-        ui.write(
-            json.dumps(
-                {
-                    "workflow_groups": [
-                        _entry(d, selected_name, status) for d in recorded
-                    ],
-                    "selected": selected_name,
-                    "records_dir": deployments_dir(),
-                },
-                indent=2,
-            )
-            + "\n"
+        ui.json_result.update(
+            workflow_groups=[_entry(d, selected_name, status) for d in recorded],
+            selected=selected_name,
+            records_dir=deployments_dir(),
         )
         return True
     _show(recorded, selected_name)
@@ -207,23 +201,19 @@ def run_list(as_json=False, status=True):
 def run_select_context(ref, clear=False):
     """Run `canyonos context --set-group`: remember the workflow group `ref` names (by
     name, folder name or ID or its start, as `stop` takes it), or forget the pick with
-    `clear`, keeping the environment. False when `ref` names none, or several."""
+    `clear`, keeping the environment. Raises when `ref` names none, or several."""
     if clear:
         _save_context("deployment", None)
         ui.ok("No workflow group is selected.")
         return True
-    if ref is None:
-        ui.fail("Name the workflow group to select, or pass --clear. " + PICK_AGAIN)
-        return False
-    choice = selection.choose("select-context", [ref], selection.recorded_deployments())
-    if not choice.ok:
-        ui.hint("See the workflow groups with `canyonos list`.")
-        return False
+    choice = selection.choose(
+        "context --set-group", [ref], selection.recorded_deployments()
+    )
     picked = choice.deployments[0]
     _save_context("deployment", picked.name)
     ui.ok(f"Selected {picked.name}")
     ui.hint(
-        "stop, clean, status, logs, test, sync, curl, config, doctor, chat and serve "
+        "stop, clean, status, logs, query, sync, config, chat and serve "
         "act on it from any folder that is no workflow group's; a name or a workflow "
         "group's folder still wins."
     )

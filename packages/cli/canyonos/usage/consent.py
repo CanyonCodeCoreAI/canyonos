@@ -3,7 +3,7 @@
 
 """Usage reporting is on by default. Before the first event is recorded, the CLI shows
 a notice saying what is sent and how to turn it off; that event waits for the next run,
-so turning reporting off at once sends nothing. `canyonos contact` changes it later."""
+so turning reporting off at once sends nothing. `canyonos usage` changes it later."""
 
 import sys
 
@@ -18,7 +18,7 @@ DOCS_URL = (
     "https://github.com/CanyonCodeCoreAI/canyonos/blob/main/docs/guides/CLI.md"
     "#usage-reporting"
 )
-DISABLE_COMMAND = "canyonos contact --usage off"
+DISABLE_COMMAND = "canyonos usage off"
 WHAT_IS_SENT = (
     "Sent: the command name, whether it succeeded, when it ran, the CLI version and "
     "a random installation id."
@@ -27,7 +27,7 @@ WHAT_IS_NEVER_SENT = (
     "Never sent: your arguments, paths, prompts, code, environment variables or "
     "credentials."
 )
-HOW_TO_CHANGE = "Change this any time with `canyonos contact`."
+HOW_TO_CHANGE = "Change this any time with `canyonos usage`."
 
 
 def is_interactive() -> bool:
@@ -76,7 +76,12 @@ def ask_usage_reporting() -> bool | None:
 
 
 def show_settings(settings: UsageSettings | None) -> None:
-    """Show in the terminal whether usage reporting is on and under which id."""
+    """Show whether usage reporting is on and under which id, in the terminal and in the
+    `--json` result."""
+    ui.json_result.update(
+        usage_reporting=settings is None or settings.usage_reporting,
+        installation_id=settings and settings.installation_id,
+    )
     if settings is None:
         ui.say("Usage reporting is on by default. Nothing has been sent yet.")
     elif settings.usage_reporting:

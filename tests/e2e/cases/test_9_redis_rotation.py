@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""`canyonos rotate-redis-password` on Docker (core's reconciler/redis_rotation.py): each
+"""`canyonos config rotate-redis-password` on Docker (core's reconciler/redis_rotation.py): each
 Redis user gets a new password while Redis keeps running, the containers that held an old
 one are replaced, the old ones stop working, and the dashboard takes its new one by
 itself. After test_9_crash, so the Redis rotated is one that started again from its ACL
@@ -94,7 +94,7 @@ def test_a_rotation_gives_every_redis_user_a_new_password(recorder, deployed):
     assert {user for _, user in held_before.values()} == {"agent", "metrics"}
 
     rotated = canyonos(
-        recorder, ["rotate-redis-password"], cwd=deployed.dir, timeout=900
+        recorder, ["config", "rotate-redis-password"], cwd=deployed.dir, timeout=900
     )
     assert rotated.code == 0, rotated.output
 
@@ -152,7 +152,7 @@ def test_a_rotation_gives_every_redis_user_a_new_password(recorder, deployed):
         running = pool.submit(
             canyonos,
             recorder,
-            ["rotate-redis-password"],
+            ["config", "rotate-redis-password"],
             cwd=deployed.dir,
             timeout=900,
         )

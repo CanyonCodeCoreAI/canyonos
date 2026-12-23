@@ -30,7 +30,7 @@ from canyonos.api import (
     request_status_url,
 )
 from canyonos.os_support import write_private_file
-from canyonos.test import _error_body, _parse_answer, _query_route, _Run
+from canyonos.query import _error_body, _parse_answer, _query_route, _Run
 from canyonos.theme import GREEN, WHITE
 from utils import tui
 

@@ -70,7 +70,8 @@ def existing_config_path():
     if not os.path.isfile(config_path):
         raise CommandError(
             "No workflow group here. Deploy one with `canyonos deploy <workflow "
-            "folder>...`, or pick one with `canyonos context --set-group <workflow group>`."
+            "folder>...`, or pick one with `canyonos context --set-group <workflow group>`.",
+            "not_found",
         )
     return config_path
 
@@ -82,9 +83,10 @@ def load_yaml(config_path, load):
         try:
             return load(f)
         except (yaml.MarkedYAMLError, MarkedYAMLError) as e:
-            raise RuntimeError(
+            raise CommandError(
                 f"{config_path} line {e.problem_mark.line + 1}: not valid YAML "
-                f"({e.problem}). Fix it and rerun."
+                f"({e.problem}). Fix it and rerun.",
+                "invalid_input",
             ) from None
 
 
@@ -160,8 +162,9 @@ def https_setting(config_path):
     touches the CanyonOS API."""
     value = read_config(config_path).get("https", False)
     if not isinstance(value, bool):
-        raise RuntimeError(
-            f"`https` in {config_path} must be true or false, not {value!r}."
+        raise CommandError(
+            f"`https` in {config_path} must be true or false, not {value!r}.",
+            "invalid_input",
         )
     return value
 

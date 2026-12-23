@@ -75,7 +75,7 @@ REFRESH_MARGIN = 2
 CLOCK_SKEW = 5
 # The PR every case sends, held here rather than read from workflow.yaml, whose query
 # the cases of other checks may reshape; TEXT_QUERY is the title-then-diff text
-# Workflow.review parses when `canyonos test` sends it.
+# Workflow.review parses when `canyonos query` sends it.
 QUERY = {"title": "Add retry", "diff": "+def retry(): ..."}
 TEXT_QUERY = f"{QUERY['title']}\n{QUERY['diff']}"
 SINCE_FORMAT = r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z"
@@ -384,14 +384,14 @@ def governed(recorder, images, tmp_path_factory):
 
 
 def test_the_query_passes_with_every_requirement_up(recorder, governed, check):
-    """The positive control, through `canyonos test` with the text form of the PR
+    """The positive control, through `canyonos query` with the text form of the PR
     that Workflow.review parses: with TestRunnerAgent up MergeAgent is admitted and
     the whole pipeline answers, the tests having read the title and the diff. It runs
     as soon as the reconciler counts every agent up, with no wait for the Local
     Controllers to re-read that, as a user's first query would."""
     call = canyonos(
         recorder,
-        ["test", TEXT_QUERY, "--json", "--timeout", str(REQUEST_TIMEOUT)],
+        ["query", TEXT_QUERY, "--json", "--timeout", str(REQUEST_TIMEOUT)],
         cwd=governed.dir,
         timeout=REQUEST_TIMEOUT + 120,
         check=False,
@@ -475,7 +475,7 @@ def test_a_root_call_whose_requirement_is_down_gets_a_403(recorder, governed):
 
     cli = canyonos(
         recorder,
-        ["test", TEXT_QUERY, "--json", "--timeout", str(REQUEST_TIMEOUT)],
+        ["query", TEXT_QUERY, "--json", "--timeout", str(REQUEST_TIMEOUT)],
         cwd=governed.dir,
         timeout=REQUEST_TIMEOUT + 120,
         check=False,

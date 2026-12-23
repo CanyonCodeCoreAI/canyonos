@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """
-Logic for `canyonos provision`: make or tear down something in a cloud account. Each
-kind has a provisioner module whose `provision()` and `teardown()` return True once
-done, False if stopped. The prompts they all share are here too.
+Logic for `canyonos provision`: make or tear down a machine or cluster to deploy with.
+Each kind has a provisioner module whose `provision(answers)` and `teardown(answers)`
+return True once done, False if stopped. The prompts they all share are here too.
 """
 
 from dataclasses import dataclass
@@ -12,13 +12,12 @@ from types import ModuleType
 from typing import Callable
 
 from canyonos import ui
+from canyonos.errors import CommandError
 from canyonos.usage.consent import is_interactive
 from utils.tui import input_line, select_menu
 
 PROVISION = "provision"
 TEAR_DOWN = "teardown"
-# The action as `canyonos provision <action>` names it, for the AWS EC2 machine.
-ACTIONS = {"aws": PROVISION, "teardown": TEAR_DOWN}
 # Tags on everything provisioned; teardown removes only what its run's ID tags.
 CREATED_BY = "canyonos provision"
 PROVISION_ID_TAG = "canyonos-provision"
@@ -63,6 +62,9 @@ class Provisioner:
     provision_detail: str
     teardown_detail: str
     load: Callable[[], ModuleType]
+    # What `canyonos provision <name>` calls it; without one, only the menus reach it.
+    name: str | None = None
+    asks_questions: bool = True
 
 
 # Imported by name, not by a string, so the release build (Nuitka) bundles them.
@@ -78,15 +80,21 @@ def _rosa_provision():
     return rosa_provision
 
 
-AWS_EC2 = Provisioner(
-    "AWS EC2 machine",
-    "Launch an EC2 machine to deploy from. Agents then run on EC2 too.",
-    "Remove a machine you provisioned, with the security group and key pair made "
-    "for it.",
-    _aws_provision,
-)
+def _local_cluster():
+    from canyonos import kubernetes_local
+
+    return kubernetes_local
+
+
 PROVISIONERS = (
-    AWS_EC2,
+    Provisioner(
+        "AWS EC2 machine",
+        "Launch an EC2 machine to deploy from. Agents then run on EC2 too.",
+        "Remove a machine you provisioned, with the security group and key pair made "
+        "for it.",
+        _aws_provision,
+        name="aws",
+    ),
     Provisioner(
         "Red Hat OpenShift on AWS (ROSA) cluster",
         "Make a ROSA cluster with CanyonOS on it, in a VPC of its own, and point "
@@ -95,50 +103,40 @@ PROVISIONERS = (
         "VPC and IAM roles.",
         _rosa_provision,
     ),
+    Provisioner(
+        "Local Kubernetes cluster",
+        "Make a cluster on this machine with kind, with CanyonOS on it.",
+        "Delete the local cluster and every workflow group on it.",
+        _local_cluster,
+        name="local",
+        asks_questions=False,
+    ),
 )
 
 
-def _choose(provisioners):
-    """Ask whether to provision or tear down, and, when there is more than one
-    provisioner, which. Returns (action, provisioner)."""
-    only = provisioners[0] if len(provisioners) == 1 else None
-    action = pick(
+def _choose_action():
+    return pick(
         [
-            (
-                PROVISION,
-                "Provision",
-                only.provision_detail
-                if only
-                else "Make a machine or cluster to deploy with.",
-            ),
+            (PROVISION, "Provision", "Make a machine or cluster to deploy with."),
             (
                 TEAR_DOWN,
                 "Tear down",
-                only.teardown_detail
-                if only
-                else "Remove one you provisioned, with what was made for it.",
+                "Remove one you provisioned, with what was made for it.",
             ),
         ],
         "What do you want to do?",
     )
-    if only:
-        return action, only
-    provisioner = pick(
+
+
+def _choose_provisioner(action):
+    making = action == PROVISION
+    return pick(
         [
-            (
-                provisioner,
-                provisioner.title,
-                provisioner.provision_detail
-                if action == PROVISION
-                else provisioner.teardown_detail,
-            )
-            for provisioner in provisioners
+            (p, p.title, p.provision_detail if making else p.teardown_detail)
+            for p in PROVISIONERS
         ],
-        "What should be provisioned?"
-        if action == PROVISION
-        else "What should be torn down?",
+        "What should be provisioned?" if making else "What should be torn down?",
     )
-    return action, provisioner
 
 
 @dataclass(frozen=True)
@@ -161,7 +159,14 @@ class Answers:
     machine: str | None = None
     # Teardown, and a run that stops partway: remove the key pairs made for the machine.
     remove_key_pair: bool = False
+    # The local cluster: its worker nodes, and whether k3d makes it instead of kind.
+    workers: int | None = None
+    k3d: bool = False
+    # Teardown: remove the local registry too.
+    all: bool = False
     yes: bool = False
+    # Teardown: only report what would be removed.
+    dry_run: bool = False
 
     @classmethod
     def from_args(cls, args):
@@ -177,38 +182,55 @@ class Answers:
                     "key_pair",
                     "role",
                     "machine",
+                    "workers",
                 )
             },
             remove_key_pair=bool(getattr(args, "remove_key_pair", False)),
+            k3d=bool(getattr(args, "k3d", False)),
+            all=bool(getattr(args, "all", False)),
             yes=bool(getattr(args, "yes", False) or getattr(args, "json", False)),
+            dry_run=bool(getattr(args, "dry_run", False)),
         )
 
 
-def run_provision(args=None):
-    """Run `canyonos provision`: without an action, asks what to provision or tear
-    down; `aws` and `teardown` act on the AWS EC2 machine. Flags skip their questions,
-    --yes (or --json) skips all. Returns True once done, False if it stopped."""
+def run_provision(args):
+    """Run `canyonos provision`: make what `args.what` names, or with `teardown` remove
+    what `args.torn_down` names, asking for what is left out unless --yes (or --json).
+    Returns True once done, False if it stopped."""
     answers = Answers.from_args(args)
-    action = ACTIONS.get(getattr(args, "action", None) or "")
-    if answers.yes and action is None:
-        ui.fail(
-            "Say what to provision: `canyonos provision aws --yes` or "
-            "`canyonos provision teardown --yes`."
+    action = {None: None, "teardown": TEAR_DOWN}.get(args.what, PROVISION)
+    name = args.torn_down if action == TEAR_DOWN else args.what
+    provisioner = next((p for p in PROVISIONERS if name and p.name == name), None)
+    if provisioner is None and answers.yes:
+        raise CommandError(
+            "Name what to tear down: `canyonos provision teardown aws` or "
+            "`canyonos provision teardown local`."
+            if action == TEAR_DOWN
+            else "Say what to provision: `canyonos provision aws`, `canyonos provision "
+            "local` or `canyonos provision teardown <aws|local>`.",
+            "invalid_input",
         )
-        return False
-    if not answers.yes and not is_interactive():
-        ui.fail(
+    if (
+        (provisioner is None or provisioner.asks_questions)
+        and not answers.yes
+        and not is_interactive()
+    ):
+        raise CommandError(
             "`canyonos provision` asks questions, so it needs a terminal. To run it "
-            "without one, pass `aws` or `teardown` and --yes."
+            "without one, pass `aws`, `local` or `teardown <aws|local>`, and --yes.",
+            "needs_terminal",
         )
+    try:
+        action = action or _choose_action()
+        provisioner = provisioner or _choose_provisioner(action)
+    except Cancelled:
+        ui.say("Nothing provisioned.")
         return False
-    provisioner = AWS_EC2
-    if action is None:
-        try:
-            action, provisioner = _choose(PROVISIONERS)
-        except Cancelled:
-            ui.say("Nothing provisioned.")
-            return False
+    if answers.dry_run and action == PROVISION:
+        raise CommandError(
+            "--dry-run only works when tearing down: "
+            "`canyonos provision teardown --dry-run`.",
+            "invalid_input",
+        )
     module = provisioner.load()
-    run = module.provision if action == PROVISION else module.teardown
-    return run(answers) if provisioner is AWS_EC2 else run()
+    return (module.teardown if action == TEAR_DOWN else module.provision)(answers)

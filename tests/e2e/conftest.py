@@ -5,7 +5,7 @@
 `--workflow`: it is staged, the images are built from this checkout, it is deployed
 once and sent its test query, and cases only assert. `scenarios/` need no
 `--workflow`: each stages and deploys what it needs. A failing case gets its calls,
-the doctor output and container logs written under the artifacts directory."""
+the status output and container logs written under the artifacts directory."""
 
 from __future__ import annotations
 
@@ -333,7 +333,7 @@ def pytest_runtest_setup(item):
 
 
 def _workspaces_of(item, start: int) -> list[Path]:
-    """The workflow group folders a failing case's doctor runs in: those staged since
+    """The workflow group folders a failing case's status runs in: those staged since
     its calls started, else the session's staged workflow (cases only). A scenario
     whose workflow an earlier scenario's fixture staged gets none."""
     staged = session_recorder(item.session).staged_since(start)
@@ -342,9 +342,9 @@ def _workspaces_of(item, start: int) -> list[Path]:
 
 
 def _write_trace(item, report, slug: str, start: int) -> None:
-    """Write the calls from `start` on, the failure, `canyonos doctor` output from
+    """Write the calls from `start` on, the failure, `canyonos status` output from
     each workflow group folder `_workspaces_of` names and container logs under
-    traces/<slug>; leave an existing trace as it is. A failing doctor or log step
+    traces/<slug>; leave an existing trace as it is. A failing status or log step
     goes to trace_error.txt so the case's own failure still shows."""
     recorder = session_recorder(item.session)
     directory = item.session.e2e_artifacts / "traces" / slug
@@ -355,15 +355,15 @@ def _write_trace(item, report, slug: str, start: int) -> None:
     recorder.dump(directory / "calls.jsonl", start=start)
     (directory / "longrepr.txt").write_text(report.longreprtext)
     try:
-        doctors = []
+        statuses = []
         for workspace in _workspaces_of(item, start):
             if workspace.is_dir():
-                doctor = canyonos(
-                    recorder, ["doctor"], cwd=workspace, check=False, timeout=120
+                status = canyonos(
+                    recorder, ["status"], cwd=workspace, check=False, timeout=120
                 )
-                doctors.append(f"## {workspace.name}\n{doctor.output}")
-        if doctors:
-            (directory / "doctor.txt").write_text("\n".join(doctors))
+                statuses.append(f"## {workspace.name}\n{status.output}")
+        if statuses:
+            (directory / "status.txt").write_text("\n".join(statuses))
         collect_container_logs(recorder, directory / "containers")
     except Exception:  # noqa: BLE001
         (directory / "trace_error.txt").write_text(traceback.format_exc())

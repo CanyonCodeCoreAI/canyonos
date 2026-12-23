@@ -14,6 +14,7 @@ import urllib.request
 
 from canyonos import deployment, env, ui
 from canyonos.constants import CANYON_DIR
+from canyonos.errors import CommandError
 from canyonos.os_support import is_terminal
 from canyonos.validate import UNCHECKED, run_validate
 from utils.tui import can_prompt, select_menu
@@ -364,38 +365,43 @@ FETCH_STRATEGIES = (
 
 def _install_skill(dest, source=SKILL_SOURCE):
     """Install the skill into `dest` from `source` -- an existing directory to
-    copy, otherwise a git ref to fetch. Returns True on success."""
+    copy, otherwise a git ref to fetch. Raises when it can't."""
     # Not `isdir` alone: a workflow may have a folder named like the production ref.
     if source != SKILL_REF and os.path.isdir(source):
         try:
             _copy_from_directory(source, dest)
         except OSError as error:
-            ui.fail(f"Could not copy the CanyonOS skill from {source} to {dest}.")
-            ui.hint(str(error))
-            return False
+            raise CommandError(
+                f"Could not copy the CanyonOS skill from {source} to {dest}: {error}"
+            ) from None
         ui.ok(f"Copied the CanyonOS skill from {source}.")
-        return True
+        return
 
     for name, fetch in FETCH_STRATEGIES:
         try:
             if fetch(dest, source):
                 _pin_doc_links(dest, source)
                 ui.ok(f"Fetched the CanyonOS skill via {name}.")
-                return True
+                return
         except OSError:
             pass
         ui.hint(f"{name} fetch unavailable, trying the next option...")
 
-    ui.fail(f"Could not fetch the CanyonOS skill from {_tree_url(source)}.")
-    ui.hint("Install git, or check network access, then run `canyonos convert` again.")
-    return False
+    raise CommandError(
+        f"Could not fetch the CanyonOS skill from {_tree_url(source)}. Install git, or "
+        "check network access, then run `canyonos convert` again.",
+        "unreachable",
+    )
 
 
-def _launch_agent(agent: str, prompt: str, log_path: str | None) -> int | None:
+def _launch_agent(agent: str, prompt: str, log_path: str | None) -> int:
     spec = AGENTS[agent]
     if not shutil.which(spec["cli"]):
-        ui.fail(f"`{spec['cli']}` not found on PATH; install {spec['label']} first.")
-        return None
+        raise CommandError(
+            f"`{spec['cli']}` not found on PATH; install {spec['label']} first, or pick "
+            "another agent with --agent.",
+            "tool_missing",
+        )
 
     if log_path:
         prompt += UNATTENDED_NOTE
@@ -421,7 +427,10 @@ def _report_port() -> bool:
         ui.fail(f"Conversion unverified: {CANYON_DIR}/ could not be validated.")
         return False
 
-    ui.fail(f"Conversion incomplete: {CANYON_DIR}/ did not pass validation.")
+    ui.fail(
+        f"Conversion incomplete: {CANYON_DIR}/ did not pass validation. See why with "
+        f"`canyonos validate {CANYON_DIR}`, then run `canyonos convert` again."
+    )
     return False
 
 
@@ -431,13 +440,14 @@ def run_convert(
     yes: bool = False,
     install_only: bool = False,
 ) -> bool:
-    if not yes and (agent is None or scope is None) and not can_prompt():
-        ui.fail("`canyonos convert` needs a terminal for the agent and scope menus.")
-        ui.hint(
+    can_ask = can_prompt() and not ui.console.quiet
+    if not yes and (agent is None or scope is None) and not can_ask:
+        raise CommandError(
+            "`canyonos convert` needs a terminal for the agent and scope menus. "
             f"Re-run with --agent {DEFAULT_AGENT} --scope {DEFAULT_SCOPE}, "
-            "or with -y to take those defaults."
+            "or with -y to take those defaults.",
+            "needs_terminal",
         )
-        return False
 
     if agent is None:
         agent = DEFAULT_AGENT if yes else _prompt_agent()
@@ -454,14 +464,20 @@ def run_convert(
     spec = AGENTS[agent]
     dest = spec["skill_dirs"][scope]
     ui.say(f"Installing CanyonOS skill for {spec['label']} into {dest}...")
-    if not _install_skill(dest):
-        return False
+    _install_skill(dest)
+    ui.json_result.update(agent=agent, skill=dest)
     if install_only:
         ui.ok(f"{spec['label']} can use the skill in {dest} to convert this workflow.")
         return True
 
-    # The agent's TUI needs stdin and stdout; without both, or with -y, run unattended.
-    attended = not yes and is_terminal(sys.stdin) and is_terminal(sys.stdout)
+    # The agent's TUI needs stdin and stdout; without both, or with -y or --json, run
+    # unattended.
+    attended = (
+        not yes
+        and not ui.console.quiet
+        and is_terminal(sys.stdin)
+        and is_terminal(sys.stdout)
+    )
     log_path = (
         None
         if attended
@@ -472,9 +488,8 @@ def run_convert(
         )
     )
     ui.say(f"Launching {spec['label']}...")
+    ui.json_result["log"] = log_path
     status = _launch_agent(agent, CONVERT_PROMPT, log_path)
-    if status is None:
-        return False
     if status != 0:
         ui.fail(f"Conversion incomplete: {spec['label']} exited with status {status}.")
     elif _report_port():

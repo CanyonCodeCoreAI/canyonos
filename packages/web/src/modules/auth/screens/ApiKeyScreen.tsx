@@ -91,7 +91,7 @@ export function ApiKeyScreen() {
 function HelpLink() {
   return (
     <>
-      Or run <code className="font-mono">canyonos dashboard</code> on that machine to open this page
+      Or run <code className="font-mono">canyonos serve</code> on that machine to open this page
       signed in.
     </>
   );

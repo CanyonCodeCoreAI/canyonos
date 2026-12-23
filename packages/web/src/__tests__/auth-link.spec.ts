@@ -13,7 +13,7 @@ import {
   WORKFLOW,
 } from './helpers/session';
 
-/** The link `canyonos dashboard` opens: the key rides percent-encoded in the fragment. */
+/** The link `canyonos serve` opens: the key rides percent-encoded in the fragment. */
 const signInLink = (apiKey: string, path = '/login') => `${path}#key=${encodeURIComponent(apiKey)}`;
 
 /** What a server received of each URL the page requested: all but the fragment. */

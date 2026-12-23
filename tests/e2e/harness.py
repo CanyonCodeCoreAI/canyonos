@@ -767,7 +767,7 @@ def query_for(workflow, workspace: Path):
 
 
 def as_argument(endpoint: Endpoint, query) -> str:
-    """The query as `canyonos test` takes it on the command line. The CLI sends the
+    """The query as `canyonos query` takes it on the command line. The CLI sends the
     text as every argument, so a query that is not a string goes as the JSON request
     body, `{"<first argument>": query}`, which the workflow reads back from the
     text."""

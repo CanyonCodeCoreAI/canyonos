@@ -27,7 +27,8 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 from canyonos import session as session_store
 from canyonos import ui
 from canyonos.env import VERSION
-from canyonos.platform import PlatformError, fetch_config, platform_url
+from canyonos.errors import CommandError
+from canyonos.platform import fetch_config, platform_url
 
 DEFAULT_ISSUER = "https://auth.canyonos.ai/realms/canyonos"
 DEFAULT_CLIENT_ID = "canyonos-app"
@@ -58,14 +59,14 @@ class _Endpoints:
     revocation: str | None
 
 
-class _SignInFailed(Exception):
-    """A sign-in step failed; the message says why, for the terminal."""
+class _SignInFailed(CommandError):
+    """A sign-in step failed; the message says why and what to do."""
 
 
 def _failure(error: str, description: str | None) -> str:
     if description:
-        return f"Sign-in failed: {error}: {description}"
-    return f"Sign-in failed: {error}"
+        return f"Sign-in failed: {error}: {description}. {RUN_AGAIN}"
+    return f"Sign-in failed: {error}. {RUN_AGAIN}"
 
 
 def _unreachable(issuer: str, error: Exception) -> _SignInFailed:
@@ -75,7 +76,11 @@ def _unreachable(issuer: str, error: Exception) -> _SignInFailed:
         reason = str(error.reason)
     else:
         reason = str(error)
-    return _SignInFailed(f"Could not reach the sign-in server at {issuer}: {reason}")
+    return _SignInFailed(
+        f"Could not reach the sign-in server at {issuer}: {reason}. Check the address "
+        f"and your network. {RUN_AGAIN}",
+        "unreachable",
+    )
 
 
 def _request(url: str, form: dict | None = None) -> urllib.request.Request:
@@ -430,11 +435,7 @@ def run_login(
     issuer = issuer or os.environ.get(ISSUER_ENV)
     client_id = client_id or os.environ.get(CLIENT_ID_ENV)
     if not issuer:
-        try:
-            config = fetch_config(platform)
-        except PlatformError as error:
-            ui.fail(str(error))
-            return False
+        config = fetch_config(platform)
         issuer = config.issuer
         if not client_id and config.app_client_id:
             client_id = config.app_client_id
@@ -445,12 +446,9 @@ def run_login(
             )
     issuer = issuer.rstrip("/")
     client_id = client_id or DEFAULT_CLIENT_ID
-    try:
-        session = _sign_in(issuer, client_id, platform, device)
-    except _SignInFailed as failure:
-        ui.fail(failure)
-        return False
+    session = _sign_in(issuer, client_id, platform, device)
     username = _username(session)
+    ui.json_result.update(username=username, platform=platform)
     ui.ok(f"Logged in as {username}." if username else "Logged in.")
     ui.note(
         f"Session saved to {session_store.session_path()}, shared with the CanyonOS "

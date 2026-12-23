@@ -19,7 +19,7 @@
 #   - `deploy` refuses two agents whose images get one name on Kubernetes (`HelloAgent` and
 #     `_HelloAgent`), naming both;
 #   - a workflow call through the CanyonOS API needs the workflow group's API key: none
-#     is 401 auth.missing_key, another one 401 auth.invalid_key, `canyonos test` sends
+#     is 401 auth.missing_key, another one 401 auth.invalid_key, `canyonos query` sends
 #     the key and never shows it, and a deploy with a new key refuses the old one;
 #   - one workflow group runs per namespace: another one, from another folder or from
 #     one of the same name, is refused before anything of it is written, stopping it
@@ -28,7 +28,7 @@
 #   - the deploy forwards the CanyonOS API to 127.0.0.1:8080, calls reach the workflow
 #     again once its agent's pod is replaced, and `canyonos serve` keeps the
 #     dashboard on 8081 and returns, and another project's serve keeps it there;
-#   - `doctor` and `status` fail when the cluster cannot be reached, `status --json`
+#   - `status` fails when the cluster cannot be reached, `status --json`
 #     still prints its report, and `stop` still closes the forwards;
 #   - every agent image is named as any registry takes it, OpenShift's included (one
 #     separator at a time: <group>-<workflow>.<agent>);
@@ -50,7 +50,7 @@
 #   - the project's Redis and a replica's gRPC refuse a plaintext client, a TLS client
 #     with no certificate and one another CA signed, and take the project's client
 #     certificate, so the requests and the API's reads above went over mutual TLS;
-#   - `canyonos rotate-redis-password` moves every pod to a new Redis password without
+#   - `canyonos config rotate-redis-password` moves every pod to a new Redis password without
 #     restarting Redis, the old password stops working, `status` reports it rotated, and
 #     requests still work;
 #   - a call fails with an error within a minute when the agent replica running it
@@ -372,7 +372,6 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
   canyonos status || fail "status"
   canyonos status --json | python -c 'import sys, json; json.load(sys.stdin)' \
     || fail "status --json is not JSON"
-  canyonos doctor || fail "doctor"
   canyonos logs --no-follow --tail 5 >/dev/null || fail "logs"
   # A replica is named <agent>-<8 hex>, from its pod's UID, as on Docker; logs take it too.
   replica="$(canyonos logs "${workflow}.HelloAgent" --no-follow --tail 1 --json \
@@ -653,9 +652,9 @@ EOF
   [ "$(first)" = "${before}" ] || fail "the first workflow group changed: ${before} -> $(first)"
   requests || fail "requests after the second workflow group stopped"
 
-  log "canyonos test sends the workflow group's API key and never shows it"
-  said="$(canyonos test 2>&1)" || fail "canyonos test: ${said}"
-  echo "${said}" | grep -qF "${api_key}" && fail "canyonos test showed the API key: ${said}"
+  log "canyonos query sends the workflow group's API key and never shows it"
+  said="$(canyonos query 2>&1)" || fail "canyonos query: ${said}"
+  echo "${said}" | grep -qF "${api_key}" && fail "canyonos query showed the API key: ${said}"
 
   log "The CanyonOS API lists the project, reads its Redis and receives its telemetry"
   for _ in $(seq 30); do
@@ -846,7 +845,7 @@ print((status["last_apply"] or {}).get("action"))'
   redis_before="$(redis_pod)"
   declare -A old_password
   for user in ${users}; do old_password[${user}]="$(password "${user}")"; done
-  canyonos rotate-redis-password || fail "rotate-redis-password"
+  canyonos config rotate-redis-password || fail "rotate-redis-password"
   rotated_at="$(date +%s)"
   rotation="$(canyonos status --json | python -c 'import sys, json; print(json.load(sys.stdin)["redis_password_rotation"]["state"])')"
   [ "${rotation}" = rotated ] || fail "status reports the rotation ${rotation}"
@@ -909,7 +908,7 @@ print((status["last_apply"] or {}).get("action"))'
   echo "${said}" | grep -q "127.0.0.1:8081" || fail "serve moved the running dashboard: ${said}"
   curl -sf -m 5 -o /dev/null http://127.0.0.1:8081/ || fail "the dashboard left 127.0.0.1:8081"
 
-  log "doctor and status fail when the cluster cannot be reached"
+  log "status fails when the cluster cannot be reached"
   cat > /tmp/nowhere <<EOF
 apiVersion: v1
 kind: Config
@@ -918,7 +917,6 @@ users: [{name: nobody, user: {token: none}}]
 contexts: [{name: nowhere, context: {cluster: nowhere, user: nobody, namespace: ${NS}}}]
 current-context: nowhere
 EOF
-  if canyonos_in /tmp/nowhere /hw doctor; then fail "doctor passed with no cluster to reach"; fi
   said="$(canyonos_in /tmp/nowhere /hw status 2>&1)" && fail "status passed with no cluster to reach: ${said}"
   if echo "${said}" | grep -q "No CanyonOS project"; then
     fail "status says there is no project when the cluster cannot be reached: ${said}"
@@ -1052,7 +1050,7 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
 
   log "Removing one of the two workflows takes it out, and nothing else"
   alpha_before="$(pods_of "${alpha}")"
-  canyonos_in "${DEPLOYER}" /multi remove "${beta_id}" --workflow-group "${group}" \
+  canyonos_in "${DEPLOYER}" /multi clean "${group}" --workflow "${beta_id}" \
     || fail "the removal of ${beta}"
   [ "$(shared)" = "${shared_before}" ] || fail "taking ${beta} out replaced the CanyonProject or Redis"
   [ "$(pods_of "${alpha}")" = "${alpha_before}" ] || fail "taking ${beta} out replaced ${alpha}'s pods"

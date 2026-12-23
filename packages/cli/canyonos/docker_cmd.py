@@ -7,6 +7,8 @@ import os
 import subprocess
 import time
 
+from canyonos.errors import CommandError
+
 # A container's path to its Docker engine; Docker Desktop serves it on Windows too.
 DOCKER_SOCKET = "/var/run/docker.sock"
 
@@ -45,8 +47,10 @@ def run_docker(argv, *, timeout, action, check=False, env=None, input=None):
             result.stdout = result.stdout.decode("utf-8", "replace")
             result.stderr = result.stderr.decode("utf-8", "replace")
     except FileNotFoundError:
-        raise RuntimeError(
-            "Docker is not installed or is not available on PATH."
+        raise CommandError(
+            "Docker is not installed or is not available on PATH. Install Docker "
+            "Desktop or OrbStack, then run this again.",
+            "tool_missing",
         ) from None
     except subprocess.TimeoutExpired:
         raise RuntimeError(f"{action} timed out after {timeout}s.") from None

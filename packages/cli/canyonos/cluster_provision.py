@@ -597,10 +597,11 @@ def run_provision(platform):
     return False
 
 
-def run_teardown(platform):
+def run_teardown(platform, dry_run=False):
     """`canyonos provision` → Tear down → `platform`: choose one of the clusters this
     machine provisioned, sign in, confirm, then Part B. Returns True once it is gone
-    or there was none, False if you backed out or a step failed."""
+    or there was none, False if you backed out or a step failed. `dry_run` reports what
+    would be deleted once a cluster is chosen, without signing in."""
     try:
         clusters = recorded_clusters(platform.name)
         if not clusters:
@@ -618,6 +619,15 @@ def run_teardown(platform):
             ],
             "Which cluster should be torn down? Its workflows are removed with it.",
         )
+        if dry_run:
+            ui.would_remove(
+                f"cluster {cluster.name} in account {cluster.account}, "
+                f"{cluster.region}, with its workflows and their disks"
+            )
+            ui.would_remove("everything else made for it in the account")
+            ui.would_remove(f"kubectl context {cluster.context}")
+            ui.would_remove(str(cluster.dir))
+            return True
         accounts = platform.sign_in()
         check_account(cluster, accounts)
         ui.say(

@@ -14,7 +14,7 @@ and change the same data through the API, with the same [API key](AUTHORIZATION.
 
 `canyonos deploy` starts the dashboard and prints its address: `http://127.0.0.1:8081`,
 or the next free port if `8081` is taken. On an EC2 machine, the address uses the
-machine's public IP. To start the dashboard without deploying:
+machine's public IP. To open it, starting it if it's down:
 
 ```bash
 canyonos serve
@@ -86,7 +86,7 @@ Each workflow group has its own API key, the one it was deployed with. Once any 
 group has one, the dashboard asks for a key before it shows anything, and shows the
 workflows of the workflow groups that key opens, the ones deployed with no key included;
 its API, the CanyonOS API on port `8080`, takes the key from scripts the same way.
-`canyonos dashboard` signs you in with the key of the workflow group you run it from. A
+`canyonos serve` signs you in with the key of the workflow group you run it from. A
 workflow group with no key is open: anyone who reaches either port can read and change
 it. Both ports listen on every interface.
 

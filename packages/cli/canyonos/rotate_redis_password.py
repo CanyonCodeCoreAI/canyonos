@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """
-Logic for `canyonos rotate-redis-password`: give each user of the running workflow
+Logic for `canyonos config rotate-redis-password`: give each user of the running workflow
 group's Redis a new password, without restarting Redis, and follow the rotation until
 nothing uses an old one.
 """
@@ -17,7 +17,7 @@ POLL_SECONDS = 3
 
 
 def run_rotate_redis_password():
-    """Run `canyonos rotate-redis-password`: ask the CanyonOS API for new Redis
+    """Run `canyonos config rotate-redis-password`: ask the CanyonOS API for new Redis
     passwords, then report the rotation until it is done. Returns True once nothing uses
     an old password; raises when the API refuses the rotation."""
     state = require_state()

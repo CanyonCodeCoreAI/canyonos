@@ -122,7 +122,7 @@ def _status(case, folder: Path) -> dict:
         env=runtime_environment(),
         cwd=folder,
     )
-    return {"code": shown.returncode, **json.loads(shown.stdout)}
+    return {"exit_code": shown.returncode, **json.loads(shown.stdout)}
 
 
 @needs_a_runtime
@@ -173,7 +173,7 @@ def test_stop_brings_back_a_removed_api_and_stops_the_deploy(deployed_workflow):
     left = _containers_of(case, folder)
     assert not left, f"stop left {left}"
     status = _status(case, folder)
-    assert status["code"] == 3 and status["running"] is False, status
+    assert status["exit_code"] == 3 and status["running"] is False, status
 
 
 @needs_a_runtime
@@ -375,7 +375,7 @@ def test_status_names_the_deploy_key_until_stop_restarts_the_api(deployed_workfl
 
     said = _said(refused)
     assert refused.returncode == 1, said
-    assert "deploy key" in said and "`canyonos serve`" in said, said
+    assert "deploy key" in said and "`canyonos serve --restart`" in said, said
     assert "Traceback" not in said, said
     run_ok(
         case, ["stop"], timeout=DEPLOY_TIMEOUT, env=runtime_environment(), cwd=folder

@@ -49,7 +49,7 @@ few others are reserved; see [Reserved names](WORKFLOW_DESIGN.md#reserved-names)
 | `scaling.yaml`           | The autoscaling policy                           | [Autoscaling](SCALING.md)                                |
 | `policy.yaml`            | Which requests may reach which agents            | [Policy](RUNTIME_CONTRACT.md#policy)                     |
 | `governance.yaml`        | Per-agent rules you then change on the dashboard | [Governance rules](RUNTIME_CONTRACT.md#governance-rules) |
-| `test_query.txt`         | The query `canyonos test` sends                  | [CLI](CLI.md)                                            |
+| `test_query.txt`         | The query `canyonos query` sends                  | [CLI](CLI.md)                                            |
 
 Each `entrypoint` in the workflow config is a path relative to the root. It has to name
 a `.py` file, it can't be absolute, and it can't use `..` to climb out. A symlink that

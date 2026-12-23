@@ -50,7 +50,7 @@ canyonos stop                         # terminate the agent machines
 Back on your own computer:
 
 ```bash
-canyonos provision teardown           # pick the machine
+canyonos provision teardown aws       # pick the machine
 ```
 
 ## Estimated time
@@ -59,7 +59,7 @@ canyonos provision teardown           # pick the machine
 | ---------------------------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | Create the deploying machine | `canyonos provision` and six choices     | **About 5 minutes** in total, the machine's boot script installs Docker and CanyonOS; `cloud-init status --wait` returns when it's done       |
 | Copy the workflow and deploy | `scp`, `ssh`, then one `canyonos deploy` | **Around 2 to 5 minutes** for the first deploy, longer for more agents or larger dependencies the agent machines start and receive the images |
-| Test                         | One `curl` or `canyonos test`            | The workflow's own run time                                                                                                                   |
+| Test                         | One `curl` or `canyonos query`            | The workflow's own run time                                                                                                                   |
 | Stop                         | One command                              | Up to four minutes                                                                                                                            |
 | Tear down                    | `canyonos provision` again               | None                                                                                                                                          |
 | Handle load                  | Nothing: CanyonOS is load tested         | None                                                                                                                                          |
@@ -129,7 +129,7 @@ question has a flag, and `--yes` gives the ones left out their default:
 
 `--json` implies `--yes` and prints one JSON object, with the `machine` launched. A run
 that fails keeps a key pair it created unless `--remove-key-pair` is given.
-`canyonos provision teardown --yes --region <region> [--machine <id>]` removes a machine
+`canyonos provision teardown aws --yes --region <region> [--machine <id>]` removes a machine
 (the only one in the region when `--machine` is left out), keeping its key pair unless
 `--remove-key-pair` is given. Flags also answer their questions in the terminal.
 
@@ -155,13 +155,12 @@ scp -i ~/.ssh/<key>.pem -r examples/helloworld-ec2-assign ubuntu@<address>:~/
 ssh -i ~/.ssh/<key>.pem ubuntu@<address>
 ```
 
-On the deploying machine, wait for the install, check Docker, and stay in the example's
+On the deploying machine, wait for the install, and stay in the example's
 folder, which holds the workflow folder and `workflow_group.yaml`, for the remaining
 steps:
 
 ```bash
 cloud-init status --wait
-canyonos doctor
 cd ~/helloworld-ec2-assign
 ```
 
@@ -302,7 +301,7 @@ confirming they are yours.
 ## Tear down the deploying machine
 
 Run `canyonos stop` on the deploying machine first, so its agent machines drain and
-terminate cleanly. Then, on your own computer, run `canyonos provision teardown` (or
+terminate cleanly. Then, on your own computer, run `canyonos provision teardown aws` (or
 `canyonos provision`, then **2. Tear down** and **1. AWS EC2 machine**), sign in, pick
 the region and pick the Global Controller machine (the deploying machine). Each machine
 is listed with how many agent machines it runs, since those go with it.

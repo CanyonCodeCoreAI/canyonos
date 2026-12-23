@@ -4,7 +4,7 @@ Does CanyonOS work on real workflows? The check deploys each workflow under
 `workflows/` with the CLI and images from this checkout and runs every case that
 applies to it. It also runs the `scenarios/`, which stage and deploy their own
 workflows. Each case passes or fails. A failing case leaves its calls, the
-`canyonos doctor` output and the container logs under `traces/<case>/`, or
+`canyonos status` output and the container logs under `traces/<case>/`, or
 `traces/setup__<case>/` when it failed in setup. Later cases that fail on the same
 setup error only point to that first trace.
 
@@ -72,7 +72,7 @@ workflow group folder. The dashboard names the workflow group after that folder,
   - `port`: a `.canyon` folder next to it, copied over the source.
   - `overlay`: files next to it that replace files of the source. A `workflow_group.yaml`, a cloned source's or an overlay's, moves up into the workflow group folder.
   - `query`: the test query, a string or, for an argument of another type, YAML. Without it, the port's `config/test_query.txt` is used.
-  - `cli_query`: the query as `canyonos test` passes it on the command line, for a workflow that reads command-line text in its own form (`pr_review`'s `title\ndiff`). Without it, the cases send `query`, as JSON when it is not a string.
+  - `cli_query`: the query as `canyonos query` passes it on the command line, for a workflow that reads command-line text in its own form (`pr_review`'s `title\ndiff`). Without it, the cases send `query`, as JSON when it is not a string.
   - `secrets` and `env`: what goes in the staged workflow's `.env`.
   - `traits`, `timeout`, and `release_only`.
 - `check.py`: `problems(result, *, query=None, request_id=None)` yielding one line per thing wrong with the result. No lines means the result came from the real pipeline.
@@ -93,6 +93,6 @@ stops the run with a usage error:
 | `logs` | keeps `logs:` on in its `workflow_group.yaml`, so its replicas' logs reach the CanyonOS API |
 | `prompts` | has a `prompts.yaml` |
 | `context-propagation` | returns the request context each caller saw |
-| `lifecycle` | runs the CLI lifecycle cases: status, logs, doctor, sync and teardown; one workflow, helloworld, is enough |
+| `lifecycle` | runs the CLI lifecycle cases: status, logs, sync and teardown; one workflow, helloworld, is enough |
 
 Read the workflow before you list a trait for it.

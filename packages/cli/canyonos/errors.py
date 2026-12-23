@@ -12,3 +12,8 @@ class CommandError(RuntimeError):
 
     error_code: str | None = None
     exit_code: int = 1
+
+    def __init__(self, message, error_code: str | None = None):
+        super().__init__(message)
+        if error_code is not None:
+            self.error_code = error_code

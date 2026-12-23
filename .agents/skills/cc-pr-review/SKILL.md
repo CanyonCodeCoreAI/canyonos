@@ -45,7 +45,7 @@ filled in: the brief is that session's only context.
    no workflows. Locally, run only what they miss (the paths this PR changes
    that no CI step deploys), or all of this step when they are stale or
    absent. Build `canyonos-core:<tag>` from the merged branch; run
-   `canyonos validate`, `deploy --serve false`, `status`, `doctor`, `test`,
+   `canyonos validate`, `deploy --serve false`, `status`, `query`,
    `stop` with `CANYONOS_ENV=development CANYONOS_CORE_IMAGE=<tag>` on a copy
    of `examples/helloworld` (no LLM) and, when the path matters, `portfolio`
    (Bedrock keys, or read the CI "E2E" run). `validate` runs inside the core

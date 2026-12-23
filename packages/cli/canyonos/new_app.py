@@ -14,6 +14,7 @@ from canyonos_shared.agent_image import DEFAULT_IMAGE_PYTHON_VERSION
 
 from canyonos import ui
 from canyonos.constants import DEPLOYMENT_CONFIG
+from canyonos.errors import CommandError
 
 TEMPLATE_DIR = "new_app_template"
 
@@ -46,10 +47,12 @@ def deployment_template():
 
 def run_new_app():
     """Run `canyonos new-app`: write a one-agent starter workflow into the current
-    directory, which must be empty. Returns False when nothing was written."""
+    directory, which must be empty. Raises when it is not."""
     if os.listdir("."):
-        ui.fail("Directory is not empty. Run `canyonos new-app` in an empty directory.")
-        return False
+        raise CommandError(
+            "Directory is not empty. Run `canyonos new-app` in an empty directory.",
+            "invalid_input",
+        )
 
     for path, content in template_files():
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)

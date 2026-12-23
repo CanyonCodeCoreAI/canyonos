@@ -47,23 +47,23 @@ The CLI calls the CanyonOS API through `canyonos/api.py`: on Docker the local on
 | `PUT G`                                | Uploads `workflow_group.yaml` and its `.env`; the API then starts, restarts, reloads or stops the deploy to match                                                                                                                                                                          |
 | `PUT G/workflows/<workflow_id>`        | Uploads one workflow as a gzip tar; the API keeps it only if it passes `canyonos validate`'s checks, else answers their findings                                                                                                                                                           |
 | `GET G`                                | The deploy's phase, the last apply's outcome, the [endpoint record](../guides/RUNTIME_CONTRACT.md#where-callers-find-it) and each agent's replicas                                                                                                                                                           |
-| `GET G/workflows`                      | The uploaded workflows, with each one's `config/test_query.txt`, for `canyonos test`                                                                                                                                                                                                       |
+| `GET G/workflows`                      | The uploaded workflows, with each one's `config/test_query.txt`, for `canyonos query`                                                                                                                                                                                                      |
 | `GET G/workflows/<workflow_id>/graph`  | Which agents each agent of the workflow can call, where each asks a person (`asks`: `input()`, `interrupt()`, `ask_human()` or a tool that needs approval), and which calls a run can skip (`conditional`), read from its code when it was uploaded; the platform's workflow page draws it |
 | `GET G/logs/controller?tail=N&follow=` | The Global Controller's log                                                                                                                                                                                                                                                                |
 | `GET G/logs/agents/<name>?tail=N`      | The last log lines of an agent's (`<workflow>.<agent>`) replicas                                                                                                                                                                                                                           |
-| `GET G/health`                         | The checks `canyonos doctor` shows                                                                                                                                                                                                                                                         |
+| `GET G/health`                         | The checks `canyonos status` shows                                                                                                                                                                                                                                                         |
 | `PUT G/registration`                   | Registers the workflow group's workflows with the API: each workflow's name and the Redis its Global Controller uses. `PUT G/dashboard` is its old path, kept until v0.2.6                                                                                                                 |
 | `DELETE G`                             | Stops the deploy and forgets the upload                                                                                                                                                                                                                                                    |
 
 The workflow group is uploaded, so it is a copy, not a live mount. Edits reach the container on the next `canyonos sync` or `deploy`.
 
-`canyonos test` and `canyonos curl` skip the API for their query: they read the route from the endpoint record in `GET G`, then call the workflow endpoint directly, with the workflow group's API key, which they never print. `curl` sends one POST and prints the answer as it comes; `test` also polls `/status/<request_id>` and answers the workflow's questions.
+`canyonos query` skips the API for its query: it reads the route from the endpoint record in `GET G`, then calls the workflow endpoint directly, with the workflow group's API key, which it never prints. It also polls `/status/<request_id>` and answers the workflow's questions.
 
 ## Which workflow group a command acts on
 
 `canyonos deploy <workflow folder>...` acts on the record whose `workflows:` lists exactly those folders, by absolute path, so it runs from any folder and two folders of the same name are two workflow groups. `--workflow-group <name>` names the workflow group instead, as it is a name, not a folder: a recorded one (by name, with or without the start of its ID, or by ID) with no folders redeploys the ones it records, and with other folders replaces its workflows, stopping the ones left out, after asking (`-y` skips the question; without a terminal and without `-y` it refuses); a name no record has, with folders, makes the workflow group of that name. With no record and no name, it makes one named after the folder, from the `workflow_group.yaml` of the folder it runs from when there is one, copied in once with its `workflow_group_id` and the `.env` beside it (`0600`), else from the starter. After that, the folder's `workflow_group.yaml` and `.env` are not read. An older CLI's `~/.canyonos/deployments/<workflow group>/` moves into the new record. See `canyonos/records.py`.
 
-Every other command that acts on one workflow group takes, in order: the workflow group it is given by name, the workflow group the folder it runs from belongs to (one of its workflow folders, a folder inside one, or a folder that holds one), then the one `canyonos context --set-group` picked. A folder that belongs to several workflow groups, with none selected, is an error. `stop` and `clean` get the workflow group as a name; `status`, `logs`, `test`, `sync`, `curl`, `config`, `doctor`, `chat` and `serve` run from its record, as if typed there (`_enter_workflow_group` in `cli.py`). A selected workflow group whose record is gone is an error, never a fallback to another one.
+Every other command that acts on one workflow group takes, in order: the workflow group it is given by name, the workflow group the folder it runs from belongs to (one of its workflow folders, a folder inside one, or a folder that holds one), then the one `canyonos context --set-group` picked. A folder that belongs to several workflow groups, with none selected, is an error. `stop` and `clean` get the workflow group as a name; `status`, `logs`, `query`, `sync`, `config`, `chat` and `serve` run from its record, as if typed there (`_enter_workflow_group` in `cli.py`). A selected workflow group whose record is gone is an error, never a fallback to another one.
 
 ## Code
 
@@ -74,21 +74,19 @@ Paths are under `packages/cli/`. `pyproject.toml` installs the `canyonos` comman
 | `cli.py`, `utils/` | The parser, `--target` routing, the help screen, the arrow-key menus |
 | `canyonos/api.py`, `sdk/` | Every request to the CanyonOS API, and its answers' types (`sdk/models.py`, written by `bun run sdk:generate`) |
 | `canyonos/auth.py` | Each workflow group's API key: saving, replacing and removing it in its record for `deploy`, the one-time move from `~/.canyonos/api_key`, and its hash for the Global Controller and the CanyonOS API |
-| `canyonos/init.py`, `deploy.py`, `sync.py`, `test.py`, `verify.py` | Creating the container, deploying, syncing, testing |
+| `canyonos/init.py`, `deploy.py`, `sync.py`, `query.py` | Creating the container, deploying, syncing, querying |
 | `canyonos/records.py` | Each workflow group's record: finding, making and entering it; each workflow's `config/` in it |
 | `canyonos/stop.py`, `clean.py`, `selection.py` | Stopping and cleaning; choosing which workflow groups they act on |
 | `canyonos/context.py` | `list`, `context --set-group`, and the selected workflow group other commands act on |
 | `canyonos/environments.py` | `context` (list, `--set-env`, `--delete`), and `deploy`, `list`, `status` and `stop` on a desktop app environment through `canyonos-app` |
-| `canyonos/dashboard.py` | `dashboard`: opening the dashboard with the workflow group's API key in the URL fragment |
-| `canyonos/curl.py` | `curl`: one POST of a JSON body to a route of the running workflow group |
-| `canyonos/logs.py`, `status.py`, `doctor.py` | Reading logs, status and checks |
+| `canyonos/logs.py`, `status.py` | Reading logs, status and checks |
 | `canyonos/config.py`, `resources.py`, `validate.py`, `convert.py` | Config edits, the resource picker, validation, `convert` |
 | `canyonos/serve.py`, `stack.py`, `registration.py`, `stack.compose.yml` | The local stack (the CanyonOS API, its database and the dashboard), and workflow group registration |
-| `canyonos/targets/` | Where this folder's workflow group runs, picked once from its `target`: `docker.py` on this machine, `venv.py` on this machine without Docker, `kubernetes.py` through `kubectl`, with the kubectl helpers `cluster` and `provision` also use. No other module compares the target |
+| `canyonos/targets/` | Where this folder's workflow group runs, picked once from its `target`: `docker.py` on this machine, `venv.py` on this machine without Docker, `kubernetes.py` through `kubectl`, with the kubectl helpers `provision` also uses. No other module compares the target |
 | `canyonos/kubernetes_local.py`, `forwards.py` | The kind cluster, port-forwards |
 | `canyonos/provision.py`, `aws_provision.py`, `dev_machine.py` | An EC2 machine to deploy from |
 | `canyonos/quickstart.py`, `new_app.py`, `new_app_template/` | `quickstart` and `new-app` |
-| `canyonos/usage/`, `contact.py`, `feedback.py`, `upgrade.py` | Usage reporting, feedback, the upgrade notice |
+| `canyonos/usage/`, `feedback.py`, `upgrade.py` | Usage reporting, feedback, the upgrade notice |
 | `canyonos/deployment.py`, `constants.py`, `env.py` | The workflow group, its workflows, names and paths; config reads and writes; the environment |
 | `canyonos/ports.py`, `port_utils.py` | Port choice (`port_utils.py` is a copy of core's) |
 | `canyonos/ui.py`, `theme.py`, `os_support/`, `docker_cmd.py` | Output, OS differences, Docker calls with timeouts |
@@ -127,7 +125,7 @@ Paths are under `packages/cli/`. `pyproject.toml` installs the `canyonos` comman
 - `CANYONOS_API_IMAGE`, `CANYONOS_WEB_IMAGE`: the CanyonOS API's and the dashboard's images.
 - `CANYONOS_SKILL_SOURCE`: the skill `convert` installs.
 - `CANYONOS_USAGE_URL`: the usage API; empty or `off` disables it.
-- `CANYONOS_KIND_CLUSTER`: the kind cluster `cluster up` acts on.
+- `CANYONOS_KIND_CLUSTER`: the kind cluster `provision local` acts on.
 - `CANYONOS_DOCKER_PLATFORM`: passed to the container for image builds.
 
 [Development](../contributing/DEVELOPMENT.md#environment-variables) shows how to set them up.

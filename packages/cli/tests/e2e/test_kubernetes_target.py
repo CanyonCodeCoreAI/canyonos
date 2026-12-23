@@ -18,6 +18,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import quote, urlsplit
 
 import pytest
 import yaml
@@ -27,6 +28,8 @@ from .harness import CliCase, workflow_config_dir
 WORKFLOW_GROUP_ID = "5c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f"
 NAMESPACE = "team-a"
 KUBE_TOKEN = "e2e-kube-token"
+# Holds characters a URL would otherwise read as its own.
+API_KEY = "e2e key/with+chars&=#%"
 UPGRADE = (
     "Upgrade the CanyonOS operator chart: this CLI needs the CanyonOS API it installs"
 )
@@ -281,7 +284,7 @@ def test_a_cluster_on_an_older_chart_is_reached_by_its_old_names(
     _assert_forwarded_to_the_api(
         records, "canyonos-dashboard", "svc/canyonos-dashboard-api"
     )
-    opened = cli_case.run_cli(["dashboard"], env=environment, timeout=60)
+    opened = cli_case.run_cli(["serve"], env=environment, timeout=60)
     assert opened.returncode == 0, _said(opened)
     assert any(
         args[2:6]
@@ -307,15 +310,56 @@ def test_a_token_file_signs_in_with_the_token_in_it(cli_case: CliCase, close_for
     ]
 
 
-def test_dashboard_forwards_the_clusters_and_status_reports_it(
+def test_status_fails_on_an_unhealthy_part_and_says_how_to_fix_it(
     cli_case: CliCase, close_forwards
 ):
-    """`canyonos dashboard` on Kubernetes forwards the cluster's dashboard here, as
-    `serve` does, and prints its URL (no terminal, so no browser): then `status --json`
-    reports that forward as the deploy's `dashboard_url`."""
-    environment, records = _kubernetes_group(cli_case, {"GET": [200, APPLIED]})
+    healthy = {"name": "Redis", "ok": True, "detail": "ready", "fix": None}
+    short = {
+        "name": "Workflow agents",
+        "ok": False,
+        "detail": "Echo: 0 of 1 replicas ready",
+        "fix": "run `canyonos logs <agent>` to see why",
+    }
+    health = f"GET /v1/workflow-groups/{WORKFLOW_GROUP_ID}/health"
+    environment, _ = _kubernetes_group(
+        cli_case,
+        {
+            "GET": [200, {**APPLIED, "endpoint": None, "agents": []}],
+            health: [
+                [200, {"ok": False, "checks": [healthy, short]}],
+                [200, {"ok": False, "checks": [healthy, short]}],
+                [200, {"ok": True, "checks": [healthy]}],
+            ],
+        },
+    )
 
-    opened = cli_case.run_cli(["dashboard"], env=environment, timeout=60)
+    shown = cli_case.run_cli(["status"], env=environment, timeout=60)
+    as_json = cli_case.run_cli(["status", "--json"], env=environment, timeout=60)
+    recovered = cli_case.run_cli(["status", "--json"], env=environment, timeout=60)
+
+    assert shown.returncode == 1, _said(shown)
+    assert short["detail"] in _said(shown) and short["fix"] in _said(shown)
+    assert as_json.returncode == 1, _said(as_json)
+    report = json.loads(as_json.stdout)
+    assert report["running"] and report["checks"] == [healthy, short], report
+    assert report["errors"] == ["Workflow agents: Echo: 0 of 1 replicas ready"], report
+    assert recovered.returncode == 0 and json.loads(recovered.stdout)["ok"], _said(
+        recovered
+    )
+
+
+def test_serve_forwards_the_clusters_dashboard_and_status_reports_it(
+    cli_case: CliCase, close_forwards
+):
+    """`canyonos serve` on Kubernetes forwards the cluster's dashboard here and prints
+    its URL (no terminal, so no browser): then `status --json` reports that forward as the deploy's `dashboard_url`."""
+    health = f"GET /v1/workflow-groups/{WORKFLOW_GROUP_ID}/health"
+    environment, records = _kubernetes_group(
+        cli_case,
+        {"GET": [200, APPLIED], health: [[200, {"ok": True, "checks": []}]]},
+    )
+
+    opened = cli_case.run_cli(["serve"], env=environment, timeout=60)
 
     assert opened.returncode == 0, _said(opened)
     [url] = [w for w in opened.stdout.split() if w.startswith("http://127.0.0.1:")]
@@ -328,11 +372,40 @@ def test_dashboard_forwards_the_clusters_and_status_reports_it(
     )
 
 
+def test_serve_prints_a_link_that_signs_in_with_the_api_key(
+    cli_case: CliCase, close_forwards
+):
+    environment, _ = _kubernetes_group(cli_case, {"GET": [200, APPLIED]})
+    keyed = {**environment, "CANYONOS_API_KEY": API_KEY}
+
+    result = cli_case.run_cli(["serve"], env=keyed, timeout=60)
+    as_json = cli_case.run_cli(["serve", "--json"], env=keyed, timeout=60)
+
+    assert result.returncode == 0, _said(result)
+    link = urlsplit(result.stdout.strip())
+    assert link.path == "/login" and not link.query, result.stdout
+    assert link.fragment == f"key={quote(API_KEY, safe='')}", result.stdout
+    assert API_KEY not in result.stderr, result.stderr
+    assert json.loads(as_json.stdout)["dashboard_url"] == result.stdout.strip()
+
+
+def test_serve_without_an_api_key_prints_the_bare_dashboard_url(
+    cli_case: CliCase, close_forwards
+):
+    environment, _ = _kubernetes_group(cli_case, {"GET": [200, APPLIED]})
+
+    result = cli_case.run_cli(["serve"], env=environment, timeout=60)
+
+    assert result.returncode == 0, _said(result)
+    link = urlsplit(result.stdout.strip())
+    assert link.path in ("", "/") and not link.fragment, result.stdout
+
+
 def test_a_deploy_without_serve_shows_the_clusters_dashboard_forward(
     cli_case: CliCase, close_forwards
 ):
     """`deploy --serve false` starts no dashboard. On Kubernetes its summary shows the
-    cluster's dashboard once `canyonos dashboard` forwarded it here, not a dashboard on
+    cluster's dashboard once `canyonos serve` forwarded it here, not a dashboard on
     this machine's Docker, which the stand-in `docker` has none of."""
     # What a deploy that waits reads: an `up` status with its steps and its endpoint.
     up = {
@@ -356,7 +429,7 @@ def test_a_deploy_without_serve_shows_the_clusters_dashboard_forward(
     environment, records = _kubernetes_group(
         cli_case, {"GET": [200, up], "PUT": [200, UPLOADED]}
     )
-    opened = cli_case.run_cli(["dashboard"], env=environment, timeout=60)
+    opened = cli_case.run_cli(["serve"], env=environment, timeout=60)
     assert opened.returncode == 0, _said(opened)
     [url] = [w for w in opened.stdout.split() if w.startswith("http://127.0.0.1:")]
     _workflow(cli_case.cwd / "alpha")
@@ -396,7 +469,7 @@ def test_status_names_a_cluster_on_another_release_by_its_code(
 def test_status_names_a_cluster_without_canyonos_by_its_code(
     cli_case: CliCase, close_forwards
 ):
-    """A cluster CanyonOS isn't installed on (made, but `cluster up` stopped before
+    """A cluster CanyonOS isn't installed on (made, but `provision local` stopped before
     installing it): `status --json` says so and names the failure `canyonos_missing`, so
     the desktop app can set it up."""
     environment, records = _kubernetes_group(cli_case, {"GET": [200, APPLIED]})
@@ -447,14 +520,14 @@ def test_test_json_reports_why_it_could_not_reach_the_cluster(
     code: str,
     error: str,
 ):
-    """`canyonos test --json` that fails before it queries anything still prints one
+    """`canyonos query --json` that fails before it queries anything still prints one
     JSON object, with the failure's code: its own for a cluster without CanyonOS, and
     `failed` for a kubectl context it can't sign in with."""
     environment, records = _kubernetes_group(cli_case, UNKNOWN_GROUP, user=user)
     if no_api:
         (records / "no-api").write_text("")
 
-    result = cli_case.run_cli(["test", "--json"], env=environment, timeout=60)
+    result = cli_case.run_cli(["query", "--json"], env=environment, timeout=60)
 
     assert result.returncode == 1, _said(result)
     report = json.loads(result.stdout)
@@ -809,7 +882,7 @@ def test_a_deploy_that_is_up_waits_for_its_endpoint(cli_case: CliCase, close_for
 def test_test_polls_through_a_503_and_stops_at_an_http_error(
     cli_case: CliCase, close_forwards
 ):
-    """`canyonos test` reads its request's status again after a 503, as while the API's
+    """`canyonos query` reads its request's status again after a 503, as while the API's
     database is not ready, and stops at once at an HTTP error other than 502, 503 or
     504, such as a 401, naming it. Each read sends the workflow group's key."""
     in_cluster = "http://canyonos-api.canyonos.svc:8080"
@@ -850,7 +923,7 @@ def test_test_polls_through_a_503_and_stops_at_an_http_error(
     )
 
     result = cli_case.run_cli(
-        ["test", "--json", "--timeout", "30"],
+        ["query", "--json", "--timeout", "30"],
         env={**environment, "CANYONOS_API_KEY": "e2e-key"},
         timeout=90,
     )
@@ -865,6 +938,85 @@ def test_test_polls_through_a_503_and_stops_at_an_http_error(
         if request["path"] == "/status/r-1"
     ]
     assert reads == ["Bearer e2e-key"] * 2, reads
+
+
+def test_config_rotate_redis_password_asks_the_api_and_waits(
+    cli_case: CliCase, close_forwards
+):
+    rotated = {"requested": "r-1", "state": "rotated", "message": None}
+    environment, records = _kubernetes_group(
+        cli_case,
+        {
+            "GET": [200, {**APPLIED, "redis_password_rotation": rotated}],
+            "POST": [200, {**rotated, "state": "rotating"}],
+        },
+    )
+
+    result = cli_case.run_cli(
+        ["config", "rotate-redis-password", "--json"], env=environment, timeout=60
+    )
+
+    assert result.returncode == 0, _said(result)
+    assert json.loads(result.stdout)["ok"], _said(result)
+    assert [
+        request["path"]
+        for request in _lines(records / "requests.jsonl")
+        if request["method"] == "POST"
+    ] == [f"/v1/workflow-groups/{WORKFLOW_GROUP_ID}/redis-password/rotate"]
+
+
+def test_query_sends_a_body_as_it_is_to_one_route(cli_case: CliCase, close_forwards):
+    """A prompt goes to every route, a JSON body to one: the one `--route` names, which
+    it has to when there are several."""
+    in_cluster = "http://canyonos-api.canyonos.svc:8080"
+    endpoint = {
+        "routes": [
+            {
+                "workflow": name,
+                "agent": "Trip",
+                "method": "plan",
+                "arguments": ["city", "days"],
+                "url": f"{in_cluster}/{name}",
+            }
+            for name in ("alpha", "beta")
+        ],
+        "webhooks": [],
+        "status_url": f"{in_cluster}/status",
+    }
+    environment, records = _kubernetes_group(
+        cli_case,
+        {
+            "GET": [200, {**APPLIED, "endpoint": endpoint}],
+            f"GET /v1/workflow-groups/{WORKFLOW_GROUP_ID}/workflows": [
+                [200, {"workflows": []}]
+            ],
+            "POST /beta": [[202, {"request_id": "r-1"}]],
+            "GET /status/r-1": [[200, {"status": "done", "result": "sunny"}]],
+        },
+    )
+    body = {"city": "Paris", "days": 3}
+    command = ["query", "--body", json.dumps(body), "--json"]
+
+    unnamed = cli_case.run_cli(command, env=environment, timeout=60)
+    unknown = cli_case.run_cli(
+        [*command, "--route", "gamma/Trip/plan"], env=environment, timeout=60
+    )
+    sent = cli_case.run_cli(
+        [*command, "--route", "beta/Trip/plan"], env=environment, timeout=60
+    )
+
+    assert json.loads(unnamed.stdout)["code"] == "ambiguous", _said(unnamed)
+    assert "alpha/Trip/plan, beta/Trip/plan" in _said(unnamed), _said(unnamed)
+    assert json.loads(unknown.stdout)["code"] == "not_found", _said(unknown)
+    assert sent.returncode == 0, _said(sent)
+    [answered] = json.loads(sent.stdout)["results"]
+    assert answered["result"] == "sunny" and answered["url"].endswith("/beta"), answered
+    posted = [
+        request
+        for request in _lines(records / "requests.jsonl")
+        if request["method"] == "POST"
+    ]
+    assert [(r["path"], r["body"]) for r in posted] == [("/beta", body)], posted
 
 
 def test_stop_in_a_workflow_folder_reaches_its_workflow_group_s_cluster(

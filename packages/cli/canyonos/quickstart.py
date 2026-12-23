@@ -29,8 +29,8 @@ from canyonos.registration import (
 )
 from canyonos.api import ApiError, await_request, deploy_status, is_running
 from canyonos.stack import dashboard_url, running_web_port
+from canyonos.status import run_status
 from canyonos.deploy import run_deploy
-from canyonos.doctor import run_doctor
 from canyonos.init import load_state
 from canyonos.new_app import PYTHON_TEMPLATE_SUFFIX
 from canyonos.os_support import write_private_file
@@ -38,7 +38,6 @@ from utils.tui import can_prompt, select_menu
 
 
 STAGES = (
-    "System Prerequisites",
     "Workflow Selection",
     "Workflow Setup",
     "Deployment",
@@ -207,7 +206,7 @@ def _get_starter():
         ui.say("Cancelled.")
         return None
 
-    _step(3)
+    _step(2)
     ui.say(f"Copying {STARTERS[name]['label']} into this folder...")
     with ui.status("Copying..."):
         try:
@@ -244,7 +243,7 @@ def _change_into(folder):
 
 
 def _prepare_workflow(folder):
-    """Finish stage 3: change into the workflow group folder. Returns True
+    """Finish stage 2: change into the workflow group folder. Returns True
     when it is ready to deploy."""
     ui.blank()
     return bool(
@@ -257,10 +256,10 @@ def _prepare_workflow(folder):
 
 
 def _deploy(folder):
-    """Run stage 4: deploy the starter's workflow from its workflow group folder
+    """Run stage 3: deploy the starter's workflow from its workflow group folder
     `folder`, the current one, with its API key when it has one, then check
     it and show the dashboard address. Returns True when it is up and healthy."""
-    _step(4)
+    _step(3)
     name = os.path.basename(folder)
     deployed = _typed(
         f"canyonos deploy {name}",
@@ -280,17 +279,13 @@ def _deploy(folder):
 
 
 def _health_check():
-    """Run stage 5: `canyonos doctor` a second time, which switches to its
-    post-deploy checklist once it finds a running deploy. Returns True when every
-    check passed."""
-    _step(5)
+    """Run stage 4: `canyonos status`. Returns True when every check passed."""
+    _step(4)
     passed = _typed(
-        "canyonos doctor",
-        run_doctor,
-        "check the running workflow group: controller, Redis, agents, endpoint, dashboard",
+        "canyonos status",
+        lambda: run_status() == 0,
+        "check the running workflow group and see where it answers",
     )
-    if passed is None:
-        return False
     if passed:
         ui.blank()
         ui.ok("Workflow group health checks passed.")
@@ -361,7 +356,7 @@ def _show_dashboard(caption="Watch it run in the dashboard:"):
 
 
 def _curl_for(endpoint, folder, keyed):
-    """The `curl` stage 6 asks for, built from the deploy's manifest, and the file its
+    """The `curl` stage 5 asks for, built from the deploy's manifest, and the file its
     query came from; with the API key's placeholder header when `keyed`."""
     query, query_path = _sample_query(folder)
     if query:
@@ -449,7 +444,7 @@ def _send_request(command, endpoint, key):
 
 
 def _first_request(workflow, folder):
-    _step(6)
+    _step(5)
     answered = _send_first_request(folder)
     _add_sample_data(workflow)
     _show_dashboard("See your request and the example runs in the dashboard:")
@@ -534,23 +529,6 @@ def _quickstart():
     )
 
     _step(1)
-    passed = _typed(
-        "canyonos doctor",
-        run_doctor,
-        "check that Docker is installed and running, with Docker Compose",
-    )
-    if passed is None:
-        return False
-    if not passed:
-        ui.blank()
-        ui.fail("Required prerequisites are not satisfied.")
-        ui.hint("  -> resolve the items above, then run `canyonos quickstart` again")
-        return False
-
-    ui.blank()
-    ui.ok("All required prerequisites are satisfied.")
-
-    _step(2)
     picked = _get_starter()
     if picked is None:
         return False

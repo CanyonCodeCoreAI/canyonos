@@ -26,6 +26,7 @@ else:
     import tomli as tomllib
 
 from canyonos import env, ui
+from canyonos.errors import CommandError
 from canyonos.os_support import shell_command
 
 _RAW_MAIN = "https://raw.githubusercontent.com/CanyonCodeCoreAI/canyonos/main"
@@ -244,15 +245,17 @@ def run_upgrade():
             "This canyonos was not installed with `uv tool`, so it is left as it is. "
             "To upgrade it, run:"
         )
-        ui.command(_reinstall_command())
+        command = _reinstall_command()
+        ui.command(command)
+        ui.json_result.update(upgraded=False, reinstall_command=command)
         return 0
     uv = shutil.which("uv")
     if uv is None:
-        ui.fail(
+        raise CommandError(
             "canyonos was installed with `uv tool`, but `uv` is not on your PATH. "
-            "Run `uv tool upgrade canyonos` once it is."
+            "Run `uv tool upgrade canyonos` once it is.",
+            "tool_missing",
         )
-        return 1
     try:
         constraint = _drop_version_constraint(_uv_receipt_path())
     except (OSError, ValueError) as error:
@@ -268,4 +271,9 @@ def run_upgrade():
                 f"Removing the version constraint `{constraint}` canyonos was installed "
                 "with, so it moves to the latest release."
             )
-    return subprocess.run([uv, "tool", "upgrade", "canyonos"]).returncode
+    # sys.stdout is stderr under --json, which keeps uv's output out of the result.
+    status = subprocess.run(
+        [uv, "tool", "upgrade", "canyonos"], stdout=sys.stdout
+    ).returncode
+    ui.json_result["upgraded"] = status == 0
+    return status

@@ -319,7 +319,7 @@ def _cmd_check(args):
 
 
 def _cmd_health(args):
-    """Show the running deploy's health checks, for `canyonos doctor`."""
+    """Show the running deploy's health checks, for `canyonos status`."""
     _show_result(controller_status.health, os.getcwd())
 
 

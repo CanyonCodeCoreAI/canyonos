@@ -22,7 +22,7 @@ API and the dashboard are served over HTTPS with a certificate CanyonOS sets up.
 flowchart LR
     K["canyonos deploy --api-key"] --> F["~/.canyonos/workflows/&lt;group&gt;/api_key"]
     F -->|"SHA-256, in the deploy's PUT"| API["CanyonOS API<br/>workflow_groups.api_key_hash"]
-    C["curl, canyonos test, the dashboard"] -->|"Authorization: Bearer"| API
+    C["curl, canyonos query, the dashboard"] -->|"Authorization: Bearer"| API
 ```
 
 ## Set the key
@@ -66,7 +66,7 @@ first deploy copies it into every record that has none, the deployed workflow gr
 included, then deletes the file. A Docker workflow group still deployed with
 `--no-api-key` is skipped; a stopped one, or one on Kubernetes, takes the key, which its
 next deploy then sets. Until that deploy, a command that only reads a key, such as
-`canyonos curl`, sends none.
+`canyonos query`, sends none.
 
 The CanyonOS API forgot a workflow group stopped before this change, and its key with it:
 its workflows stay hidden, to every key, until the workflow group is deployed again,
@@ -120,13 +120,13 @@ curl -H "Authorization: Bearer <your api key>" http://127.0.0.1:8080/v1/workflow
   signature instead. Another workflow group's key gets `404`, as for a
   workflow that is not there: it is a good key, and that workflow is not its own.
 - The `curl` lines the CLI prints show the `<your api key>` placeholder, never the key.
-- `canyonos test`, `canyonos curl`, `canyonos chat`, quickstart's own requests and the
+- `canyonos query`, `canyonos chat`, quickstart's own requests and the
   dashboard's sample data send the key of the workflow group they act on themselves.
 - The scheme matches in any case (`bearer`), and spaces around the key are dropped.
 
 ## Sign in to the dashboard
 
-- `canyonos dashboard` signs you in with the key of the workflow group it acts on: it
+- `canyonos serve` signs you in with the key of the workflow group it acts on: it
   opens `<dashboard url>/login#key=<your api key>`. The browser never sends the `#`
   fragment to a server, and the sign-in screen saves the key and drops the fragment.
 - Elsewhere, the sign-in screen asks for a workflow group's API key. A dashboard beside a

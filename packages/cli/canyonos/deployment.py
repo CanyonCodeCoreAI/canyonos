@@ -123,9 +123,10 @@ def workflow_ids(folders, new=True, add=()):
         if path in saved and path not in add:
             continue
         if not new:
-            raise RuntimeError(
+            raise CommandError(
                 f"{folder} isn't in this workflow group yet: deploy it with "
-                "`canyonos deploy` first."
+                "`canyonos deploy` first.",
+                "not_found",
             )
         # Names carry the id's start, so no two may share one.
         while (workflow_id := str(uuid.uuid4()))[:ID_PREFIX_LENGTH] in taken:
@@ -147,7 +148,11 @@ def workflow_folders(ids):
         kept = os.path.join(state_dir(), name, "config")
         source = workflow_config_path(workflow_folder(folder))
         if not os.path.isfile(source) and not (in_record() and os.path.isdir(kept)):
-            raise RuntimeError(f"No {source}: is {folder} a workflow folder?")
+            raise CommandError(
+                f"No {source}: is {folder} a workflow folder? Name one that has it, or "
+                "make this one a workflow with `canyonos convert`.",
+                "invalid_input",
+            )
         named[name] = folder
     return named
 
@@ -196,7 +201,9 @@ def configured_target(config_path=None):
         return default_target(config.get("provider"))
     if not isinstance(value, str) or value.casefold() not in TARGETS:
         raise CommandError(
-            f"`target: {value}` in {config_path} is not one of {', '.join(TARGETS)}"
+            f"`target: {value}` in {config_path} is not one of {', '.join(TARGETS)}. "
+            "Change it to one, then run this again.",
+            "invalid_input",
         )
     return value.casefold()
 

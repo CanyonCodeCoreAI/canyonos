@@ -4,7 +4,7 @@
 """`canyonos login` through the installed command against a real Keycloak, started in
 Docker with the throwaway `canyonos` realm. `_sign_in` plays the browser: it fills in
 Keycloak's sign-in form and follows the redirect back to the CLI, or, for the device
-flow, confirms the code. The runners have no keychain, so every session's key lands
+flow, confirms the code. Tests use no keychain, so every session's key lands
 in `~/.canyonos/session.key`."""
 
 from __future__ import annotations
@@ -290,7 +290,7 @@ def test_login_keeps_an_encrypted_session(cli_case: CliCase, keycloak: str):
 def test_login_with_a_device_code(cli_case: CliCase, keycloak: str):
     with PlatformStub(issuer=keycloak) as platform:
         terminal = cli_case.spawn_cli(
-            ["login", "--platform-url", platform.url, "--device"], timeout=60
+            ["login", "--platform-url", platform.url, "--device", "--json"], timeout=60
         )
         terminal.child.expect("Waiting for the sign-in")
         printed = ANSI.sub("", terminal.child.before)
@@ -417,8 +417,11 @@ def test_login_uses_the_default_client_when_the_platform_names_none(
 
 def test_login_reports_an_unreachable_platform(cli_case: CliCase):
     platform_url = f"http://127.0.0.1:{_free_port()}"
-    result = cli_case.run_cli(["login", "--platform-url", platform_url], timeout=30)
+    result = cli_case.run_cli(
+        ["login", "--platform-url", platform_url, "--json"], timeout=30
+    )
     assert result.returncode == 1, _said(result)
+    assert json.loads(result.stdout)["code"] == "unreachable", result.stdout
     assert f"Could not reach the platform at {platform_url}:" in _said(result)
     assert "openid-connect/auth" not in result.stdout + result.stderr
     assert not session_file(cli_case.home).exists()

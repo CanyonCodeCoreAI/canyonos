@@ -28,7 +28,7 @@ This folder's `workflow_group.yaml` configures the workflow group, and the workf
 
 ## Before you start
 
-- Docker is running, and `canyonos doctor` passes.
+- Docker is running.
 - This example is already in CanyonOS format, so skip `canyonos convert`. It needs no `.env`.
 - It runs on this machine (`provider: local`). To run it on EC2, use [helloworld-ec2-assign](../helloworld-ec2-assign/README.md).
 - Deploying writes nothing into this folder: it fills default resources into the record's copy of `workflow_config.yaml`.
@@ -63,10 +63,10 @@ The CanyonOS API starts at 8080 and the dashboard at 8081; each moves to the nex
 ## 2. Test it
 
 ```bash
-canyonos test "World"
+canyonos query "World"
 ```
 
-`canyonos test` sends the saved key itself. A pass ends with:
+`canyonos query` sends the saved key itself. A pass ends with:
 
 ```
 ✓ query           1 workflow(s) answered in 0.512s

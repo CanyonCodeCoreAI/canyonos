@@ -3,7 +3,7 @@
 
 """The CLI on a deployed workflow, the way a user or a coding agent drives it with
 no terminal: the deploy's own output, the containers it started, status, logs,
-doctor and `canyonos curl` on the selected workflow group, and their JSON results, with
+and `canyonos query --body` on the selected workflow group, and their JSON results, with
 the deploy up in `status --json` and the Global Controller's address it gives
 answering. The deploy hands only the Global Controller the hash of the session's API
 key, which it publishes to Redis; the key itself reaches no container."""
@@ -95,7 +95,7 @@ def test_the_printed_curl_works_with_the_api_key(recorder, deployed):
     assert json.loads(call.stdout)["request_id"], call.output
 
 
-def test_canyonos_curl_posts_to_the_selected_workflow_group(
+def test_query_sends_a_body_to_the_selected_workflow_group(
     recorder, deployed, tmp_path
 ):
     body = json.dumps({deployed.endpoint.argument: deployed.query})
@@ -107,18 +107,15 @@ def test_canyonos_curl_posts_to_the_selected_workflow_group(
             ["context", "--set-group", deployed.workflow_group_id],
             cwd=tmp_path,
         )
-        printed = canyonos(recorder, ["curl", body, *route, "--print"], cwd=tmp_path)
-        call = canyonos(recorder, ["curl", body, *route], cwd=tmp_path)
+        call = canyonos(
+            recorder, ["query", "--body", body, *route, "--json"], cwd=tmp_path
+        )
     finally:
         canyonos(recorder, ["context", "--clear"], cwd=tmp_path)
 
-    expected = (
-        f'curl -X POST {url} {BEARER} -H "Content-Type: application/json" '
-        f"-d {shlex.quote(body)}"
-    )
-    assert printed.stdout.strip() == expected, printed.output
-    assert json.loads(call.stdout)["request_id"], call.output
-    assert recorder.api_key not in printed.output + call.output
+    [answered] = call.json()["results"]
+    assert answered["url"] == url and answered["result"], call.output
+    assert recorder.api_key not in call.output
 
 
 def test_containers_up(recorder, deployed):
@@ -173,7 +170,7 @@ def test_only_the_global_controller_gets_the_key_hash(recorder, deployed):
 
 def test_status_json_counts_every_replica(recorder, deployed):
     def settled():
-        call = canyonos(recorder, ["status", "--json"], cwd=deployed.dir)
+        call = canyonos(recorder, ["status", "--json"], cwd=deployed.dir, check=False)
         agents = {agent["name"]: agent for agent in call.json()["agents"] or []}
         wrong = {
             name: agents.get(name)
@@ -234,13 +231,13 @@ def test_logs(recorder, deployed):
     assert deployed.agents[0] in unknown.output, unknown.output
 
 
-def test_doctor_checks_the_live_deploy(recorder, deployed):
-    call = canyonos(recorder, ["doctor"], cwd=deployed.dir, timeout=300)
-    assert "Deploy is up -- post-deploy checks:" in call.output, call.output
-    as_json = canyonos(recorder, ["doctor", "--json"], cwd=deployed.dir, timeout=300)
+def test_status_checks_the_live_deploy(recorder, deployed):
+    as_json = canyonos(recorder, ["status", "--json"], cwd=deployed.dir)
     report = as_json.json()
     assert report["ok"] and report["code"] is None, as_json.output
     assert report["errors"] == [], as_json.output
     checks = {check["name"]: check["ok"] for check in report["checks"]}
     expected = {"Global Controller", "Redis", "Workflow agents"}
+    if recorder.target == "docker":
+        expected.add("Postgres")
     assert expected <= set(checks) and all(checks.values()), report

@@ -25,6 +25,7 @@ from canyonos.docker_cmd import (
     cleanup_docker,
     run_docker,
 )
+from canyonos.errors import CommandError
 from canyonos.stack import (
     COMPOSE_PROJECT,
     LEGACY_COMPOSE_PROJECT,
@@ -267,7 +268,7 @@ def _stop_listed_deployments(deployments):
 # Containers first: Docker refuses to remove a volume or network still in use.
 _DEPLOYMENT_RESOURCES = (
     # -v takes each container's anonymous volumes (Redis's /data) with it.
-    (["docker", "ps", "-a"], "ID", ["docker", "rm", "-f", "-v"], "containers"),
+    (["docker", "ps", "-a"], "Names", ["docker", "rm", "-f", "-v"], "containers"),
     (["docker", "volume", "ls"], "Name", ["docker", "volume", "rm"], "volumes"),
     (["docker", "network", "ls"], "Name", ["docker", "network", "rm"], "networks"),
 )
@@ -275,11 +276,11 @@ _DEPLOYMENT_RESOURCES = (
 LEGACY_NETWORK = "canyonos-local"
 
 
-def _remove_deployment_resources(deployments, env=None):
-    """Remove every container, volume and network labelled with one of `deployments`
-    on the Docker engine `env` points at; returns what it couldn't."""
+def _deployment_resources(deployments, env):
+    """Yield, for containers, volumes and networks, the kind, the command that removes it
+    and the names labelled with one of `deployments` on the Docker engine `env` points
+    at, or the failure to list them as a string."""
     groups = {f"canyonos-{name}" for name in deployments}
-    failures = []
     for listing, field, remove, kind in _DEPLOYMENT_RESOURCES:
         listed = _list_docker(
             [
@@ -293,15 +294,46 @@ def _remove_deployment_resources(deployments, env=None):
             env,
         )
         if isinstance(listed, str):
-            failures.append(listed)
+            yield kind, remove, listed
             continue
-        names = [
-            line.split()[0]
-            for line in listed
-            if len(line.split()) == 2
-            and line.split()[1] in groups
-            and line.split()[1] not in {COMPOSE_PROJECT, LEGACY_COMPOSE_PROJECT}
-        ]
+        yield (
+            kind,
+            remove,
+            [
+                line.split()[0]
+                for line in listed
+                if len(line.split()) == 2
+                and line.split()[1] in groups
+                and line.split()[1] not in {COMPOSE_PROJECT, LEGACY_COMPOSE_PROJECT}
+            ],
+        )
+
+
+def report_deployment_resources(deployments, env=None):
+    """For `--dry-run`: report each of `deployments` and the containers, volumes and
+    networks stopping them removes; False when Docker couldn't list some."""
+    for name in deployments:
+        ui.would_remove(f"workflow group {name} and its replicas on every machine")
+    ok = True
+    for kind, _, names in _deployment_resources(deployments, env):
+        if isinstance(names, str):
+            ui.fail(names)
+            ok = False
+            continue
+        for name in names:
+            ui.would_remove(f"{kind.removesuffix('s')} {name}")
+    return ok
+
+
+def _remove_deployment_resources(deployments, env=None):
+    """Remove every container, volume and network labelled with one of `deployments`,
+    whether or not its folder still exists, on the Docker engine `env` points at;
+    returns what it couldn't."""
+    failures = []
+    for kind, remove, names in _deployment_resources(deployments, env):
+        if isinstance(names, str):
+            failures.append(names)
+            continue
         if kind == "networks":
             # Else the stack's API, on this network, won't restart once it's gone.
             for network in names:
@@ -383,9 +415,9 @@ def agent_images(name):
     return f"canyonos-{name}-*"
 
 
-def remove_images(references):
-    """Remove the images matching `references`; returns what it couldn't. Removed by
-    name and tag, so another name for the same image (a registry copy) keeps it."""
+def _list_images(references):
+    """The images matching `references`, by name and tag, or the failure to list them as
+    a string."""
     listed = _list_docker(
         [
             "docker",
@@ -401,8 +433,28 @@ def remove_images(references):
         "Listing CanyonOS images",
     )
     if isinstance(listed, str):
-        return [listed]
-    images = [image for image in listed if not image.endswith(":<none>")]
+        return listed
+    return [image for image in listed if not image.endswith(":<none>")]
+
+
+def report_images(references):
+    """For `--dry-run`: report the images `remove_images` would remove; False when Docker
+    couldn't list them."""
+    images = _list_images(references)
+    if isinstance(images, str):
+        ui.fail(images)
+        return False
+    for image in images:
+        ui.would_remove(f"image {image}")
+    return True
+
+
+def remove_images(references):
+    """Remove the images matching `references`; returns what it couldn't. Removed by
+    name and tag, so another name for the same image (a registry copy) keeps it."""
+    images = _list_images(references)
+    if isinstance(images, str):
+        return [images]
     if not images:
         return []
     failure = cleanup_docker(
@@ -430,12 +482,12 @@ def confirm_clean_all():
     """Ask before `clean --all` deletes images, the CanyonOS database and `~/.canyonos`;
     True only on a yes."""
     if not is_interactive():
-        ui.fail(
+        raise CommandError(
             "`clean --all` deletes every CanyonOS image, the CanyonOS database and "
             "~/.canyonos, with every workflow group's API key, so it asks first. Add --yes to "
-            "run it without a terminal."
+            "run it without a terminal.",
+            "needs_terminal",
         )
-        return False
     ui.say(
         "This removes every CanyonOS workflow group, the CanyonOS API, its database and "
         "the dashboard, "
@@ -457,14 +509,35 @@ def _stop_stack(remove_everything):
     return [] if stop_stack() else ["Stopping the CanyonOS stack failed"]
 
 
-def stop_all(remove_everything=False):
+def _report_all(deployments, remove_everything):
     """`canyonos stop --all`, or `canyonos clean --all` with `remove_everything`: tear
     down every workflow group on this machine; True when everything was removed."""
+    ok = report_deployment_resources(deployments)
+    if not remove_everything:
+        ui.hint("The CanyonOS API, its database and the dashboard would stop, not go.")
+        return ok
+    ui.would_remove("the CanyonOS API, its database with its data, and the dashboard")
+    images = [*_OWN_IMAGES, *(agent_images(name) for name in deployments)]
+    ok = report_images(images) and ok
+    ui.would_remove(os.path.dirname(deployment.deployments_dir()))
+    return ok
+
+
+def stop_all(remove_everything=False, dry_run=False):
+    """`canyonos stop --all`: tear down every CanyonOS workflow group on this machine, from
+    any folder, each unregistered from its routers first, and stop the stack, keeping
+    its database. With `remove_everything`, for `canyonos clean --all`, also remove the
+    stack and its data, CanyonOS's images and `~/.canyonos`, leaving only the CLI to
+    uninstall. The CanyonOS API stops each Global Controller, so the stack goes last,
+    and stays when one could not be stopped. Returns True when everything was
+    removed. `dry_run` only reports what would be."""
     try:
         deployments = os.listdir(deployment.deployments_dir())
     except FileNotFoundError:
         deployments = []
     ui.json_result["workflow_groups"] = deployments
+    if dry_run:
+        return _report_all(deployments, remove_everything)
     for name in _recorded_ids(deployments).values():
         tell_routers("/unregister", name)
     ensure_api_for_stop()
@@ -556,12 +629,12 @@ def stop_deployments(choice):
     return stop_unused_stack(choice.deployments) and all(stopped)
 
 
-def run_stop(all_deployments=False, refs=(), from_folder=False):
+def run_stop(all_deployments=False, refs=(), from_folder=False, dry_run=False):
     """Run `canyonos stop` on the groups `refs` name or `selection.choose` picks, or all
     with `all_deployments`. True when each was found and stopped; a named group not
     deployed fails, unless `from_folder` (it is this folder's, with nothing to stop)."""
     if all_deployments:
-        return stop_all()
+        return stop_all(dry_run=dry_run)
     recorded = selection.recorded_deployments()
     deployed = [p for p in recorded if p.state is not None]
     choice = selection.choose("stop", refs, recorded if refs else deployed)
@@ -579,5 +652,11 @@ def run_stop(all_deployments=False, refs=(), from_folder=False):
         if choice.ok:
             ui.warn("No workflow group is running.")
         return choice.ok
+    if dry_run:
+        reported = [
+            report_deployment_resources([p.name], docker_env(p.state))
+            for p in choice.deployments
+        ]
+        return all(reported) and choice.ok
     ensure_api_for_stop()
     return stop_deployments(choice) and choice.ok

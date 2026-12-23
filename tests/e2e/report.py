@@ -129,7 +129,7 @@ def _trace_lines(workflow: str, trace: Path) -> list[str]:
         excerpt = "\n".join(_read(longrepr).splitlines()[-LONGREPR_LINES:])
         lines.append(_details("Failure", excerpt))
     for name, summary in (
-        ("doctor.txt", "canyonos doctor"),
+        ("status.txt", "canyonos status"),
         ("trace_error.txt", "Trace collection error"),
     ):
         path = trace / name

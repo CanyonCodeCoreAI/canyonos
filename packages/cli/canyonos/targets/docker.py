@@ -5,7 +5,9 @@
 and the dashboard run in Docker on this machine, so the CLI reaches them directly and starts
 what is not running. See `canyonos.targets` for what each name answers."""
 
+import sys
 import threading
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -113,45 +115,44 @@ def start_dashboard_in_background():
     ).start()
 
 
-def stop(refs, from_folder):
+def stop(refs, from_folder, dry_run):
     from canyonos.stop import run_stop
 
-    return run_stop(refs=refs, from_folder=from_folder)
+    return run_stop(refs=refs, from_folder=from_folder, dry_run=dry_run)
 
 
-def stop_all():
+def stop_all(dry_run):
     from canyonos.stop import run_stop
 
-    return run_stop(all_deployments=True)
+    return run_stop(all_deployments=True, dry_run=dry_run)
 
 
-def clean(refs):
+def clean(refs, dry_run):
     from canyonos.clean import run_clean
 
-    return run_clean(refs=refs)
+    return run_clean(refs=refs, dry_run=dry_run)
 
 
-def clean_all():
+def clean_all(dry_run):
     from canyonos.clean import run_clean
 
-    return run_clean(all_deployments=True)
+    return run_clean(all_deployments=True, dry_run=dry_run)
 
 
-def serve():
-    from canyonos.serve import run_serve
+def workflow_images(name, workflow):
+    from canyonos.stop import agent_images
 
-    return run_serve()
+    return [agent_images(f"{name}-{workflow}")]
 
 
-def open_dashboard():
-    port = stack.running_web_port()
-    if port is None:
-        return None
-    api_port = stack.running_api_port()
-    return (
-        stack.dashboard_url(port),
-        f"http://127.0.0.1:{api_port}" if api_port else None,
-    )
+def serve(restart):
+    from canyonos.serve import register_running_workflows, serve_stack
+
+    result = serve_stack(renewed=("api",) if restart else (), https=stack.api_https())
+    if not result.ok:
+        sys.exit(1)
+    register_running_workflows()
+    return result.url, f"http://127.0.0.1:{stack.running_api_port()}"
 
 
 def start_dashboard():
@@ -193,21 +194,44 @@ def upload_warnings(config_text):
     ]
 
 
-def doctor_before_deploy():
-    from canyonos.doctor import _pre_deploy_checks, _run_checks
-
-    ui.say("No workflow group running -- pre-deploy checks:")
-    ui.hint("Docker isn't needed with `target: venv` in workflow_group.yaml.")
-    return _run_checks(_pre_deploy_checks())
+def _check(name, ok, detail, fix):
+    return {"name": name, "ok": ok, "detail": detail, "fix": None if ok else fix}
 
 
-def doctor_after_deploy():
-    from canyonos.doctor import _api_checks, _guard, _web_check
+def health_checks():
+    checks = [_postgres_check()]
+    port = stack.running_web_port()
+    if port is not None:
+        checks.append(
+            _check(
+                "Dashboard web",
+                stack._endpoint_healthy(f"http://127.0.0.1:{port}/healthz"),
+                f"127.0.0.1:{port}/healthz",
+                "the dashboard isn't answering -- run `canyonos serve` again",
+            )
+        )
+    return checks
 
-    return [
-        _guard("CanyonOS API", _api_checks),
-        _guard("Dashboard", _web_check),
-    ]
+
+def _postgres_check():
+    """The CanyonOS API's database: the stack's own Postgres container, healthy, or a
+    Postgres of yours, named without its password."""
+    database_url = stack.running_api_database_url()
+    if database_url not in (None, stack.LOCAL_DATABASE_URL):
+        where = urlsplit(database_url)
+        return _check(
+            "Postgres",
+            True,
+            f"a Postgres of yours, {where.hostname}:{where.port or 5432}{where.path}",
+            None,
+        )
+    name = stack._container_name("db")
+    return _check(
+        "Postgres",
+        stack._container_health(name) == "healthy",
+        f"container {name}",
+        f"run `canyonos serve` again, or check `docker logs {name}`",
+    )
 
 
 def place():

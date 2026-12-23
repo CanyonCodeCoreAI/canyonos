@@ -11,6 +11,7 @@ from http import HTTPStatus
 from canyonos import environments
 from canyonos import session as session_store
 from canyonos import ui
+from canyonos.errors import CommandError
 from canyonos.platform import PlatformError, request
 
 LOG_IN = "Run `canyonos login`."
@@ -55,40 +56,42 @@ def _account_lines(
 
 def run_whoami(platform: str | None) -> bool:
     """Show who is signed in for `canyonos whoami`, asking `platform` or the one the
-    session signed in through. Return whether the platform answered."""
+    session signed in through. Return whether its answer could be read; raise when not
+    signed in, or when the platform refuses or can't be reached."""
     retired = session_store.retire_old_file()
     try:
         session = session_store.load()
     except session_store.SessionUnreadable as error:
-        ui.fail(str(error))
-        return False
+        raise CommandError(str(error), "not_signed_in") from None
     if session is None:
-        ui.fail(
-            session_store.OLD_FILE_REMOVED if retired else f"Not signed in. {LOG_IN}"
+        raise CommandError(
+            session_store.OLD_FILE_REMOVED if retired else f"Not signed in. {LOG_IN}",
+            "not_signed_in",
         )
-        return False
     platform = (platform or session.api_url).rstrip("/")
     if not session_store.same_platform(session, platform):
-        ui.fail(
+        raise CommandError(
             f"The saved session is for {session.api_url}, not {platform}. "
-            f"Run `canyonos login --platform-url {platform}`."
+            f"Run `canyonos login --platform-url {platform}`.",
+            "not_signed_in",
         )
-        return False
     try:
         account = request(platform, "POST", "/v1/account/get", session, {})
     except PlatformError as error:
         if error.code is not None and error.status == HTTPStatus.UNAUTHORIZED:
-            ui.fail(
-                f"The platform did not accept your session: {error.message}. {LOG_IN}"
-            )
-        else:
-            ui.fail(str(error))
-        return False
+            raise CommandError(
+                f"The platform did not accept your session: {error.message}. {LOG_IN}",
+                "not_signed_in",
+            ) from None
+        raise
     try:
         lines = _account_lines(account, session.refresh_expiry(), platform)
     except (KeyError, TypeError, AttributeError):
         ui.fail(f"The platform at {platform} sent an account the CLI cannot read.")
         return False
+    ui.json_result.update(
+        account=account, platform=platform, environment=environments.in_effect()
+    )
     lines.append(f"Environment: {environments.describe_in_effect()}")
     for line in lines:
         ui.say(line)

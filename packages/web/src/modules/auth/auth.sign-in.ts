@@ -23,7 +23,7 @@ export async function checkApiKey(queryClient: QueryClient, apiKey: string): Pro
 }
 
 /**
- * The key `canyonos dashboard` hands over as `#key=…`: a fragment, which no request carries, so it
+ * The key `canyonos serve` hands over as `#key=…`: a fragment, which no request carries, so it
  * never reaches a server's logs. Read from the address as it was typed, since the router's
  * `hash` is already percent-decoded and would decode the key twice.
  */
@@ -33,7 +33,7 @@ function linkApiKey(location: ParsedLocation): string | null {
 }
 
 /**
- * Signs in with the key of a `canyonos dashboard` link and goes on where the visitor was going.
+ * Signs in with the key of a `canyonos serve` link and goes on where the visitor was going.
  * Either way it leaves through a redirect that replaces the link's history entry, which takes the
  * key out of the address bar: the router reloads on any change to the address, so stripping it by
  * hand would start a second load that drops this one. Returns why the API refused the key of the

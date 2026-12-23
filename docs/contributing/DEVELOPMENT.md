@@ -61,7 +61,7 @@ record, `~/.canyonos/workflows/`, not into the checkout:
 cp -R examples/helloworld ../helloworld   # needs no LLM and no API keys
 cd ../helloworld
 cli-dev deploy helloworld
-cli-dev test "hi"
+cli-dev query "hi"
 ```
 
 The CLI reads its own `.env` from `packages/cli/`, never from the folder you run it in;
@@ -228,10 +228,9 @@ Docker:
 ```bash
 cli-dev deploy . --target kubernetes   # once: namespace canyonos-local-dev
 cli-dev deploy              # builds its images in the cluster, waits until ready
-cli-dev status              # its agents and replicas
-cli-dev test "hi"           # one query to the deployed workflow, and its result
+cli-dev query "hi"           # one query to the deployed workflow, and its result
 cli-dev logs                # the Global Controller's logs (or an agent's, or a replica's)
-cli-dev doctor              # the cluster, the operator, the workflow group, its agents and endpoint
+cli-dev status              # the workflow group, its Redis and agents, and where it answers
 cli-dev serve               # the dashboard, on http://127.0.0.1:8081
 cli-dev clean               # when done
 ```
@@ -275,7 +274,7 @@ out there and nothing else restarts. `scripts/kind/operator.sh` alone does the s
 without opening the shell. Workflow groups on the cluster pick up a new Core image on their
 next deploy.
 
-A released CLI makes the same cluster without a checkout: `canyonos cluster up`
+A released CLI makes the same cluster without a checkout: `canyonos provision local`
 installs its own release on it; see
 [Set up the cluster](../guides/KUBERNETES.md#set-up-the-cluster). It carries its own
 copy of `cluster.yaml`, `pod-security.yaml` and the versions pinned in `scripts/kind/`,

@@ -46,7 +46,7 @@ TERRAFORM = Tool(
         "windows-amd64": "2244b7a379ea8c4b224a2eab411b7288f41ef36316fca27ae4b51b1cf2a53024",
     },
 )
-# Same version as `canyonos cluster up`'s Helm image and the release workflow's.
+# Same version as `canyonos provision local`'s Helm image and the release workflow's.
 HELM_VERSION = "3.17.3"
 HELM = Tool(
     "helm",

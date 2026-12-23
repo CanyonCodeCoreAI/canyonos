@@ -138,7 +138,7 @@ user is off. The `controller` user may also run `INFO`, to watch Redis's memory 
 [Redis memory](#redis-memory)). An agent's code gets its user and password in
 `CANYONOS_REDIS_USERNAME` and `CANYONOS_REDIS_PASSWORD`.
 
-`canyonos rotate-redis-password` gives every user a new password. Redis doesn't
+`canyonos config rotate-redis-password` gives every user a new password. Redis doesn't
 restart: it accepts the new passwords beside the old ones, the containers move to the
 new ones, then Redis stops accepting the old ones and closes the connections opened
 before. `canyonos status` reports the rotation as `rotating`, `stalled`, `failed` or
@@ -183,7 +183,7 @@ next poll. Until then, a call to a function waits up to 60 seconds.
 The `agent` user's access is in `controller/utils/redis_users.py`, and on Kubernetes in
 the operator's `redis_acl.go`. Keep the two the same. On Docker and EC2, Redis gets
 these rules when it is created and at each password rotation. A Redis created by an
-earlier version keeps its earlier rules until you run `canyonos rotate-redis-password`.
+earlier version keeps its earlier rules until you run `canyonos config rotate-redis-password`.
 On Kubernetes, the operator rewrites the Redis config when the rules change, so an
 existing project gets them too.
 

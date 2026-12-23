@@ -6,6 +6,7 @@ this checkout's CLI built as that build and as the release after it."""
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
@@ -106,9 +107,12 @@ def test_upgrade_lifts_the_version_pin_and_keeps_the_install_options(
     assert installed.returncode == 0, installed.stderr
     canyonos = bin_dir / "canyonos"
 
-    upgraded = cli_case.run([canyonos, "upgrade"], env=uv_env, timeout=INSTALL_TIMEOUT)
+    upgraded = cli_case.run(
+        [canyonos, "upgrade", "--json"], env=uv_env, timeout=INSTALL_TIMEOUT
+    )
 
     assert upgraded.returncode == 0, upgraded.stdout + upgraded.stderr
+    assert json.loads(upgraded.stdout)["upgraded"] is True, upgraded.stdout
     reported = cli_case.run(
         [
             tool_dir / "canyonos" / "bin" / "python",

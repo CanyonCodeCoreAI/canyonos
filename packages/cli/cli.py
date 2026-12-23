@@ -15,10 +15,9 @@ import sys
 
 from canyonos import context, deployment, env, environments, records, targets, ui
 from canyonos.chat import run_chat
+from canyonos.clean import run_clean_workflow
 from canyonos.config import run_config
-from canyonos.contact import run_contact
 from canyonos.context import run_list, run_select_context
-from canyonos.curl import run_curl
 from canyonos.convert import (
     AGENTS as CONVERT_AGENTS,
     DEFAULT_AGENT,
@@ -26,12 +25,8 @@ from canyonos.convert import (
     SCOPES as CONVERT_SCOPES,
     run_convert,
 )
-from canyonos.dashboard import run_open_dashboard
-from canyonos.deploy import run_deploy
-from canyonos.doctor import run_doctor
+from canyonos.deploy import preview_deploy, run_deploy
 from canyonos.errors import CommandError
-from canyonos import kubernetes_local
-from canyonos.targets import target
 from canyonos.feedback import run_feedback
 from canyonos.forwards import FORWARD_ARGUMENT, run_forward
 from canyonos.api import NoDeployError
@@ -44,11 +39,12 @@ from canyonos.new_app import run_new_app
 from canyonos.os_support import prepare_console
 from canyonos.quickstart import run_quickstart
 from canyonos.provision import run_provision
-from canyonos.rotate_redis_password import run_rotate_redis_password
+from canyonos.serve import run_serve, run_serve_at_boot
 from canyonos.status import _report_status, run_status
-from canyonos.sync import run_remove, run_sync_and_reload
-from canyonos.test import DEFAULT_QUERY, REQUEST_TIMEOUT, run_test
+from canyonos.sync import run_sync_and_reload
+from canyonos.query import DEFAULT_QUERY, REQUEST_TIMEOUT, run_query
 from canyonos.upgrade import notify_if_outdated, run_upgrade
+from canyonos.usage.command import run_usage
 from canyonos.usage.delivery import (
     DELIVERY_ARGUMENT,
     deliver_pending_events,
@@ -57,7 +53,7 @@ from canyonos.usage.delivery import (
 from canyonos.usage.outbox import recording_usage
 from canyonos.usage.settings import settings_stamp
 from canyonos.validate import run_validate
-from utils.help_screen import DESCRIPTIONS, print_custom_help
+from utils.help_screen import DESCRIPTIONS, EXAMPLES, print_custom_help
 
 
 def _parse_bool(value):
@@ -71,10 +67,9 @@ def _parse_bool(value):
 def run_serve_command(args):
     """`canyonos serve`, or with --at-boot the boot command, which serves no folder."""
     if args.at_boot:
-        from canyonos.serve import run_serve_at_boot
-
         sys.exit(run_serve_at_boot())
-    sys.exit(target().serve())
+    run_serve(args.restart)
+    sys.exit(0)
 
 
 def add_api_key_options(command):
@@ -99,7 +94,26 @@ def add_api_key_options(command):
     return command
 
 
-class _RootParser(argparse.ArgumentParser):
+class _CommandParser(argparse.ArgumentParser):
+    """Says where to look after a mistyped command or flag, and with --json reports it in
+    the JSON object every failure prints."""
+
+    def __init__(self, *args, **kwargs):
+        # A shortened flag must not run: `stop --al` would stop everything.
+        super().__init__(*args, allow_abbrev=False, **kwargs)
+
+    def error(self, message):
+        """Report `message` and exit 2, as argparse does."""
+        command = " ".join(word for word in sys.argv[1:2] if word in DESCRIPTIONS)
+        message = f"{message}. See `{f'canyonos {command}'.strip()} --help`."
+        if "--json" not in sys.argv:
+            super().error(message)
+        ui.fail(message)
+        _print_json_result(2, "invalid_input")
+        sys.exit(2)
+
+
+class _RootParser(_CommandParser):
     """Routes the top-level -h/--help through the custom help screen."""
 
     def print_help(self, file=None):
@@ -133,16 +147,11 @@ def _uses_the_selected_deployment(args):
     return args.command in (
         "status",
         "logs",
-        "test",
+        "query",
         "sync",
-        "remove",
-        "curl",
         "config",
-        "doctor",
         "chat",
         "serve",
-        "rotate-redis-password",
-        "dashboard",
     )
 
 
@@ -150,18 +159,27 @@ def _enter_workflow_group(args):
     """Act on the workflow group a command that names none acts on: its folder's, else
     the one `canyonos context --set-group` picked. `stop` and `clean` name it; others
     run from its record, their paths made absolute first."""
+    cleans_workflow = args.command == "clean" and args.workflow is not None
+    if cleans_workflow:
+        if args.all or len(args.deployments) > 1:
+            raise CommandError(
+                "--workflow cleans one workflow of one workflow group", "invalid_input"
+            )
+        if os.path.isdir(args.workflow):
+            args.workflow = os.path.abspath(args.workflow)
+        if args.deployments:
+            records.enter(records.resolve(args.deployments[0]))
+            return
+    if args.command == "status" and args.workflow_group:
+        records.enter(records.resolve(args.workflow_group))
+        return
     if not _uses_the_selected_deployment(args):
         return
     if getattr(args, "folders", None):
         args.folders = [os.path.abspath(folder) for folder in args.folders]
-    if getattr(args, "workflow", None) and os.path.isdir(args.workflow):
-        args.workflow = os.path.abspath(args.workflow)
-    if getattr(args, "workflow_group", None) and args.command == "remove":
-        records.enter(records.resolve(args.workflow_group))
-        return
     here = records.matching_cwd()
     selected = context.selected_deployment() if len(here) != 1 else None
-    if args.command in ("stop", "clean"):
+    if args.command in ("stop", "clean") and not cleans_workflow:
         picked = records.pick(here, selected.name if selected else None)
         if picked in here:
             # From its record, so its own `target` picks this machine or the cluster.
@@ -176,6 +194,26 @@ def _enter_workflow_group(args):
         ui.note(f"Acting on {entered}, the selected workflow group")
 
 
+def _print_json_result(code, failure):
+    """Print the `--json` object of a command that exits with `code`: whether it
+    succeeded, else `failure` as its `code`, every error it showed and what it put in
+    `ui.json_result`."""
+    ok = code == 0
+    ui.write(
+        json.dumps(
+            {
+                "ok": ok,
+                "code": None if ok else (failure or "failed"),
+                "errors": ui.failures,
+                **ui.json_result,
+            },
+            indent=2,
+            default=str,  # YAML reads dates, which JSON has no type for.
+        )
+        + "\n"
+    )
+
+
 def _run_command(settings_at_start):
     parser = _RootParser(prog="canyonos")
     parser.add_argument(
@@ -185,9 +223,7 @@ def _run_command(settings_at_start):
         version=f"canyonos {importlib.metadata.version('canyonos') if env.is_production else env.environment}",
     )
     # Subcommands keep stock argparse help, so `canyonos <cmd> -h` describes them.
-    subparsers = parser.add_subparsers(
-        dest="command", parser_class=argparse.ArgumentParser
-    )
+    subparsers = parser.add_subparsers(dest="command", parser_class=_CommandParser)
 
     def add(name, run=None, parents=()):
         # A KeyError here means the command has no entry on the help screen.
@@ -195,23 +231,34 @@ def _run_command(settings_at_start):
             name,
             help=DESCRIPTIONS[name],
             description=DESCRIPTIONS[name],
+            epilog="\n  ".join(("Examples:", *EXAMPLES[name]))
+            if name in EXAMPLES
+            else None,
+            formatter_class=argparse.RawDescriptionHelpFormatter,
             parents=list(parents),
         )
         command.set_defaults(func=run)
         return command
 
     add("quickstart", lambda args: sys.exit(0 if run_quickstart() else 1))
-    add("new-app", lambda args: sys.exit(0 if run_new_app() else 1))
+    new_app = add("new-app", lambda args: sys.exit(0 if run_new_app() else 1))
     provision = add("provision", lambda args: sys.exit(0 if run_provision(args) else 1))
-    provision.add_argument(
-        "action",
-        nargs="?",
-        choices=("aws", "teardown"),
-        help="aws: launch an EC2 machine to deploy from; teardown: remove one "
-        "(default: ask)",
+    provisioned = provision.add_subparsers(dest="what", metavar="aws|local|teardown")
+    provision_aws = provisioned.add_parser(
+        "aws", help="Launch an EC2 machine to deploy from"
     )
+    provision_local = provisioned.add_parser(
+        "local",
+        help="Make a Kubernetes cluster on this machine with CanyonOS on it, or bring "
+        "the one there to this release",
+    )
+    teardown = provisioned.add_parser("teardown", help="Remove one you provisioned")
+    torn_down = teardown.add_subparsers(dest="torn_down", metavar="aws|local")
+    teardown_aws = torn_down.add_parser("aws", help="Remove an EC2 machine")
+    teardown_local = torn_down.add_parser("local", help="Delete the local cluster")
+    region = ("--region", "The AWS region (--yes: your AWS settings' region)")
     for flag, help_text in (
-        ("--region", "The AWS region (--yes: your AWS settings' region)"),
+        region,
         ("--vpc", "The VPC's ID (--yes: the region's default VPC)"),
         (
             "--subnet",
@@ -227,14 +274,38 @@ def _run_command(settings_at_start):
             "--role",
             "An instance profile, `new` for canyonos-controller, or `none` (--yes: new)",
         ),
-        ("--machine", "teardown: the machine's ID (--yes: the only one there is)"),
     ):
-        provision.add_argument(flag, metavar="VALUE", help=help_text)
-    provision.add_argument(
+        provision_aws.add_argument(flag, metavar="VALUE", help=help_text)
+    for flag, help_text in (
+        region,
+        ("--machine", "The machine's ID (--yes: the only one there is)"),
+    ):
+        teardown_aws.add_argument(flag, metavar="VALUE", help=help_text)
+    provision_aws.add_argument(
         "--remove-key-pair",
         action="store_true",
-        help="teardown: also remove the key pair made for the machine, and its private "
-        "key under ~/.ssh (default: keep it)",
+        help="If it fails, also remove the key pair it made (default: keep it)",
+    )
+    teardown_aws.add_argument(
+        "--remove-key-pair",
+        action="store_true",
+        help="Also remove the key pair made for the machine, and its private key under "
+        "~/.ssh (default: keep it)",
+    )
+    provision_local.add_argument(
+        "--workers",
+        type=int,
+        help="Worker nodes of a new cluster (default 1)",
+    )
+    provision_local.add_argument(
+        "--k3d",
+        action="store_true",
+        help="Make the cluster with k3d instead of kind (teardown deletes either)",
+    )
+    teardown_local.add_argument(
+        "--all",
+        action="store_true",
+        help="Also remove the local registry and the images in it",
     )
     provision.add_argument(
         "-y",
@@ -243,52 +314,51 @@ def _run_command(settings_at_start):
         help="Ask nothing: what no flag answers takes its default, and nothing is "
         "confirmed. Uses your default AWS credentials",
     )
-    cluster = add(
-        "cluster",
-        lambda args: sys.exit(
-            0
-            if (
-                kubernetes_local.run_cluster_up(
-                    args.workers,
-                    engine=kubernetes_local.K3D if args.k3d else kubernetes_local.KIND,
-                )
-                if args.action == "up"
-                else kubernetes_local.run_cluster_down(args.all)
-            )
-            else 1
-        ),
+    provision_parts = (
+        *(provision_aws, provision_local, teardown),
+        *(teardown_aws, teardown_local),
     )
-    cluster.add_argument(
-        "action",
-        choices=("up", "down"),
-        help="up: make the cluster (or bring it to this release); down: delete it",
-    )
-    cluster.add_argument(
-        "--workers",
-        type=int,
-        help="Worker nodes of a new cluster (default 1)",
-    )
-    cluster.add_argument(
-        "--k3d",
-        action="store_true",
-        help="up: make the cluster with k3d instead of kind (down deletes either)",
-    )
-    cluster.add_argument(
-        "--all",
-        action="store_true",
-        help="down: also remove the local registry and the images in it",
-    )
+    for part in provision_parts:
+        # Without defaults, so each keeps a flag given before it.
+        part.add_argument(
+            "-y",
+            "--yes",
+            action="store_true",
+            default=argparse.SUPPRESS,
+            help="Ask nothing, and confirm nothing",
+        )
+        part.add_argument(
+            "--json",
+            action="store_true",
+            default=argparse.SUPPRESS,
+            help="Print a single JSON object and nothing else; implies --yes",
+        )
+        part.add_argument(
+            "--dry-run",
+            action="store_true",
+            default=argparse.SUPPRESS,
+            help="Show what a teardown would remove, without doing it",
+        )
 
     def deploy_to_target(args):
         """Deploy to the target; with --json, add what `status --json` then prints."""
         if args.upload:
-            ui.fail(
+            raise CommandError(
                 "--upload only works with an environment. Pass --env <name>, or select "
-                "one with `canyonos context --set-env <name>`."
+                "one with `canyonos context --set-env <name>`.",
+                "invalid_input",
             )
-            return False
         # Before entering the record, where relative folders no longer resolve.
         add = set(map(os.path.abspath, args.folders)) if args.add else ()
+        if args.dry_run:
+            return preview_deploy(
+                args.folders,
+                args.workflow_group,
+                add,
+                args.target,
+                args.api_key,
+                args.no_api_key,
+            )
         folders, replaced = records.enter_for_deploy(
             args.folders, args.workflow_group, add=args.add
         )
@@ -359,7 +429,7 @@ def _run_command(settings_at_start):
         help="Deploy to Docker on this machine, or to the Kubernetes cluster kubectl "
         "points at, and keep it as the workflow group's target (default: the one its "
         "workflow_group.yaml sets, else docker). Kubernetes without a `kubernetes:` "
-        "block gets the local cluster's (canyonos cluster up)",
+        "block gets the local cluster's (canyonos provision local)",
     )
     deploy.add_argument(
         "--upload",
@@ -374,39 +444,28 @@ def _run_command(settings_at_start):
         "or starting the dashboard",
     )
 
-    def printing_json(run):
+    def printing_json(run, quiet=True):
         """`run`, or with --json, `run` with its output hidden and then one JSON object:
         whether it succeeded, why not as a `code`, every error it showed and what it put
-        in `ui.json_result`."""
+        in `ui.json_result`. What `run` raises is reported by `_run_command`. Without
+        `quiet`, its output goes to stderr instead."""
 
         def run_maybe_json(args):
             if not args.json:
                 return run(args)
-            ui.set_quiet(True)
-            code, failure = 0, None
+            ui.set_quiet(quiet)
+            if getattr(args, "dry_run", False):
+                ui.json_result.update(dry_run=True, would_remove=[])
+            code = 0
             try:
                 # Log lines a command prints go to stderr, so stdout holds only the JSON.
                 with contextlib.redirect_stdout(sys.stderr):
                     run(args)
             except SystemExit as e:
                 code = e.code
-            except RuntimeError as e:
-                ui.fail(e)
-                code = 1
-                if isinstance(e, CommandError):
-                    code, failure = e.exit_code, e.error_code
-            ok = code == 0
-            ui.write(
-                json.dumps(
-                    {
-                        "ok": ok,
-                        "code": None if ok else (failure or "failed"),
-                        "errors": ui.failures,
-                        **ui.json_result,
-                    },
-                    indent=2,
-                )
-                + "\n"
+            _print_json_result(
+                code,
+                NoDeployError.error_code if code == NoDeployError.exit_code else None,
             )
             sys.exit(code)
 
@@ -418,8 +477,9 @@ def _run_command(settings_at_start):
 
         def run(args):
             if args.all and args.deployments:
-                ui.fail("Name workflow groups or pass --all, not both")
-                return False
+                raise CommandError(
+                    "Name workflow groups or pass --all, not both", "invalid_input"
+                )
             return command(args, getattr(args, "from_folder", False))
 
         return lambda args: sys.exit(0 if run(args) else 1)
@@ -427,18 +487,29 @@ def _run_command(settings_at_start):
     clean = add(
         "clean",
         stop_or_clean(
-            lambda args, from_folder: targets.clean(
-                args.all, args.deployments, from_folder, args.yes
+            lambda args, from_folder: (
+                targets.clean(
+                    args.all, args.deployments, from_folder, args.yes, args.dry_run
+                )
+                if args.workflow is None
+                else run_clean_workflow(args.workflow, args.dry_run)
             )
         ),
     )
     clean.add_argument(
         "deployments",
         nargs="*",
-        metavar="DEPLOYMENT",
+        metavar="WORKFLOW_GROUP",
         help="The name, folder name or ID (or its start) of a workflow group to clean. "
         "Without one, cleans the only workflow group or this folder's, or asks "
         "which",
+    )
+    clean.add_argument(
+        "--workflow",
+        metavar="WORKFLOW",
+        help="Clean only this workflow and keep the workflow group's others running: "
+        "its name, its ID or the start of it, or its folder, which asks which when it "
+        "has several",
     )
     clean.add_argument(
         "--all",
@@ -455,14 +526,14 @@ def _run_command(settings_at_start):
         "stop",
         stop_or_clean(
             lambda args, from_folder: targets.stop(
-                args.all, args.deployments, from_folder
+                args.all, args.deployments, from_folder, args.dry_run
             )
         ),
     )
     stop.add_argument(
         "deployments",
         nargs="*",
-        metavar="DEPLOYMENT",
+        metavar="WORKFLOW_GROUP",
         help="The name, folder name or ID (or its start) of a workflow group to stop. "
         "Without one, stops the only workflow group, or asks which",
     )
@@ -473,7 +544,10 @@ def _run_command(settings_at_start):
         "from any folder, including workflow groups whose folder is gone",
     )
     sync = add(
-        "sync", lambda args: sys.exit(0 if run_sync_and_reload(args.folders) else 1)
+        "sync",
+        lambda args: sys.exit(
+            0 if run_sync_and_reload(args.folders, args.dry_run) else 1
+        ),
     )
     sync.add_argument(
         "folders",
@@ -481,19 +555,6 @@ def _run_command(settings_at_start):
         metavar="folder",
         help="A workflow folder of the running workflow group to copy in again",
     )
-    remove = add("remove", lambda args: sys.exit(0 if run_remove(args.workflow) else 1))
-    remove.add_argument(
-        "workflow",
-        help="The workflow to remove from the workflow group: its name, its ID or the "
-        "start of it, or its folder, which asks which when it has several",
-    )
-    remove.add_argument(
-        "--workflow-group",
-        metavar="NAME",
-        help="The workflow group's name or ID (default: this folder's, else the "
-        "selected one)",
-    )
-
     login = add(
         "login",
         lambda args: sys.exit(
@@ -525,7 +586,7 @@ def _run_command(settings_at_start):
         action="store_true",
         help="Sign in with a code on another device, for a machine without a browser",
     )
-    add("logout", lambda args: sys.exit(0 if run_logout() else 1))
+    logout = add("logout", lambda args: sys.exit(0 if run_logout() else 1))
     whoami = add(
         "whoami", lambda args: sys.exit(0 if run_whoami(args.platform_url) else 1)
     )
@@ -565,10 +626,43 @@ def _run_command(settings_at_start):
         metavar="N",
         help="Show only the last N lines, or `all` (default: 200)",
     )
-    add("config", lambda args: sys.exit(0 if run_config() else 1))
-    contact = add("contact", lambda args: run_contact(usage=args.usage))
-    contact.add_argument(
-        "--usage",
+    config = add("config", lambda args: sys.exit(0 if run_config(args) else 1))
+    config_actions = config.add_subparsers(
+        dest="action", metavar="get|set|unset|rotate-redis-password"
+    )
+    config_key = (
+        "A dotted path; a number picks a list item: otel.destinations.0.endpoint"
+    )
+    config_get = config_actions.add_parser(
+        "get", help="Print one value, or the whole config"
+    )
+    config_get.add_argument("key", nargs="?", metavar="KEY", help=config_key)
+    config_set = config_actions.add_parser("set", help="Set one value and save")
+    config_set.add_argument("key", metavar="KEY", help=config_key)
+    config_set.add_argument(
+        "value",
+        metavar="VALUE",
+        help="Read as YAML: true, 3 and [a, b] get their types",
+    )
+    config_unset = config_actions.add_parser("unset", help="Remove one value and save")
+    config_unset.add_argument("key", metavar="KEY", help=config_key)
+    config_rotate = config_actions.add_parser(
+        "rotate-redis-password",
+        help="Give each user of the running workflow group's Redis a new password, "
+        "without restarting it",
+    )
+    for action in (config_get, config_set, config_unset, config_rotate):
+        # Without a default, so it keeps a --json given before the action.
+        action.add_argument(
+            "--json",
+            action="store_true",
+            default=argparse.SUPPRESS,
+            help="Print a single JSON object and nothing else",
+        )
+    usage = add("usage", lambda args: run_usage(args.choice))
+    usage.add_argument(
+        "choice",
+        nargs="?",
         choices=("on", "off"),
         metavar="on|off",
         help="Turn usage reporting on or off without being asked (default: show and ask)",
@@ -620,24 +714,18 @@ def _run_command(settings_at_start):
         action="store_true",
         help="Install the CanyonOS skill and exit, without launching the coding agent",
     )
-    doctor = add("doctor", lambda args: sys.exit(0 if run_doctor() else 1))
     serve = add("serve", run_serve_command)
     serve.add_argument(
-        "--at-boot",
+        "--restart",
         action="store_true",
-        help="What a provisioned machine runs at each boot: start only the CanyonOS "
-        "API, at this boot's public IP, and only when it last served HTTPS",
+        help="On Docker, start the CanyonOS API in a new container even when it runs",
     )
-    add("upgrade", lambda args: sys.exit(run_upgrade()))
+    # What a provisioned machine runs at each boot.
+    serve.add_argument("--at-boot", action="store_true", help=argparse.SUPPRESS)
+    upgrade = add("upgrade", lambda args: sys.exit(run_upgrade()))
     listing = add(
         "list",
         lambda args: sys.exit(0 if run_list(args.json, not args.no_status) else 1),
-    )
-    listing.add_argument(
-        "--json",
-        action="store_true",
-        help="Print a single JSON object with each workflow group, whether it runs, its "
-        "target and its workflows' folders, and nothing else",
     )
     listing.add_argument(
         "--no-status",
@@ -645,18 +733,16 @@ def _run_command(settings_at_start):
         help="Don't ask the CanyonOS API whether each deploy runs (on Kubernetes, a "
         "port-forward each): a deployed one is listed as `unchecked`",
     )
-    add(
-        "rotate-redis-password",
-        lambda args: sys.exit(0 if run_rotate_redis_password() else 1),
-    )
     status = add(
         "status",
-        lambda args: sys.exit(0 if run_status(args.json) else NoDeployError.exit_code),
+        lambda args: sys.exit(run_status()),
     )
     status.add_argument(
-        "--json",
-        action="store_true",
-        help="Print a single JSON object with each agent's replica counts and nothing else",
+        "workflow_group",
+        nargs="?",
+        metavar="WORKFLOW_GROUP",
+        help="The name, folder name or ID (or its start) of a workflow group (default: "
+        "this folder's, else the selected one)",
     )
     for command in (deploy, stop, status, listing):
         command.add_argument(
@@ -667,27 +753,23 @@ def _run_command(settings_at_start):
             "of the selected one (default: CANYONOS_ENVIRONMENT, else the selected "
             "environment, else local, this machine)",
         )
-    for command in (deploy, clean, stop, sync, remove, logs, doctor, provision):
-        command.add_argument(
-            "--json",
-            action="store_true",
-            help="Print a single JSON object, whether it succeeded, its errors and "
-            "its result, and nothing else",
-        )
-        command.set_defaults(func=printing_json(command.get_default("func")))
 
     def run_context(args):
         """List the environments, or pick one (--set-env), delete one (--delete), pick the
         workflow group (--set-group) or forget it (--clear)."""
+        if args.dry_run and args.delete is None:
+            raise CommandError("--dry-run only works with --delete.", "invalid_input")
         if args.delete is not None:
             if args.set_env is not None or args.set_group is not None or args.clear:
-                ui.fail(
-                    "--delete can't be combined with --set-env, --set-group or --clear."
+                raise CommandError(
+                    "--delete can't be combined with --set-env, --set-group or --clear.",
+                    "invalid_input",
                 )
-                return False
-            return environments.run_delete_environment(args.delete, yes=args.yes)
+            return environments.run_delete_environment(
+                args.delete, yes=args.yes, dry_run=args.dry_run
+            )
         if args.set_env is None and args.set_group is None and not args.clear:
-            return environments.run_contexts(args.json)
+            return environments.run_contexts()
         if args.set_env is not None and not environments.run_select_environment(
             args.set_env
         ):
@@ -696,120 +778,103 @@ def _run_command(settings_at_start):
             return run_select_context(args.set_group, clear=args.clear)
         return True
 
-    def run_select_context_alias(args):
-        """`select-context`, the old name: --env picks the environment, then the
-        workflow group when one is named or --clear is given."""
-        args.set_env, args.set_group, args.delete = (
-            args.environment,
-            args.deployment,
-            None,
-        )
-        if args.set_env is None:
-            return run_select_context(args.set_group, clear=args.clear)
-        return run_context(args)
-
     context_command = add(
         "context", lambda args: sys.exit(0 if run_context(args) else 1)
     )
-    # Hidden aliases of the old names: `contexts` lists, `select-context` picks.
-    contexts_alias = subparsers.add_parser(
-        "contexts", description=DESCRIPTIONS["context"]
+    context_command.add_argument(
+        "--set-env",
+        metavar="NAME",
+        help="Pick the environment deploy, list, status and stop act on. "
+        "`local` is Development, this machine",
     )
-    contexts_alias.set_defaults(func=context_command.get_default("func"))
-    for command in (context_command, contexts_alias):
-        command.add_argument(
-            "--set-env",
-            metavar="NAME",
-            help="Pick the environment deploy, list, status and stop act on. "
-            "`local` is Development, this machine",
-        )
-        command.add_argument(
-            "--delete",
-            metavar="NAME",
-            help="Delete the environment from the CanyonOS desktop app. It must have "
-            "no deployments running",
-        )
-        command.add_argument(
-            "--yes",
-            action="store_true",
-            help="Delete without asking",
-        )
-        command.add_argument(
-            "--set-group",
-            metavar="WORKFLOW_GROUP",
-            help="Pick the workflow group to act on from folders that are no workflow "
-            "group's: its name, folder name or ID (or its start), as `canyonos list` "
-            "shows it",
-        )
-        command.add_argument(
-            "--clear",
-            action="store_true",
-            help="Forget the selected workflow group, keeping the selected environment",
-        )
+    context_command.add_argument(
+        "--delete",
+        metavar="NAME",
+        help="Delete the environment from the CanyonOS desktop app. It must have "
+        "no deployments running",
+    )
+    context_command.add_argument(
+        "--yes",
+        action="store_true",
+        help="Delete without asking",
+    )
+    context_command.add_argument(
+        "--set-group",
+        metavar="WORKFLOW_GROUP",
+        help="Pick the workflow group to act on from folders that are no workflow "
+        "group's: its name, folder name or ID (or its start), as `canyonos list` "
+        "shows it",
+    )
+    context_command.add_argument(
+        "--clear",
+        action="store_true",
+        help="Forget the selected workflow group, keeping the selected environment",
+    )
+    add("chat", lambda args: sys.exit(run_chat()))
+    for command in (
+        *(deploy, clean, stop, sync, logs, provision, status, listing),
+        *(new_app, logout, whoami, serve),
+        *(context_command, config),
+        *(login, upgrade, convert, usage, feedback),
+    ):
         command.add_argument(
             "--json",
             action="store_true",
-            help="Print a single JSON object with each environment and the selected one",
+            help="Print a single JSON object, whether it succeeded, its errors and "
+            "its result, and nothing else",
         )
-    select_context = subparsers.add_parser(
-        "select-context", description=DESCRIPTIONS["context"]
-    )
-    select_context.set_defaults(
-        func=lambda args: sys.exit(0 if run_select_context_alias(args) else 1)
-    )
-    select_context.add_argument("deployment", nargs="?", metavar="WORKFLOW_GROUP")
-    select_context.add_argument("--clear", action="store_true")
-    select_context.add_argument("--env", dest="environment", metavar="NAME")
-    add("dashboard", lambda args: sys.exit(0 if run_open_dashboard() else 1))
-    add("chat", lambda args: sys.exit(run_chat()))
-    curl = add(
-        "curl",
-        lambda args: sys.exit(
-            run_curl(args.body, route=args.route, show_command=args.print)
-        ),
-    )
-    curl.add_argument(
-        "body",
-        metavar="JSON",
-        help="The request body, a JSON string in single quotes, such as "
-        """'{"query": "hello"}'""",
-    )
-    curl.add_argument(
-        "--route",
-        metavar="WORKFLOW/AGENT/METHOD",
-        help="The route to call when the workflow group serves several: its URL, "
-        "<workflow>/<agent>/<method>, <agent>/<method> or <method> (default: the only "
-        "route, else picked from a menu in a terminal)",
-    )
-    curl.add_argument(
-        "--print",
-        action="store_true",
-        help="Print the equivalent curl command, the API key left out, instead of "
-        "sending it",
-    )
+        # login shows the link or code to sign in with, so it can't be hidden.
+        command.set_defaults(
+            func=printing_json(command.get_default("func"), quiet=command is not login)
+        )
+    for command in (
+        *(stop, clean, provision, context_command),
+        *(deploy, sync),
+    ):
+        command.add_argument(
+            "--dry-run",
+            action="store_true",
+            help="Show what this would change or remove, without doing it",
+        )
 
-    test = add(
-        "test",
+    query = add(
+        "query",
         lambda args: sys.exit(
-            run_test(
+            run_query(
                 args.prompt,
+                body=args.body,
+                route=args.route,
                 as_json=args.json,
                 timeout=args.timeout,
             )
         ),
     )
-    test.add_argument(
+    sent = query.add_mutually_exclusive_group()
+    sent.add_argument(
         "prompt",
         nargs="?",
         help="Prompt sent to every workflow (default: each workflow's "
         f"config/test_query.txt, else {DEFAULT_QUERY!r})",
     )
-    test.add_argument(
+    sent.add_argument(
+        "--body",
+        metavar="JSON",
+        help="Send this JSON object as it is instead of a prompt, for a method that "
+        """takes several arguments, such as '{"city": "Paris", "days": 3}'""",
+    )
+    query.add_argument(
+        "--route",
+        metavar="WORKFLOW/AGENT/METHOD",
+        help="Query only this route: its URL, <workflow>/<agent>/<method>, "
+        "<agent>/<method> or <method> (default: every route; --body needs it when "
+        "there are several)",
+    )
+    query.add_argument(
         "--json",
         action="store_true",
         help="Print a single JSON result object and nothing else (for CI)",
     )
-    test.add_argument(
+    query.add_argument(
         "--timeout",
         type=int,
         default=REQUEST_TIMEOUT,
@@ -855,7 +920,12 @@ def _run_command(settings_at_start):
                 sys.exit(environments.run_on_environment(environment, args))
     except RuntimeError as e:
         ui.fail(e)
-        sys.exit(e.exit_code if isinstance(e, CommandError) else 1)
+        code, failure = (
+            (e.exit_code, e.error_code) if isinstance(e, CommandError) else (1, None)
+        )
+        if getattr(args, "json", False):
+            _print_json_result(code, failure)
+        sys.exit(code)
     finally:
         start_delivery(args.command, settings_at_start)
 

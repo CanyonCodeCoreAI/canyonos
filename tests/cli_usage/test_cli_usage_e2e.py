@@ -52,7 +52,7 @@ DOCS_URL = (
 NOT_REPORTED = [
     ["-v"],
     ["-h"],
-    ["contact"],
+    ["usage"],
     ["status", "--help"],
     ["validate", "--help"],
     ["no-such-command"],
@@ -174,7 +174,7 @@ def closed_url():
 
 
 def opt_in(cli):
-    result = cli.run("contact", "--usage", "on")
+    result = cli.run("usage", "on")
     assert result.returncode == 0, result.stderr
     return cli.settings()["installation_id"]
 
@@ -184,7 +184,7 @@ def test_reporting_is_on_by_default_and_announced_once_before_the_first_event(
 ):
     for argv in NOT_REPORTED:
         assert NOTICE not in cli.run(*argv).stderr
-    assert "on by default" in cli.run("contact").stdout
+    assert "on by default" in cli.run("usage").stdout
     assert not cli.usage.exists()
 
     first = cli.run("validate", "--json", str(cli.home / "missing.canyon"))
@@ -199,7 +199,7 @@ def test_reporting_is_on_by_default_and_announced_once_before_the_first_event(
         "random installation id",
         "Never sent:",
         DOCS_URL,
-        "canyonos contact --usage off",
+        "canyonos usage off",
     ):
         assert detail in first.stderr
     assert second.returncode == 0
@@ -218,10 +218,10 @@ def test_turning_it_off_right_after_the_notice_sends_nothing(cli, usage_stack):
     [held] = cli.pending_events()
     assert not wait_until(cli.lock.exists, timeout=3), "the notice run started a sender"
 
-    for argv in (["contact"], ["contact", "-h"], ["contact", "--usage", "of"], ["-v"]):
+    for argv in (["usage"], ["usage", "-h"], ["usage", "of"], ["-v"]):
         cli.run(*argv)
         assert not wait_until(cli.lock.exists, timeout=3), f"{argv} started a sender"
-    assert cli.run("contact", "--usage", "off").returncode == 0
+    assert cli.run("usage", "off").returncode == 0
 
     assert not wait_until(cli.lock.exists, timeout=3), "turning it off started a sender"
     assert cli.pending() == []
@@ -255,7 +255,7 @@ def test_two_first_runs_at_once_share_one_notice_and_hold_both_events(cli):
 
 
 def test_turning_it_off_first_records_nothing_and_shows_no_notice(cli):
-    assert cli.run("contact", "--usage", "off").returncode == 0
+    assert cli.run("usage", "off").returncode == 0
     new_app(cli)
     result = failing_validate(cli)
 
@@ -283,7 +283,7 @@ def test_changing_the_preference_purges_and_starts_a_new_id(
     new_app(cli, usage_url=closed_url)
     assert len(cli.pending()) == 1
 
-    assert cli.run("contact", "--usage", "off").returncode == 0
+    assert cli.run("usage", "off").returncode == 0
     assert cli.pending() == []
     assert cli.settings() == {"usage_reporting": False, "installation_id": None}
 

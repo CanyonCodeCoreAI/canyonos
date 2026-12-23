@@ -263,7 +263,8 @@ def ensure_ready():
         raise CommandError(
             "`target: venv` runs the CanyonOS API from this checkout with bun, which "
             "this machine lacks. Install it with `curl -fsSL https://bun.sh/install | "
-            "bash`, then run `canyonos deploy` again."
+            "bash`, then run `canyonos deploy` again.",
+            "tool_missing",
         )
 
 
@@ -348,12 +349,12 @@ def start_dashboard_in_background():
     pass
 
 
-def stop(refs, from_folder):
-    return delete_each(refs, _delete)
+def stop(refs, from_folder, dry_run):
+    return delete_each(refs, _delete, dry_run)
 
 
-def clean(refs):
-    return delete_each(refs, _delete)
+def clean(refs, dry_run):
+    return delete_each(refs, _delete, dry_run)
 
 
 def _delete():
@@ -366,16 +367,24 @@ def _delete():
     ui.ok(f"Stopped {name}")
 
 
-def stop_all():
+def stop_all(dry_run):
     """Stop every workflow group on this machine's CanyonOS API, then that API and the
-    processes a dead Global Controller left. True once all are stopped."""
+    processes a dead Global Controller left. True once all are stopped. `dry_run` only
+    reports them."""
     ui.json_result["workflow_groups"] = []
     if not API_JSON.exists():
+        return True
+    if dry_run:
+        for name in os.listdir(deployment.deployments_dir()):
+            if records.target(name) == "venv":
+                ui.json_result["workflow_groups"].append(name)
+                ui.would_remove(f"workflow group {name} and its replicas")
+        ui.hint("This machine's CanyonOS API would stop.")
         return True
     listed = [
         group["workflow_group_id"] for group in list_workflow_groups(_state_of(None))
     ]
-    if listed and not delete_each(listed, _delete):
+    if listed and not delete_each(listed, _delete, dry_run=False):
         return False
     subprocess.run(
         [_core_python(), "-m", "canyonos_core.cli", "stop-processes"], check=True
@@ -399,15 +408,17 @@ def _stop_api():
     API_JSON.unlink()
 
 
-def serve():
+def workflow_images(name, workflow):
+    return []
+
+
+def serve(restart):
+    api_url = f"http://127.0.0.1:{_ensure_api()}"
     ui.say(
         "`target: venv` runs no web dashboard. This machine's CanyonOS API is at "
-        f"http://127.0.0.1:{_ensure_api()}"
+        f"{api_url}"
     )
-    return 0
-
-
-def open_dashboard():
+    ui.json_result.update(dashboard_url=None, api_url=api_url)
     return None
 
 
@@ -423,12 +434,7 @@ def upload_warnings(config_text):
     return []
 
 
-def doctor_before_deploy():
-    ui.say("No workflow group running -- run `canyonos deploy <workflow folder>...`")
-    return True
-
-
-def doctor_after_deploy():
+def health_checks():
     return []
 
 

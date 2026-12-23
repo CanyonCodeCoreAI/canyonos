@@ -58,7 +58,7 @@ const (
 	// on the Secret's other updates.
 	RedisPasswordIDAnnotation = "canyonos.canyoncode.ai/redis-password-id"
 	// RotateRedisPasswordAnnotation on a CanyonProject asks for new Redis passwords:
-	// any new value (`canyonos rotate-redis-password` writes the time) starts one
+	// any new value (`canyonos config rotate-redis-password` writes the time) starts one
 	// rotation.
 	RotateRedisPasswordAnnotation = "canyonos.canyoncode.ai/rotate-redis-password"
 	// RotationRequestAnnotation on the Redis Secret is the RotateRedisPasswordAnnotation

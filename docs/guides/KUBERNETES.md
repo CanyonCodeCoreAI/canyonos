@@ -22,7 +22,7 @@ run as one CanyonAgent.
 - The CanyonOS CLI, [installed](../INSTALLATION.md), and
   [`kubectl`](https://kubernetes.io/docs/tasks/tools/).
 - A cluster with the CanyonOS operator of the CLI's release on it. To try CanyonOS on
-  your own machine, `canyonos cluster up` makes one. On your own cluster, the admin
+  your own machine, `canyonos provision local` makes one. On your own cluster, the admin
   installs the operator with [Helm](https://helm.sh/docs/intro/install/) 3.
 - A container registry that the cluster's builder can push to and its nodes can pull
   from. A local cluster comes with one on `localhost:5001`.
@@ -45,7 +45,7 @@ API then checks with Kubernetes what each one may do. See
 
 <div class="tab" data-label="Local cluster" markdown>
 
-`canyonos cluster up` makes a Kubernetes cluster on this machine, with CanyonOS on it.
+`canyonos provision local` makes a Kubernetes cluster on this machine, with CanyonOS on it.
 It needs Docker with 4 CPUs and 8 GB of memory or more,
 [`kind`](https://kind.sigs.k8s.io/docs/user/quick-start/#installation) and `kubectl`:
 
@@ -57,7 +57,7 @@ winget install Kubernetes.kind Kubernetes.kubectl    # Windows
 Then make the cluster:
 
 ```bash
-canyonos cluster up    # about 10 minutes the first time
+canyonos provision local    # about 10 minutes the first time
 ```
 
 It makes:
@@ -70,17 +70,17 @@ It makes:
    opens each workflow group with that workflow group's own API key.
 
 `kubectl` then points at the new cluster. After you upgrade the CLI, run
-`canyonos cluster up` again to bring the cluster to the same release.
+`canyonos provision local` again to bring the cluster to the same release.
 
 To use [k3d](https://k3d.io/stable/#installation) instead of kind
-(`brew install k3d`), run `canyonos cluster up --k3d`. It makes a lighter cluster, the
+(`brew install k3d`), run `canyonos provision local --k3d`. It makes a lighter cluster, the
 same one the CanyonOS platform's local stack makes, so the two share it: k3d's
 `canyonos`, one node, with its registry `k3d-canyonos-registry` on `localhost:5001`. k3s
 enforces NetworkPolicy and ships metrics-server itself; it has no Traefik, no servicelb
 and no Pod Security `restricted`. It leaves kubectl's current context as it is: deploy
 to it after `kubectl config use-context k3d-canyonos`. A workflow group deployed with
 `canyonos deploy --target kubernetes` and no `kubernetes:` block goes to the namespace
-`canyonos-local-dev`. `canyonos cluster down` deletes the cluster whichever made it; only
+`canyonos-local-dev`. `canyonos provision teardown local` deletes the cluster whichever made it; only
 one of the two can exist at a time.
 
 To develop CanyonOS itself on a local cluster, see
@@ -191,10 +191,9 @@ deploy from: the first deploy copies it into the record.
 
 ```bash
 canyonos deploy .    # build in the cluster, start, wait until ready
-canyonos status      # the workflow and each agent's replicas (--json for scripts)
-canyonos test "hi"   # send one query to the deployed workflow and show the result
+canyonos status      # where it answers and any part that is unhealthy (--json for scripts)
+canyonos query "hi"   # send one query to the deployed workflow and show the result
 canyonos logs        # the Global Controller's logs (or an agent's, or one replica's by its ID)
-canyonos doctor      # check the cluster, the operator and the deployed workflow
 ```
 
 `canyonos deploy --api-key <key>` sets the workflow group's API key, as on Docker (see
@@ -204,7 +203,7 @@ the `curl` commands to call it. Every command uses the workflow's `target`.
 
 **Estimated time:** on a cluster that already runs CanyonOS, pointing a workflow at it
 is two keys in `workflow_group.yaml` and the deploy is one command; the cluster then
-builds each agent's image. A local cluster from `canyonos cluster up` takes about 10
+builds each agent's image. A local cluster from `canyonos provision local` takes about 10
 minutes the first time.
 
 ### What a deploy does
@@ -289,7 +288,7 @@ machine shares it.
 
 The commands take the same options as on Docker, with these differences:
 
-- `test` never deploys. It queries the workflow as deployed, once it's ready, through
+- `query` never deploys. It queries the workflow as deployed, once it's ready, through
   the port-forward to the CanyonOS API.
 - `logs <agent>` keeps following until Ctrl-C, as `logs` does. `--no-follow` prints
   and exits.
@@ -439,7 +438,7 @@ set.
 
 One dashboard serves every workflow on the cluster. It is an optional web app on the
 [CanyonOS API](#the-canyonos-api), installed with the operator unless you pass
-`--set dashboard.enabled=false`; `canyonos cluster up` installs it too. It runs in the
+`--set dashboard.enabled=false`; `canyonos provision local` installs it too. It runs in the
 `canyonos` namespace, under the `restricted` Pod Security profile.
 
 ```bash
@@ -468,7 +467,7 @@ canyonos serve    # http://127.0.0.1:8081, until canyonos stop
 | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
 | `canyonos stop`         | The workflow's CanyonProject, and with it the endpoint, agents, Global Controller and Redis with its disk. The port-forwards to the CanyonOS API and the dashboard on this machine. | The namespace, the workflow group's ConfigMap and its `.env` Secrets |
 | `canyonos clean`        | What `stop` removes, then the ConfigMap and the `.env` Secrets                                                                                                                      | The namespace, and everything on this machine but the port-forwards  |
-| `canyonos cluster down` | The local kind cluster, and the port-forwards to it                                                                                                                                 | The registry and the images in it, unless you pass `--all`           |
+| `canyonos provision teardown local` | The local kind cluster, and the port-forwards to it                                                                                                                                 | The registry and the images in it, unless you pass `--all`           |
 
 - **Order:** `stop` takes the endpoint down first, so no new request arrives, then each
   agent, taken out of routing before its pods stop, and Redis and the Global Controller
@@ -737,7 +736,7 @@ gets them too.
 To give every user a new password:
 
 ```bash
-canyonos rotate-redis-password
+canyonos config rotate-redis-password
 ```
 
 Redis doesn't restart and no request fails:
@@ -837,9 +836,9 @@ has credentials for the built-in registry itself.
 
 ## Troubleshooting
 
-Start with `canyonos doctor`. It checks `kubectl`, the cluster, the operator and its
-release, then the deployed workflow, its agents, endpoint and dashboard, and gives a fix
-for each failure. [Troubleshooting](TROUBLESHOOTING.md#kubernetes) has more for a local
+Start with `canyonos status`. It checks that the cluster's CanyonOS API answers and is on
+this CLI's release, then the deployed workflow group's Global Controller, Redis and agents,
+and gives a fix for each failure. [Troubleshooting](TROUBLESHOOTING.md#kubernetes) has more for a local
 cluster.
 
 | Problem                                                  | What to do                                                                                                                                                                                                                                    |

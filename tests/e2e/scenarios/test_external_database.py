@@ -3,7 +3,7 @@
 
 """CanyonOS on a Postgres of the user's own. With `DATABASE_URL` naming it in the shell
 that runs `canyonos deploy`, helloworld deploys and answers with no
-`canyonos-db` container, `canyonos status`, `canyonos doctor` and the
+`canyonos-db` container, `canyonos status` and the
 CanyonOS API read it, and the CanyonOS API's tables and the Global Controller's spans and
 metrics are in that Postgres; neither the agent nor the endpoint gets a
 `DATABASE_URL`. The URL is kept: an API that starts again from a shell without the
@@ -209,10 +209,9 @@ def test_a_deploy_with_database_url_runs_on_that_postgres(recorder, fleet):
     ).stdout
     assert f"DATABASE_URL={fleet.database_url}" in inspected, inspected
     _greet(recorder, fleet, "External")
-    canyonos(recorder, ["status"], cwd=fleet.directory)
-    doctor = canyonos(recorder, ["doctor"], cwd=fleet.directory)
-    assert "a Postgres of yours" in doctor.output, doctor.output
-    assert "e2e-secret" not in doctor.output, doctor.output
+    status = canyonos(recorder, ["status", "--json"], cwd=fleet.directory)
+    assert "a Postgres of yours" in status.output, status.output
+    assert "e2e-secret" not in status.output, status.output
     dashboard = http(
         recorder,
         "GET",
