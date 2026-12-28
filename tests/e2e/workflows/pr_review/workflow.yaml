@@ -18,6 +18,6 @@ calls:
 secrets: [AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY]
 env:
   AWS_REGION: us-east-1
-traits: [llm, logs, quick]
+traits: [llm, quick]
 timeout: 300
 release_only: true

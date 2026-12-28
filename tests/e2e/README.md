@@ -134,7 +134,7 @@ stops the run with a usage error:
 | `quick` | answers a query in seconds, so a query can be sent again |
 | `text-query` | its endpoint takes any text, and its `check.py` says what the result for it must be |
 | `failing-query` | has a `FAILING_QUERY` in its `check.py` whose error names the agent that failed |
-| `logs` | keeps `logs:` on in its `workflow_group.yaml`, so its replicas' logs reach the CanyonOS API |
+| `logs` | keeps `logs:` on in its `workflow_group.yaml`, and by `test_3_api` an agent has logged at INFO with `logging` or failed a call, so a replica's logs reach the CanyonOS API |
 | `prompts` | has a `prompts.yaml` |
 | `context-propagation` | returns the request context each caller saw |
 | `lifecycle` | runs the CLI lifecycle cases: status, logs, sync and teardown; one workflow, helloworld, is enough |
