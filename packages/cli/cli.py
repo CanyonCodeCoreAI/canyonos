@@ -141,6 +141,12 @@ def main():
         sys.exit(130)
 
 
+def _usage_command(args):
+    """The name this run has for usage reporting. `clean --all`, which deletes the usage
+    settings with the rest of `~/.canyonos`, gets one that is never reported."""
+    return "clean --all" if args.command == "clean" and args.all else args.command
+
+
 def _uses_the_selected_deployment(args):
     if args.command in ("stop", "clean"):
         return not args.all and not args.deployments
@@ -913,7 +919,7 @@ def _run_command(settings_at_start):
         environment = environments.environment_for(args)
         if environment is None:
             _enter_workflow_group(args)
-        with recording_usage(args.command):
+        with recording_usage(_usage_command(args)):
             if environment is None:
                 args.func(args)
             else:
@@ -927,7 +933,7 @@ def _run_command(settings_at_start):
             _print_json_result(code, failure)
         sys.exit(code)
     finally:
-        start_delivery(args.command, settings_at_start)
+        start_delivery(_usage_command(args), settings_at_start)
 
 
 if __name__ == "__main__":

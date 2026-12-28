@@ -4,8 +4,10 @@
 # helloworld with a PairAgent and a Workflow that use agent call results without
 # `.value()` in the ways the rewrite has to cover beyond operators: unpacking,
 # `await` and `asyncio.gather`, a Future kept on a workflow object a library reads,
-# the Future's own `.id` next to its result, and results handed to a workflow module
-# that calls no agent and so loads as written.
+# the Future's own `.id` next to its result, results handed to a workflow module
+# that calls no agent and so loads as written, and an agent's result as an Enum's
+# names. Its namedtuple, Enum, NamedTuple, TypedDict and type() classes must be
+# named after its own module, which the rewrite's call must not hide.
 source: examples/helloworld/helloworld
 overlay:
   config/workflow_config.yaml: workflow_config.yaml
@@ -14,6 +16,6 @@ overlay:
   agents/pair_agent.py: pair_agent.py
   agents/workflow.py: workflow.py
 query: World
-calls: {Workflow.main: 1, PairAgent.split: 5, HelloAgent.hello: 6}
+calls: {Workflow.main: 1, PairAgent.split: 5, HelloAgent.hello: 7}
 traits: [quick, text-query]
 timeout: 180

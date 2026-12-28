@@ -8,6 +8,8 @@ declares in workflow_config.yaml. Only files that call an agent are rewritten.""
 import ast
 import asyncio
 import collections
+import dataclasses
+import enum
 import functools
 import importlib.abc
 import importlib.machinery
@@ -19,6 +21,7 @@ import re
 import sys
 import threading
 import types
+import typing
 import warnings
 
 try:
@@ -303,6 +306,29 @@ _FRAME_COUNTING = {
     )
 }
 
+# Calls that name what they make after the module of the calling frame, as an Enum class does.
+_NAMED_AFTER_CALLER = {
+    id(f): f
+    for f in (
+        type,
+        collections.namedtuple,
+        dataclasses.make_dataclass,
+        *(
+            getattr(typing, name)
+            for name in (
+                "NamedTuple",
+                "TypedDict",
+                "NewType",
+                "TypeVar",
+                "ParamSpec",
+                "TypeVarTuple",
+                "TypeAliasType",
+            )
+            if hasattr(typing, name)
+        ),
+    )
+}
+
 
 def _code_is_rewritten(func):
     """True when `func` is a function or method whose code was rewritten."""
@@ -370,9 +396,17 @@ def _counts_frames(func):
     )
 
 
+def _call_in_module(func, args, kwargs):
+    """`func(*args, **kwargs)`. call runs this code with the calling module's globals, so
+    a class `func` makes is named after that module and can be pickled."""
+    __tracebackhide__ = True
+    return func(*args, **kwargs)
+
+
 def call(func, /, *args, **kwargs):
     """Make a call written in agent code, giving each argument as `func` should get
-    it (see _treatment)."""
+    it (see _treatment). A call that looks up its caller in the frames finds the code
+    that made it, not this function (see _counts_frames and _NAMED_AFTER_CALLER)."""
     __tracebackhide__ = True
     func = use(func)
     if LIVE_FUTURES:
@@ -383,6 +417,11 @@ def call(func, /, *args, **kwargs):
             kwargs = {name: _apply(keyword, value) for name, value in kwargs.items()}
     if _counts_frames(func):
         kwargs["stacklevel"] = kwargs.get("stacklevel", 1) + 1
+    if id(func) in _NAMED_AFTER_CALLER or isinstance(func, enum.EnumMeta):
+        caller_globals = sys._getframe(1).f_globals
+        return types.FunctionType(_call_in_module.__code__, caller_globals)(
+            func, args, kwargs
+        )
     return func(*args, **kwargs)
 
 

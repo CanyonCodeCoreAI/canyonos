@@ -442,8 +442,10 @@ sent.
 
 Each run of `new-app`, `convert`, `validate`, `deploy`, `query`, `serve`, `stop` or
 `clean` records one event: the command name, whether it succeeded, when it ran, the CLI
-version and a random installation id. No sensitive information is sent: never your
-arguments, paths, prompts, code, environment variables, credentials or anything else.
+version and a random installation id. `clean --all` records none: it deletes your
+choice, the installation id and the unsent events with the rest of `~/.canyonos`. No
+sensitive information is sent: never your arguments, paths, prompts, code, environment
+variables, credentials or anything else.
 Events are sent in the background, so sending never slows your commands down or changes
 their output. An event is deleted only once the API has stored it.
 

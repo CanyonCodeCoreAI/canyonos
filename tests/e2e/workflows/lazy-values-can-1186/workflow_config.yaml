@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
+# SPDX-License-Identifier: AGPL-3.0-only
+
+agents:
+  - name: LabelAgent
+    resources:
+      cpu: 1
+      memory: 512
+    entrypoint: agents/label_agent.py
+    functions:
+      - name: labels
+        arguments:
+          - name: text
+            type: str
+        returns:
+          type: list
+
+  - name: Workflow
+    entrypoint: agents/workflow.py
+    functions:
+      - name: main
+        arguments:
+          - name: query
+            type: str
+        returns:
+          type: dict
+
+endpoint:
+  routes:
+    - agent: Workflow
+      method: main

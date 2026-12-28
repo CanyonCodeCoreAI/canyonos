@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# helloworld with a LabelAgent and a Workflow that imports it, so the Workflow's
+# module is rewritten, and that makes classes with the standard library's factories
+# that name the module calling them: `namedtuple` and the functional `Enum`, one of
+# them from an agent call's result. It pickles their values, as a process pool or a
+# cache does.
+source: examples/helloworld/helloworld
+overlay:
+  config/workflow_config.yaml: workflow_config.yaml
+  config/policy.yaml: policy.yaml
+  agents/label_agent.py: label_agent.py
+  agents/workflow.py: workflow.py
+query: red green blue
+calls: {Workflow.main: 1, LabelAgent.labels: 1}
+traits: [quick]
+timeout: 180
