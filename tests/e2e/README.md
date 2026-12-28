@@ -55,10 +55,11 @@ skipped. A collected
 case missing from `junit.xml`, as a run cut short leaves it, is not run, and an
 expected workflow with no results fails.
 
-In CI, `.github/workflows/e2e.yml` runs every workflow not marked `release_only`,
-plus the scenarios, on each push to main and on a pull request with the `e2e` label.
-Before a release, run that workflow by
-hand with `release` to add the rest. Run by hand with workflow names, it runs only
+In CI, `.github/workflows/e2e.yml` runs on each push to main and on a pull request with
+the `e2e` label: every workflow not marked `release_only` and the scenarios on venv, and
+on Docker only `helloworld`, `portfolio` and the scenarios listed in `docker_only.txt`,
+the tests venv doesn't run. Each night the same workflows and scenarios run on Docker.
+Before a release, run it by hand with `release` to add the rest. Run by hand with workflow names, it runs only
 those workflows and skips the scenarios. It does not run on pull requests from forks
 or from Dependabot, which get no secrets.
 

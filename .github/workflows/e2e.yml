@@ -6,8 +6,10 @@ name: E2E
 # Deploys the workflows under tests/e2e/workflows with the CLI and images from this
 # checkout, runs tests/e2e/cases against each one, and runs tests/e2e/scenarios.
 # A pull request with the `e2e` label and a push to main run every workflow not marked
-# release_only. Before a release, run it by hand with `release` to add those workflows too.
-# Each night it runs only the agents on every supported Python.
+# release_only on venv, and on Docker only two of them and what venv doesn't run
+# (tests/e2e/docker_only.txt). Each night all of them run on Docker, and the agents on
+# every supported Python. Before a release, run it by hand with `release` to add the
+# release_only workflows too.
 # The paths are everything the CLI, the three images and the workflows are built from.
 
 on:
@@ -70,12 +72,16 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # On a pull request and on main, Docker runs only the scenarios venv doesn't.
+  DOCKER_ONLY: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+
 jobs:
   workflows:
     # Fork and Dependabot PRs get no secrets, and without the model keys the runs
     # cannot be real. A pull request runs only while it has the `e2e` label.
     if: >-
-      github.actor != 'dependabot[bot]' && github.event_name != 'schedule' &&
+      github.actor != 'dependabot[bot]' &&
       (github.event_name != 'pull_request' || (
         github.event.pull_request.head.repo.full_name == github.repository &&
         contains(github.event.pull_request.labels.*.name, 'e2e') &&
@@ -84,6 +90,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.list.outputs.matrix }}
+      docker: ${{ steps.list.outputs.docker }}
       scenarios: ${{ steps.list.outputs.scenarios }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -100,8 +107,15 @@ jobs:
           # Scenarios that check no Docker behaviour: only the venv job runs them.
           VENV_SCENARIOS: test_call_links test_request_limits test_router test_venv_stop test_webhooks
         run: |
-          echo "matrix=$(uv run --frozen python tests/e2e/workflows.py $WORKFLOWS)" >> "$GITHUB_OUTPUT"
-          echo "scenarios=$(cd tests/e2e/scenarios && basename -s .py test_*.py | jq -nRc '[inputs] - $ARGS.positional' --args $VENV_SCENARIOS)" >> "$GITHUB_OUTPUT"
+          matrix=$(uv run --frozen python tests/e2e/workflows.py $WORKFLOWS)
+          if [[ $DOCKER_ONLY == true ]]; then
+            docker='["helloworld","portfolio"]'
+            scenarios=$(sed -n 's|^tests/e2e/scenarios/\(test_[a-z0-9_]*\)\.py.*|\1|p' tests/e2e/docker_only.txt | jq -nRc '[inputs] | unique')
+          else
+            docker=$matrix
+            scenarios=$(cd tests/e2e/scenarios && basename -s .py test_*.py | jq -nRc '[inputs] - $ARGS.positional' --args $VENV_SCENARIOS)
+          fi
+          printf '%s\n' "matrix=$matrix" "docker=$docker" "scenarios=$scenarios" >> "$GITHUB_OUTPUT"
 
   workflow:
     needs: workflows
@@ -110,7 +124,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        workflow: ${{ fromJson(needs.workflows.outputs.matrix) }}
+        workflow: ${{ fromJson(needs.workflows.outputs.docker) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -178,8 +192,8 @@ jobs:
   venv:
     name: ${{ matrix.suite }} on venv
     needs: workflows
-    # A run by hand with workflow names runs only those workflows.
-    if: github.event_name != 'workflow_dispatch' || contains(fromJson('["", "pr", "release"]'), inputs.workflows)
+    # A run by hand with workflow names runs only those workflows; the nightly run is Docker's.
+    if: github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || contains(fromJson('["", "pr", "release"]'), inputs.workflows))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -368,7 +382,11 @@ jobs:
           ARTIFACTS: ${{ runner.temp }}/e2e/scenarios-${{ matrix.scenario }}
         run: |
           mkdir -p "$ARTIFACTS"
-          timeout -s INT 85m uv run --frozen pytest "tests/e2e/scenarios/$SCENARIO.py" \
+          tests=("tests/e2e/scenarios/$SCENARIO.py")
+          if [[ $DOCKER_ONLY == true ]]; then
+            mapfile -t tests < <(grep -o "^${tests[0]}[^ ]*" tests/e2e/docker_only.txt)
+          fi
+          timeout -s INT 85m uv run --frozen pytest "${tests[@]}" \
             --artifacts-dir="$ARTIFACTS" --junitxml="$ARTIFACTS/junit.xml" \
             -o junit_family=xunit2 -p no:cacheprovider -v
 
@@ -400,7 +418,7 @@ jobs:
       - name: Write report.md
         env:
           TITLE: "E2E: ${{ github.sha }}, run ${{ github.run_number }}"
-          WORKFLOWS: ${{ join(fromJson(needs.workflows.outputs.matrix || '[]'), ' ') }}
+          WORKFLOWS: ${{ join(fromJson(needs.workflows.outputs.docker || '[]'), ' ') }}
           SCENARIOS: ${{ needs.scenarios.result != 'skipped' && format('scenarios-{0}', join(fromJson(needs.workflows.outputs.scenarios || '[]'), ' scenarios-')) || '' }}
         run: |
           mkdir -p artifacts
