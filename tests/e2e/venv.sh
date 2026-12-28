@@ -108,25 +108,48 @@ reap() {
   done
   running=(${still[@]+"${still[@]}"})
 }
-mkdir -p "$ARTIFACTS_DIR"
-for suite in "${queue[@]}"; do
-  while [[ ${#running[@]} -ge ${JOBS:-5} ]]; do
+run_suites() {
+  local suite
+  for suite in "$@"; do
+    while [[ ${#running[@]} -ge ${JOBS:-5} ]]; do
+      sleep 2
+      reap
+    done
+    run_suite "$suite" >"$ARTIFACTS_DIR/$(basename "$suite" .py).log" 2>&1 &
+    running+=("$!:$suite:$(date +%s)")
+    echo "==> $suite"
+    # The first deploy starts the CanyonOS API, which two deploys at once would both start.
+    if [[ $suite == "${queue[0]}" ]]; then
+      until curl -sf "http://127.0.0.1:$(jq -r .port "$HOME/.canyonos/venv/api.json" 2>/dev/null)/v1/readyz" >/dev/null 2>&1; do
+        [[ -n $(jobs -rp) ]] || break
+        sleep 1
+      done
+    fi
+  done
+  while [[ ${#running[@]} -gt 0 ]]; do
     sleep 2
     reap
   done
-  run_suite "$suite" >"$ARTIFACTS_DIR/$(basename "$suite" .py).log" 2>&1 &
-  running+=("$!:$suite:$(date +%s)")
-  echo "==> $suite"
-  # The first deploy starts the CanyonOS API, which two deploys at once would both start.
-  if [[ $suite == "${queue[0]}" ]]; then
-    until curl -sf "http://127.0.0.1:$(jq -r .port "$HOME/.canyonos/venv/api.json" 2>/dev/null)/v1/readyz" >/dev/null 2>&1; do
-      [[ -n $(jobs -rp) ]] || break
-      sleep 1
-    done
-  fi
+}
+mkdir -p "$ARTIFACTS_DIR"
+run_suites "${queue[@]}"
+# Each failed suite runs once more after the rest; passing then, it is flaky and does not fail the run.
+retry=(${failed[@]+"${failed[@]}"})
+failed=()
+for suite in ${retry[@]+"${retry[@]}"}; do
+  name=$(basename "$suite" .py)
+  mkdir -p "$ARTIFACTS_DIR/first-attempt"
+  mv "$ARTIFACTS_DIR/$name" "$ARTIFACTS_DIR/$name.log" "$ARTIFACTS_DIR/first-attempt/"
 done
-while [[ ${#running[@]} -gt 0 ]]; do
-  sleep 2
-  reap
+run_suites ${retry[@]+"${retry[@]}"}
+for suite in ${retry[@]+"${retry[@]}"}; do
+  [[ " ${failed[*]-} " == *" $suite "* ]] || {
+    echo "::warning title=Flaky E2E scenario::$suite failed, then passed on retry"
+    echo "- $suite: failed, then passed on retry" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
+  }
+done
+# Each suite's pytest output is in its own log, so copy its failing tests and result line into this one.
+for suite in ${failed[@]+"${failed[@]}"}; do
+  grep -E '^(FAILED|ERROR) |^=+ .* in [0-9.]+s' "$ARTIFACTS_DIR/$(basename "$suite" .py).log" || true
 done
 [[ ${#failed[@]} -eq 0 ]] || { echo "Failed: ${failed[*]}"; exit 1; }

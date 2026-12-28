@@ -120,7 +120,13 @@ def _last_call_lines(calls_path: Path) -> list[str]:
 
 
 def _trace_lines(workflow: str, trace: Path) -> list[str]:
-    lines = [f"- Trace: artifact `e2e-{workflow}`, `traces/{trace.name}/`"]
+    # A scenario job runs up to 3 scenarios and names its artifact after all of them.
+    artifact = (
+        f"`e2e-scenarios-…` with `{workflow.removeprefix('scenarios-')}` in its name"
+        if workflow.startswith("scenarios-")
+        else f"`e2e-{workflow}`"
+    )
+    lines = [f"- Trace: artifact {artifact}, `{workflow}/traces/{trace.name}/`"]
     calls_path = trace / "calls.jsonl"
     if calls_path.is_file():
         lines += _last_call_lines(calls_path)

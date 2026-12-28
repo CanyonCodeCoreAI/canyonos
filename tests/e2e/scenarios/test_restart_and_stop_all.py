@@ -31,6 +31,7 @@ from ..harness import (
     docker,
     greets,
     poll,
+    record,
     workflow_group_containers,
     workflow_dir,
     redis_port,
@@ -58,14 +59,25 @@ class Fleet:
     ids: dict[str, str]
 
 
+def _stop_all_and_clean(recorder, dirs: dict[str, Path], parent: Path) -> None:
+    """`canyonos stop --all`, then `canyonos clean` each copy's workflow group, whose
+    record `stop --all` keeps."""
+    canyonos(recorder, ["stop", "--all"], cwd=parent, check=False)
+    for directory in dirs.values():
+        found = record(directory, missing_ok=True)
+        if found is not None:
+            canyonos(recorder, ["clean", found.name], cwd=parent, check=False)
+
+
 @pytest.fixture(scope="module")
 def fleet(request, recorder, images, tmp_path_factory) -> Fleet:
     """helloworld staged under `kept/` and `gone/`, after `canyonos serve`, as for the
     `deployed` fixture: the CanyonOS API reads the hash of the session's API key
     only when it starts, and a deploy leaves a running stack as it is. Every workflow group on the
-    machine is stopped afterwards and the stack removed, whether the steps passed
-    or not."""
+    machine is stopped afterwards, the copies' records removed and the stack removed,
+    whether the steps passed or not."""
     parent = tmp_path_factory.mktemp("restart")
+    dirs = {}
     # Finalizers run last-added first, so this runs after `stop --all`.
     request.addfinalizer(
         lambda: docker(
@@ -74,11 +86,8 @@ def fleet(request, recorder, images, tmp_path_factory) -> Fleet:
             check=False,
         )
     )
-    request.addfinalizer(
-        lambda: canyonos(recorder, ["stop", "--all"], cwd=parent, check=False)
-    )
+    request.addfinalizer(lambda: _stop_all_and_clean(recorder, dirs, parent))
     canyonos(recorder, ["serve"], cwd=parent, timeout=600)
-    dirs = {}
     for copy in COPIES:
         (parent / copy).mkdir()
         dirs[copy] = stage(recorder, load_workflow("helloworld"), parent / copy, {})

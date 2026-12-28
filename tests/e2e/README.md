@@ -62,7 +62,9 @@ on Docker only `helloworld`, `portfolio` and the scenarios listed in `docker_onl
 the tests venv doesn't run. Each night the same workflows and scenarios run on Docker.
 Before a release, run it by hand with `release` to add the rest. Run by hand with workflow names, it runs only
 those workflows and skips the scenarios. It does not run on pull requests from forks
-or from Dependabot, which get no secrets.
+or from Dependabot, which get no secrets. It runs the scenarios 3 to a job, the
+longest each in a job of its own. There and in `venv.sh`, a scenario that fails runs
+once more: if it then passes, it gets a flaky warning and does not fail the run.
 
 ## Replay and re-record
 

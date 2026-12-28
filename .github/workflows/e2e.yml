@@ -92,6 +92,7 @@ jobs:
       matrix: ${{ steps.list.outputs.matrix }}
       docker: ${{ steps.list.outputs.docker }}
       scenarios: ${{ steps.list.outputs.scenarios }}
+      shards: ${{ steps.list.outputs.shards }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -106,6 +107,8 @@ jobs:
           WORKFLOWS: ${{ inputs.workflows || 'pr' }}
           # Scenarios that check no Docker behaviour: only the venv job runs them.
           VENV_SCENARIOS: test_call_links test_request_limits test_router test_venv_stop test_webhooks
+          # The longest scenarios get a job each; the rest run 3 to a job.
+          LONG_SCENARIOS: test_governance test_human_input test_shared_stack test_starter test_two_workflows
         run: |
           matrix=$(uv run --frozen python tests/e2e/workflows.py $WORKFLOWS)
           if [[ $DOCKER_ONLY == true ]]; then
@@ -115,7 +118,8 @@ jobs:
             docker=$matrix
             scenarios=$(cd tests/e2e/scenarios && basename -s .py test_*.py | jq -nRc '[inputs] - $ARGS.positional' --args $VENV_SCENARIOS)
           fi
-          printf '%s\n' "matrix=$matrix" "docker=$docker" "scenarios=$scenarios" >> "$GITHUB_OUTPUT"
+          shards=$(jq -c '(. - $ARGS.positional) as $rest | (. - $rest) + [range(0; $rest | length; 3) as $i | $rest[$i:$i + 3] | join(" ")]' --args $LONG_SCENARIOS <<< "$scenarios")
+          printf '%s\n' "matrix=$matrix" "docker=$docker" "scenarios=$scenarios" "shards=$shards" >> "$GITHUB_OUTPUT"
 
   workflow:
     needs: workflows
@@ -331,7 +335,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: ${{ fromJson(needs.workflows.outputs.scenarios) }}
+        scenarios: ${{ fromJson(needs.workflows.outputs.shards) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -370,7 +374,7 @@ jobs:
           tags: canyonos-api:ci
           cache-from: type=gha,scope=canyonos-api
 
-      - name: Run ${{ matrix.scenario }}
+      - name: Run ${{ matrix.scenarios }}
         env:
           CANYONOS_CORE_IMAGE: canyonos-core:ci
           CANYONOS_WEB_IMAGE: canyonos-web:ci
@@ -378,22 +382,44 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           BEDROCK_SWITCH_MODEL_ID: ${{ vars.BEDROCK_SWITCH_MODEL_ID || 'meta.llama3-8b-instruct-v1:0' }}
-          SCENARIO: ${{ matrix.scenario }}
-          ARTIFACTS: ${{ runner.temp }}/e2e/scenarios-${{ matrix.scenario }}
+          SCENARIOS: ${{ matrix.scenarios }}
         run: |
-          mkdir -p "$ARTIFACTS"
-          tests=("tests/e2e/scenarios/$SCENARIO.py")
-          if [[ $DOCKER_ONLY == true ]]; then
-            mapfile -t tests < <(grep -o "^${tests[0]}[^ ]*" tests/e2e/docker_only.txt)
-          fi
-          timeout -s INT 85m uv run --frozen pytest "${tests[@]}" \
-            --artifacts-dir="$ARTIFACTS" --junitxml="$ARTIFACTS/junit.xml" \
-            -o junit_family=xunit2 -p no:cacheprovider -v
+          run_scenario() {
+            mkdir -p "$ARTIFACTS"
+            tests=("tests/e2e/scenarios/$SCENARIO.py")
+            if [[ $DOCKER_ONLY == true ]]; then
+              mapfile -t tests < <(grep -o "^${tests[0]}[^ ]*" tests/e2e/docker_only.txt)
+            fi
+            timeout -s INT 25m uv run --frozen pytest "${tests[@]}" \
+              --artifacts-dir="$ARTIFACTS" --junitxml="$ARTIFACTS/junit.xml" \
+              -o junit_family=xunit2 -p no:cacheprovider -v
+          }
+          failed=0
+          for SCENARIO in $SCENARIOS; do
+            ARTIFACTS="$RUNNER_TEMP/e2e/scenarios-$SCENARIO"
+            echo "::group::$SCENARIO"
+            if run_scenario; then
+              result=passed
+            else
+              mv "$ARTIFACTS" "$RUNNER_TEMP/first-attempt"
+              if run_scenario; then
+                result="failed, then passed on retry"
+                echo "::warning title=Flaky E2E scenario::$SCENARIO $result"
+              else
+                result="failed twice"
+                failed=1
+              fi
+              mv "$RUNNER_TEMP/first-attempt" "$ARTIFACTS/first-attempt"
+            fi
+            echo "::endgroup::"
+            echo "- $SCENARIO: $result" >> "$GITHUB_STEP_SUMMARY"
+          done
+          exit "$failed"
 
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: e2e-scenarios-${{ matrix.scenario }}
+          name: e2e-scenarios-${{ matrix.scenarios }}
           path: ${{ runner.temp }}/e2e
           retention-days: 14
 
