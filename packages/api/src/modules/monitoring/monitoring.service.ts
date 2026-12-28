@@ -4,7 +4,7 @@
 import { withTimeZone } from '@core/time-range';
 import type { GridQuery, TimeRange } from '@core/time-range';
 
-import { assert_workflow_running } from '../registry/registry.redis';
+import { assert_workflow_not_stopped } from '../governance/governance.service';
 import { with_redis } from '../registry/registry.source';
 import { read_endpoint, reported_endpoint } from '../runtime/runtime.endpoint';
 import { monitoring_repo } from './monitoring.repo';
@@ -187,7 +187,7 @@ export async function get_endpoint(
   workflow_id: string
 ): Promise<MonitoringEndpointResponse> {
   return with_redis(workflow_id, async (redis) => {
-    await assert_workflow_running(redis, workflow_id);
+    await assert_workflow_not_stopped(redis, workflow_id);
     const read = await read_endpoint(redis);
     return {
       workflow_id,

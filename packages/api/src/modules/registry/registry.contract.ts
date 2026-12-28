@@ -14,7 +14,8 @@ import { parse_json } from '@core/json';
 // controller/utils/config_specs.py (agents:active, agent:<name>:spec),
 // controller/controller_context.py (list_replicas: agent:<name>:instances, agent_instance:<id>),
 // controller/utils/redis_client.py (replica_failures:<name>),
-// scaling/contract.py (agent:<name>:samples), canyonos_shared/routing.py (ROUTING_UP_KEY),
+// scaling/contract.py (agent:<name>:samples),
+// canyonos_shared/routing.py (ROUTING_UP_KEY, ROUTING_REPLICAS_KEY),
 // controller/governance.py (governance:config, governance:spend),
 // controller/local_controller.py (REQUEST_EVENTS_CHANNEL) and
 // llm_gateway/prompts.py, llm_gateway/llms.py (prompts:*, llms:config).
@@ -41,6 +42,9 @@ export const GOVERNANCE_SPEND_KEY = 'governance:spend';
 export const LLMS_CONFIG_KEY = 'llms:config';
 /** Written by the reconciler (on Kubernetes, the operator) from replica health. */
 export const UP_AGENTS_KEY = 'routing_table:up';
+/** Each agent's replicas that still exist, draining ones too: their addresses as a JSON list by
+ * agent name. */
+export const ROUTING_REPLICAS_KEY = 'routing_table:replicas';
 export const PROMPTS_CONFIG_KEY = 'prompts:config';
 export const PROMPTS_YAML_KEY = 'prompts:yaml';
 export const MAX_COST_PER_REQUEST_KEY = 'budget:max_cost_per_request';

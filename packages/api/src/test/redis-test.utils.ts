@@ -25,6 +25,7 @@ import {
   PROMPTS_YAML_KEY,
   replica_failures_key,
   replica_key,
+  ROUTING_REPLICAS_KEY,
   SCALING_CONFIG_KEY,
   STOPPED_AGENTS_KEY,
   UP_AGENTS_KEY,
@@ -173,6 +174,7 @@ export async function reset_controller(): Promise<void> {
     await redis.del(GOVERNANCE_SPEND_KEY);
     await redis.del(LLMS_CONFIG_KEY);
     await redis.del(UP_AGENTS_KEY);
+    await redis.del(ROUTING_REPLICAS_KEY);
     await redis.del(STOPPED_AGENTS_KEY);
     await redis.del(MAX_COST_PER_REQUEST_KEY);
     await redis.del(ON_MAX_COST_KEY);

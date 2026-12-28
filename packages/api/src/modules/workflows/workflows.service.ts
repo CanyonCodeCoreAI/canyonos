@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { conflict, notFound } from '@core/errors';
+import { AppError, conflict, notFound } from '@core/errors';
 
-import { assert_workflow_running } from '../registry/registry.redis';
+import { assert_workflow_not_stopped } from '../governance/governance.service';
 import { with_redis } from '../registry/registry.source';
 import { workflows_repo } from './workflows.repo';
 import type { WorkflowDeleted, WorkflowSummary } from './workflows.types';
@@ -29,18 +29,19 @@ export async function get_workflow(
   return workflow;
 }
 
-// A workflow whose Redis can't be reached counts as stopped: stopping it removes that Redis.
+// A workflow whose Redis can't be reached counts as stopped: stopping it removes that Redis. One
+// whose agents can't be read there counts as running.
 export async function delete_workflow(workflow_id: string): Promise<WorkflowDeleted> {
   const running = await with_redis(workflow_id, (redis) =>
-    assert_workflow_running(redis, workflow_id)
+    assert_workflow_not_stopped(redis, workflow_id)
   ).then(
     () => true,
-    () => false
+    (error) => error instanceof AppError && error.code === 'scaling.config_invalid'
   );
   if (running) {
     throw conflict(
       'workflows.running',
-      'This workflow is still running. Run `canyonos stop` in its folder, then delete it.'
+      'This workflow is still running. Stop each of its agents, then delete it.'
     );
   }
   await workflows_repo.delete(workflow_id);

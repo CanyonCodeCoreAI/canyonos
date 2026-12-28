@@ -91,6 +91,8 @@ PAIRS = [
     (f"{SHARED}/endpoint.py", "IDENTITY_KEY",
      f"{API}/registry/registry.contract.ts", "CONTROLLER_IDENTITY_KEY"),
     (f"{SHARED}/routing.py", "ROUTING_UP_KEY", f"{API}/registry/registry.contract.ts", "UP_AGENTS_KEY"),
+    (f"{SHARED}/routing.py", "ROUTING_REPLICAS_KEY",
+     f"{API}/registry/registry.contract.ts", "ROUTING_REPLICAS_KEY"),
     (f"{SHARED}/routing.py", "ROUTING_ADDRESSES_KEY",
      f"{API}/runtime/runtime.contract.ts", "ROUTING_ADDRESSES_KEY"),
     (f"{CORE}/endpoint/__init__.py", "FINISHING_KEY",

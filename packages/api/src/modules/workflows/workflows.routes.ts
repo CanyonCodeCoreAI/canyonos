@@ -63,7 +63,8 @@ export const workflowHistoryRoutes = new Elysia({ name: 'workflows.history.route
         ...doc,
         summary: 'Delete a stopped workflow and its history',
         description:
-          'Deletes the workflow record and all its telemetry. The workflow must not be running.',
+          'Deletes the workflow record and all its telemetry. Returns 409 `workflows.running` ' +
+          'while the workflow is running: stop its workflow group or each of its agents first.',
       },
     }
   )

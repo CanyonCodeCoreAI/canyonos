@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 import { sql } from 'drizzle-orm';
 
 import { db } from '@api/db/client';
+import { ROUTING_REPLICAS_KEY } from '@api/modules/registry/registry.contract';
 import {
   RESOURCE_WORKFLOW_ATTRIBUTE,
   WORKFLOW_ID_ATTRIBUTE,
@@ -17,7 +18,14 @@ import {
 } from '@api/modules/telemetry/telemetry.schema';
 
 import { api, group_workflow, setupE2ETests } from './e2e.setup';
-import { reset_controller, seed_running_workflow } from './redis-test.utils';
+import {
+  reset_controller,
+  seed_active_agents,
+  seed_running_workflow,
+  seed_scaling_agents,
+  seed_stopped_agents,
+  with_test_redis,
+} from './redis-test.utils';
 import {
   encode_metrics_export,
   metrics_export,
@@ -177,6 +185,51 @@ describe('DELETE /v1/workflow-groups/:workflow_group_id/workflows/:workflow_id/h
 
     const detail = await api.v1.workflows[workflow_id]!.get({ $headers: headers });
     expect(detail.data?.id).toBe(workflow_id);
+  });
+
+  test('a workflow is running until each of its agents is stopped and its last replica is gone, then it can be deleted', async () => {
+    const { workflow_id } = await create_test_workflow({ name: 'Stopping' });
+    await seed_running_workflow(workflow_id, { prompts: {} });
+    const { history, monitoring } = group_workflow(workflow_id);
+    const with_desired = (Workflow: number, Helper: number) =>
+      seed_scaling_agents([
+        { name: 'Workflow', desired: Workflow },
+        { name: 'Helper', desired: Helper },
+        { name: 'Other', workflow: 'other', desired: 1 },
+      ]);
+    const expect_running = async () => {
+      expect((await monitoring.endpoint.get({ $headers: key_headers })).error).toBeNull();
+      const refused = await history.delete(undefined, { headers: key_headers });
+      expect((refused.error?.value as { error?: string })?.error).toBe('workflows.running');
+    };
+
+    await with_desired(0, 0);
+    await seed_stopped_agents(['Workflow']);
+    await expect_running();
+    await with_desired(0, 1);
+    await seed_stopped_agents(['Helper']);
+    await expect_running();
+    await with_desired(0, 0);
+    const with_replicas = (addresses: readonly string[]) =>
+      with_test_redis((redis) =>
+        redis.hset(ROUTING_REPLICAS_KEY, 'Helper', JSON.stringify(addresses))
+      );
+    await with_replicas(['helper:50051']);
+    await expect_running();
+
+    await with_replicas([]);
+    await seed_active_agents('not json');
+    const unread = await history.delete(undefined, { headers: key_headers });
+    expect((unread.error?.value as { error?: string })?.error).toBe('workflows.running');
+
+    await with_desired(0, 0);
+    const endpoint = await monitoring.endpoint.get({ $headers: key_headers });
+    expect(endpoint.error?.status as number).toBe(404);
+    expect((endpoint.error?.value as { error?: string })?.error).toBe(
+      'registry.workflow_not_running'
+    );
+    const deleted = await history.delete(undefined, { headers: key_headers });
+    expect(deleted.data).toEqual({ workflow_id });
   });
 
   test('refuses a workflow under a workflow group it is not in with 404 workflows.not_found and keeps it', async () => {

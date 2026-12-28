@@ -3,7 +3,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { Trash2Icon } from 'lucide-react';
+import { PlayIcon, PowerIcon, Trash2Icon } from 'lucide-react';
 import type { UseQueryResult } from '@tanstack/react-query';
 
 import type { MonitoringEndpoint, MonitoringEndpointResponse } from '@canyonos/api/monitoring';
@@ -24,6 +24,10 @@ import { Skeleton } from '@repo/ui/shadcn/skeleton';
 import { toast } from '@repo/ui/shadcn/sonner';
 import { cn } from '@repo/ui/utils';
 import { ApiResponseError } from '@/api';
+import {
+  governanceQueryOptions,
+  useSetWorkflowStopped,
+} from '@/modules/governance/governance.queries';
 import { ContainersSection } from '@/modules/monitoring/components/containers-section';
 import {
   endpointQueryOptions,
@@ -34,6 +38,7 @@ import {
   useDeleteWorkflow,
   workflowDetailQueryOptions,
 } from '@/modules/workflows/workflows.queries';
+import { DASHBOARD_POLL_INTERVAL_MS } from '@/modules/workflows/workflows.query-cache';
 
 const CARD = cardVariants({ className: 'min-w-0 p-5' });
 const TOAST = { testId: 'app-toast', position: 'top-center' } as const;
@@ -88,14 +93,21 @@ export function StatusScreen({ workflow_id }: StatusScreenProps) {
           {workflow.data?.name ?? 'Status'}
         </h1>
         <StatusBadge deployment={deployment} />
-        <DeleteWorkflowButton
-          workflow_id={workflow_id}
-          name={workflow.data?.name}
-          deployment={deployment}
-        />
+        <div className="ml-auto flex items-center gap-2">
+          <StopWorkflowButton workflow_id={workflow_id} deployment={deployment} />
+          <DeleteWorkflowButton
+            workflow_id={workflow_id}
+            name={workflow.data?.name}
+            deployment={deployment}
+          />
+        </div>
       </header>
 
-      <EndpointCard deployment={deployment} endpoint={endpoint.data?.endpoint} />
+      {deployment === 'not_running' ? (
+        <EndpointCard endpoint={null} message={endpoint.error?.message} />
+      ) : (
+        <EndpointCard endpoint={endpoint.data?.endpoint} message={ENDPOINT_MESSAGES[deployment]} />
+      )}
 
       <section
         className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"
@@ -165,6 +177,42 @@ function StatusBadge({ deployment }: { readonly deployment: Deployment }) {
   );
 }
 
+/** Stops the workflow's agents or starts them again; nothing while its controller doesn't say
+ * which it has. */
+function StopWorkflowButton({
+  workflow_id,
+  deployment,
+}: {
+  readonly workflow_id: string;
+  readonly deployment: Deployment;
+}) {
+  const governance = useQuery({
+    ...governanceQueryOptions(workflow_id),
+    refetchInterval: DASHBOARD_POLL_INTERVAL_MS,
+  });
+  const agents = governance.isSuccess ? governance.data.agents : [];
+  const set = useSetWorkflowStopped(workflow_id, agents);
+
+  const running = deployment === 'running';
+  if (agents.length === 0 || !(running || deployment === 'not_running')) return null;
+
+  const is_stopping =
+    running && !set.isPending && agents.every(({ status }) => status === 'stopped');
+  return (
+    <Button
+      size="sm"
+      variant={running ? 'outline' : 'default'}
+      className="text-xs"
+      disabled={set.isPending || is_stopping}
+      onClick={() => set.mutate(running)}
+      data-testid="status-stop-workflow"
+    >
+      {running ? <PowerIcon aria-hidden /> : <PlayIcon aria-hidden />}
+      {is_stopping ? 'Stopping…' : running ? 'Stop workflow' : 'Start workflow'}
+    </Button>
+  );
+}
+
 function DeleteWorkflowButton({
   workflow_id,
   name,
@@ -180,7 +228,7 @@ function DeleteWorkflowButton({
         <Button
           size="sm"
           variant="outline"
-          className="ml-auto text-xs"
+          className="text-xs"
           data-testid="status-delete-workflow"
         >
           <Trash2Icon aria-hidden />
@@ -217,7 +265,8 @@ function DeleteWorkflowDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>{name} is still running</AlertDialogTitle>
           <AlertDialogDescription>
-            Run <code>canyonos stop</code> in its folder, then delete it.
+            Stop it first, then delete it. The rest of its workflow group keeps running until{' '}
+            <code>canyonos stop</code>.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -226,6 +275,7 @@ function DeleteWorkflowDialog({
               Close
             </Button>
           </AlertDialogCancel>
+          <StopWorkflowButton workflow_id={workflow_id} deployment={deployment} />
         </AlertDialogFooter>
       </>
     );
@@ -281,26 +331,25 @@ function DeleteError({ message }: { readonly message: string | undefined }) {
 
 const AUTHORIZATION_HEADER = 'Authorization: Bearer <your api key>';
 
-const ENDPOINT_MESSAGES: Record<Deployment, string> = {
+const ENDPOINT_MESSAGES = {
   checking: 'Looking up the endpoint…',
   running: 'No endpoint reported yet.',
-  not_running: 'Run canyonos deploy to get an endpoint.',
   unknown: 'Could not read the endpoint.',
-};
+} as const;
 
 function EndpointCard({
-  deployment,
   endpoint,
+  message,
 }: {
-  readonly deployment: Deployment;
   readonly endpoint: MonitoringEndpoint | null | undefined;
+  readonly message: string | undefined;
 }) {
   if (!endpoint) {
     return (
       <section className={CARD} data-testid="status-endpoint">
         <h2 className="text-foreground text-sm font-semibold">Endpoint</h2>
         <p className="text-muted-foreground mt-3 text-sm" data-testid="status-endpoint-message">
-          {ENDPOINT_MESSAGES[deployment]}
+          {message}
         </p>
       </section>
     );

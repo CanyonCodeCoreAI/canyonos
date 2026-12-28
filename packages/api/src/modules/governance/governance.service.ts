@@ -3,9 +3,9 @@
 
 import type { RedisClient } from 'bun';
 
-import { unprocessable } from '@core/errors';
+import { notFound, unprocessable } from '@core/errors';
 
-import { STOPPED_AGENTS_KEY } from '../registry/registry.contract';
+import { ROUTING_REPLICAS_KEY, STOPPED_AGENTS_KEY } from '../registry/registry.contract';
 import { assert_workflow_running } from '../registry/registry.redis';
 import { with_redis } from '../registry/registry.source';
 import { read_agents } from '../scaling/scaling.service';
@@ -200,6 +200,28 @@ export async function save_agent_rules(
     await publish_spend(redis, workflow_id);
     return read_governance(redis, workflow_id, workflow);
   });
+}
+
+/** Throws not found, as assert_workflow_running does, also once every agent of the workflow is
+ * stopped and its last replica, draining ones included, is gone. */
+export async function assert_workflow_not_stopped(
+  redis: RedisClient,
+  workflow_id: string
+): Promise<void> {
+  const workflow = await assert_workflow_running(redis, workflow_id);
+  const [agents, stopped, replicas] = await Promise.all([
+    read_agents(redis, workflow),
+    redis.smembers(STOPPED_AGENTS_KEY),
+    redis.hgetall(ROUTING_REPLICAS_KEY),
+  ]);
+  const has_stopped = ({ name, replicas_expected }: AgentReading) =>
+    stopped.includes(name) && replicas_expected === 0 && (replicas[name] ?? '[]') === '[]';
+  if (agents.length > 0 && agents.every(has_stopped)) {
+    throw notFound(
+      'registry.workflow_not_running',
+      'Every agent of this workflow is stopped. Start them to call it again.'
+    );
+  }
 }
 
 /** Marks an agent stopped or started; the Global Controller then sets its replica count. */

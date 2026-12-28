@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query';
+import type { QueryClient } from '@tanstack/react-query';
 
 import type { AgentRules, GovernanceAgent, GovernanceResponse } from '@canyonos/api/governance';
 
@@ -66,15 +67,18 @@ export function useSaveAgentRules(workflow_id: string, agent_id: string) {
   });
 }
 
+const putStopped = (client: QueryClient, workflow_id: string, agent_id: string, stopped: boolean) =>
+  apiCall<GovernanceResponse>(async () =>
+    (await groupWorkflowApi(client, workflow_id)).api.governance.agents[agent_id]!.stopped.put({
+      stopped,
+    })
+  );
+
 export function useSetStopped(workflow_id: string, { agent_id, name }: GovernanceAgent) {
   const invalidate = useInvalidateGovernance(workflow_id);
   return useMutation({
     mutationFn: (stopped: boolean, { client }) =>
-      apiCall<GovernanceResponse>(async () =>
-        (await groupWorkflowApi(client, workflow_id)).api.governance.agents[agent_id]!.stopped.put({
-          stopped,
-        })
-      ),
+      putStopped(client, workflow_id, agent_id, stopped),
     onSuccess: (_response, stopped) => {
       toast.success(
         stopped
@@ -84,5 +88,29 @@ export function useSetStopped(workflow_id: string, { agent_id, name }: Governanc
       );
       return invalidate();
     },
+  });
+}
+
+/** Stops every one of `agents`, all the workflow has, or starts them again. */
+export function useSetWorkflowStopped(workflow_id: string, agents: readonly GovernanceAgent[]) {
+  return useMutation({
+    mutationFn: (stopped: boolean, { client }) =>
+      Promise.all(agents.map(({ agent_id }) => putStopped(client, workflow_id, agent_id, stopped))),
+    onSuccess: (_responses, stopped) => {
+      toast.success(
+        stopped
+          ? 'Workflow stopped. The controller removes its replicas on its next poll.'
+          : 'Workflow started. The controller brings its replicas back on its next poll.',
+        TOAST
+      );
+    },
+    onError: (error, stopped) => {
+      toast.error(
+        governanceErrorMessage(error, `Could not ${stopped ? 'stop' : 'start'} the workflow.`),
+        TOAST
+      );
+    },
+    onSettled: (_responses, _error, _stopped, _context, { client }) =>
+      client.invalidateQueries({ queryKey: workflowQueryKeys.detail(workflow_id) }),
   });
 }

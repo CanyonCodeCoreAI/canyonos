@@ -171,7 +171,9 @@ export const monitoringRoutes = new Elysia({ name: 'monitoring.routes' })
         summary: 'Get the workflow addresses',
         description:
           "Returns the addresses where this API calls the workflow's routes and webhooks, " +
-          'and its status address. The endpoint is null while the workflow publishes none.',
+          'and its status address. The endpoint is null while the workflow publishes none. ' +
+          'Returns 404 `registry.workflow_not_running` while the workflow is not running, or ' +
+          'once each of its agents is stopped.',
       },
     }
   );

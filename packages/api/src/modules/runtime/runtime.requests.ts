@@ -127,7 +127,7 @@ async function call_targets(
   if (!addresses) {
     throw serviceUnavailable(
       'runtime.not_running',
-      `No replica of ${agent} is running: it is starting or restarting. Try again shortly.`
+      `No replica of ${agent} is running: it is stopped, starting or restarting. Try again shortly.`
     );
   }
   const tls = await internal_tls(workflow_id);

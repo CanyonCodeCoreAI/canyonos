@@ -768,7 +768,7 @@ export interface paths {
     };
     /**
      * Get the workflow addresses
-     * @description Returns the addresses where this API calls the workflow's routes and webhooks, and its status address. The endpoint is null while the workflow publishes none.
+     * @description Returns the addresses where this API calls the workflow's routes and webhooks, and its status address. The endpoint is null while the workflow publishes none. Returns 404 `registry.workflow_not_running` while the workflow is not running, or once each of its agents is stopped.
      */
     get: operations['getV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idMonitoringEndpoint'];
     put?: never;
@@ -1047,7 +1047,7 @@ export interface paths {
     post?: never;
     /**
      * Delete a stopped workflow and its history
-     * @description Deletes the workflow record and all its telemetry. The workflow must not be running.
+     * @description Deletes the workflow record and all its telemetry. Returns 409 `workflows.running` while the workflow is running: stop its workflow group or each of its agents first.
      */
     delete: operations['deleteV1Workflow-groupsByWorkflow_group_idWorkflowsByWorkflow_idHistory'];
     options?: never;

@@ -48,7 +48,7 @@ The pages are in the order the sidebar lists them under each workflow group.
 
 | Page       | What it shows                                                                                                                                                         |
 | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Status     | Whether the workflow group is running, its routes, replicas, agents, active requests and errors in the last 24 hours, and a button to delete a stopped workflow group |
+| Status     | Whether the workflow is running, its routes, replicas, agents, active requests and errors in the last 24 hours, and buttons to stop it, start it again, and delete it |
 | Costs      | Query count, spend, tokens and cost per query, in a **Per-Agent view** and a **Per-Query view**                                                                       |
 | Traces     | Traffic, p95 latency, and one row per request with its LLM calls, cost and duration. **LLM calls** lists every model call; expand one to see its input and output     |
 | Errors     | Errors grouped by type and by agent, and the full list                                                                                                                |
@@ -59,8 +59,17 @@ The pages are in the order the sidebar lists them under each workflow group.
 | Governance | Each agent, the agents it calls, whether it is up, and its spend against its caps                                                                                     |
 | Budget     | The workflow's default max cost per request, what a request does before passing it, and each request's cost, with **Approve** and **Stop** for paused ones            |
 
-Deleting a stopped workflow group on **Status** removes it and its telemetry from the
-CanyonOS API's database, and can't be undone. It doesn't touch its folders.
+**Stop workflow** on **Status** stops each of the workflow's agents, as **Stop agent**
+does on **Governance**. The other workflows of its workflow group keep running, and it
+needs no workflow folder. The workflow stays stopped through reloads and redeploys until
+you press **Start workflow**; only an agent that a redeploy adds starts. The workflow
+group's Global Controller, Redis and any `ec2-pool` machines keep running, also when all
+its workflows are stopped: `canyonos stop <workflow group>` removes them, from any folder.
+
+**Delete workflow** removes a stopped workflow and its telemetry from the CanyonOS API's
+database, and can't be undone. It doesn't touch its folder. Its workflow group still has
+the workflow, so the next deploy of the group lists it again, with no history. On
+Kubernetes, so does a restart of the CanyonOS API.
 
 ## Change a running workflow
 

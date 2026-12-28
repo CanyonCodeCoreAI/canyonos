@@ -4,6 +4,7 @@
 import { expect, test } from '@playwright/test';
 import type { Page, Route } from '@playwright/test';
 
+import type { GovernanceAgent, GovernanceResponse } from '@canyonos/api/governance';
 import type {
   MonitoringEndpointResponse,
   MonitoringErrorSummaryResponse,
@@ -107,6 +108,7 @@ type Handler = (route: Route) => Promise<void>;
 interface StatusStub {
   readonly endpoint?: Handler;
   readonly replicas?: Handler;
+  readonly governance?: Handler;
 }
 
 // Stubbed rather than seeded: the web e2e job runs the API with no controller Redis behind it.
@@ -126,6 +128,7 @@ async function openStatus(page: Page, stub: StatusStub = {}): Promise<void> {
           replicas: REPLICAS,
         } satisfies MonitoringReplicasResponse)),
     [`${MONITORING_API}/errors/summary`]: (route) => fulfillJson(route, ERROR_SUMMARY),
+    [`${WORKFLOW_API}/governance`]: stub.governance ?? ((route) => failJson(route)),
   };
   await page.route(
     (url) => url.origin === apiOrigin && url.pathname in handlers,
@@ -149,8 +152,7 @@ const notRunning: Handler = (route) =>
     404
   );
 
-const STILL_RUNNING =
-  'This workflow is still running. Run `canyonos stop` in its folder, then delete it.';
+const STILL_RUNNING = 'This workflow is still running. Stop each of its agents, then delete it.';
 
 /** Answers the workflow's DELETE and records each one; reads fall through to the page stubs. */
 async function stubDelete(page: Page, handler: Handler): Promise<string[]> {
@@ -217,9 +219,7 @@ test('a workflow with no running controller says so and still counts what report
   await openStatus(page, { endpoint: notRunning });
 
   await expect(page.getByTestId('status-badge')).toHaveText('Not running');
-  await expect(page.getByTestId('status-endpoint-message')).toHaveText(
-    'Run canyonos deploy to get an endpoint.'
-  );
+  await expect(page.getByTestId('status-endpoint-message')).toHaveText('No running controller');
   await expect(page.getByTestId('status-endpoint-url')).toHaveCount(0);
   await expect(page.getByTestId('status-endpoint-webhook-url')).toHaveCount(0);
   await expect(page.getByTestId('status-tile-replicas-value')).toHaveText('3');
@@ -321,4 +321,102 @@ test('a delete the API refuses keeps the dialog open with the reason', async ({ 
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await expect(dialog).toBeHidden();
   await expectPath(page, STATUS_PATH);
+});
+
+/** A controller running two agents that takes the page's stops and starts; the API says the
+ * workflow isn't running once both are stopped and `replicas_left` is false. */
+async function openStoppable(page: Page) {
+  const agents = new Map(['fraud.fraud_workflow', 'fraud.ScoringAgent'].map((n) => [n, false]));
+  const controller = { replicas_left: true, writes: [] as string[], refuse: false };
+  const governance = () =>
+    ({
+      agents: [...agents].map(
+        ([name, stopped]): GovernanceAgent => ({
+          agent_id: `id-${name}`,
+          name,
+          replicas_running: 1,
+          replicas_expected: 1,
+          desired_replicas: 1,
+          status: stopped ? 'stopped' : 'up',
+          unmet_requires: [],
+          models: [],
+          rules: { requires: [], spend: null, review: null },
+          spend: null,
+        })
+      ),
+      edges: [],
+    }) satisfies GovernanceResponse;
+
+  await openStatus(page, {
+    governance: (route) => fulfillJson(route, governance()),
+    endpoint: (route) =>
+      [...agents.values()].every(Boolean) && !controller.replicas_left
+        ? notRunning(route)
+        : fulfillJson(route, ENDPOINT),
+  });
+  await page.route(`${apiOrigin}${WORKFLOW_API}/governance/agents/*/stopped`, (route) => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    if (controller.refuse) return failJson(route);
+    const name = new URL(route.request().url()).pathname.split('/').at(-2)!.slice('id-'.length);
+    const { stopped } = route.request().postDataJSON() as { stopped: boolean };
+    agents.set(name, stopped);
+    controller.writes.push(`${name} ${stopped}`);
+    return fulfillJson(route, governance());
+  });
+  return controller;
+}
+
+test('Stop workflow stops each of its agents, and Start workflow starts them again', async ({
+  page,
+}) => {
+  const controller = await openStoppable(page);
+  const badge = page.getByTestId('status-badge');
+  const button = page.getByTestId('status-stop-workflow');
+
+  controller.refuse = true;
+  await button.click();
+  await expect(page.getByTestId('app-toast')).toHaveAttribute('data-type', 'error');
+  await expect(button).toHaveText('Stop workflow');
+  controller.refuse = false;
+
+  await button.click();
+  await expect(button).toHaveText('Stopping…');
+  await expect(button).toBeDisabled();
+  await expect(badge).toHaveText('Running');
+  expect(controller.writes.splice(0).sort()).toEqual([
+    'fraud.ScoringAgent true',
+    'fraud.fraud_workflow true',
+  ]);
+
+  controller.replicas_left = false;
+  await expect(badge).toHaveText('Not running');
+  await expect(page.getByTestId('status-endpoint-url')).toHaveCount(0);
+
+  await button.click();
+  await expect(badge).toHaveText('Running');
+  await expect(page.getByTestId('status-endpoint-url')).toHaveText(ENDPOINT_URL);
+  await expect(button).toHaveText('Stop workflow');
+  expect(controller.writes.sort()).toEqual([
+    'fraud.ScoringAgent false',
+    'fraud.fraud_workflow false',
+  ]);
+});
+
+test('the delete dialog of a running workflow stops it, then deletes it', async ({ page }) => {
+  const controller = await openStoppable(page);
+  const deletes = await stubDelete(page, (route) =>
+    fulfillJson(route, { workflow_id: WORKFLOW.id } satisfies WorkflowDeleted)
+  );
+
+  await page.getByTestId('status-delete-workflow').click();
+  const dialog = page.getByTestId('status-delete-dialog');
+  await expect(dialog).toContainText(`${WORKFLOW.name} is still running`);
+  await dialog.getByTestId('status-stop-workflow').click();
+  await expect(dialog.getByTestId('status-stop-workflow')).toHaveText('Stopping…');
+
+  controller.replicas_left = false;
+  await expect(dialog).toContainText(`Delete ${WORKFLOW.name}?`);
+  await page.getByTestId('status-delete-confirm').click();
+  await expectPath(page, '/workflows');
+  expect(deletes).toHaveLength(1);
 });
