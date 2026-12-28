@@ -2672,21 +2672,18 @@ class LocalController(object):
 
     def _rerun_lost_call(self, future_id, call, why, address):
         """Send `call`, which the lost replica at `address` took (`why`), to another
-        replica when its workflow's `max_reruns` allows one more run, reusing the calls its
+        replica when it may run again (request_end.may_run_again), reusing the calls its
         earlier run made. Returns whether it was sent; False leaves it to fail."""
         agent_name = call.get("service") or ""
-        workflow = agent_name.split(".", 1)[0]
-        max_reruns = governance.workflow_limit(
-            self.redis.client, governance.MAX_RERUNS_KEY, workflow, 0
-        )
+        max_reruns = governance.max_reruns(self.redis.client, agent_name)
         reruns = int(call.get("reruns") or 0)
         request_id = call.get("request_id")
         if (
-            reruns >= max_reruns
+            not request_end.may_run_again(
+                reruns, max_reruns, agent_name in self._stateful
+            )
             or not call.get("args")
             or not request_id
-            # Its state stayed on the lost replica.
-            or agent_name in self._stateful
         ):
             return False
         if not self._replica_up(agent_name, address, future_id):
@@ -2863,22 +2860,19 @@ class LocalController(object):
             )
 
     def _may_run_again(self, future_id, agent_name, request_id):
-        """Whether call `future_id` may run again on another replica: its workflow's
-        `max_reruns` allows one more run than it has had."""
+        """Whether call `future_id`, still unfinished here, may run again on another
+        replica (request_end.may_run_again). A call queued here for another agent has
+        its state, if any, on that agent's replica."""
         if not request_id or not agent_name or agent_name == PERSON_AGENT_NAME:
             return False
         try:
-            max_reruns = governance.workflow_limit(
-                self.redis.client,
-                governance.MAX_RERUNS_KEY,
-                agent_name.split(".", 1)[0],
-                0,
-            )
+            max_reruns = governance.max_reruns(self.redis.client, agent_name)
             reruns = int(self.redis.hget(f"future:{future_id}", "reruns") or 0)
         except Exception as e:
             logger.warning("Could not tell whether %s may run again: %s", future_id, e)
             return False
-        return reruns < max_reruns
+        stateful_here = agent_name in self._stateful & self.agent_files.keys()
+        return request_end.may_run_again(reruns, max_reruns, stateful_here)
 
     def _forget_executor_future(self, executor_future):
         """When a call on this replica's agent finishes, free its slot, stop waiting on

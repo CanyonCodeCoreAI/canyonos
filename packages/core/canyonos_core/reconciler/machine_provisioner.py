@@ -341,12 +341,13 @@ class MachineProvisioner(object):
             replicas.start_local_metrics_collector(self.controller)
 
     def terminate(self, launch_ids=None, keep=()):
-        """Terminate these machines, or every machine when launch_ids is None, except the
-        ones in keep, all at once, and delete their records. A machine whose termination
-        fails, or whose start is still running, keeps its record for the next call."""
+        """Terminate these machines, or at a stop every machine when launch_ids is None,
+        except the ones in keep, and delete their records. A machine whose termination
+        fails, or whose start is still running, keeps its record for the next call. At a
+        stop, the last machine goes after the others and is terminated as the last."""
         # Its start would write the record back after the delete.
         starting = set(self._starting)
-        jobs = {}
+        machines = {}
         for key in self.redis.scan_keys("machine_record:*"):
             machine = self.redis.hgetall(key)
             launch_id = machine.get("launch_id")
@@ -356,10 +357,26 @@ class MachineProvisioner(object):
                 or (launch_ids is not None and launch_id not in launch_ids)
             ):
                 continue
-            jobs[key] = partial(
-                providers.get(machine["provider"]).terminate_machine, machine
-            )
+            machines[key] = machine
 
+        if launch_ids is not None or not machines:
+            self._terminate_at_once(machines)
+            return
+        key, machine = machines.popitem()
+        self._terminate_at_once(machines)
+        self._terminate_at_once(
+            {key: machine}, last=set(self.redis.scan_keys("machine_record:*")) == {key}
+        )
+
+    def _terminate_at_once(self, machines, last=False):
+        """Terminate the machines, given by their records' keys, all at once, and delete
+        the records of those that went."""
+        jobs = {
+            key: partial(
+                providers.get(machine["provider"]).terminate_machine, machine, last
+            )
+            for key, machine in machines.items()
+        }
         for key, _, error in run_in_parallel(jobs):
             if error:
                 logger.warning("Could not terminate machine %s: %s", key, error)

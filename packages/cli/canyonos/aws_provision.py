@@ -94,6 +94,15 @@ CONTROLLER_POLICY = {
                 "StringEquals": {"aws:ResourceTag/CreatedBy": AGENT_CREATED_BY}
             },
         },
+        # Only the key pairs CanyonOS imported for its agent machines, by name.
+        {
+            "Effect": "Allow",
+            "Action": "ec2:DeleteKeyPair",
+            "Resource": "*",
+            "Condition": {
+                "StringLike": {"ec2:KeyPairName": f"{AGENT_KEY_PAIR_PREFIX}*"}
+            },
+        },
         # Tags given at creation only: on agent machines and their imported key pair.
         {
             "Effect": "Allow",

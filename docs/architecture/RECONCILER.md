@@ -202,7 +202,9 @@ fighting the process tearing the fleet down. In order:
 1. The Global Controller sets `reconciler:stopping` and wakes the Reconciler. It renews
    the flag every second, because it expires after 60 s.
 2. While the flag is set, each pass drains every replica and terminates each machine
-   once no replica is left on it. It never fills.
+   once no replica is left on it, the last machine after the others. It never fills. The
+   provider is told which machine is the last, and frees what they shared: on EC2, the
+   key pair they launched with.
 3. The Global Controller waits up to 240 s for every `agent_instance:*` and
    `machine_record:*` to go.
 4. It stops the Reconciler, then clears the flag, then removes Redis if all of that

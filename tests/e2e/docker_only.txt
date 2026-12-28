@@ -23,6 +23,7 @@ tests/e2e/cases/test_9_teardown.py
 tests/e2e/scenarios/test_cli.py::test_validate_runs_in_the_core_image_without_core_installed
 tests/e2e/scenarios/test_cli.py::test_validate_packages_finds_a_package_without_wheels
 tests/e2e/scenarios/test_concurrency.py
+tests/e2e/scenarios/test_ec2_key_pair.py
 tests/e2e/scenarios/test_external_database.py
 tests/e2e/scenarios/test_finishing_restart.py
 tests/e2e/scenarios/test_human_input.py::test_workflow_pauses_for_an_answer_and_resumes

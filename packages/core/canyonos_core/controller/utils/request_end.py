@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """How a call ends before it finishes, the same way wherever it is checked: a lost call
-(`why_lost`) fails with REPLICA_REMOVED_ERROR and `stopped_message`, and an ended
-request's waiting questions are closed (`take_waiting_questions`)."""
+(`why_lost`) runs again (`may_run_again`) or fails with REPLICA_REMOVED_ERROR and
+`stopped_message`, and an ended request's waiting questions are closed
+(`take_waiting_questions`)."""
 
 import json
 import logging
@@ -38,6 +39,13 @@ def why_lost(gone, taken_started_at, heartbeat, stale_before):
     if observed_at is not None and observed_at < stale_before:
         return "its replica stopped responding"
     return None
+
+
+def may_run_again(reruns, max_reruns, stateful):
+    """Whether a lost call that already ran again `reruns` times may run once more on
+    another replica: within its workflow's `max_reruns`, and never for a `stateful`
+    agent, whose state was in the lost replica's memory."""
+    return not stateful and reruns < max_reruns
 
 
 def stopped_message(agent_name, method, why):

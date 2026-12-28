@@ -18,6 +18,7 @@ import boto3
 import redis
 
 from canyonos_core.llm_gateway.pricing import machine_hourly_cost
+from canyonos_shared.ec2 import AGENT_KEY_PAIR_PREFIX
 
 # The CanyonOS API on this machine, which takes every workflow call.
 API = "http://127.0.0.1:8080"
@@ -125,6 +126,30 @@ def kill(agent_name):
     machine = machines()[record["machine"]]
     ec2.terminate_instances(InstanceIds=[machine["machine_id"]])
     print(machine["private_host"])
+
+
+def _key_pairs(workflow_group_id):
+    """The names of the workflow group's key pairs in AWS."""
+    names = {
+        "Name": "key-name",
+        "Values": [f"{AGENT_KEY_PAIR_PREFIX}{workflow_group_id}-*"],
+    }
+    return [
+        pair["KeyName"] for pair in ec2.describe_key_pairs(Filters=[names])["KeyPairs"]
+    ]
+
+
+def delete_key_pair(workflow_group_id):
+    """Delete the workflow group's key pair behind its back, as a cleanup by hand does."""
+    (name,) = _key_pairs(workflow_group_id)
+    ec2.delete_key_pair(KeyName=name)
+    print(name)
+
+
+def key_pairs(workflow_group_id, count):
+    """The workflow group has this many key pairs in AWS."""
+    names = _key_pairs(workflow_group_id)
+    check(len(names) == int(count), f"expected {count} key pairs: {names}")
 
 
 def replaced(dead_host, timeout):
@@ -397,6 +422,8 @@ COMMANDS = {
     "check-pool": check_pool,
     "check-placement": check_placement,
     "kill": kill,
+    "delete-key-pair": delete_key_pair,
+    "key-pairs": key_pairs,
     "replaced": replaced,
     "call": call,
     "status": status,

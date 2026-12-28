@@ -118,6 +118,12 @@ def question_limit(redis, workflow):
     )
 
 
+def max_reruns(redis, agent_name):
+    """How many times a call of `agent_name`'s workflow may run again after its replica
+    was lost; 0 when the workflow sets none. `redis` is a redis-py client."""
+    return workflow_limit(redis, MAX_RERUNS_KEY, agent_name.split(".", 1)[0], 0)
+
+
 def size_text(size_bytes):
     """A size in megabytes as a person reads it, rounded up to a tenth: `20 MB`,
     `20.1 MB`."""

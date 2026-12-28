@@ -799,7 +799,10 @@ of failing it.
 - **No replica up.** A lost call stays on its lost replica while its agent has no
   other replica, and no new process answers at the lost replica's address. The next pass tries again, until the request's time limit ends it. This
   holds for root calls and child calls.
-- **Stateful agents** are not run again: their state stayed on the lost replica.
+- **Whether it may.** `request_end.may_run_again` decides it for every lost call: the call
+  has run again fewer than `max_reruns` times, and its agent is not stateful. A stateful
+  agent's state stayed on the lost replica, so its lost call fails with
+  `ReplicaRemovedError`.
 - **A drain that times out** leaves a call that may run again unfailed, so its caller
   sends it on (`_fail_unfinished`).
 - **Fixed call IDs.** In a workflow with `max_reruns`, a call's ID is a hash of its
@@ -813,16 +816,16 @@ of failing it.
   never share it.
   - A finished call returns its outcome.
   - A call that failed only because its replica was lost or no replica ran
-    (`ReplicaRemovedError`, `NoRunningReplica`) is opened again and sent, within
-    `max_reruns`.
+    (`ReplicaRemovedError`, `NoRunningReplica`) is opened again and sent when it may run
+    again. Otherwise it returns that failure.
   - An open call is sent again with its own `rerun` token. A question is taken over.
     Any other call goes to the parent's Local Controller first
     (`_follow_running_call`). The replica that takes a child call records itself on the
     call as `taken_by` and `taken_started_at` (`_note_taken`). The Local Controller
     follows the call there as it does a call it forwarded, and adds itself to the
     call's consumers. While that replica is up, the call is not run again. When its
-    check finds that replica lost (`request_end.why_lost`), the call runs again within
-    `max_reruns`, or fails. A call no replica took yet is sent.
+    check finds that replica lost (`request_end.why_lost`), the call runs again when it
+    may, or fails. A call no replica took yet is sent.
 - **Count of runs.** The send carries the call's `reruns`, and the replica that takes
   it records them. So a drain that times out on any machine knows whether the call may
   run again (`_may_run_again`).

@@ -52,6 +52,7 @@ from canyonos_shared.failure_codes import (
     SEND_FAILED,
 )
 from canyonos_shared.redis_address import default_redis_host, default_redis_port
+from canyonos_shared.routing import is_stateful
 
 try:
     from canyonos_core.controller import governance
@@ -291,7 +292,8 @@ CALL_ID_TRIES = 64
 MAX_TRACKED_PARENTS = 10_000
 # How long a workflow's max_reruns is used before it is read again.
 RERUN_LIMIT_CACHE_SECONDS = 30
-# Failures from a lost replica or none running; a parent's rerun sends such a call again.
+# Failures from a lost replica or none running; a parent's rerun sends such a call again
+# when it may run again (request_end.may_run_again).
 LOST_REPLICA_ERRORS = frozenset({REPLICA_REMOVED_ERROR, NO_RUNNING_REPLICA})
 
 # By parent future, oldest first: the next number of each call it makes (call_digest).
@@ -314,13 +316,7 @@ def max_reruns(client, agent_name):
         cached = _rerun_limits.get(workflow)
     if cached is not None and now - cached[1] <= RERUN_LIMIT_CACHE_SECONDS:
         return cached[0]
-    try:
-        limit = int(
-            governance.workflow_limit(client, governance.MAX_RERUNS_KEY, workflow, 0)
-        )
-    except Exception as e:
-        logger.warning("Could not read max_reruns of %s: %s", workflow, e)
-        return cached[0] if cached is not None else 0
+    limit = governance.max_reruns(client, agent_name)
     with _rerun_limits_lock:
         _rerun_limits[workflow] = (limit, now)
     return limit
@@ -499,8 +495,9 @@ class Future(object):
 
     def _reuse(self, record):
         """Use `record`, this call as an earlier run of the parent made it: reuse its
-        outcome once finished; send it again when still open, or when it failed only for
-        a lost replica and is within max_reruns (LocalController._follow_running_call)."""
+        outcome once finished; send it again when still open
+        (LocalController._follow_running_call), or when it failed only for a lost replica
+        and may run again (request_end.may_run_again)."""
         failed = str(record.get("failed")) == "1"
         lost = failed and record.get("error_name") in LOST_REPLICA_ERRORS
         if record.get("result") is not None or (failed and not lost):
@@ -513,9 +510,14 @@ class Future(object):
             return
         if lost:
             reruns = int(record.get("reruns") or 0)
-            if reruns >= max_reruns(self.redis.client, self.agent_name):
+            if not request_end.may_run_again(
+                reruns,
+                max_reruns(self.redis.client, self.agent_name),
+                is_stateful(self.redis, self.agent_name),
+            ):
                 logger.info(
-                    "Reusing the failure of %s.%s (future=%s): it ran %d time(s)",
+                    "Reusing the failure of %s.%s (future=%s), which may not run again "
+                    "after %d run(s)",
                     self.agent_name,
                     self.method,
                     self.id,

@@ -92,14 +92,19 @@ class Reconciler(object):
                 self._seen_healthy.difference_update(
                     self.replica_provisioner.forget_replicas_on(dead)
                 )
-                self.machine_provisioner.terminate(dead)
         except Exception as e:  # noqa: BLE001
+            dead = []
             logger.warning("Could not check for dead machines: %s", e)
         # desired_agent_specs falls back to the configured count, so a fill would undo the stop.
         if state.is_stopping(self.context.redis):
             self._terminate_machines()
             self._publish_up_agents()
             return
+        if dead:
+            try:
+                self.machine_provisioner.terminate(dead)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("Could not terminate dead machines: %s", e)
         if agent_names is None:
             try:
                 self.machine_provisioner.restart_dead_redis()

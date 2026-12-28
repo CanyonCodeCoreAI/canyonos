@@ -3,7 +3,8 @@
 
 """Fail when core writes a metric nothing stores, sends a user to the wrong config file,
 names a provider outside the providers package, has a function nothing uses, sends a call
-that can wait forever, or times a wait with a clock that can jump. Run by `bun run check`."""
+that can wait forever, times a wait with a clock that can jump, or decides on its own
+whether a lost call runs again. Run by `bun run check`."""
 
 import ast
 import re
@@ -21,6 +22,14 @@ METRICS = CORE / "schema/otel_metrics.py"
 # Writes spans and log records, whose attributes share the metrics' prefixes.
 TRACES = CORE / "controller/utils/otel_writer.py"
 CALLS = CORE / "controller/proto/local_controller.proto"
+LIMITS = CORE / "controller/governance.py"
+RERUN_COUNTS = {"reruns", "max_reruns"}
+# The one that decides whether a call runs again, and two that ask if reruns are on.
+RERUN_DECISIONS = {
+    (CORE / "controller/utils/request_end.py", "may_run_again"),
+    (CORE / "controller/future.py", "__init__"),
+    (CORE / "llm_gateway/replay.py", "enabled"),
+}
 METRIC = re.compile(r"canyonos\.(agent|machine|redis)\.[a-z_.]+")
 # These name the replica a record came from.
 ATTRIBUTES = {"canyonos.agent.name", "canyonos.agent.port"}
@@ -220,6 +229,43 @@ def check_clock(trees):
                         )
 
 
+def check_reruns(trees):
+    def names(node):
+        for part in ast.walk(node):
+            yield getattr(part, "id", None) or getattr(part, "attr", None)
+            if isinstance(part, ast.Call):
+                yield from (getattr(arg, "value", None) for arg in part.args)
+            elif isinstance(part, ast.Subscript):
+                yield getattr(part.slice, "value", None)
+
+    for path, tree in trees.items():
+        allowed = {
+            id(node)
+            for function in functions(tree)
+            if (path, function.name) in RERUN_DECISIONS
+            for node in ast.walk(function)
+        }
+        for node in ast.walk(tree):
+            if id(node) in allowed:
+                continue
+            if isinstance(node, ast.Compare) and RERUN_COUNTS.intersection(names(node)):
+                fail(
+                    path,
+                    node.lineno,
+                    f"`{ast.unparse(node)}` decides whether a call runs again: call "
+                    "request_end.may_run_again",
+                )
+            elif path != LIMITS and "MAX_RERUNS_KEY" in (
+                getattr(node, "id", None),
+                getattr(node, "attr", None),
+            ):
+                fail(
+                    path,
+                    node.lineno,
+                    "reads max_reruns itself: call governance.max_reruns",
+                )
+
+
 def parsed(folder):
     return {
         path: ast.parse(path.read_text(encoding="utf-8"))
@@ -234,6 +280,7 @@ check_provider_names(core)
 check_unused(core)
 check_timeouts(core)
 check_clock(core)
+check_reruns(core)
 
 for failure in failures:
     print(failure)

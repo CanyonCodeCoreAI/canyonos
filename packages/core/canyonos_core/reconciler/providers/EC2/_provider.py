@@ -61,11 +61,17 @@ def _generate_default_key(key_path):
         os.chmod(key_path, 0o600)
 
 
+def _ssh_key_path():
+    return os.path.expanduser(
+        _controller.config.get("ssh_private_key_path") or DEFAULT_SSH_KEY_PATH
+    )
+
+
 def _ensure_ssh_key():
     """Return the path to the SSH private key, creating the default key if it doesn't
     exist yet. Raises if a configured key is missing, unreadable, or open to other users."""
     configured_path = _controller.config.get("ssh_private_key_path")
-    key_path = os.path.expanduser(configured_path or DEFAULT_SSH_KEY_PATH)
+    key_path = _ssh_key_path()
     if not os.path.isfile(key_path):
         if configured_path:
             raise ValueError(
@@ -202,9 +208,9 @@ def _ec2_config():
     return cfg
 
 
-def _ensure_key_pair_imported(cfg, key_path, client):
-    """Import the controller's SSH public key as a per-workflow-group EC2 key pair, if
-    it isn't already, tagged with the deploying EC2 machine's id when there is one."""
+def _key_pair(key_path):
+    """The name of the workflow group's EC2 key pair for an SSH key, which holds a hash
+    of the public key, and that public key."""
     public_key = subprocess.run(
         ["ssh-keygen", "-y", "-f", key_path],
         capture_output=True,
@@ -213,9 +219,15 @@ def _ensure_key_pair_imported(cfg, key_path, client):
     ).stdout.encode()
     workflow_group_id = _controller.config.get("workflow_group_id") or "default"
     fingerprint = hashlib.sha256(public_key).hexdigest()[:8]
-    key_name = f"{AGENT_KEY_PAIR_PREFIX}{workflow_group_id}-{fingerprint}"
+    return f"{AGENT_KEY_PAIR_PREFIX}{workflow_group_id}-{fingerprint}", public_key
+
+
+def _ensure_key_pair_imported(cfg, key_path, client):
+    """Import the controller's SSH public key as a per-workflow-group EC2 key pair, if
+    it isn't already, tagged with the deploying EC2 machine's id when there is one."""
     from botocore.exceptions import ClientError
 
+    key_name, public_key = _key_pair(key_path)
     request = {"KeyName": key_name, "PublicKeyMaterial": public_key}
     own_machine = _deploying_machine()
     if own_machine:
@@ -264,16 +276,47 @@ def _import_key_pair(client, request):
             raise
 
 
+def _delete_key_pair(region, client):
+    """Delete the workflow group's key pair, once no machine needs it. Optional: one
+    that can't be deleted, as without ec2:DeleteKeyPair, is only logged as stale."""
+    from botocore.exceptions import BotoCoreError, ClientError
+
+    try:
+        key_name, _ = _key_pair(_ssh_key_path())
+    except subprocess.CalledProcessError as exc:
+        logger.warning(
+            "Not deleting the workflow group's key pair in %s, as its SSH key can't be "
+            "read: %s",
+            region,
+            exc.stderr.strip(),
+        )
+        return
+    try:
+        client.delete_key_pair(KeyName=key_name)
+    except (BotoCoreError, ClientError) as exc:
+        logger.warning(
+            "Key pair %s is stale but still in %s. Delete it by hand, or let this "
+            "machine delete key pairs (ec2:DeleteKeyPair): %s",
+            key_name,
+            region,
+            exc,
+        )
+        return
+    _imported_key_pairs.discard((region, key_name))
+    logger.info("Deleted key pair %s in %s", key_name, region)
+
+
 def start_machine(machine_spec, launch_id):
     """Launch one machine of the spec's `machine_type`, without waiting for it to boot,
     and return its EC2 id as `machine_id`."""
     import boto3
-    from botocore.exceptions import NoCredentialsError
+    from botocore.exceptions import ClientError, NoCredentialsError
 
     cfg = _ec2_config()
     client = boto3.client("ec2", region_name=cfg["region"])
+    key_path = _ensure_ssh_key()
     try:
-        key_name = _ensure_key_pair_imported(cfg, _ensure_ssh_key(), client)
+        key_name = _ensure_key_pair_imported(cfg, key_path, client)
     except NoCredentialsError:
         raise RuntimeError(
             "No AWS credentials found. CanyonOS deploys from a container that can't "
@@ -328,7 +371,15 @@ def start_machine(machine_spec, launch_id):
     if market_type != "on-demand":
         request["InstanceMarketOptions"] = {"MarketType": market_type}
 
-    response = client.run_instances(**request)
+    try:
+        response = client.run_instances(**request)
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] != "InvalidKeyPair.NotFound":
+            raise
+        logger.warning("Key pair %s is gone from AWS; importing it again", key_name)
+        _imported_key_pairs.discard((cfg["region"], key_name))
+        _ensure_key_pair_imported(cfg, key_path, client)
+        response = client.run_instances(**request)
     return {"machine_id": response["Instances"][0]["InstanceId"]}
 
 
@@ -416,14 +467,15 @@ def machine_alive(machine):
     )
 
 
-def terminate_machine(machine):
-    """Terminate an EC2 machine, found by launch id if its id wasn't saved. One already
-    gone is not an error; a recent launch AWS doesn't list yet raises, so the record is
-    kept and removal is retried."""
+def terminate_machine(machine, last=False):
+    """Terminate an EC2 machine, found by launch id if its id wasn't saved, and with the
+    `last` one delete the key pair they shared. One already gone is not an error; a recent
+    launch AWS doesn't list yet raises, so the record is kept and removal is retried."""
     import boto3
     from botocore.exceptions import ClientError
 
-    client = boto3.client("ec2", region_name=_ec2_config()["region"])
+    region = _ec2_config()["region"]
+    client = boto3.client("ec2", region_name=region)
     if machine.get("machine_id"):
         machine_ids = [machine["machine_id"]]
     else:
@@ -435,18 +487,18 @@ def terminate_machine(machine):
             for reservation in response["Reservations"]
             for found in reservation["Instances"]
         ]
-        if not machine_ids:
-            if (
-                time.time() - float(machine["launched_at"])
-                < LAUNCH_LISTING_GRACE_SECONDS
-            ):
-                raise RuntimeError(
-                    f"AWS does not list launch {machine['launch_id']} yet"
-                )
-            return
-    try:
-        client.terminate_instances(InstanceIds=machine_ids)
-    except ClientError as e:
-        # AWS stops listing a terminated machine after about an hour.
-        if e.response["Error"]["Code"] != "InvalidInstanceID.NotFound":
-            raise
+        if (
+            not machine_ids
+            and time.time() - float(machine["launched_at"])
+            < LAUNCH_LISTING_GRACE_SECONDS
+        ):
+            raise RuntimeError(f"AWS does not list launch {machine['launch_id']} yet")
+    if machine_ids:
+        try:
+            client.terminate_instances(InstanceIds=machine_ids)
+        except ClientError as e:
+            # AWS stops listing a terminated machine after about an hour.
+            if e.response["Error"]["Code"] != "InvalidInstanceID.NotFound":
+                raise
+    if last:
+        _delete_key_pair(region, client)

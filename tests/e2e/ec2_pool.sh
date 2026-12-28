@@ -7,15 +7,15 @@
 # checks the pool end to end: the provider and machine_type config rules, every machine
 # starting at deploy, least-loaded placement with memory counted, CPU-share prices, a
 # call lost with its machine failing fast, the dead machine replaced and its replicas
-# relaunched, a busy replica scaled away draining while its replacement starts, a reload
-# that drops a machine, scale-ups, a full pool shared instead of refused, a machine's
-# dead Redis and metrics collector started again, and `canyonos stop` terminating every
-# machine.
+# relaunched even with the key pair deleted in AWS, a busy replica scaled away draining
+# while its replacement starts, a reload that drops a machine, scale-ups, a full pool
+# shared instead of refused, a machine's dead Redis and metrics collector started again,
+# and `canyonos stop` terminating every machine and deleting their key pair.
 #
-# Needs AWS access allowed to run EC2, either this machine's own role or
-# AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, and EC2_REGION, EC2_SUBNET_ID and
-# EC2_SECURITY_GROUP_ID for a subnet this machine reaches by private IP, from the
-# environment or tests/e2e/.env. Starts 4 machines for about 15 minutes.
+# Needs AWS access allowed to run EC2 and to describe and delete key pairs, either this
+# machine's own role or AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, and EC2_REGION,
+# EC2_SUBNET_ID and EC2_SECURITY_GROUP_ID for a subnet this machine reaches by private
+# IP, from the environment or tests/e2e/.env. Starts 4 machines for about 15 minutes.
 # Logs land in $E2E_ARTIFACTS_DIR (default: a temp directory printed at the end).
 #
 # Usage: tests/e2e/ec2_pool.sh
@@ -180,9 +180,11 @@ step "A call lost with its machine fails fast, and the machine is replaced"
 request="$(pool call 600)"
 # Long enough for SlowAgent to be running the call.
 sleep 15
+pool delete-key-pair "$WORKFLOW_GROUP_ID"
 dead="$(pool kill ec2pool.SlowAgent)"
 pool status "$request" 180 error
 pool replaced "$dead" 600
+pool key-pairs "$WORKFLOW_GROUP_ID" 1
 pool instances "$START" 4 running shutting-down terminated
 pool status "$(pool call 1)" 120 done
 
@@ -203,11 +205,12 @@ pool oversubscribe ec2pool.SlowAgent 6 600
 step "A machine's dead Redis and metrics collector are started again"
 pool redis-and-collector-restarted 120
 
-step "canyonos stop terminates every machine, even with one just gone"
+step "canyonos stop terminates every machine and deletes their key pair, even with one just gone"
 pool kill ec2pool.Big >/dev/null
 canyonos stop "$WORKFLOW_GROUP_ID"
 sleep 30
 # A pass between the kill and the stop may have started a replacement.
 pool instances "$START" any shutting-down terminated
+pool key-pairs "$WORKFLOW_GROUP_ID" 0
 left="$(docker ps -aq --filter name=canyonos)"
 [ -z "$left" ] || { docker ps -a --filter name=canyonos; exit 1; }

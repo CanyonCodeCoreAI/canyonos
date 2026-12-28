@@ -80,7 +80,8 @@ Settings are written with a colon, such as `max_reruns:`, and aren't checked.
 - **Reach it:** `max_reruns:` under `limits:` in a workflow's `policy.yaml`.
 - **Owner:** `packages/core/canyonos_core/controller/lost_root_calls.py` for a request's
   first call, and `packages/core/canyonos_core/controller/local_controller.py` for the rest.
-- **Reuse:** `why_lost` to decide a call is lost, `stopped_message` for its error.
+- **Reuse:** `why_lost` to decide a call is lost, `may_run_again` to decide whether it runs
+  again, `stopped_message` for its error.
 - **Change together:** both owners, and `packages/core/canyonos_core/llm_gateway/replay.py`,
   which gives a rerun the model responses it already paid for.
 - **Read:** `docs/architecture/CONTROLLER.md`

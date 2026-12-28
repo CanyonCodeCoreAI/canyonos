@@ -3,7 +3,7 @@
 
 """The Global Controller's check of each open request's root call: when its replica can
 no longer finish it (request_end.why_lost), the request ends with REPLICA_REMOVED_ERROR,
-or the call runs again on another replica when the workflow's `max_reruns` allows."""
+or the call runs again on another replica when it may (request_end.may_run_again)."""
 
 import json
 import logging
@@ -15,7 +15,11 @@ from canyonos_core.controller import governance
 from canyonos_core.controller.utils import request_end
 from canyonos_core.controller.utils.redis_client import write_unless_locked
 from canyonos_shared.failure_codes import REPLICA_REMOVED_ERROR
-from canyonos_shared.routing import ROUTING_ADDRESSES_KEY, ROUTING_REPLICAS_KEY
+from canyonos_shared.routing import (
+    ROUTING_ADDRESSES_KEY,
+    ROUTING_REPLICAS_KEY,
+    is_stateful,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -35,19 +39,18 @@ class LostRootCalls:
 
     def rerun(self, main, request_id, root_id, lost_address, send):
         """Send root call `root_id`, lost at `lost_address`, to another replica with
-        `send(address, payload)` when its workflow's `max_reruns` allows. False when it
-        does not, so the request ends; True when sent or when no replica is up yet."""
+        `send(address, payload)` when it may run again (request_end.may_run_again).
+        False when it may not, so the request ends; True when sent or when no replica
+        is up yet."""
         key = f"future:{root_id}"
         record = main.hgetall(key)
         agent_name = record.get("service") or ""
-        max_reruns = governance.workflow_limit(
-            main.client,
-            governance.MAX_RERUNS_KEY,
-            agent_name.split(".", 1)[0],
-            0,
-        )
+        max_reruns = governance.max_reruns(main.client, agent_name)
         reruns = int(record.get("reruns") or 0)
-        if reruns >= max_reruns or not record.get("args"):
+        may_run_again = request_end.may_run_again(
+            reruns, max_reruns, is_stateful(main, agent_name)
+        )
+        if not may_run_again or not record.get("args"):
             return False
         # The lost address stays: a replica restarted in place comes back at it.
         addresses = json.loads(main.hget(ROUTING_ADDRESSES_KEY, agent_name) or "[]")

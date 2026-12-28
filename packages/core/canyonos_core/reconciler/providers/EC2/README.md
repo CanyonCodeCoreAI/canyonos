@@ -50,10 +50,11 @@ The host machine needs these IAM Permissions to be able to launch external EC2 m
   - DescribeInstanceTypes
   - CreateTags
   - ImportKeyPair
+  - DeleteKeyPair (optional: `canyonos stop` then deletes the key pair it imported, see [Private Key](#optional-private-key))
 - IAM:
-  - PassRole (only needed if you set `ec2-pool.iam_profile_name in workflow_group.yaml`)
+  - PassRole (only needed if you set `ec2-pool.iam_profile_name` in `workflow_group.yaml`)
 
-You can paste the exact JSON below in the "create manual policy" field in IAM when generating permissions for a role. Drop the `iam:PassRole` statement if you're not setting `ec2-pool.iam_profile_name`.
+You can paste the exact JSON below in the "create manual policy" field in IAM when generating permissions for a role. The second statement is optional: drop it if the host may not delete key pairs. If you set `ec2-pool.iam_profile_name`, add the `iam:PassRole` policy under [Extra Configurations](#optional-extra-configurations-in-the-ec2-pool-block-in-workflow_groupyaml) too.
 `iam:PassRole` gives all created machines a IAM role and its permissions, enabling stuff like Bedrock.
 
 ```json
@@ -71,6 +72,14 @@ You can paste the exact JSON below in the "create manual policy" field in IAM wh
         "ec2:ImportKeyPair"
       ],
       "Resource": "*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "ec2:DeleteKeyPair",
+      "Resource": "*",
+      "Condition": {
+        "StringLike": { "ec2:KeyPairName": "canyonos-ec2-*" }
+      }
     }
   ]
 }
@@ -126,10 +135,18 @@ path you explicitly configured.
 The AWS-side key pair is always automatic either way: canyonos imports
 whichever key you end up with (generated or your own) into AWS on first use,
 named `canyonos-ec2-<workflow_group_id>-<pubkey hash>`, so the AMI never needs the
-key pre-authorized. When deployed from an EC2 machine, the key pair is tagged
+key pre-authorized. If it is deleted in AWS while the workflow group runs, the next
+launch imports it again.
+
+`canyonos stop` deletes the key pair with the workflow group's last machine and logs
+`Deleted key pair <name>`. That needs the optional `ec2:DeleteKeyPair`: without it the
+stop still succeeds, and the Global Controller logs a warning naming the stale key pair
+it left in AWS.
+
+When deployed from an EC2 machine, the key pair is tagged
 `canyonos-deployed-from=<that machine's id>` like the agent machines, so tearing that
-machine down with `canyonos provision` deletes it too. Tagging it needs `ec2:CreateTags`
-on `ImportKeyPair`; without that the key pair is imported untagged.
+machine down with `canyonos provision` deletes it if no stop did. Tagging it needs
+`ec2:CreateTags` on `ImportKeyPair`; without that the key pair is imported untagged.
 
 ## [OPTIONAL] Creating your own AMI
 

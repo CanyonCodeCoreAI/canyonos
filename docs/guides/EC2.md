@@ -292,6 +292,12 @@ CanyonOS drains the replicas for up to 180 seconds, then terminates every agent 
 it launched; the whole stop waits up to four minutes. The deploying machine keeps
 running; see [Tear down the deploying machine](#tear-down-the-deploying-machine).
 
+With the last agent machine, it also deletes the key pair it imported for them,
+`canyonos-ec2-<workflow group ID>-<hash>`. This is optional: when the deploying machine
+lacks `ec2:DeleteKeyPair`, the stop still succeeds and the key pair stays in AWS. The
+Global Controller logs which of the two happened, with the key pair's name; follow
+`canyonos logs` during the stop to see it.
+
 Every agent machine bills from deploy to stop, replicas or not, so check the EC2 console
 that they terminated. If the stop ran out of time, find the leftovers in the region by
 their tags, `CreatedBy=EC2 Fast Launch` and
@@ -321,7 +327,35 @@ Teardown only deletes resources tagged with that machine's provision ID
 deploys. A security group or key pair you chose yourself is kept, and so is the
 `canyonos-controller` role: delete it in the IAM console once nothing uses it. Keep a
 key pair you've used anywhere AWS can't see, such as GitHub. The agent machines' key
-pair goes without asking: its private key is on the Global Controller machine.
+pair, if `canyonos stop` left it, goes without asking: its private key is on the Global
+Controller machine.
+
+### Key pairs left by older deploys
+
+An older CanyonOS never deleted the `canyonos-ec2-*` key pairs. One also stays when the
+deploying machine lacks `ec2:DeleteKeyPair`, or when a running workflow group switches to
+`provider: local`. To clean them up, list the ones in a region that no machine uses, with
+AWS credentials that may describe instances and describe and delete key pairs:
+
+```bash
+region=us-east-1
+aws ec2 describe-key-pairs --region "$region" \
+  --filters 'Name=key-name,Values=canyonos-ec2-*' \
+  --query 'KeyPairs[].[KeyName]' --output text > key-pairs.txt &&
+aws ec2 describe-instances --region "$region" \
+  --filters Name=instance-state-name,Values=pending,running,stopping,stopped \
+  --query 'Reservations[].Instances[].[KeyName]' --output text > used.txt &&
+comm -23 <(sort key-pairs.txt) <(sort used.txt) | tee unused.txt
+```
+
+Check `unused.txt`, take out any whose workflow group still runs on an older CanyonOS,
+which can't import its key pair again, and delete the rest:
+
+```bash
+while read -r name; do
+  aws ec2 delete-key-pair --region "$region" --key-name "$name"
+done < unused.txt
+```
 
 ## Configuration
 
@@ -400,6 +434,7 @@ in the workflow's `.env`. Every agent gets `.env` too, so prefer the role.
 | Who                                             | Needs                                                                                                                                     |
 | ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | Deploying machine                               | `ec2:RunInstances`, `ec2:TerminateInstances`, `ec2:DescribeInstances`, `ec2:DescribeInstanceTypes`, `ec2:CreateTags`, `ec2:ImportKeyPair` |
+| Deploying machine, optional                     | `ec2:DeleteKeyPair` on `canyonos-ec2-*` key pairs, for `canyonos stop` to delete the one it imported                                      |
 | Deploying machine, if `iam_profile_name` is set | `iam:PassRole` on the role being attached                                                                                                 |
 | Agent machines                                  | Nothing. Set `iam_profile_name` only if your agents call AWS themselves.                                                                  |
 

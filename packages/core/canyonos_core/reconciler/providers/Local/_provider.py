@@ -37,6 +37,6 @@ def machine_alive(machine):
     return True
 
 
-def terminate_machine(machine):
+def terminate_machine(machine, last=False):
     """Do nothing: this machine outlives the deploy."""
     return None
