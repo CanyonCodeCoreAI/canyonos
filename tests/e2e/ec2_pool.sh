@@ -113,7 +113,7 @@ while IFS='|' read -r case expected; do
   out="$ARTIFACTS_DIR/check-${case// /-}.txt"
   uv run --project "$REPO_ROOT" python - "$workspace" "$case" >"$out" <<'PY'
 import os, sys, yaml
-from canyonos_core.schema import CONFIG_PATH, check_deployment
+from canyonos_core.schema import CONFIG_PATH, check_workflow_group
 from canyonos_core.schema.errors import render_violation
 workspace, case = sys.argv[1:]
 paths = [os.path.join(workspace, "workflow_group.yaml"), os.path.join(workspace, "ec2pool", CONFIG_PATH)]
@@ -140,7 +140,7 @@ elif case == "an ec2-pool block without machine_type":
     del config["ec2-pool"]["machine_type"]
 for path, document in zip(paths, (config, workflow)):
     yaml.safe_dump(document, open(path, "w"), sort_keys=False)
-for violation in check_deployment(workspace)[1]:
+for violation in check_workflow_group(workspace)[1]:
     print(render_violation(violation))
 PY
   if [ -z "$expected" ]; then
@@ -164,9 +164,9 @@ cd "$WORKFLOW_DIR"
 
 step "canyonos deploy starts every machine of the pool"
 canyonos deploy --workflow-group "$WORKFLOW_GROUP_ID" . --serve false </dev/null
-redis="$(cd "$RECORD_DIR" && uv run --project "$REPO_ROOT" python -c 'from canyonos import deployment; print(deployment.redis_container_name())')"
+redis="$(cd "$RECORD_DIR" && uv run --project "$REPO_ROOT" python -c 'from canyonos import workflow_group; print(workflow_group.redis_container_name())')"
 # The Global Controller's Redis login, from the workflow group's login volume.
-login="$(cd "$RECORD_DIR" && uv run --project "$REPO_ROOT" python -c 'from canyonos import deployment; print(deployment.redis_login_volume())')"
+login="$(cd "$RECORD_DIR" && uv run --project "$REPO_ROOT" python -c 'from canyonos import workflow_group; print(workflow_group.redis_login_volume())')"
 CANYONOS_REDIS_USERNAME=controller
 CANYONOS_REDIS_PASSWORD="$(docker run --rm -v "$login:/s:ro" --entrypoint cat "$(docker inspect -f '{{.Config.Image}}' "$redis")" /s/controller)"
 export CANYONOS_REDIS_USERNAME CANYONOS_REDIS_PASSWORD

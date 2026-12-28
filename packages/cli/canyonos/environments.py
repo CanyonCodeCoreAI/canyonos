@@ -475,13 +475,13 @@ def _stop(app, name, args):
             f"Name the deployments to stop on {label_of(name)}.",
             "invalid_input",
         )
-    if not args.deployments:
+    if not args.workflow_groups:
         raise CommandError(
             f"Name the deployments to stop on {label_of(name)}. "
             "See their IDs with `canyonos list`.",
             "invalid_input",
         )
-    ids = [part for ref in args.deployments for part in ref.split(",") if part]
+    ids = [part for ref in args.workflow_groups for part in ref.split(",") if part]
     if args.dry_run:
         return _preview_stop(app, name, ids, args.json)
     done = _run_app(

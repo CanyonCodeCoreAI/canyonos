@@ -20,7 +20,7 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from canyonos import deployment, records, ui
+from canyonos import records, ui, workflow_group
 from canyonos.auth import bearer_header, group_api_key
 from canyonos.deploy import is_workflow_id
 from canyonos.api import (
@@ -96,7 +96,7 @@ def _deployed_workflows():
             "url": route["url"],
             "name": f"{route['workflow']}: {route['agent']}.{route['method']}",
             "arguments": {name: "str" for name in route["arguments"]},
-            "workflow_group": deployment.deployment_name(),
+            "workflow_group": workflow_group.workflow_group_name(),
         }
         for route in deployed_endpoint(existing)["routes"]
     ]
@@ -274,10 +274,10 @@ def _show_recent(workflow, sign):
         ui.say(f"Request {picked['id']} is {status['status'].replace('_', ' ')}.")
 
 
-def _call(workflow, values, workflow_group):
-    """Call `workflow` of `workflow_group` (recorded here, or None) with `values` from
-    its argument boxes, sending that group's API key; answer the questions it asks, then
-    show its result or error, its request ID and how long it took."""
+def _call(workflow, values, workflow_group_name):
+    """Call `workflow` of `workflow_group_name` (recorded here, or None) with `values`
+    from its argument boxes, sending that group's API key; answer the questions it asks,
+    then show its result or error, its request ID and how long it took."""
     arguments = workflow["arguments"].items()
     body = {
         name: _parse_answer(value, kind)
@@ -290,10 +290,14 @@ def _call(workflow, values, workflow_group):
             # No time limit: Ctrl-C stops waiting instead.
             run,
             workflow["url"],
-            records.workflow_group_id(workflow_group) if workflow_group else None,
+            (
+                records.workflow_group_id(workflow_group_name)
+                if workflow_group_name
+                else None
+            ),
             body,
             math.inf,
-            _signer(workflow_group),
+            _signer(workflow_group_name),
             _answer_in_boxes,
         )
     except RuntimeError as e:

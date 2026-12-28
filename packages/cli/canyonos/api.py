@@ -12,7 +12,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from canyonos import deployment, env
+from canyonos import env, workflow_group
 from canyonos.auth import api_key_path, bearer_header
 from canyonos.errors import CommandError
 from canyonos.init import load_state
@@ -395,7 +395,7 @@ def put_workflow_group(state, config, env_text, workflows=None, api_key_hash=Non
     uploaded workflows not in `workflows` and keeps `api_key_hash` (SHA-256, "" for
     none) as its key. Returns the new generation and the upload's warnings."""
     body = {
-        "name": deployment.folder_name(),
+        "name": workflow_group.folder_name(),
         "config": config,
         "env": env_text,
         "workflows": workflows,

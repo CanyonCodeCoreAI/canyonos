@@ -17,7 +17,7 @@ import uuid
 from canyonos import env, records, ui
 from canyonos.constants import (
     CANYON_DIR,
-    DEPLOYMENT_CONFIG,
+    WORKFLOW_GROUP_CONFIG,
     read_config,
     workflow_config_path,
     workflow_root,
@@ -209,7 +209,10 @@ def _toy_mode():
     else:
         found = [
             path
-            for path in (DEPLOYMENT_CONFIG, os.path.join(os.pardir, DEPLOYMENT_CONFIG))
+            for path in (
+                WORKFLOW_GROUP_CONFIG,
+                os.path.join(os.pardir, WORKFLOW_GROUP_CONFIG),
+            )
             if os.path.isfile(path)
         ]
         config = read_config(found[0]) if found else {}

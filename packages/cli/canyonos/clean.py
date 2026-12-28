@@ -9,15 +9,15 @@ import os
 import shutil
 import time
 
-from canyonos import convert, deployment, records, selection, ui
-from canyonos.constants import CANYON_DIR, DEPLOYMENT_CONFIG
+from canyonos import convert, workflow_group, records, selection, ui
+from canyonos.constants import CANYON_DIR, WORKFLOW_GROUP_CONFIG
 from canyonos.errors import CommandError
 from canyonos.init import docker_env
 from canyonos.stop import (
     agent_images,
     ensure_api_for_stop,
     remove_images,
-    report_deployment_resources,
+    report_workflow_group_resources,
     report_images,
     stop_all,
     stop_unused_stack,
@@ -70,10 +70,10 @@ def _remove_local_files(folder, names=_LOCAL_FILES):
 def _remove_records(name):
     """Delete workflow group `name`'s record under `~/.canyonos/workflows/`, its
     `workflow_group.yaml` and its Redis password among them; False when it stayed."""
-    records = deployment.state_dir(name)
+    records = workflow_group.state_dir(name)
     if os.path.realpath(os.getcwd()) == os.path.realpath(records):
         # Leave it: what runs next, like `docker compose`, needs a folder that exists.
-        os.chdir(deployment.deployments_dir())
+        os.chdir(workflow_group.records_dir())
     try:
         shutil.rmtree(records)
     except FileNotFoundError:
@@ -94,22 +94,22 @@ def _cleaned_folders(target):
     return [target.folder] if os.path.isdir(target.folder or "") else [], _LOCAL_FILES
 
 
-def _report_deployment(target):
-    """For `--dry-run`: report what `_clean_deployment` would remove; False when Docker
-    couldn't list some of it."""
-    ok = target.state is None or report_deployment_resources(
+def _report_workflow_group(target):
+    """For `--dry-run`: report what `_clean_workflow_group` would remove; False when
+    Docker couldn't list some of it."""
+    ok = target.state is None or report_workflow_group_resources(
         [target.name], docker_env(target.state)
     )
     folders, names = _cleaned_folders(target)
     for folder in folders:
         for path in _local_files(folder, names):
             ui.would_remove(path)
-    if os.path.isdir(deployment.state_dir(target.name)):
-        ui.would_remove(deployment.state_dir(target.name))
+    if os.path.isdir(workflow_group.state_dir(target.name)):
+        ui.would_remove(workflow_group.state_dir(target.name))
     return report_images([agent_images(target.name)]) and ok
 
 
-def _clean_deployment(target, stop):
+def _clean_workflow_group(target, stop):
     """Stop `target` with `stop` if it is deployed, then remove the skills `convert` put
     in its workflow folders (and `.canyon` for a folder no group records), its record
     under `~/.canyonos` and its agents' images; False when any of it stayed."""
@@ -134,22 +134,24 @@ def _clean_deployment(target, stop):
 def _candidates():
     """Every recorded workflow group, and the current folder's when it holds something to
     clean and isn't deployed."""
-    deployed = selection.recorded_deployments()
-    here = selection.current_deployment()
+    deployed = selection.recorded_workflow_groups()
+    here = selection.current_workflow_group()
     if _local_files(here.folder) and here.name not in {p.name for p in deployed}:
         return [*deployed, here]
     return deployed
 
 
-def run_clean(all_deployments=False, refs=(), dry_run=False):
+def run_clean(all_workflow_groups=False, refs=(), dry_run=False):
     """Run `canyonos clean` on the workflow groups `refs` name or `selection.choose`
     picks; False when one wasn't found or couldn't be fully removed. `dry_run` only
     reports what would be."""
-    if all_deployments:
+    if all_workflow_groups:
         return stop_all(remove_everything=True, dry_run=dry_run)
     choice = selection.choose("clean", refs, _candidates())
-    ui.json_result["workflow_groups"] = [target.name for target in choice.deployments]
-    if not choice.deployments:
+    ui.json_result["workflow_groups"] = [
+        target.name for target in choice.workflow_groups
+    ]
+    if not choice.workflow_groups:
         if choice.ok:
             ui.say(
                 "Nothing to clean: there is no workflow group, and this folder holds no "
@@ -157,13 +159,13 @@ def run_clean(all_deployments=False, refs=(), dry_run=False):
             )
         return choice.ok
     if dry_run:
-        reported = [_report_deployment(target) for target in choice.deployments]
+        reported = [_report_workflow_group(target) for target in choice.workflow_groups]
         return all(reported) and choice.ok
-    deployed = [target for target in choice.deployments if target.state is not None]
+    deployed = [target for target in choice.workflow_groups if target.state is not None]
     if deployed:
         ensure_api_for_stop()
     stop = stopper(choice)
-    cleaned = [_clean_deployment(target, stop) for target in choice.deployments]
+    cleaned = [_clean_workflow_group(target, stop) for target in choice.workflow_groups]
     if deployed and not stop_unused_stack(deployed):
         cleaned.append(False)
     if not all(cleaned):
@@ -180,7 +182,7 @@ def run_clean_workflow(ref, dry_run=False):
     and on Docker its images once its replicas stopped. Returns True once done; raises
     when `ref` names no single workflow, or its only one. `dry_run` only reports what
     would be removed."""
-    name = deployment.deployment_name()
+    name = workflow_group.workflow_group_name()
     entries = records.workflows(name)
     ids = [
         entry["workflow_id"]
@@ -201,24 +203,24 @@ def run_clean_workflow(ref, dry_run=False):
         for entry in entries
         if entry["workflow_id"] != ids[0]
     }
-    removed = deployment.workflow_names_by_id()[ids[0]]
+    removed = workflow_group.workflow_names_by_id()[ids[0]]
     if not kept:
         raise RuntimeError(
             f"{removed} is {name}'s only workflow: clean the workflow group with "
             "`canyonos clean` instead."
         )
-    record = os.path.join(deployment.state_dir(), removed)
+    record = os.path.join(workflow_group.state_dir(), removed)
     images = target().workflow_images(name, removed)
     if dry_run:
         ui.would_remove(f"workflow {removed} and its replicas from {name}")
         ui.would_remove(record)
         return not images or report_images(images)
-    deployment.save_workflows(DEPLOYMENT_CONFIG, kept)
+    workflow_group.save_workflows(WORKFLOW_GROUP_CONFIG, kept)
     shutil.rmtree(record, ignore_errors=True)
     ui.ok(f"Removed {removed} from {name}.")
     state = _running_state()
     if state is not None:
-        status = run_sync(deployment.workflow_folders(kept), only=set())
+        status = run_sync(workflow_group.workflow_folders(kept), only=set())
         if not status:
             return False
         _report_apply(state, status)

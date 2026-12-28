@@ -13,7 +13,7 @@ import tempfile
 
 from canyonos_shared.config_env import load_dotenv, read_dotenv
 from canyonos_core.graph import build_graph
-from canyonos_core.schema import CONFIG_PATH, DEPLOYMENT_CONFIG, read_config
+from canyonos_core.schema import CONFIG_PATH, WORKFLOW_GROUP_CONFIG, read_config
 from canyonos_core.validate import (
     ERROR,
     WARNING,
@@ -154,7 +154,7 @@ def _env_warnings(workflow_dir, name):
 def _keys_in_secret(workspace):
     """Whether the workflow group in `workspace` deploys to Kubernetes with its keys in
     the `kubernetes.env_secret` Secret, which the in-cluster build reads, not its `.env`."""
-    path = os.path.join(workspace, DEPLOYMENT_CONFIG)
+    path = os.path.join(workspace, WORKFLOW_GROUP_CONFIG)
     config = read_config(path, os.path.join(workspace, ".env"))
     return str(config.get("target")).casefold() == "kubernetes" and bool(
         (config.get("kubernetes") or {}).get("env_secret")
@@ -163,7 +163,7 @@ def _keys_in_secret(workspace):
 
 def _toy_mode(workspace):
     """Whether the workflow group in `workspace` runs in toy mode."""
-    path = os.path.join(workspace, DEPLOYMENT_CONFIG)
+    path = os.path.join(workspace, WORKFLOW_GROUP_CONFIG)
     config = read_config(path, os.path.join(workspace, ".env"))
     return str(config.get("deploy_mode")).casefold() == "toy"
 
@@ -238,7 +238,7 @@ def write_group_files(workspace, request_path=GROUP_FILES_REQUEST):
             f"{request_path} must hold a `config` text and an `env` text or null."
         )
     try:
-        for file, text in {DEPLOYMENT_CONFIG: config, ".env": env}.items():
+        for file, text in {WORKFLOW_GROUP_CONFIG: config, ".env": env}.items():
             path = os.path.join(workspace, file)
             if text is None:
                 if os.path.lexists(path):

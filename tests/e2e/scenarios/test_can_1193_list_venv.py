@@ -44,8 +44,8 @@ def _deploy(recorder, directory, *, keyed):
     return cli_value(
         recorder,
         directory,
-        "deployment_name()",
-        "from canyonos.deployment import deployment_name",
+        "workflow_group_name()",
+        "from canyonos.workflow_group import workflow_group_name",
     )
 
 

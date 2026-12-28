@@ -881,14 +881,14 @@ def cli_value(
     return _json.loads(output.strip().splitlines()[-1])
 
 
-def deployment_group(recorder: Recorder, workspace: Path) -> str:
+def docker_group(recorder: Recorder, workspace: Path) -> str:
     """The Docker group of the workflow group in `workspace`, `canyonos-<folder>-`
     and the start of its workflow_group_id, which every container name starts with."""
     return cli_value(
         recorder,
         workspace,
-        "deployment_group()",
-        "from canyonos.deployment import deployment_group",
+        "docker_group()",
+        "from canyonos.workflow_group import docker_group",
     )
 
 
@@ -995,7 +995,7 @@ def redis_password(
     the CLI hands its Global Controller."""
     if recorder.target == "venv":
         return venv_controller_env(workspace)["CANYONOS_REDIS_PASSWORD"]
-    volume = f"{deployment_group(recorder, workspace)}-redis-login"
+    volume = f"{docker_group(recorder, workspace)}-redis-login"
     return docker(
         recorder,
         [

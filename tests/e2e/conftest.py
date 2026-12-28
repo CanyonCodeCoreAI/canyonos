@@ -34,7 +34,7 @@ from .harness import (
     session_api_key,
     deployed_endpoint,
     deployed_workflow_id,
-    deployment_group,
+    docker_group,
     manifest,
     workflow_dir,
     qualified,
@@ -276,7 +276,7 @@ def deployed(
             dir=workspace,
             workflow_dir=folder,
             record=record(workspace),
-            group=deployment_group(recorder, workspace),
+            group=docker_group(recorder, workspace),
             endpoint=deployed_endpoint(recorder, workspace),
             api=api,
             workflow_group_id=workflow_group_id(workspace),
@@ -303,7 +303,7 @@ def _tear_down(recorder, workspace: Path, artifacts_dir: Path, *, raise_on_failu
     except Exception:  # noqa: BLE001
         (artifacts_dir / "containers_error.txt").write_text(traceback.format_exc())
     venv_check = raise_on_failure and recorder.target == "venv"
-    group = deployment_group(recorder, workspace) if venv_check else None
+    group = docker_group(recorder, workspace) if venv_check else None
     stop = stop_workflow_group(recorder, workspace, clean=True)
     if raise_on_failure and stop is not None and stop.code != 0:
         raise CallFailed(stop)

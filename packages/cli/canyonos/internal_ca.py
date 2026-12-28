@@ -15,7 +15,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-from canyonos import deployment
+from canyonos import workflow_group
 from canyonos.docker_cmd import DOCKER_QUICK_TIMEOUT, run_docker
 from canyonos.os_support import make_private_dir, write_private_file
 from canyonos_shared.internal_tls import CA_CERT_ENV, CA_KEY_ENV, CERT_ENV, KEY_ENV
@@ -27,7 +27,7 @@ CLIENT_DAYS = 825
 def ca_dir(name=None):
     """Return the folder that holds the CA of workflow group `name`, by default this
     folder's."""
-    return os.path.join(deployment.state_dir(name), "ca")
+    return os.path.join(workflow_group.state_dir(name), "ca")
 
 
 def ca_paths(name=None):
@@ -47,20 +47,20 @@ def refuse_redis_that_outlived_its_ca():
             "inspect",
             "--format",
             "{{.State.Running}}",
-            deployment.redis_container_name(),
+            workflow_group.redis_container_name(),
         ],
         timeout=DOCKER_QUICK_TIMEOUT,
         action="Looking for this workflow group's Redis container",
     )
     if inspect.returncode != 0 or inspect.stdout.strip() != "true":
         return
-    name = deployment.deployment_name()
+    name = workflow_group.workflow_group_name()
     raise RuntimeError(
         f"{name}'s Redis is still running, but its certificate authority {ca_dir()} "
         "is missing: it was deleted, or Redis started before its internal traffic was "
         "TLS. Redis would refuse the certificates a new one signs. Run "
         f"`canyonos stop {name}` (or `docker rm -f -v "
-        f"{deployment.redis_container_name()}`), then deploy again."
+        f"{workflow_group.redis_container_name()}`), then deploy again."
     )
 
 
@@ -112,7 +112,7 @@ def ensure_ca(name=None):
     cert_path, key_path = ca_paths(name)
     if not (os.path.isfile(cert_path) and os.path.isfile(key_path)):
         make_private_dir(Path(ca_dir(name)))
-        cert, key = _new_ca(name or deployment.deployment_name())
+        cert, key = _new_ca(name or workflow_group.workflow_group_name())
         write_private_file(key_path, key.decode())
         write_private_file(cert_path, cert.decode())
     with open(cert_path, "rb") as cert_file, open(key_path, "rb") as key_file:

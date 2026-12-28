@@ -3,7 +3,8 @@
 
 """`target()` picks the target, `docker`, `kubernetes` or `venv`. Every command asks it
 what differs between them instead of comparing the target itself: outside this package
-no module compares `configured_target()`, except the config check in deployment.py."""
+no module compares `configured_target()`, except the config check in
+workflow_group.py."""
 
 import importlib
 import os
@@ -47,7 +48,7 @@ def target(config_path=None) -> Target:
     """The target module of this folder's workflow group, or of the one whose
     workflow_group.yaml is at `config_path`. Imported only when asked for, so a command
     on Docker never loads the cluster's modules."""
-    from canyonos.deployment import configured_target
+    from canyonos.workflow_group import configured_target
 
     return target_named(configured_target(config_path))
 
@@ -57,11 +58,11 @@ def target_named(name) -> Target:
     return cast(Target, importlib.import_module(TARGETS[name]))
 
 
-def stop(all_deployments, refs, from_folder, dry_run):
-    """Run `canyonos stop` on each workflow group's own target, or with `all_deployments`
-    on every workflow group and CanyonOS API on this machine; True once all are done.
-    `dry_run` only reports what would be removed."""
-    if all_deployments:
+def stop(all_workflow_groups, refs, from_folder, dry_run):
+    """Run `canyonos stop` on each workflow group's own target, or with
+    `all_workflow_groups` on every workflow group and CanyonOS API on this machine;
+    True once all are done. `dry_run` only reports what would be removed."""
+    if all_workflow_groups:
         from canyonos import stack
         from canyonos.targets import docker, venv
 
@@ -74,11 +75,11 @@ def stop(all_deployments, refs, from_folder, dry_run):
     )
 
 
-def clean(all_deployments, refs, from_folder, yes, dry_run):
+def clean(all_workflow_groups, refs, from_folder, yes, dry_run):
     """Run `canyonos clean` on each workflow group's own target, or remove everything
-    CanyonOS put on this machine with `all_deployments`, asked first unless `yes`; True
-    once all are done. `dry_run` only reports what would be removed."""
-    if all_deployments:
+    CanyonOS put on this machine with `all_workflow_groups`, asked first unless `yes`;
+    True once all are done. `dry_run` only reports what would be removed."""
+    if all_workflow_groups:
         from canyonos.stop import confirm_clean_all
         from canyonos.targets import docker, venv
 
@@ -96,17 +97,19 @@ def delete_each(refs, delete, dry_run):
     reported and the next goes on. True once each is deleted. `dry_run` only reports
     each."""
     from canyonos import records, ui
-    from canyonos.deployment import deployment_name
+    from canyonos.workflow_group import workflow_group_name
 
     names = [records.resolve(ref) for ref in refs]
-    ui.json_result["workflow_groups"] = names or [deployment_name()]
+    ui.json_result["workflow_groups"] = names or [workflow_group_name()]
     here, ok = os.getcwd(), True
     for name in names or [None]:
         if name:
             records.enter(name)
         try:
             if dry_run:
-                ui.would_remove(f"workflow group {deployment_name()} and its replicas")
+                ui.would_remove(
+                    f"workflow group {workflow_group_name()} and its replicas"
+                )
             else:
                 delete()
         except RuntimeError as error:

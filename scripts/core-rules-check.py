@@ -82,7 +82,7 @@ def check_metrics(trees):
 def check_setting_files(trees):
     group_only = "|".join(
         re.escape(key)
-        for key in sorted(manifest._DEPLOYMENT_KEYS - manifest._WORKFLOW_KEYS)
+        for key in sorted(manifest._WORKFLOW_GROUP_KEYS - manifest._WORKFLOW_KEYS)
     )
     setting = re.compile(rf"(?<![\w.-])({group_only})(?::(?!//)|\.[a-z_]+)")
     for path, tree in trees.items():

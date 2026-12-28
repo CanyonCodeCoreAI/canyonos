@@ -211,9 +211,9 @@ def _ensure_key_pair_imported(cfg, key_path, client):
         text=True,
         check=True,
     ).stdout.encode()
-    deployment_id = _controller.config.get("workflow_group_id") or "default"
+    workflow_group_id = _controller.config.get("workflow_group_id") or "default"
     fingerprint = hashlib.sha256(public_key).hexdigest()[:8]
-    key_name = f"{AGENT_KEY_PAIR_PREFIX}{deployment_id}-{fingerprint}"
+    key_name = f"{AGENT_KEY_PAIR_PREFIX}{workflow_group_id}-{fingerprint}"
     from botocore.exceptions import ClientError
 
     request = {"KeyName": key_name, "PublicKeyMaterial": public_key}

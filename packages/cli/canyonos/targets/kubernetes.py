@@ -11,8 +11,8 @@ import subprocess
 from urllib.parse import urlsplit, urlunsplit
 
 from canyonos import env, ui
-from canyonos.constants import deployment_config_path, read_config
-from canyonos.deployment import deployment_name
+from canyonos.constants import workflow_group_config_path, read_config
+from canyonos.workflow_group import workflow_group_name
 from canyonos.errors import CommandError
 from canyonos.forwards import DASHBOARD, close_forward, forward_port, open_forward
 from canyonos.kubectl import kubectl
@@ -167,7 +167,7 @@ def state():
         ) from None
     return {
         "api_url": f"http://127.0.0.1:{port}",
-        "workflow_group_id": read_config(deployment_config_path()).get(
+        "workflow_group_id": read_config(workflow_group_config_path()).get(
             "workflow_group_id"
         ),
         "api_headers": {"Authorization": f"Bearer {token}"},
@@ -235,7 +235,7 @@ def _delete():
     """Unregister this folder's workflow group from each router its workflows name,
     delete it through the cluster's CanyonOS API, then close the forwards into the
     cluster, also when that fails."""
-    name = deployment_name()
+    name = workflow_group_name()
     try:
         tell_routers("/unregister")
         with ui.status(f"Stopping {name} (agents drain first)..."):
@@ -279,7 +279,7 @@ def _forward_dashboard():
             "open it there "
             f"({error})"
         )
-    port = read_config(deployment_config_path()).get("dashboard_port")
+    port = read_config(workflow_group_config_path()).get("dashboard_port")
     return open_forward(
         DASHBOARD,
         namespace,
@@ -316,5 +316,5 @@ def health_checks():
 
 def place():
     """The kubectl context and the namespace the workflow group runs in."""
-    block = read_config(deployment_config_path()).get("kubernetes") or {}
+    block = read_config(workflow_group_config_path()).get("kubernetes") or {}
     return {"context": current_context(), "namespace": block.get("namespace")}

@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 
 
-from canyonos import deployment, records, ui
+from canyonos import records, ui, workflow_group
 from canyonos.api import (
     ApiError,
     NoDeployError,
@@ -29,7 +29,7 @@ from canyonos.api import (
 from canyonos.auth import group_api_key
 from canyonos.targets import target
 from canyonos.constants import (
-    DEPLOYMENT_CONFIG,
+    WORKFLOW_GROUP_CONFIG,
     container_path,
     workflow_env_path,
     workflow_folder,
@@ -120,7 +120,7 @@ def run_sync(workflows, keep_other_workflows=False, api_key_hash=None, only=None
     label = f"Syncing {', '.join(workflows)}"
     ids = {
         name: workflow_id
-        for workflow_id, name in deployment.workflow_names_by_id().items()
+        for workflow_id, name in workflow_group.workflow_names_by_id().items()
     }
     warnings = []
     try:
@@ -131,7 +131,7 @@ def run_sync(workflows, keep_other_workflows=False, api_key_hash=None, only=None
                     if os.path.isfile(ENV_NAME)
                     else None
                 )
-                config = Path(DEPLOYMENT_CONFIG).read_text("utf-8")
+                config = Path(WORKFLOW_GROUP_CONFIG).read_text("utf-8")
                 # Built first: a gap between uploads would let the container apply some.
                 tars = {
                     name: archives.enter_context(workflow_archive(name, folder))
@@ -238,10 +238,10 @@ def run_sync_and_reload(folders, dry_run=False):
         state = _running_state()
         if state is None:
             return True
-    ids = deployment.workflow_ids(folders, new=False)
-    name = deployment.deployment_name()
+    ids = workflow_group.workflow_ids(folders, new=False)
+    name = workflow_group.workflow_group_name()
     picked = {records.pick_workflow(name, path, "sync") for path in set(ids.values())}
-    workflows = deployment.workflow_folders(
+    workflows = workflow_group.workflow_folders(
         {workflow_id: ids[workflow_id] for workflow_id in picked}
     )
     if dry_run:

@@ -31,7 +31,7 @@ from ..harness import (
     docker,
     deployed_endpoint,
     deployed_workflow_id,
-    deployment_group,
+    docker_group,
     finished,
     poll,
     stage,
@@ -251,7 +251,7 @@ def _dashboard_logs_of(deploy, entries):
 def _refused_writes(recorder, deploy):
     """How many times the Global Controller logged that a write found the dashboard's
     database not answering."""
-    controller = f"{deployment_group(recorder, deploy.directory)}-global-controller"
+    controller = f"{docker_group(recorder, deploy.directory)}-global-controller"
     return docker(recorder, ["logs", controller]).output.count(DATABASE_REFUSED_WARNING)
 
 

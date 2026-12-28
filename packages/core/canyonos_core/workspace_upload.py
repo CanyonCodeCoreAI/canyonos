@@ -10,7 +10,7 @@ import hashlib
 import os
 from contextlib import suppress
 
-from canyonos_core.schema import DEPLOYMENT_CONFIG, workflow_names
+from canyonos_core.schema import WORKFLOW_GROUP_CONFIG, workflow_names
 from canyonos_core.stub_generator import _GENERATED_DIRS, _SKIPPED_DIRS
 
 
@@ -54,7 +54,7 @@ def fingerprints(digests):
     parts = {"code": hashlib.sha256(), "config": hashlib.sha256()}
     for path, digest in sorted(digests.items()):
         is_config = (
-            path == DEPLOYMENT_CONFIG
+            path == WORKFLOW_GROUP_CONFIG
             or path.rsplit("/", 1)[-1] == ".env"
             or path.split("/")[1:2] == ["config"]
         )
@@ -67,7 +67,7 @@ def workspace_digests(workspace):
     `workflow_group.yaml`, the group's `.env` and each workflow's files, less the
     folders the build writes, such as `stubs/`."""
     digests = {}
-    for name in (DEPLOYMENT_CONFIG, ".env"):
+    for name in (WORKFLOW_GROUP_CONFIG, ".env"):
         path = os.path.join(workspace, name)
         if os.path.isfile(path):
             digests[name] = _file_digest(path)

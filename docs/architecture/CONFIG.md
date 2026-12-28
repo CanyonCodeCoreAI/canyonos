@@ -19,7 +19,7 @@ CLI paths below are under `packages/cli/canyonos/`, and Core paths under
 
 The CLI reads `workflow_group.yaml` in the workflow group's record,
 `~/.canyonos/workflows/<workflow group>/`, which every command runs from
-(`deployment_config_path` in `constants.py`, `records.py`), and each workflow's
+(`workflow_group_config_path` in `constants.py`, `records.py`), and each workflow's
 `config/` in the record, `~/.canyonos/workflows/<workflow group>/<workflow>/config/`
 (`workflow_config_dir` in `records.py`). A workflow's first deploy copies that
 `config/` from its folder: from its `.canyon/` when it has one, else from the folder
@@ -64,7 +64,7 @@ allows `${VAR}` only in string fields.
 
 ## Validation
 
-`schema/` checks a workflow group before any stub is generated. `check_deployment` in
+`schema/` checks a workflow group before any stub is generated. `check_workflow_group` in
 `schema/__init__.py` returns the parsed manifest and every violation of every file, and
 never raises. It runs in two places:
 
@@ -86,7 +86,7 @@ on Kubernetes checks its config with `_validate_or_exit` (`kubernetes/commands.p
 | `_checks.py`           | The field readers every module uses, including the `${VAR}` rule                 |
 | `yaml_lines.py`        | A YAML loader that keeps line numbers, so each violation names its line          |
 | `errors.py`            | `SchemaViolation` and `SchemaError`; each violation renders as one line          |
-| `__init__.py`          | `check_workflow` and `check_deployment`, which also check every `entrypoint`     |
+| `__init__.py`          | `check_workflow` and `check_workflow_group`, which also check every `entrypoint` |
 
 `load_deployment` parses `workflow_group.yaml` and every workflow's config into frozen
 dataclasses (`Manifest`, `AgentSpec`, `Resources`, `RedisSpec`, `OtelSpec`,
@@ -95,7 +95,7 @@ one `SchemaError`. Function names become Python source in the stub, so argument 
 limited to builtins.
 
 The allowed keys are declared once, at the top of `manifest.py`: a workflow's top-level
-keys in `_WORKFLOW_KEYS`, `workflow_group.yaml`'s in `_DEPLOYMENT_KEYS`, and entry keys
+keys in `_WORKFLOW_KEYS`, `workflow_group.yaml`'s in `_WORKFLOW_GROUP_KEYS`, and entry keys
 in `_AGENT_KEYS`. Anything else is rejected, and a workflow group key in a
 workflow's config is refused with a message that sends it to `workflow_group.yaml`. A key
 that no longer does anything goes in `_RETIRED_KEYS`, with the message to show. A
@@ -180,7 +180,7 @@ ConfigMap change, which `canyonos deploy` updates. See
 
 ## Adding a setting
 
-1. Add the key to `_DEPLOYMENT_KEYS` or `_AGENT_KEYS` in `manifest.py`, and a field
+1. Add the key to `_WORKFLOW_GROUP_KEYS` or `_AGENT_KEYS` in `manifest.py`, and a field
    with its default to the matching dataclass.
 2. Parse it in `load_deployment` or `_agent` with the helpers in `schema/_checks.py`.
 3. Read it where it's used, and publish it in `_apply_config` if other processes need

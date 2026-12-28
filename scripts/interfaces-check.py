@@ -77,8 +77,10 @@ TARGET_CHECKS_ALLOWED = {
     "packages/core/canyonos_core/schema/manifest.py:_target",
     # The config check: toy on Docker, and venv, need the local provider.
     "packages/core/canyonos_core/schema/manifest.py:load_deployment",
+    "packages/core/canyonos_core/schema/manifest.py:load_workflow_group",
     # The config load: venv always runs toy.
     "packages/core/canyonos_core/schema/manifest.py:load_deployment_config",
+    "packages/core/canyonos_core/schema/manifest.py:load_workflow_group_config",
     # Refuses to run the Kubernetes Global Controller anywhere else.
     "packages/core/canyonos_core/kubernetes/run_gc.py:run",
     # A Kubernetes-only setting: its in-cluster build reads keys from a Secret.

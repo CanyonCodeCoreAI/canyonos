@@ -29,7 +29,7 @@ from canyonos_core.reconciler.providers.shared_utils.resource_limits import (
 )
 from canyonos_shared.redis_address import DEFAULT_REDIS_PORT
 from canyonos_shared.targets import TARGETS, default_target
-from canyonos_shared.workflow_files import DEPLOYMENT_CONFIG
+from canyonos_shared.workflow_files import WORKFLOW_GROUP_CONFIG
 from canyonos_core.schema._checks import (
     _counts,
     _ENV_REF_HINT,
@@ -81,17 +81,17 @@ _AGENT_KEYS = frozenset(
     }
 )
 
-# Each workflow folder's own config, relative to the folder.
+# Each workflow's own config, relative to its folder.
 CONFIG_PATH = os.path.join("config", "workflow_config.yaml")
 
-# What a folder runs and serves, and the router its LLM gateways ask before each call.
+# What a workflow runs and serves, and the router its LLM gateways ask before each call.
 _WORKFLOW_KEYS = frozenset({"agents", "endpoint", "router"})
 _ROUTER_KEYS = frozenset({"url", "picks"})
 # What a router may pick for a call; `picks` lists those the gateways apply, all by default.
 ROUTER_PICKS = ("provider", "model")
 _WORKFLOW_ENDPOINT_KEYS = frozenset({"routes", "webhooks"})
-# Where and how every folder of the workflow group runs.
-_DEPLOYMENT_KEYS = frozenset(
+# Where and how every workflow of the workflow group runs.
+_WORKFLOW_GROUP_KEYS = frozenset(
     {
         "workflow_group_id",
         # Each workflow's workflow_id and folder, by its name; the CLI writes it.
@@ -118,7 +118,7 @@ _NO_API_PORT = (
     "is no longer used: each workflow is called through the CanyonOS API at "
     "`/<workflow_id>` -- remove it"
 )
-_MOVED_TO_DEPLOYMENT = "is a workflow group setting, shared by every workflow: set it in workflow_group.yaml"
+_MOVED_TO_WORKFLOW_GROUP = "is a workflow group setting, shared by every workflow: set it in workflow_group.yaml"
 _ROUTE_KEYS = frozenset({"agent", "method"})
 _WEBHOOK_KEYS = frozenset({"method", "secret", "events", "url"})
 # The services whose webhooks the CanyonOS API checks and takes, each by its signature.
@@ -271,7 +271,7 @@ class Manifest:
     provider: str = providers.DEFAULT
     poll_interval: float = 5
     cleanup_interval: float = 10
-    deployment_id: str | None = None
+    workflow_group_id: str | None = None
     redis: RedisSpec = field(default_factory=RedisSpec)
     logs: bool = True
     otel: OtelSpec | None = None
@@ -575,7 +575,7 @@ def _routes(collector, node, agent_specs):
             block,
             "routes",
             "endpoint.routes",
-            "expected one `agent` and `method` entry, the workflow this folder "
+            "expected one `agent` and `method` entry, the call this workflow "
             f"serves, got {_describe(raw)}",
         )
         return ()
@@ -881,9 +881,9 @@ def _router(collector, document):
 def load_workflow(path, keys_in_secret=False):
     with dotenv_applied(resolve_env_file(path) or ""):
         collector, document = _read_document(path)
-        moved = document.keys() & (_DEPLOYMENT_KEYS - _WORKFLOW_KEYS)
+        moved = document.keys() & (_WORKFLOW_GROUP_KEYS - _WORKFLOW_KEYS)
         for key in moved:
-            collector.add(document, key, key, _MOVED_TO_DEPLOYMENT)
+            collector.add(document, key, key, _MOVED_TO_WORKFLOW_GROUP)
         _check_keys(
             collector, document, "", _WORKFLOW_KEYS | moved | _RETIRED_KEYS.keys()
         )
@@ -922,7 +922,7 @@ def load_deployment(workspace):
     """Parse and check the workflow group in `workspace`: its `workflow_group.yaml` and
     every workflow's config, composed into one Manifest with agents named
     `<workflow>.<agent>`. Raise SchemaError with every file's problems when unusable."""
-    path = os.path.join(workspace, DEPLOYMENT_CONFIG)
+    path = os.path.join(workspace, WORKFLOW_GROUP_CONFIG)
     violations = []
     agent_specs = []
     routes = []
@@ -954,7 +954,9 @@ def load_deployment(workspace):
             collector, document = _read_document(path)
         except SchemaError as error:
             raise SchemaError(violations + list(error.violations)) from None
-        _check_keys(collector, document, "", _DEPLOYMENT_KEYS | _RETIRED_KEYS.keys())
+        _check_keys(
+            collector, document, "", _WORKFLOW_GROUP_KEYS | _RETIRED_KEYS.keys()
+        )
         _agents_as_named(document)
         provider = _provider(collector, document, "")
         endpoint = _mapping(collector, document, "endpoint", "", {"api_port"})
@@ -984,7 +986,7 @@ def load_deployment(workspace):
             cleanup_interval=_number(
                 collector, document, "cleanup_interval", "", 10, 0
             ),
-            deployment_id=_string(collector, document, "workflow_group_id", ""),
+            workflow_group_id=_string(collector, document, "workflow_group_id", ""),
             redis=_redis(collector, document),
             logs=_boolean(collector, document, "logs", "", True),
             otel=_otel(collector, document),
@@ -1049,7 +1051,7 @@ def load_deployment_config(workspace):
     on, composed as `load_deployment` composes the Manifest. Read once `load_deployment`
     has accepted it."""
     config = read_config(
-        os.path.join(workspace, DEPLOYMENT_CONFIG), os.path.join(workspace, ".env")
+        os.path.join(workspace, WORKFLOW_GROUP_CONFIG), os.path.join(workspace, ".env")
     )
     config["deploy_mode"] = str(config.get("deploy_mode", DEPLOY_MODES[0])).casefold()
     # venv runs each workflow's agents together in one process.

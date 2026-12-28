@@ -292,7 +292,7 @@ Settings are written with a colon, such as `max_reruns:`, and aren't checked.
 - **Reach it:** `canyonos stop`, `canyonos clean`.
 - **Owner:** `packages/cli/canyonos/stop.py` and `packages/cli/canyonos/clean.py`; core's part
   is `_remove_all_replicas`.
-- **Reuse:** `stop_deployment` for one workflow group. A new container, volume or network
+- **Reuse:** `stop_workflow_group` for one workflow group. A new container, volume or network
   carries the workflow group's label, so a stop finds it.
 - **Change together:** the `stop` and `clean` of every module in
   `packages/cli/canyonos/targets/`.

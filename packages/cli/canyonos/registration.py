@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import time
 
-from canyonos import deployment, internal_ca
+from canyonos import internal_ca, workflow_group
 from canyonos.api import ApiError, put_registration
-from canyonos.stack import join_deployment_network
+from canyonos.stack import join_workflow_group_network
 from canyonos.init import controller_redis
 
 # How long a 5xx or unanswered registration is tried again.
@@ -28,7 +28,7 @@ def _registration(state: dict) -> dict:
     name by its workflow_id, and the Redis its Global Controller was created for, with
     a client certificate its CA signs when that Redis takes only TLS."""
     return {
-        "workflows": deployment.workflow_names_by_id(),
+        "workflows": workflow_group.workflow_names_by_id(),
         **controller_redis(state),
         "redis_tls": internal_ca.client_certificate("api"),
     }
@@ -39,7 +39,7 @@ def register_workflows(state: dict) -> list[dict]:
     group's Redis by name, then register the group, whose Global Controller need not
     run, retrying a 5xx for up to RETRY_SECONDS. Returns each workflow's
     `{workflow_id, name}`."""
-    joined = join_deployment_network(deployment.deployment_group())
+    joined = join_workflow_group_network(workflow_group.docker_group())
     if joined is not None:
         raise RegistrationError(joined)
     try:

@@ -12,10 +12,10 @@ import os
 import shutil
 import tempfile
 
-from canyonos import deployment, ui
+from canyonos import ui, workflow_group
 from canyonos.constants import (
-    DEPLOYMENT_CONFIG,
-    deployment_config_path,
+    WORKFLOW_GROUP_CONFIG,
+    workflow_group_config_path,
     load_yaml,
     read_config,
     round_trip_yaml,
@@ -23,14 +23,14 @@ from canyonos.constants import (
     write_config,
 )
 from canyonos.errors import CommandError
-from canyonos.deployment import ID_PREFIX_LENGTH
+from canyonos.workflow_group import ID_PREFIX_LENGTH
 from utils.tui import can_prompt, select_menu
 
 
 def _config(name):
     """The `workflow_group.yaml` of record `name`, loaded, or {}."""
     config = read_config(
-        os.path.join(deployment.deployments_dir(), name, DEPLOYMENT_CONFIG)
+        os.path.join(workflow_group.records_dir(), name, WORKFLOW_GROUP_CONFIG)
     )
     return config if isinstance(config, dict) else {}
 
@@ -38,7 +38,7 @@ def _config(name):
 def names():
     """The name of every workflow group recorded on this machine."""
     try:
-        entries = sorted(os.listdir(deployment.deployments_dir()))
+        entries = sorted(os.listdir(workflow_group.records_dir()))
     except FileNotFoundError:
         return []
     return [
@@ -46,8 +46,8 @@ def names():
         for name in entries
         if not name.startswith(".")
         and any(
-            os.path.isfile(os.path.join(deployment.deployments_dir(), name, file))
-            for file in (DEPLOYMENT_CONFIG, "state.json")
+            os.path.isfile(os.path.join(workflow_group.records_dir(), name, file))
+            for file in (WORKFLOW_GROUP_CONFIG, "state.json")
         )
     ]
 
@@ -90,8 +90,8 @@ def target(name):
     """The `target` record `name` deploys to: venv without one, None when its config
     names no target CanyonOS knows or can't be read."""
     try:
-        return deployment.configured_target(
-            os.path.join(deployment.deployments_dir(), name, DEPLOYMENT_CONFIG)
+        return workflow_group.configured_target(
+            os.path.join(workflow_group.records_dir(), name, WORKFLOW_GROUP_CONFIG)
         )
     except RuntimeError:
         return None
@@ -116,7 +116,7 @@ def _by_paths(paths):
 def _matches(ref):
     """The records `ref` names: by name, with or without the start of its ID, by
     workflow_group_id, else by the start of one."""
-    refs = {ref, deployment.normalise(ref)}
+    refs = {ref, workflow_group.normalise(ref)}
     matches = [
         name
         for name in names()
@@ -167,13 +167,13 @@ def _inside(path, folder):
 
 def enter(name):
     """Run the rest of the command from record `name`'s folder."""
-    os.chdir(os.path.join(deployment.deployments_dir(), name))
+    os.chdir(os.path.join(workflow_group.records_dir(), name))
 
 
 def _seed():
     """The `workflow_group.yaml` of the folder the command runs from, which a new record
     starts from, or None. Raises when it is still under its old name."""
-    path = os.path.abspath(deployment_config_path())
+    path = os.path.abspath(workflow_group_config_path())
     return path if os.path.isfile(path) else None
 
 
@@ -182,16 +182,16 @@ def _create(seed, folders, name=None):
     `seed` and its `.env`, if any; named `name`, else after the seed's folder or first
     workflow. Returns its name; if a folder isn't a workflow, raises and makes none."""
     # Imported here: deploy imports this module.
-    from canyonos.deploy import require_deployment_id, save_deployment_config
+    from canyonos.deploy import require_workflow_group_id, save_workflow_group_config
 
     if seed:
         load_yaml(seed, round_trip_yaml().load)
-        require_deployment_id(seed)
+        require_workflow_group_id(seed)
     base = name or os.path.basename(os.path.dirname(seed) if seed else folders[0])
     # Its own staging folder: two deploys may make records at once.
-    os.makedirs(deployment.deployments_dir(), exist_ok=True)
-    staging = tempfile.mkdtemp(prefix=".new-", dir=deployment.deployments_dir())
-    config_path = os.path.join(staging, DEPLOYMENT_CONFIG)
+    os.makedirs(workflow_group.records_dir(), exist_ok=True)
+    staging = tempfile.mkdtemp(prefix=".new-", dir=workflow_group.records_dir())
+    config_path = os.path.join(staging, WORKFLOW_GROUP_CONFIG)
     if seed:
         shutil.copyfile(seed, config_path)
         _absolute_workflow_paths(config_path, os.path.dirname(seed))
@@ -203,10 +203,10 @@ def _create(seed, folders, name=None):
             record_env = os.path.join(staging, ".env")
             shutil.copyfile(seed_env, record_env)
             os.chmod(record_env, 0o600)
-    save_deployment_config(config_path)
+    save_workflow_group_config(config_path)
     workflow_group_id = read_config(config_path)["workflow_group_id"]
-    name = f"{deployment.normalise(base)}-{workflow_group_id[:ID_PREFIX_LENGTH]}"
-    record = os.path.join(deployment.deployments_dir(), name)
+    name = f"{workflow_group.normalise(base)}-{workflow_group_id[:ID_PREFIX_LENGTH]}"
+    record = os.path.join(workflow_group.records_dir(), name)
     # A deploy from outside a record leaves its state there without a config.
     holds_state = os.path.isdir(record)
     shutil.copytree(staging, record, dirs_exist_ok=True)
@@ -214,20 +214,20 @@ def _create(seed, folders, name=None):
     typed_in = os.getcwd()
     enter(name)
     try:
-        ids = deployment.workflow_ids(folders)
-        deployment.workflow_folders(ids)
-        deployment.save_workflows(DEPLOYMENT_CONFIG, ids)
+        ids = workflow_group.workflow_ids(folders)
+        workflow_group.workflow_folders(ids)
+        workflow_group.save_workflows(WORKFLOW_GROUP_CONFIG, ids)
     except BaseException:
         # Out of it first: Windows refuses to remove the folder a process runs in.
         os.chdir(typed_in)
         if holds_state:
-            os.unlink(os.path.join(record, DEPLOYMENT_CONFIG))
+            os.unlink(os.path.join(record, WORKFLOW_GROUP_CONFIG))
         else:
             shutil.rmtree(record)
         raise
     finally:
         os.chdir(typed_in)
-    legacy = os.path.join(deployment.legacy_deployments_dir(), name)
+    legacy = os.path.join(workflow_group.legacy_deployments_dir(), name)
     if os.path.isdir(legacy):
         for entry in os.listdir(legacy):
             shutil.move(os.path.join(legacy, entry), os.path.join(record, entry))
@@ -327,7 +327,7 @@ def enter_for_deploy(folders, ref=None, add=False):
         name = _create(seed, [os.path.abspath(f) for f in folders], name=ref)
     elif seed:
         ui.note(
-            f"Deploying {name} as {os.path.join(deployment.deployments_dir(), name, DEPLOYMENT_CONFIG)} "
+            f"Deploying {name} as {os.path.join(workflow_group.records_dir(), name, WORKFLOW_GROUP_CONFIG)} "
             f"sets it; {seed} is not read."
         )
     recorded = workflow_paths(name)
@@ -384,7 +384,7 @@ def enter_for_command(selected):
 def workflow_config_dir(name):
     """The `config/` the record of the workflow group this command acts on keeps for its
     workflow `name`: the one a deploy uploads, whether or not it is there yet."""
-    return os.path.join(deployment.state_dir(), name, "config")
+    return os.path.join(workflow_group.state_dir(), name, "config")
 
 
 def import_workflow_configs(workflows, prune=True, replaced=()):
@@ -409,10 +409,10 @@ def import_workflow_configs(workflows, prune=True, replaced=()):
             )
     if not prune:
         return
-    for entry in os.listdir(deployment.state_dir()):
-        config = os.path.join(deployment.state_dir(), entry, "config")
+    for entry in os.listdir(workflow_group.state_dir()):
+        config = os.path.join(workflow_group.state_dir(), entry, "config")
         if entry not in workflows and os.path.isdir(config):
-            shutil.rmtree(os.path.join(deployment.state_dir(), entry))
+            shutil.rmtree(os.path.join(workflow_group.state_dir(), entry))
 
 
 def mark_deployed(workflows):

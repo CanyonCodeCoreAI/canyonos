@@ -79,9 +79,9 @@ PAIRS = [
     (f"{CLI}/usage/outbox.py", "REPORTED_COMMANDS",
      f"{USAGE_API}/usage.contract.ts", "REPORTED_COMMANDS"),
     # The CLI's labels on a Global Controller container, which the CanyonOS API finds it by.
-    (f"{CLI}/deployment.py", "ROLE_LABEL", f"{API}/registry/registry.network.ts", "ROLE_LABEL"),
-    (f"{CLI}/deployment.py", "GC_ROLE", f"{API}/registry/registry.network.ts", "CONTROLLER_ROLE"),
-    (f"{CLI}/deployment.py", "WORKFLOW_GROUP_LABEL",
+    (f"{CLI}/workflow_group.py", "ROLE_LABEL", f"{API}/registry/registry.network.ts", "ROLE_LABEL"),
+    (f"{CLI}/workflow_group.py", "GC_ROLE", f"{API}/registry/registry.network.ts", "CONTROLLER_ROLE"),
+    (f"{CLI}/workflow_group.py", "WORKFLOW_GROUP_LABEL",
      f"{API}/registry/registry.network.ts", "WORKFLOW_GROUP_LABEL"),
     # What core writes and the CanyonOS API reads.
     (f"{SHARED}/failure_codes.py", "FAILURE_CODES", f"{API}/requests/requests.types.ts", "FAILURE_CODES"),
@@ -115,9 +115,9 @@ PAIRS = [
     # writes too.
     (f"{SHARED}/docker_names.py", "PROJECT_LABEL",
      f"{API}/workflow-groups/workflow-groups.controller.ts", "PROJECT_LABEL"),
-    (f"{SHARED}/workflow_files.py", "DEPLOYMENT_CONFIG",
+    (f"{SHARED}/workflow_files.py", "WORKFLOW_GROUP_CONFIG",
      f"{API}/workflow-groups/workflow-groups.apply.ts", "WORKFLOW_GROUP_CONFIG"),
-    (f"{SHARED}/workflow_files.py", "DEPLOYMENT_CONFIG",
+    (f"{SHARED}/workflow_files.py", "WORKFLOW_GROUP_CONFIG",
      f"{API}/workflow-groups/workflow-groups.kubernetes.ts", "WORKFLOW_GROUP_CONFIG"),
     # Where the API finds the Redis it reads at start, which the CLI sets on venv.
     *(

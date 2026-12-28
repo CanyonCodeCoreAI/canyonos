@@ -7,7 +7,7 @@ and if so, where the workflow (and, if up, the dashboard) answer and which of it
 parts are unhealthy.
 """
 
-from canyonos import deployment, records, ui
+from canyonos import workflow_group, records, ui
 from canyonos.api import (
     ApiError,
     NoDeployError,
@@ -72,9 +72,9 @@ def _read_status():
     `errors`; `error` is what kept it from being read at all, or None."""
     report = {
         "running": False,
-        "target": deployment.configured_target(),
+        "target": workflow_group.configured_target(),
         "kubernetes": target().place(),
-        "workflow_group": deployment.deployment_name(),
+        "workflow_group": workflow_group.workflow_group_name(),
         "controller_url": None,
         "endpoint": None,
         "dashboard_url": None,
@@ -89,7 +89,7 @@ def _read_status():
         status = workflow_group_status(state) or {}
         report.update(status)
     except NoDeployError as e:
-        if deployment.in_record() or not records.names():
+        if workflow_group.in_record() or not records.names():
             ui.warn(e)
             return report, None
         unnamed = (

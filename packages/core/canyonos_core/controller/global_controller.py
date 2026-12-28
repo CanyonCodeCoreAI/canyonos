@@ -117,7 +117,7 @@ from canyonos_core.controller.utils.request_cleanup import cleanup_requests
 from canyonos_core.controller.utils.slow_starts import SlowStarts
 from canyonos_core.schema import (
     SchemaError,
-    check_deployment,
+    check_workflow_group,
     load_deployment,
     qualified_name,
     read_config,
@@ -391,7 +391,7 @@ class GlobalController(ControllerContext):
     def parse_config(self):
         """Parse the workflow group's config without applying it: returns (manifest,
         config files, config). Raises SchemaError or RuntimeError when it is invalid."""
-        manifest, violations = check_deployment(self.workspace)
+        manifest, violations = check_workflow_group(self.workspace)
         if violations:
             raise SchemaError(violations)
         return manifest, self._read_config_folder(), self._load_config(self.workspace)
@@ -737,11 +737,12 @@ class GlobalController(ControllerContext):
         old = redis_upgrade.old_redis(container_name, run)
         if old is None:
             return None
-        deployment = os.environ.get(DOCKER_PROJECT_ENV, "<deployment>")
+        workflow_group = os.environ.get(DOCKER_PROJECT_ENV, "<workflow group>")
         cannot_move = (
             f"Redis container {container_name} was started by an older CanyonOS, and "
             "CanyonOS could not move its data to a new Redis: {}. It still runs as "
-            f"before. `canyonos stop {deployment}` removes it, and its data is lost."
+            f"before. `canyonos stop {workflow_group}` removes it, and its data is "
+            "lost."
         )
         logger.warning(
             "Redis container %s was started by an older CanyonOS. Moving its data "
@@ -854,14 +855,14 @@ class GlobalController(ControllerContext):
         if running:
             answer = self._probe_redis(host, connect_host, redis_port)
             if answer == REDIS_REFUSES_PASSWORD:
-                deployment = os.environ.get(DOCKER_PROJECT_ENV, "<deployment>")
+                workflow_group = os.environ.get(DOCKER_PROJECT_ENV, "<workflow group>")
                 logger.critical(
                     "Redis container %s on %s holds another password than this "
                     "workflow group's. Run `canyonos stop %s` to remove the old Redis, then "
                     "deploy again.",
                     container_name,
                     host,
-                    deployment,
+                    workflow_group,
                 )
                 sys.exit(1)
             if answer == REDIS_SILENT:
@@ -878,7 +879,7 @@ class GlobalController(ControllerContext):
                 ["docker", "port", container_name, f"{redis_port}/tcp"], host
             )
             if private_ip and f"{private_ip}:{redis_port}" not in ports.stdout:
-                deployment = os.environ.get(DOCKER_PROJECT_ENV, "<deployment>")
+                workflow_group = os.environ.get(DOCKER_PROJECT_ENV, "<workflow group>")
                 logger.critical(
                     "Redis container %s on %s is not published on %s, so agents on "
                     "other machines can't reach their requests' budgets. Run "
@@ -886,7 +887,7 @@ class GlobalController(ControllerContext):
                     container_name,
                     host,
                     private_ip,
-                    deployment,
+                    workflow_group,
                 )
                 sys.exit(1)
             logger.info(

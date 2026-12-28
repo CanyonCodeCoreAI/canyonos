@@ -96,9 +96,9 @@ def _span_row(raw, hourly_costs, workflow_group_id):
     token_count = int(float(raw.get("token_count") or 0))
     cached_tokens = int(float(raw.get("gen_ai.usage.cache_read.input_tokens") or 0))
     cache_write_tokens = int(float(raw.get("input_cache_write_tokens") or 0))
-    service = raw.get("service")
+    agent_name = raw.get("service")
     method = raw.get("method")
-    name = raw.get("name") or ".".join(part for part in (service, method) if part)
+    name = raw.get("name") or ".".join(part for part in (agent_name, method) if part)
     result = raw.get("result")
 
     try:
@@ -127,8 +127,8 @@ def _span_row(raw, hourly_costs, workflow_group_id):
         "canyonos.workflow_group.id": workflow_group_id,
         "canyonos.workflow.id": workflow_id,
         # The agent's id: one per agent name in its workflow, whatever replica ran.
-        "gen_ai.agent.id": str(uuid.uuid5(uuid.UUID(workflow_id), service))
-        if workflow_id and service
+        "gen_ai.agent.id": str(uuid.uuid5(uuid.UUID(workflow_id), agent_name))
+        if workflow_id and agent_name
         else None,
         "canyonos.replica.id": replica_id,
         "canyonos.uses": json.loads(raw["uses"]) if raw.get("uses") else None,

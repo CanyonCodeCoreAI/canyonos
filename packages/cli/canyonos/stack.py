@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterator
 
-from canyonos import deployment, env, ports, ui
+from canyonos import env, ports, ui, workflow_group
 from canyonos.auth import hash_api_key
 from canyonos.constants import (
     DEFAULT_API_PORT,
@@ -223,7 +223,7 @@ def _container_name(service: str) -> str:
     return CONTAINER_NAMES[service]
 
 
-def join_deployment_network(network: str) -> str | None:
+def join_workflow_group_network(network: str) -> str | None:
     """Connect the stack's api and database to a workflow group's network, so the
     api reaches its Redis, and its telemetry and endpoint reach them, by name. Returns
     why it couldn't, or None once connected, already or now."""
@@ -260,7 +260,7 @@ def join_deployment_network(network: str) -> str | None:
     return None
 
 
-def leave_deployment_network(network: str) -> str | None:
+def leave_workflow_group_network(network: str) -> str | None:
     """Disconnect the stack's api and database from a workflow group's network, so the
     network can go. Returns why it couldn't, or None once neither is connected."""
     for service in NETWORK_SERVICES:
@@ -282,7 +282,7 @@ def leave_deployment_network(network: str) -> str | None:
     return None
 
 
-def _deployment_networks() -> list[str]:
+def _workflow_group_networks() -> list[str]:
     """The name of every workflow group's network on this machine."""
     listed = _run(
         [
@@ -290,7 +290,7 @@ def _deployment_networks() -> list[str]:
             "network",
             "ls",
             "--filter",
-            f"label={deployment.ROLE_LABEL}={deployment.NETWORK_ROLE}",
+            f"label={workflow_group.ROLE_LABEL}={workflow_group.NETWORK_ROLE}",
             "--format",
             "{{.Name}}",
         ]
@@ -298,20 +298,20 @@ def _deployment_networks() -> list[str]:
     return listed.stdout.split()
 
 
-def _leave_deployment_networks() -> None:
+def _leave_workflow_group_networks() -> None:
     """Disconnect a stopped stack from every workflow group's network before it
     starts: Docker Desktop drops the api's published port when a network it started on
     is disconnected."""
-    for network in _deployment_networks():
-        if failure := leave_deployment_network(network):
+    for network in _workflow_group_networks():
+        if failure := leave_workflow_group_network(network):
             raise PhaseFailure("start", failure)
 
 
-def _join_deployment_networks() -> None:
+def _join_workflow_group_networks() -> None:
     """Connect a just-started stack to every workflow group's network, so
     workflow groups already running keep their API when compose recreates it."""
-    for network in _deployment_networks():
-        join_deployment_network(network)
+    for network in _workflow_group_networks():
+        join_workflow_group_network(network)
 
 
 def running_web_port() -> int | None:
@@ -1176,7 +1176,7 @@ def run_stack(
 
             # A running api keeps its networks to reach each workflow group's Redis.
             if "api" in renewed or running_api_port() is None:
-                _leave_deployment_networks()
+                _leave_workflow_group_networks()
             _remove(stack, manifest, managed_env, renewed)
             stack, managed_env = _start(
                 stack,
@@ -1186,7 +1186,7 @@ def run_stack(
                 movable=not configured_port,
                 https=https,
             )
-            _join_deployment_networks()
+            _join_workflow_group_networks()
             report(ServeResult(True, "start", "stack started"))
 
             _verify(stack.host_ports, services)

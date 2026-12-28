@@ -16,11 +16,11 @@ import time
 
 from canyonos_shared.agent_image import DEFAULT_IMAGE_PYTHON_VERSION
 
-from canyonos import deployment, records, targets, ui
+from canyonos import records, targets, ui, workflow_group
 from canyonos.auth import BEARER_PLACEHOLDER, bearer_header, group_api_key
 from canyonos.constants import (
     CANYON_DIR,
-    DEPLOYMENT_CONFIG,
+    WORKFLOW_GROUP_CONFIG,
     workflow_config_path,
     workflow_folder,
 )
@@ -179,7 +179,9 @@ def _fetch(name, into=None):
                 f.write(contents)
 
     if os.name != "nt":
-        deployment.set_target("venv", os.path.join(destination, DEPLOYMENT_CONFIG))
+        workflow_group.set_target(
+            "venv", os.path.join(destination, WORKFLOW_GROUP_CONFIG)
+        )
     return destination
 
 
@@ -309,7 +311,7 @@ def _deploy_is_up():
     """Whether a deploy is running right now. Asked on the way out of an
     interrupted run, so it can say what it left behind."""
     try:
-        deployed = targets.target().deployed(deployment.deployment_name())
+        deployed = targets.target().deployed(workflow_group.workflow_group_name())
         return deployed is not None and is_running(deploy_status(load_state()))
     except (KeyError, OSError, RuntimeError, ValueError):
         return False
@@ -318,11 +320,11 @@ def _deploy_is_up():
 def _offer_clean():
     """Close the run by offering `canyonos clean`. Always True."""
     ui.blank()
-    name = deployment.deployment_name()
+    name = workflow_group.workflow_group_name()
     result = _typed(
         "canyonos clean",
         lambda: targets.clean(
-            all_deployments=False,
+            all_workflow_groups=False,
             refs=[name],
             from_folder=True,
             yes=False,

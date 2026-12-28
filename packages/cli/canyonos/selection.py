@@ -10,8 +10,12 @@ Controller died is still listed as deployed.
 import os
 from dataclasses import dataclass
 
-from canyonos import deployment, records, ui
-from canyonos.constants import DEPLOYMENT_CONFIG, deployment_config_path, read_config
+from canyonos import workflow_group, records, ui
+from canyonos.constants import (
+    WORKFLOW_GROUP_CONFIG,
+    workflow_group_config_path,
+    read_config,
+)
 from canyonos.errors import CommandError
 from canyonos.init import load_state
 from canyonos.usage.consent import is_interactive
@@ -19,7 +23,7 @@ from utils.tui import multi_select_menu
 
 
 @dataclass(frozen=True)
-class Deployment:
+class WorkflowGroup:
     """A workflow group on this machine: its name (`<folder>-<start of its ID>`, which
     names its Docker group and record), its workflow_group_id, its record's folder, and
     its deploy's state, None when it isn't deployed."""
@@ -41,28 +45,28 @@ class Deployment:
         return ref in (self.id, self.name, self.name.rsplit("-", 1)[0])
 
 
-def recorded_deployments():
+def recorded_workflow_groups():
     """Every workflow group recorded on this machine, by name. An unreadable state file
     raises RuntimeError, naming the file to remove."""
-    deployments = []
+    workflow_groups = []
     for name in records.names():
         try:
-            state = load_state(deployment.state_path(name))
+            state = load_state(workflow_group.state_path(name))
         except FileNotFoundError:
             state = None
         config = read_config(
-            os.path.join(deployment.state_dir(name), DEPLOYMENT_CONFIG)
+            os.path.join(workflow_group.state_dir(name), WORKFLOW_GROUP_CONFIG)
         )
-        deployments.append(
-            Deployment(
+        workflow_groups.append(
+            WorkflowGroup(
                 name,
                 (state or {}).get("workflow_group_id")
                 or config.get("workflow_group_id"),
-                deployment.state_dir(name),
+                workflow_group.state_dir(name),
                 state,
             )
         )
-    return deployments
+    return workflow_groups
 
 
 @dataclass(frozen=True)
@@ -71,16 +75,16 @@ class Choice:
     them, rather than they being the only candidate; `ok` is False when a ref failed,
     or the choice was cancelled."""
 
-    deployments: list[Deployment]
+    workflow_groups: list[WorkflowGroup]
     confirmed: bool
     ok: bool
 
 
-def current_deployment():
+def current_workflow_group():
     """The workflow group of the folder the command runs from, deployed or not."""
-    return Deployment(
-        deployment.deployment_name(),
-        read_config(deployment_config_path()).get("workflow_group_id"),
+    return WorkflowGroup(
+        workflow_group.workflow_group_name(),
+        read_config(workflow_group_config_path()).get("workflow_group_id"),
         os.getcwd(),
         None,
     )

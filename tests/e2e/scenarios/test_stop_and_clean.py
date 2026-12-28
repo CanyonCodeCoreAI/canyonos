@@ -182,9 +182,10 @@ def fleet(request, recorder, images, tmp_path_factory) -> Fleet:
         copy: cli_value(
             recorder,
             dirs[copy],
-            "[deployment_name(), read_config(deployment_config_path())['workflow_group_id']]",
-            "from canyonos.deployment import deployment_name; "
-            "from canyonos.constants import deployment_config_path, read_config",
+            "[workflow_group_name(), "
+            "read_config(workflow_group_config_path())['workflow_group_id']]",
+            "from canyonos.workflow_group import workflow_group_name; "
+            "from canyonos.constants import workflow_group_config_path, read_config",
         )
         for copy in COPIES
     }

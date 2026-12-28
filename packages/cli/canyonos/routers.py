@@ -10,11 +10,11 @@ import os
 import urllib.request
 from http.client import HTTPException
 
-from canyonos import deployment, ui
+from canyonos import ui, workflow_group
 from canyonos.api import wait_for_router_listing
 from canyonos.auth import group_api_key
 from canyonos.constants import (
-    DEPLOYMENT_CONFIG,
+    WORKFLOW_GROUP_CONFIG,
     read_config,
     workflow_config_path,
     workflow_env_path,
@@ -28,8 +28,8 @@ def tell_routers(path, name=None, *, registration_state=None, **message):
     """POST to `path` on the router of each workflow of workflow group `name`, by
     default the one this command acts on, as its record's configs name them: its
     workflow_group_id, its API key and `message`, waiting for each to answer."""
-    record = deployment.state_dir(name)
-    config = read_config(os.path.join(record, DEPLOYMENT_CONFIG))
+    record = workflow_group.state_dir(name)
+    config = read_config(os.path.join(record, WORKFLOW_GROUP_CONFIG))
     group_env = read_dotenv(os.path.join(record, ".env"))
     routers = set()
     for workflow, entry in (config.get("workflows") or {}).items():

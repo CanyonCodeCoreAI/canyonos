@@ -13,7 +13,7 @@ import os
 from canyonos_shared.agent_image import DEFAULT_IMAGE_PYTHON_VERSION
 
 from canyonos import ui
-from canyonos.constants import DEPLOYMENT_CONFIG
+from canyonos.constants import WORKFLOW_GROUP_CONFIG
 from canyonos.errors import CommandError
 
 TEMPLATE_DIR = "new_app_template"
@@ -36,11 +36,11 @@ def template_files():
     yield ".python-version", f"{DEFAULT_IMAGE_PYTHON_VERSION}\n"
 
 
-def deployment_template():
+def workflow_group_template():
     """Return the `workflow_group.yaml` `canyonos deploy` writes when a workflow group has none."""
     return (
         importlib.resources.files("canyonos")
-        .joinpath(DEPLOYMENT_CONFIG)
+        .joinpath(WORKFLOW_GROUP_CONFIG)
         .read_text(encoding="utf-8")
     )
 

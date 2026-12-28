@@ -21,7 +21,7 @@ from pathlib import Path
 
 from uv import find_uv_bin
 
-from canyonos import deployment, internal_ca, ports, records, tools, ui
+from canyonos import workflow_group, internal_ca, ports, records, tools, ui
 from canyonos.api import (
     CLEAN_REQUEST_TIMEOUT_SECONDS,
     delete_workflow_group,
@@ -33,10 +33,10 @@ from canyonos.api import (
 )
 from canyonos.auth import API_KEY_HASH_ENV, hash_api_key
 from canyonos.constants import (
-    deployment_config_path,
     existing_config_path,
     local_redis_port,
     read_config,
+    workflow_group_config_path,
 )
 from canyonos.stack import (
     PhaseFailure,
@@ -231,9 +231,11 @@ def state():
     CanyonOS API, started unless it runs, called with this machine's deploy key, and
     `auth_disabled` when its last deploy set no API key.
     FileNotFoundError, as on Docker, when this folder has no workflow group."""
-    workflow_group_id = read_config(deployment_config_path()).get("workflow_group_id")
+    workflow_group_id = read_config(workflow_group_config_path()).get(
+        "workflow_group_id"
+    )
     if not workflow_group_id:
-        raise FileNotFoundError(deployment_config_path())
+        raise FileNotFoundError(workflow_group_config_path())
     return _state_of(workflow_group_id)
 
 
@@ -300,7 +302,7 @@ def bring_up(key, banner):
         controller_env = {
             REDIS_HOST_ENV: "127.0.0.1",
             REDIS_PORT_ENV: str(redis_port),
-            docker_names.DOCKER_PROJECT_ENV: deployment.deployment_name(),
+            docker_names.DOCKER_PROJECT_ENV: workflow_group.workflow_group_name(),
             "CANYONOS_WORKFLOW_GROUP_ID": api["workflow_group_id"],
             PASSWORD_ENV: controller_env.get(PASSWORD_ENV) or secrets.token_urlsafe(32),
             **internal_ca.gc_env(),
@@ -311,8 +313,8 @@ def bring_up(key, banner):
     registered = put_registration(
         api,
         {
-            "workflows": deployment.workflow_names_by_id(),
-            "redis_host": deployment.redis_container_name(),
+            "workflows": workflow_group.workflow_names_by_id(),
+            "redis_host": workflow_group.redis_container_name(),
             "redis_port": int(controller_env[REDIS_PORT_ENV]),
             "redis_password": controller_env[PASSWORD_ENV],
             "redis_tls": internal_ca.client_certificate("api"),
@@ -364,7 +366,7 @@ def clean(refs, dry_run):
 def _delete():
     """Unregister this folder's workflow group from each router its workflows name,
     then stop it through this machine's CanyonOS API."""
-    name = deployment.deployment_name()
+    name = workflow_group.workflow_group_name()
     tell_routers("/unregister")
     with ui.status(f"Stopping {name}..."):
         delete_workflow_group(state())

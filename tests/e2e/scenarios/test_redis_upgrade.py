@@ -18,7 +18,7 @@ import redis
 
 from ..harness import (
     canyonos,
-    deployment_group,
+    docker_group,
     docker,
     greets,
     poll,
@@ -72,7 +72,7 @@ def fleet(request, recorder, images, tmp_path_factory) -> Fleet:
 
     request.addfinalizer(tear_down)
     _deploy(recorder, directory)
-    holder["group"] = deployment_group(recorder, directory)
+    holder["group"] = docker_group(recorder, directory)
     holder["redis"] = f"{holder['group']}-redis-localhost"
     return Fleet(dir=directory, redis=holder["redis"])
 
@@ -117,7 +117,7 @@ def _answers(store: redis.Redis) -> bool:
 
 def test_a_redis_an_older_canyonos_started_holds_keys(recorder, fleet, tmp_path):
     greets(recorder, fleet.dir, "before")
-    group = deployment_group(recorder, fleet.dir)
+    group = docker_group(recorder, fleet.dir)
     config = json.loads(
         docker(recorder, ["inspect", "-f", "{{json .}}", fleet.redis]).output
     )

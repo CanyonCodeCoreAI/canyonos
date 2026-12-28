@@ -11,8 +11,8 @@ from urllib.parse import urlsplit
 
 import yaml
 
-from canyonos import stack, deployment, env, internal_ca, ui
-from canyonos.constants import dashboard_port, deployment_config_path, https_setting
+from canyonos import env, internal_ca, stack, ui, workflow_group
+from canyonos.constants import dashboard_port, workflow_group_config_path, https_setting
 from canyonos.errors import CommandError
 from canyonos_shared.ec2 import ASSIGN_PROVIDER, POOL_PROVIDER
 
@@ -23,7 +23,7 @@ _REMOTE_PROVIDERS = (POOL_PROVIDER, ASSIGN_PROVIDER)
 def state():
     from canyonos.init import load_state
 
-    return load_state(deployment.state_path())
+    return load_state(workflow_group.state_path())
 
 
 def deployed(name):
@@ -32,7 +32,7 @@ def deployed(name):
     from canyonos.init import load_state
 
     try:
-        return load_state(deployment.state_path(name))
+        return load_state(workflow_group.state_path(name))
     except FileNotFoundError:
         return None
 
@@ -70,7 +70,7 @@ def bring_up(key, banner):
     from canyonos.serve import ensure_api, register_with_api
 
     # First: replacing an old Global Controller and running the new one go through it.
-    https = stack.https_on(https_setting(deployment_config_path()))
+    https = stack.https_on(https_setting(workflow_group_config_path()))
     started_api = ensure_api(https)
     try:
         run_init(banner=banner, auth_env=gc_env(key), auth_disabled=key is None)
@@ -91,7 +91,7 @@ def router_api_url():
 def _stop_the_stack_it_started(started_api):
     """Stop the local stack after a deploy that never created its Global Controller,
     when `started_api`, this deploy started it, and no other workflow group needs it."""
-    if started_api and not deployment.other_global_controllers_running(None):
+    if started_api and not workflow_group.other_global_controllers_running(None):
         stack.stop_stack()
 
 
@@ -113,7 +113,7 @@ def start_dashboard_in_background():
     # A daemon, so a failed deploy exits without waiting.
     threading.Thread(
         target=stack.run_stack,
-        args=(None, dashboard_port(deployment_config_path())),
+        args=(None, dashboard_port(workflow_group_config_path())),
         kwargs={"https": stack.api_https()},
         daemon=True,
     ).start()
@@ -128,7 +128,7 @@ def stop(refs, from_folder, dry_run):
 def stop_all(dry_run):
     from canyonos.stop import run_stop
 
-    return run_stop(all_deployments=True, dry_run=dry_run)
+    return run_stop(all_workflow_groups=True, dry_run=dry_run)
 
 
 def clean(refs, dry_run):
@@ -140,7 +140,7 @@ def clean(refs, dry_run):
 def clean_all(dry_run):
     from canyonos.clean import run_clean
 
-    return run_clean(all_deployments=True, dry_run=dry_run)
+    return run_clean(all_workflow_groups=True, dry_run=dry_run)
 
 
 def workflow_images(name, workflow):

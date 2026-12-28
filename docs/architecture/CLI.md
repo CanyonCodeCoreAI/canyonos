@@ -87,7 +87,7 @@ Paths are under `packages/cli/`. `pyproject.toml` installs the `canyonos` comman
 | `canyonos/provision.py`, `aws_provision.py`, `dev_machine.py` | An EC2 machine to deploy from |
 | `canyonos/quickstart.py`, `new_app.py`, `new_app_template/` | `quickstart` and `new-app` |
 | `canyonos/usage/`, `feedback.py`, `upgrade.py` | Usage reporting, feedback, the upgrade notice |
-| `canyonos/deployment.py`, `constants.py`, `env.py` | The workflow group, its workflows, names and paths; config reads and writes; the environment |
+| `canyonos/workflow_group.py`, `constants.py`, `env.py` | The workflow group, its workflows, names and paths; config reads and writes; the environment |
 | `canyonos/ports.py`, `port_utils.py` | Port choice (`port_utils.py` is a copy of core's) |
 | `canyonos/ui.py`, `theme.py`, `os_support/`, `docker_cmd.py` | Output, OS differences, Docker calls with timeouts |
 | `tests/` | Two port tests (`test_ports.py`, `test_port_utils_twins.py`) and `tests/e2e/`, the CLI end-to-end harness |
@@ -144,7 +144,7 @@ Keep these in step:
 
 - A new command needs an entry in `utils/help_screen.py`; `cli.py` registers from it.
 - Print through `canyonos/ui.py`. Reach OS-specific calls only through `canyonos/os_support/`.
-- `canyonos/deployment.py` names mirror core's `controller/utils/container_names.py`.
+- `canyonos/workflow_group.py` names mirror core's `controller/utils/container_names.py`.
 - `canyonos/port_utils.py` is a byte-for-byte copy of core's.
 - `REPORTED_COMMANDS` matches the contract in `packages/cli-usage-api`.
 - The kind settings in `canyonos/kubernetes_local.py` match `scripts/kind/up.sh`.

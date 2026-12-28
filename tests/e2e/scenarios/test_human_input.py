@@ -30,7 +30,7 @@ from ..harness import (
     canyonos,
     canyonos_in_terminal,
     deployed_endpoint,
-    deployment_group,
+    docker_group,
     docker,
     Endpoint,
     finished,
@@ -128,7 +128,7 @@ def human_input_deploy(recorder, images, tmp_path_factory):
             directory=directory,
             endpoint=deployed_endpoint(recorder, directory),
             store=workflow_group_redis(recorder, directory),
-            group=deployment_group(recorder, directory),
+            group=docker_group(recorder, directory),
         )
     finally:
         stop = stop_workflow_group(recorder, directory, clean=True)

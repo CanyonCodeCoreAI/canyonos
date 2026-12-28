@@ -19,8 +19,8 @@ from ..harness import (
     Endpoint,
     canyonos,
     deployed_endpoint,
-    deployment_group,
     docker,
+    docker_group,
     http,
     poll,
     stage,
@@ -59,7 +59,7 @@ def finishing_deploy(recorder, images, tmp_path_factory):
         yield FinishingDeploy(
             directory=directory,
             endpoint=deployed_endpoint(recorder, directory),
-            controller=f"{deployment_group(recorder, directory)}-global-controller",
+            controller=f"{docker_group(recorder, directory)}-global-controller",
         )
     finally:
         stop = stop_workflow_group(recorder, directory, clean=True)

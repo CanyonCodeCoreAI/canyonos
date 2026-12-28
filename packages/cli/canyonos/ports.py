@@ -10,7 +10,7 @@ import contextlib
 import json
 import os
 
-from canyonos import deployment, ui
+from canyonos import ui, workflow_group
 from canyonos.errors import CommandError
 from canyonos.os_support import file_lock
 from canyonos_shared.port_utils import (
@@ -46,9 +46,9 @@ def claimed(dashboard_port=None, picking_stack=False):
 
     claims = {}
     with contextlib.suppress(OSError):
-        for name in os.listdir(deployment.deployments_dir()):
+        for name in os.listdir(workflow_group.records_dir()):
             with contextlib.suppress(OSError, ValueError):
-                path = os.path.join(deployment.deployments_dir(), name, "state.json")
+                path = os.path.join(workflow_group.records_dir(), name, "state.json")
                 with open(path, encoding="utf-8") as f:
                     state = json.load(f)
                 if isinstance(state.get("redis_port"), int):

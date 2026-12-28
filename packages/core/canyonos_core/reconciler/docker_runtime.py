@@ -76,7 +76,7 @@ def agent_builder(workspace, manifest, config):
     bake_targets = [
         target
         for target in generate_build_contexts(manifest, config, workspace)
-        if target["service"] not in bundles
+        if target["agent_name"] not in bundles
     ]
     return partial(build_images, workspace, bake_targets, platform)
 

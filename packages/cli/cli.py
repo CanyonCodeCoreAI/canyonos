@@ -13,7 +13,7 @@ import os
 import signal
 import sys
 
-from canyonos import context, deployment, env, environments, records, targets, ui
+from canyonos import context, env, environments, records, targets, ui, workflow_group
 from canyonos.chat import run_chat
 from canyonos.clean import run_clean_workflow
 from canyonos.config import run_config
@@ -147,9 +147,9 @@ def _usage_command(args):
     return "clean --all" if args.command == "clean" and args.all else args.command
 
 
-def _uses_the_selected_deployment(args):
+def _uses_the_selected_workflow_group(args):
     if args.command in ("stop", "clean"):
-        return not args.all and not args.deployments
+        return not args.all and not args.workflow_groups
     return args.command in (
         "status",
         "logs",
@@ -167,33 +167,33 @@ def _enter_workflow_group(args):
     run from its record, their paths made absolute first."""
     cleans_workflow = args.command == "clean" and args.workflow is not None
     if cleans_workflow:
-        if args.all or len(args.deployments) > 1:
+        if args.all or len(args.workflow_groups) > 1:
             raise CommandError(
                 "--workflow cleans one workflow of one workflow group", "invalid_input"
             )
         if os.path.isdir(args.workflow):
             args.workflow = os.path.abspath(args.workflow)
-        if args.deployments:
-            records.enter(records.resolve(args.deployments[0]))
+        if args.workflow_groups:
+            records.enter(records.resolve(args.workflow_groups[0]))
             return
     if args.command == "status" and args.workflow_group:
         records.enter(records.resolve(args.workflow_group))
         return
-    if not _uses_the_selected_deployment(args):
+    if not _uses_the_selected_workflow_group(args):
         return
     if getattr(args, "folders", None):
         args.folders = [os.path.abspath(folder) for folder in args.folders]
     here = records.matching_cwd()
-    selected = context.selected_deployment() if len(here) != 1 else None
+    selected = context.selected_workflow_group() if len(here) != 1 else None
     if args.command in ("stop", "clean") and not cleans_workflow:
         picked = records.pick(here, selected.name if selected else None)
         if picked in here:
             # From its record, so its own `target` picks this machine or the cluster.
             records.enter(picked)
-            args.deployments, args.from_folder = [picked], True
+            args.workflow_groups, args.from_folder = [picked], True
         elif picked is not None:
             ui.note(f"Acting on {picked}, the selected workflow group")
-            args.deployments = [picked]
+            args.workflow_groups = [picked]
         return
     entered = records.enter_for_command(selected.name if selected else None)
     if entered is not None and entered not in here:
@@ -369,7 +369,7 @@ def _run_command(settings_at_start):
             args.folders, args.workflow_group, add=args.add
         )
         if args.target:
-            deployment.set_target(args.target)
+            workflow_group.set_target(args.target)
         deployed = run_deploy(
             folders,
             serve=args.serve is not False,
@@ -483,7 +483,7 @@ def _run_command(settings_at_start):
         it returns True, else 1."""
 
         def run(args):
-            if args.all and args.deployments:
+            if args.all and args.workflow_groups:
                 raise CommandError(
                     "Name workflow groups or pass --all, not both", "invalid_input"
                 )
@@ -496,7 +496,7 @@ def _run_command(settings_at_start):
         stop_or_clean(
             lambda args, from_folder: (
                 targets.clean(
-                    args.all, args.deployments, from_folder, args.yes, args.dry_run
+                    args.all, args.workflow_groups, from_folder, args.yes, args.dry_run
                 )
                 if args.workflow is None
                 else run_clean_workflow(args.workflow, args.dry_run)
@@ -504,7 +504,7 @@ def _run_command(settings_at_start):
         ),
     )
     clean.add_argument(
-        "deployments",
+        "workflow_groups",
         nargs="*",
         metavar="WORKFLOW_GROUP",
         help="The name, folder name or ID (or its start) of a workflow group to clean. "
@@ -533,12 +533,12 @@ def _run_command(settings_at_start):
         "stop",
         stop_or_clean(
             lambda args, from_folder: targets.stop(
-                args.all, args.deployments, from_folder, args.dry_run
+                args.all, args.workflow_groups, from_folder, args.dry_run
             )
         ),
     )
     stop.add_argument(
-        "deployments",
+        "workflow_groups",
         nargs="*",
         metavar="WORKFLOW_GROUP",
         help="The name, folder name or ID (or its start) of a workflow group to stop. "

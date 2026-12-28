@@ -11,7 +11,7 @@ from ruamel.yaml import YAML
 from ruamel.yaml.error import MarkedYAMLError
 
 from canyonos.errors import CommandError
-from canyonos_shared.workflow_files import CANYON_DIR, DEPLOYMENT_CONFIG
+from canyonos_shared.workflow_files import CANYON_DIR, WORKFLOW_GROUP_CONFIG
 
 DEFAULT_DASHBOARD_PORT = 8081
 DEFAULT_API_PORT = 8080
@@ -23,7 +23,7 @@ _EC2_PRIVATE_IP_URL = "http://169.254.169.254/latest/meta-data/local-ipv4"
 _metadata_cache = {}
 
 
-# The old name of DEPLOYMENT_CONFIG, refused with a rename hint.
+# The old name of WORKFLOW_GROUP_CONFIG, refused with a rename hint.
 OLD_DEPLOYMENT_CONFIG = "deployment.yaml"
 
 
@@ -45,16 +45,18 @@ def workflow_config_path(root):
     return os.path.join(root, "config", "workflow_config.yaml")
 
 
-def deployment_config_path():
+def workflow_group_config_path():
     """The workflow group's `workflow_group.yaml`, in the folder `canyonos` runs from,
     whether or not the file is there. Raises when the folder still has it under its
     old name."""
-    if not os.path.exists(DEPLOYMENT_CONFIG) and os.path.isfile(OLD_DEPLOYMENT_CONFIG):
+    if not os.path.exists(WORKFLOW_GROUP_CONFIG) and os.path.isfile(
+        OLD_DEPLOYMENT_CONFIG
+    ):
         raise CommandError(
-            f"{OLD_DEPLOYMENT_CONFIG} is now called {DEPLOYMENT_CONFIG}: rename it, "
-            "and its deployment_id to workflow_group_id."
+            f"{OLD_DEPLOYMENT_CONFIG} is now called {WORKFLOW_GROUP_CONFIG}: rename "
+            "it, and its deployment_id to workflow_group_id."
         )
-    return DEPLOYMENT_CONFIG
+    return WORKFLOW_GROUP_CONFIG
 
 
 def workflow_env_path(folder="."):
@@ -64,8 +66,8 @@ def workflow_env_path(folder="."):
 
 
 def existing_config_path():
-    """`deployment_config_path()`; raises when the file is not there."""
-    config_path = deployment_config_path()
+    """`workflow_group_config_path()`; raises when the file is not there."""
+    config_path = workflow_group_config_path()
     if not os.path.isfile(config_path):
         raise CommandError(
             "No workflow group here. Deploy one with `canyonos deploy <workflow "

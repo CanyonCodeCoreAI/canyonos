@@ -12,12 +12,12 @@ import uuid
 import yaml
 
 from canyonos.constants import (
-    deployment_config_path,
     load_yaml,
     read_config,
     round_trip_yaml,
     workflow_config_path,
     workflow_folder,
+    workflow_group_config_path,
     write_config,
 )
 from canyonos.docker_cmd import DOCKER_QUICK_TIMEOUT, run_docker
@@ -54,7 +54,7 @@ def folder_name():
 def in_record():
     """True when the command runs from a workflow group's record (see records.py)."""
     return os.path.dirname(os.path.realpath(os.getcwd())) == os.path.realpath(
-        deployments_dir()
+        records_dir()
     )
 
 
@@ -70,19 +70,23 @@ def _docker_safe(name):
 def normalise(name):
     """Turn a folder name into a workflow group name: Docker-safe, and never one the
     stack's group or containers take."""
-    deployment = _docker_safe(name)
-    return RESERVED_NAMES.get(deployment, deployment)
+    workflow_group = _docker_safe(name)
+    return RESERVED_NAMES.get(workflow_group, workflow_group)
 
 
-def deployment_name():
+def workflow_group_name():
     """Return the workflow group the command acts on: its record's name, which is its
     folder's name and the start of its `workflow_group_id`, so two folders with the same
     name never share one; outside a record, the name this folder's would have."""
     if in_record():
         return os.path.basename(os.getcwd())
     name = normalise(folder_name())
-    deployment_id = read_config(deployment_config_path()).get("workflow_group_id")
-    return f"{name}-{deployment_id[:ID_PREFIX_LENGTH]}" if deployment_id else name
+    workflow_group_id = read_config(workflow_group_config_path()).get(
+        "workflow_group_id"
+    )
+    if workflow_group_id:
+        return f"{name}-{workflow_group_id[:ID_PREFIX_LENGTH]}"
+    return name
 
 
 def set_target(target, config_path=None):
@@ -91,7 +95,7 @@ def set_target(target, config_path=None):
     target without a `kubernetes:` block gets the local cluster's."""
     if target not in TARGETS:
         raise RuntimeError(f"--target takes {' or '.join(TARGETS)}, not {target}")
-    config_path = config_path or deployment_config_path()
+    config_path = config_path or workflow_group_config_path()
     yaml_rt = round_trip_yaml()
     data = load_yaml(config_path, yaml_rt.load) if os.path.exists(config_path) else None
     if not isinstance(data, dict):
@@ -105,7 +109,7 @@ def workflow_ids(folders, new=True, add=()):
     """Map the workflow_id of each workflow from `folders` to its folder: the ones
     `workflows:` keeps for its path, else with `new`, and for each folder in `add`, a
     fresh one that `save_workflows` saves; without `new`, a folder with no id raises."""
-    workflows = read_config(deployment_config_path()).get("workflows") or {}
+    workflows = read_config(workflow_group_config_path()).get("workflows") or {}
     saved = {}
     for entry in workflows.values():
         saved.setdefault(os.path.abspath(entry["path"]), []).append(
@@ -179,7 +183,7 @@ def workflow_names_by_id():
     """Each workflow in the workflow group's `workflows:`, its name by its workflow_id:
     the workflows its Global Controller publishes to its Redis as the workflow
     group's."""
-    workflows = read_config(deployment_config_path()).get("workflows") or {}
+    workflows = read_config(workflow_group_config_path()).get("workflows") or {}
     return {entry["workflow_id"]: name for name, entry in workflows.items()}
 
 
@@ -187,7 +191,7 @@ def configured_target(config_path=None):
     """The config's `target`, lowercased, else its `provider`'s default target, or docker
     without a config. Raises CommandError for any other value or invalid YAML, before a
     command acts."""
-    config_path = config_path or deployment_config_path()
+    config_path = config_path or workflow_group_config_path()
     try:
         with open(config_path, encoding="utf-8") as f:
             config = yaml.safe_load(f)
@@ -208,15 +212,15 @@ def configured_target(config_path=None):
     return value.casefold()
 
 
-def deployment_group(name=None):
+def docker_group(name=None):
     """Return the Docker group every container of workflow group `name`, by default this
     folder's, is labelled with."""
-    return docker_names.docker_group(name or deployment_name())
+    return docker_names.docker_group(name or workflow_group_name())
 
 
-def deployment_label_args():
+def docker_group_label_args():
     """Return the `docker run` flags that put a container in this workflow group's group."""
-    return ["--label", f"{PROJECT_LABEL}={deployment_group()}"]
+    return ["--label", f"{PROJECT_LABEL}={docker_group()}"]
 
 
 def gc_role_label_args():
@@ -235,38 +239,38 @@ def workflow_group_label_args(workflow_group_id):
 def network_label_args():
     """Return the `docker network create` flags that put this workflow group's network in
     its group and mark it as a workflow group's network, which the CanyonOS API joins."""
-    return [*deployment_label_args(), "--label", f"{ROLE_LABEL}={NETWORK_ROLE}"]
+    return [*docker_group_label_args(), "--label", f"{ROLE_LABEL}={NETWORK_ROLE}"]
 
 
 def redis_container_name():
     """Return the name of this workflow group's Redis container, as the Global Controller
     names it."""
-    return docker_names.redis_container_name(deployment_name(), "localhost")
+    return docker_names.redis_container_name(workflow_group_name(), "localhost")
 
 
 def gc_container_name():
-    return f"{deployment_group()}-global-controller"
+    return f"{docker_group()}-global-controller"
 
 
 def workspace_volume(name=None):
     """Return the Docker volume the files of workflow group `name`, by default this
     folder's, are copied into for a deploy."""
-    return docker_names.workspace_volume_name(name or deployment_name())
+    return docker_names.workspace_volume_name(name or workflow_group_name())
 
 
 def redis_login_volume(name=None):
     """Return the Docker volume that holds the Redis passwords of workflow group `name`,
     by default this folder's (canyonos/redis_login.py)."""
-    return f"{deployment_group(name)}-redis-login"
+    return f"{docker_group(name)}-redis-login"
 
 
 def image_name(agent):
     """Return the image the Global Controller builds for one of this workflow group's
     agents, named `<workflow>.<agent>`."""
-    return docker_names.image_name(deployment_name(), agent)
+    return docker_names.image_name(workflow_group_name(), agent)
 
 
-def deployments_dir():
+def records_dir():
     """Return the folder under `~/.canyonos` that holds every workflow group's record."""
     return os.path.join(os.path.expanduser("~/.canyonos"), "workflows")
 
@@ -279,7 +283,7 @@ def legacy_deployments_dir():
 def state_dir(name=None):
     """Return the folder under `~/.canyonos` that holds the records of workflow group
     `name`, by default this folder's."""
-    return os.path.join(deployments_dir(), name or deployment_name())
+    return os.path.join(records_dir(), name or workflow_group_name())
 
 
 def state_path(name=None):

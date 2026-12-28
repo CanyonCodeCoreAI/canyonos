@@ -10,7 +10,7 @@ from ..conftest import DEPLOY_TIMEOUT
 from ..harness import (
     VENV_DIR,
     canyonos,
-    deployment_group,
+    docker_group,
     docker,
     stop_workflow_group,
     workflow_dir,
@@ -57,7 +57,7 @@ def _grpc_modules(recorder, directory):
             if context.is_dir()
         }
     else:
-        group = deployment_group(recorder, directory)
+        group = docker_group(recorder, directory)
         found = {
             container: set(
                 docker(

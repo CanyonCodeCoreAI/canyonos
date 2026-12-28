@@ -250,12 +250,12 @@ def _pick(workflow, agent_specs, machine_types=None, pool=None):
         ui.console.set_alt_screen(False)
 
 
-def configure_resources(workflow_configs, deployment_config, ask=True):
+def configure_resources(workflow_configs, workflow_group_config, ask=True):
     """Fill in defaults for every workflow's agent resources, let the user edit them
     when `ask`, and save each config in `workflow_configs` (workflow name to its
     `config/workflow_config.yaml`). Returns False if cancelled."""
-    deployment = read_config(deployment_config)
-    pool = _pool(deployment)
+    workflow_group = read_config(workflow_group_config)
+    pool = _pool(workflow_group)
     for workflow, config_path in workflow_configs.items():
         yaml_rt = round_trip_yaml()
         data = load_yaml(config_path, yaml_rt.load)
@@ -274,7 +274,7 @@ def configure_resources(workflow_configs, deployment_config, ask=True):
             ask
             and can_prompt()
             and not _pick(
-                workflow, agent_specs, _machine_types(deployment, workflow), pool
+                workflow, agent_specs, _machine_types(workflow_group, workflow), pool
             )
         ):
             return False

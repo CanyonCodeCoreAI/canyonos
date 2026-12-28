@@ -46,7 +46,7 @@ def test_stop_removes_the_workflow_group_and_its_records(
         recorder,
         deployed.dir,
         "[state_path(), workspace_volume()]",
-        "from canyonos.deployment import state_path, workspace_volume",
+        "from canyonos.workflow_group import state_path, workspace_volume",
     )
     records = [Path(state)]
     assert all(path.is_file() for path in records), records

@@ -22,7 +22,7 @@ from canyonos.api import (
     workflow_group_status,
 )
 from canyonos.auth import group_api_key, hash_api_key
-from canyonos.constants import dashboard_port, deployment_config_path
+from canyonos.constants import dashboard_port, workflow_group_config_path
 from canyonos.docker_cmd import DOCKER_QUICK_TIMEOUT, run_docker
 from canyonos.init import docker_env, load_state
 from canyonos.os_support import is_terminal
@@ -85,7 +85,7 @@ def register_running_workflows() -> None:
 def _warn_if_dashboard_port_ignored() -> None:
     """Warn when the dashboard already runs on another port than this workflow group's
     `dashboard_port`, which is then ignored."""
-    configured_port = dashboard_port(deployment_config_path())
+    configured_port = dashboard_port(workflow_group_config_path())
     running_port = running_web_port()
     if configured_port and running_port not in (None, configured_port):
         ui.warn(
@@ -105,7 +105,7 @@ def serve_stack(
     services in new containers and the API serving HTTPS when `https`. Returns the
     stack's result."""
     trace = []
-    configured_port = dashboard_port(deployment_config_path())
+    configured_port = dashboard_port(workflow_group_config_path())
     starting = (
         "Starting the dashboard..."
         if "web" in services

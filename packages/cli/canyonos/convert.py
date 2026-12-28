@@ -12,7 +12,7 @@ import tarfile
 import tempfile
 import urllib.request
 
-from canyonos import deployment, env, ui
+from canyonos import env, ui, workflow_group
 from canyonos.constants import CANYON_DIR
 from canyonos.errors import CommandError
 from canyonos.os_support import is_terminal
@@ -398,7 +398,7 @@ def _log_path() -> str:
     """Name the file under `~/.canyonos/convert/` that an unattended run writes the
     agent's output to, after the folder it runs in. It is not in a workflow group's
     record, since the folder may belong to no workflow group yet."""
-    name = deployment.normalise(deployment.folder_name())
+    name = workflow_group.normalise(workflow_group.folder_name())
     return os.path.join(os.path.expanduser("~/.canyonos"), "convert", f"{name}.log")
 
 

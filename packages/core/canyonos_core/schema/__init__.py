@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """Schema for a workflow group's `workflow_group.yaml` and each workflow folder's
-`config/workflow_config.yaml`. `check_deployment` runs in the in-container deploy
+`config/workflow_config.yaml`. `check_workflow_group` runs in the in-container deploy
 before any stub is generated."""
 
 import os
@@ -15,7 +15,7 @@ from canyonos_core.schema.errors import (
 )
 from canyonos_core.schema.functions import BUILTIN_TYPE_NAMES
 from canyonos_core.schema.manifest import (
-    DEPLOYMENT_CONFIG,
+    WORKFLOW_GROUP_CONFIG,
     CONFIG_PATH,
     AgentSpec,
     EndpointSpec,
@@ -34,7 +34,7 @@ from canyonos_core.schema.manifest import (
 from canyonos_core.schema.yaml_lines import read_config
 
 __all__ = [
-    "DEPLOYMENT_CONFIG",
+    "WORKFLOW_GROUP_CONFIG",
     "CONFIG_PATH",
     "AgentSpec",
     "BUILTIN_TYPE_NAMES",
@@ -48,7 +48,7 @@ __all__ = [
     "SchemaError",
     "SchemaViolation",
     "Workflow",
-    "check_deployment",
+    "check_workflow_group",
     "check_workflow",
     "load_deployment",
     "load_deployment_config",
@@ -100,7 +100,7 @@ def check_workflow(root, keys_in_secret=False):
     return workflow, tuple(_missing_sources(workflow.agents, path, root))
 
 
-def check_deployment(workspace):
+def check_workflow_group(workspace):
     """`(manifest, violations)` for the workflow group in `workspace`: its config files and
     the code every workflow's agents point at. Never raises; the manifest is None when
     the config files did not parse."""

@@ -5,6 +5,6 @@
 `canyonos deploy` runs from."""
 
 # The workflow group's settings.
-DEPLOYMENT_CONFIG = "workflow_group.yaml"
+WORKFLOW_GROUP_CONFIG = "workflow_group.yaml"
 # The workflow root of a converted workflow, inside its folder.
 CANYON_DIR = ".canyon"

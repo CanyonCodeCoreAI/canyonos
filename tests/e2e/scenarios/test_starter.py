@@ -30,7 +30,7 @@ from ..harness import (
     canyonos,
     cli_value,
     deployed_endpoint,
-    deployment_group,
+    docker_group,
     docker,
     http,
     record,
@@ -154,8 +154,8 @@ def test_a_deploy_without_an_api_key_answers_anyone(recorder, starter):
     name = cli_value(
         recorder,
         starter,
-        "deployment_name()",
-        "from canyonos.deployment import deployment_name",
+        "workflow_group_name()",
+        "from canyonos.workflow_group import workflow_group_name",
     )
     listed = canyonos(recorder, ["list"], cwd=starter)
     line = next(line for line in listed.stdout.splitlines() if name in line)
@@ -165,7 +165,7 @@ def test_a_deploy_without_an_api_key_answers_anyone(recorder, starter):
 def _replica_env(recorder, directory, replica):
     """The environment of the one running replica of `replica`, an agent's name as
     Docker writes it, or `endpoint`."""
-    group = deployment_group(recorder, directory)
+    group = docker_group(recorder, directory)
     pattern = re.compile(
         rf"{re.escape(group)}-(.+--)?{re.escape(replica)}-[0-9a-f]{{8}}"
     )

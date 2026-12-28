@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""The Kubernetes objects of a deployment, from its folder: a ConfigMap of its config
-files, one CanyonProject and one CanyonAgent per agent.
+"""The Kubernetes objects of a workflow group, from its folder: a ConfigMap of its
+config files, one CanyonProject and one CanyonAgent per agent.
 Applied by the in-cluster build (`apply-project`)."""
 
 import os
@@ -24,7 +24,7 @@ from canyonos_core.reconciler.providers.shared_utils.resource_limits import (
     DEFAULT_CPU,
     DEFAULT_MEMORY_MB,
 )
-from canyonos_core.schema import DEPLOYMENT_CONFIG, workflow_names
+from canyonos_core.schema import WORKFLOW_GROUP_CONFIG, workflow_names
 from canyonos_core.schema.otel_destinations import DOCKER_HOST, is_local_api_endpoint
 
 OBJECT_API_VERSION = f"{API_GROUP}/{API_VERSION}"
@@ -34,13 +34,13 @@ FIELD_MANAGER = "canyonos-cli"
 
 
 def config_folder(workspace):
-    """The ConfigMap's contents: the deployment's `workflow_group.yaml`, and every YAML file
-    in each project's config folder as `<project>.<file>`, which run_gc lays out again
-    as the deployment's folder for the global controller."""
-    with open(os.path.join(workspace, DEPLOYMENT_CONFIG), encoding="utf-8") as f:
-        files = {DEPLOYMENT_CONFIG: f.read()}
-    for project in workflow_names(workspace):
-        folder = os.path.join(workspace, project, "config")
+    """The ConfigMap's contents: the workflow group's `workflow_group.yaml`, and every
+    YAML file in each workflow's config folder as `<workflow>.<file>`, which run_gc lays
+    out again as the workflow group's folder for the Global Controller."""
+    with open(os.path.join(workspace, WORKFLOW_GROUP_CONFIG), encoding="utf-8") as f:
+        files = {WORKFLOW_GROUP_CONFIG: f.read()}
+    for workflow in workflow_names(workspace):
+        folder = os.path.join(workspace, workflow, "config")
         for name in sorted(os.listdir(folder)):
             path = os.path.join(folder, name)
             if (
@@ -49,7 +49,7 @@ def config_folder(workspace):
                 and os.path.isfile(path)
             ):
                 with open(path, encoding="utf-8") as f:
-                    files[f"{project}.{name}"] = f.read()
+                    files[f"{workflow}.{name}"] = f.read()
     return files
 
 
@@ -140,9 +140,9 @@ def render(
     api_key_hash,
     live_replicas=None,
 ):
-    """The Kubernetes objects for one deployment, and warnings about settings Kubernetes
-    ignores. `api_key_hash` is the sha256 of the endpoint's API key, "" when open.
-    `live_replicas` maps autoscaled or stopped agents by name to the live counts they keep."""
+    """The Kubernetes objects for one workflow group, and warnings about settings
+    Kubernetes ignores. `api_key_hash` is the sha256 of the endpoint's API key, "" when
+    open. `live_replicas` maps autoscaled or stopped agents by name to the live counts they keep."""
     namespace = spec.namespace
     project = resource_name(project_name)
     config_map = f"{project}-config"

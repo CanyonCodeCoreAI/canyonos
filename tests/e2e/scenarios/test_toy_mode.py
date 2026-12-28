@@ -13,7 +13,7 @@ from ..conftest import DEPLOY_TIMEOUT, secrets_of
 from ..harness import (
     canyonos,
     deployed_endpoint,
-    deployment_group,
+    docker_group,
     docker_name,
     manifest,
     poll,
@@ -81,7 +81,7 @@ def test_one_replica_runs_every_agent(recorder, toy):
     problems = list(check.problems(result, query=query, request_id=request_id))
     assert not problems, problems
 
-    group = deployment_group(recorder, toy)
+    group = docker_group(recorder, toy)
     replica = re.compile(rf"{re.escape(group)}-(.+)-[0-9a-f]{{8}}")
     running = sorted(
         match[1]

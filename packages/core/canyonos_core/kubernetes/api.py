@@ -141,7 +141,7 @@ class KubernetesApi:
         )
 
     def _object_path(self, obj):
-        """The API path of a namespaced object of this project."""
+        """The API path of one of the workflow group's namespaced objects."""
         kind, name = obj["kind"], obj["metadata"]["name"]
         if kind in ("ConfigMap", "Secret"):
             return f"/api/v1/namespaces/{self.namespace}/{kind.lower()}s/{name}"

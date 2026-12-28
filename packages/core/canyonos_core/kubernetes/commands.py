@@ -24,9 +24,9 @@ from canyonos_core.kubernetes.names import (
     resource_name,
 )
 from canyonos_core.schema import (
-    DEPLOYMENT_CONFIG,
+    WORKFLOW_GROUP_CONFIG,
     SchemaError,
-    check_deployment,
+    check_workflow_group,
     load_deployment_config,
     SchemaViolation,
     render_violation,
@@ -42,7 +42,7 @@ REMOTE_BUILDER = "canyonos-remote"
 
 def _bake_remote(
     bake_targets,
-    project_dir,
+    workspace,
     platform,
     address,
     push_registry,
@@ -51,7 +51,7 @@ def _bake_remote(
     buildx_env=None,
 ):
     """Build every image on the BuildKit daemon at `address`, push it to `push_registry`
-    and return {service: pull_registry/image@digest}. Both name one registry, as the
+    and return {agent: pull_registry/image@digest}. Both name one registry, as the
     builder and the nodes reach it. `buildx_env` adds to the environment buildx uses."""
     if not bake_targets:
         return {}
@@ -72,7 +72,7 @@ def _bake_remote(
             ],
             check=True,
         )
-    docker_container_dir = os.path.join(project_dir, "docker_container")
+    docker_container_dir = os.path.join(workspace, "docker_container")
     os.makedirs(docker_container_dir, exist_ok=True)
     bake_file_path = os.path.join(docker_container_dir, "docker-bake.json")
     metadata_path = os.path.join(docker_container_dir, "bake-metadata.json")
@@ -97,17 +97,17 @@ def _bake_remote(
         digest = metadata.get(target["name"], {}).get("containerimage.digest")
         if not digest:
             raise RuntimeError(
-                f"The builder reported no digest for {target['service']}"
+                f"The builder reported no digest for {target['agent_name']}"
             )
-        images[target["service"]] = (
+        images[target["agent_name"]] = (
             f"{pull_registry.rstrip('/')}/{target['image_name']}@{digest}"
         )
     return images
 
 
 def _cmd_build(args):
-    """Build the project's images on the cluster's BuildKit (--builder) and push them to
-    --registry; write each service's digest-pinned reference to --output-json. The
+    """Build the workflow group's images on the cluster's BuildKit (--builder) and push
+    them to --registry; write each agent's digest-pinned reference to --output-json. The
     in-cluster build Job runs this; there is no Docker daemon in its pod."""
     workspace = os.path.dirname(os.path.abspath(args.config))
     manifest, config = _checked_config(workspace)
@@ -116,7 +116,7 @@ def _cmd_build(args):
         target["image_name"] = registry_repository(target["image_name"])
     from canyonos_core.stub_generator import this_machine_platform
 
-    # The project's `kubernetes.platform`, else this node's; no Docker daemon to ask.
+    # The workflow group's `kubernetes.platform`, else this node's.
     platform = os.environ.get("CANYONOS_DOCKER_PLATFORM") or this_machine_platform()
     push_registry = args.push_registry or args.registry
     buildx_env = registry_login.prepare(push_registry)
@@ -145,9 +145,10 @@ def _render_project(
     live_replicas,
     namespace=None,
 ):
-    """The deployment's Kubernetes objects and warnings, from its folder `workspace`,
-    schema-checked first. `api_key_hash` is the endpoint's API key hash, "" for none.
-    `namespace` overrides `kubernetes.namespace` (the in-cluster build's namespace)."""
+    """The workflow group's Kubernetes objects and warnings, from its folder
+    `workspace`, schema-checked first. `api_key_hash` is the endpoint's API key hash,
+    "" for none. `namespace` overrides `kubernetes.namespace` (the in-cluster build's
+    namespace)."""
     import dataclasses
 
     from canyonos_core.kubernetes import manifests
@@ -156,12 +157,14 @@ def _render_project(
     spec = _validate_or_exit(workspace).kubernetes
     if spec is None:
         raise RuntimeError(
-            f"{workspace}/{DEPLOYMENT_CONFIG} has no kubernetes: section"
+            f"{workspace}/{WORKFLOW_GROUP_CONFIG} has no kubernetes: section"
         )
     if namespace:
         spec = dataclasses.replace(spec, namespace=namespace)
     if not config.get("workflow_group_id"):
-        raise RuntimeError(f"{workspace}/{DEPLOYMENT_CONFIG} has no workflow_group_id")
+        raise RuntimeError(
+            f"{workspace}/{WORKFLOW_GROUP_CONFIG} has no workflow_group_id"
+        )
     return manifests.render(
         config,
         spec,
@@ -261,8 +264,9 @@ def _refuse_another_projects(api, objects, project):
 
 
 def _cmd_receive(args):
-    """Take one upload of the project (a gzipped tar, by HTTP PUT) into --dest, then
-    exit 0; exit 1 when none arrives within --timeout. The build Job runs this first."""
+    """Take one upload of the workflow group (a gzipped tar, by HTTP PUT) into --dest,
+    then exit 0; exit 1 when none arrives within --timeout. The build Job runs this
+    first."""
     from canyonos_core.kubernetes.receiver import receive_upload
 
     sys.exit(0 if receive_upload(args.dest, args.port, args.timeout) else 1)
@@ -284,12 +288,12 @@ def kubernetes_plan(workspace, name):
     violation when the schema rejects it or it has no `kubernetes:` section."""
     from canyonos_core.workspace_jobs import CommandError
 
-    manifest, violations = check_deployment(workspace)
+    manifest, violations = check_workflow_group(workspace)
     spec = manifest and manifest.kubernetes
     if not violations and spec is None:
         violations = (
             SchemaViolation(
-                os.path.join(workspace, DEPLOYMENT_CONFIG),
+                os.path.join(workspace, WORKFLOW_GROUP_CONFIG),
                 0,
                 "kubernetes",
                 f"is missing -- {MISSING_SECTION_HINT}",
@@ -387,13 +391,13 @@ def add_parsers(subparsers):
     """Add the Kubernetes subcommands to `canyonos_core`'s parser."""
     build = subparsers.add_parser(
         "build",
-        help="Build the project's images on a remote BuildKit and push them",
+        help="Build the workflow group's images on a remote BuildKit and push them",
     )
     build.add_argument(
         "-c",
         "--config",
-        default=DEPLOYMENT_CONFIG,
-        help=f"Path to the deployment's config (default: {DEPLOYMENT_CONFIG})",
+        default=WORKFLOW_GROUP_CONFIG,
+        help=f"Path to the workflow group's config (default: {WORKFLOW_GROUP_CONFIG})",
     )
     build.add_argument(
         "--builder", required=True, help="The BuildKit to build on (tcp://host:1234)"
@@ -407,14 +411,16 @@ def add_parsers(subparsers):
     )
     build.add_argument("--tag", default="latest", help="Tag for the pushed images")
     build.add_argument(
-        "--output-json", required=True, help="Write {service: image@digest} here"
+        "--output-json",
+        required=True,
+        help="Write {images: {agent: image@digest}} here",
     )
     build.set_defaults(func=_cmd_build)
 
     apply_project = subparsers.add_parser(
         "apply-project", help="Apply the project's Kubernetes objects here"
     )
-    apply_project.add_argument("-c", "--config", default=DEPLOYMENT_CONFIG)
+    apply_project.add_argument("-c", "--config", default=WORKFLOW_GROUP_CONFIG)
     apply_project.add_argument(
         "--images", required=True, help="{images: {agent: ref}} JSON"
     )
@@ -425,7 +431,7 @@ def add_parsers(subparsers):
     apply_project.set_defaults(func=_cmd_apply_project)
 
     receive = subparsers.add_parser(
-        "receive", help="Wait for the project's upload into --dest, then exit"
+        "receive", help="Wait for the workflow group's upload into --dest, then exit"
     )
     receive.add_argument("--dest", required=True, help="Folder to unpack into")
     receive.add_argument("--port", type=int, default=8090)
@@ -439,8 +445,8 @@ def add_parsers(subparsers):
     run_gc.add_argument(
         "-c",
         "--config",
-        default=DEPLOYMENT_CONFIG,
-        help=f"Path to the deployment's config (default: {DEPLOYMENT_CONFIG})",
+        default=WORKFLOW_GROUP_CONFIG,
+        help=f"Path to the workflow group's config (default: {WORKFLOW_GROUP_CONFIG})",
     )
     run_gc.set_defaults(func=_cmd_run_gc)
 

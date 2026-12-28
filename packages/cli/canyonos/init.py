@@ -16,17 +16,17 @@ import time
 from pyfiglet import figlet_format
 
 from canyonos import (
-    deployment,
     env,
     internal_ca,
     ports,
     redis_login,
     stack,
     ui,
+    workflow_group,
 )
 from canyonos.constants import (
     dashboard_port,
-    deployment_config_path,
+    workflow_group_config_path,
     existing_config_path,
     local_redis_port,
     private_ip,
@@ -210,7 +210,7 @@ def _pull_image(image=GC_IMAGE):
 def _named_container(name=None):
     """(id, running) for the container holding exactly this name, or (None, False).
     The name defaults to this workflow group's Global Controller container."""
-    name = name or deployment.gc_container_name()
+    name = name or workflow_group.gc_container_name()
     try:
         result = run_docker(
             ["docker", "inspect", "--format", "{{.Id}} {{.State.Running}}", name],
@@ -236,9 +236,9 @@ def _free_container_name():
         return
     if running:
         raise RuntimeError(
-            f"The container name {deployment.gc_container_name()} is held by a running "
-            f"Global Controller ({container_id[:12]}). Run "
-            f"`canyonos stop {deployment.deployment_name()}` to tear it down first."
+            f"The container name {workflow_group.gc_container_name()} is held by a "
+            f"running Global Controller ({container_id[:12]}). Run `canyonos stop "
+            f"{workflow_group.workflow_group_name()}` to tear it down first."
         )
     failure = cleanup_docker(
         ["docker", "rm", "-f", container_id],
@@ -253,9 +253,15 @@ def _create_workspace_volume():
     """Create the workflow group's workspace volume up front, so it carries the
     workflow group's label and shows in its Docker group; a volume that already exists is
     reused."""
-    volume = deployment.workspace_volume()
+    volume = workflow_group.workspace_volume()
     run_docker(
-        ["docker", "volume", "create", *deployment.deployment_label_args(), volume],
+        [
+            "docker",
+            "volume",
+            "create",
+            *workflow_group.docker_group_label_args(),
+            volume,
+        ],
         timeout=DOCKER_QUICK_TIMEOUT,
         action=f"Creating Docker volume {volume}",
         check=True,
@@ -273,9 +279,15 @@ def _create_container(image=GC_IMAGE, redis_port=DEFAULT_REDIS_PORT, auth_env=()
     starts once the files are uploaded, with Redis's port and `auth_env` (the key hash
     options). Returns its ID and its socket when that is a real one on this machine."""
     active_socket = active_docker_socket()
-    network_name = deployment.deployment_group()
+    network_name = workflow_group.docker_group()
     network = run_docker(
-        ["docker", "network", "create", *deployment.network_label_args(), network_name],
+        [
+            "docker",
+            "network",
+            "create",
+            *workflow_group.network_label_args(),
+            network_name,
+        ],
         timeout=DOCKER_QUICK_TIMEOUT,
         action=f"Creating Docker network {network_name}",
     )
@@ -293,7 +305,7 @@ def _create_container(image=GC_IMAGE, redis_port=DEFAULT_REDIS_PORT, auth_env=()
     database_env = _api_database_env()
     # Secrets go in `docker create`'s environment, named bare below, not its argv.
     gc_env = {**os.environ, **ca_env, **database_env}
-    workflow_group_id = read_config(deployment_config_path())["workflow_group_id"]
+    workflow_group_id = read_config(workflow_group_config_path())["workflow_group_id"]
     _create_workspace_volume()
     # Its Redis users' passwords, which it reads there: its own for each connection.
     redis_login.ensure_passwords(image)
@@ -303,23 +315,23 @@ def _create_container(image=GC_IMAGE, redis_port=DEFAULT_REDIS_PORT, auth_env=()
         "create",
         # Without a handler PID 1 ignores SIGTERM; the init forwards it to the deploy.
         "--init",
-        *deployment.deployment_label_args(),
-        *deployment.gc_role_label_args(),
-        *deployment.workflow_group_label_args(workflow_group_id),
+        *workflow_group.docker_group_label_args(),
+        *workflow_group.gc_role_label_args(),
+        *workflow_group.workflow_group_label_args(workflow_group_id),
         "--name",
-        deployment.gc_container_name(),
+        workflow_group.gc_container_name(),
         "--network",
         network_name,
         # The GC launches Redis and agent containers through this host's Docker daemon.
         "-v",
         f"{mounted_docker_socket()}:{DOCKER_SOCKET}",
         "-v",
-        f"{deployment.workspace_volume()}:{GC_WORKSPACE_PATH}",
+        f"{workflow_group.workspace_volume()}:{GC_WORKSPACE_PATH}",
         "-v",
-        f"{deployment.redis_login_volume()}:{redis_users.LOGIN_DIR}",
+        f"{workflow_group.redis_login_volume()}:{redis_users.LOGIN_DIR}",
         "--add-host=host.docker.internal:host-gateway",
         "-e",
-        f"{REDIS_HOST_ENV}={deployment.redis_container_name()}",
+        f"{REDIS_HOST_ENV}={workflow_group.redis_container_name()}",
         "-e",
         f"{REDIS_PORT_ENV}={redis_port}",
         "-e",
@@ -335,7 +347,7 @@ def _create_container(image=GC_IMAGE, redis_port=DEFAULT_REDIS_PORT, auth_env=()
         "CANYONOS_DOCKER_PLATFORM",
         # Names and labels every container the GC launches with this workflow group.
         "-e",
-        f"{docker_names.DOCKER_PROJECT_ENV}={deployment.deployment_name()}",
+        f"{docker_names.DOCKER_PROJECT_ENV}={workflow_group.workflow_group_name()}",
         "-e",
         f"CANYONOS_WORKFLOW_GROUP_ID={workflow_group_id}",
         *auth_env,
@@ -374,7 +386,7 @@ def _create_container(image=GC_IMAGE, redis_port=DEFAULT_REDIS_PORT, auth_env=()
 def _save_state(container_id, docker_socket=None, redis_port=None, auth_disabled=False):
     """Atomically write GC state so interruption cannot truncate the old record;
     `auth_disabled` records a deploy with no API key, for `canyonos list`."""
-    state_dir = deployment.state_dir()
+    state_dir = workflow_group.state_dir()
     os.makedirs(state_dir, exist_ok=True)
     temporary_path = None
     try:
@@ -392,7 +404,7 @@ def _save_state(container_id, docker_socket=None, redis_port=None, auth_disabled
                     "container_id": container_id,
                     "docker_socket": docker_socket,
                     "redis_port": redis_port,
-                    "workflow_group_id": read_config(deployment_config_path()).get(
+                    "workflow_group_id": read_config(workflow_group_config_path()).get(
                         "workflow_group_id"
                     ),
                     "workflow_group_dir": os.getcwd(),
@@ -402,7 +414,7 @@ def _save_state(container_id, docker_socket=None, redis_port=None, auth_disabled
             )
             f.flush()
             os.fsync(f.fileno())
-        os.replace(temporary_path, deployment.state_path())
+        os.replace(temporary_path, workflow_group.state_path())
     except Exception:
         if temporary_path is not None:
             try:
@@ -447,7 +459,7 @@ def stop_existing():
     # Deferred: stop.py imports from this module, so a top-level import cycles.
     from canyonos.stop import stop_if_safe
 
-    if os.path.isfile(deployment.state_path()) and stop_if_safe(load_state()):
+    if os.path.isfile(workflow_group.state_path()) and stop_if_safe(load_state()):
         ui.warn(
             "Starting a new Global Controller anyway; the leftovers above need cleaning up by hand."
         )
@@ -455,7 +467,7 @@ def stop_existing():
 
 def _saved_state():
     """The last deploy's state, empty without a readable state file."""
-    if not os.path.isfile(deployment.state_path()):
+    if not os.path.isfile(workflow_group.state_path()):
         return {}
     try:
         return load_state()
@@ -506,8 +518,8 @@ def controller_redis(state):
     password = redis_login.read_passwords(image).get(redis_users.DASHBOARD)
     if not password:
         raise RuntimeError(
-            f"The Redis login volume {deployment.redis_login_volume()} holds no password "
-            "for the dashboard. Run `canyonos stop`, then deploy again."
+            f"The Redis login volume {workflow_group.redis_login_volume()} holds no "
+            "password for the dashboard. Run `canyonos stop`, then deploy again."
         )
     return {
         **redis,
@@ -517,7 +529,7 @@ def controller_redis(state):
 
 
 def _can_reuse_container(state, image, auth_env):
-    workflow_group_id = read_config(deployment_config_path())["workflow_group_id"]
+    workflow_group_id = read_config(workflow_group_config_path())["workflow_group_id"]
     if (
         not state
         or state.get("workflow_group_id") != workflow_group_id
@@ -542,7 +554,7 @@ def _can_reuse_container(state, image, auth_env):
     return (
         (container.get("State") or {}).get("Status") in ("running", "created")
         and container.get("Image") == wanted.stdout.strip()
-        and labels.get(deployment.WORKFLOW_GROUP_LABEL) == workflow_group_id
+        and labels.get(workflow_group.WORKFLOW_GROUP_LABEL) == workflow_group_id
         and set(auth_env[1::2]) <= set(config.get("Env") or [])
         and variables.get(DATABASE_URL_ENV) == _api_database_env()[DATABASE_URL_ENV]
     )
@@ -594,7 +606,8 @@ def run_init(banner=True, image=GC_IMAGE, auth_env=(), auth_disabled=False):
                 else ""
             )
             raise RuntimeError(
-                f"Could not save Global Controller state at {deployment.state_path()}: "
-                f"{e}. Removed container {container_id[:12]}.{detail}"
+                "Could not save Global Controller state at "
+                f"{workflow_group.state_path()}: {e}. Removed container "
+                f"{container_id[:12]}.{detail}"
             ) from None
     ui.ok(f"Global Controller created in container {container_id[:12]}")

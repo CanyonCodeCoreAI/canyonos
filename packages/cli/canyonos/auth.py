@@ -10,7 +10,7 @@ import json
 import os
 from pathlib import Path
 
-from canyonos import deployment, records, ui
+from canyonos import records, ui, workflow_group
 from canyonos.errors import CommandError
 from canyonos.os_support import make_private_dir, write_private_file
 from canyonos_shared.auth import API_KEY_HASH_ENV
@@ -38,7 +38,7 @@ ONLY_THIS_GROUP = (
 def api_key_path(name: str | None = None) -> Path:
     """Where the record of workflow group `name`, by default the one this command acts
     on, keeps its API key."""
-    return Path(deployment.state_dir(name)) / API_KEY_FILE
+    return Path(workflow_group.state_dir(name)) / API_KEY_FILE
 
 
 def _machine_key_path() -> Path:
@@ -74,7 +74,7 @@ def _deployed_without_key(name: str) -> bool:
     """Whether workflow group `name`'s running Docker deploy has no API key, per its
     `state.json`; False when that file is missing, as after a stop or on Kubernetes."""
     try:
-        with open(deployment.state_path(name), encoding="utf-8") as f:
+        with open(workflow_group.state_path(name), encoding="utf-8") as f:
             state = json.load(f)
     except (OSError, ValueError):
         return False
@@ -127,7 +127,7 @@ def _save(key: str) -> None:
     path = api_key_path()
     previous = _read_key(path)
     if previous is None:
-        replaces_a_deploys_key = os.path.isfile(deployment.state_path())
+        replaces_a_deploys_key = os.path.isfile(workflow_group.state_path())
     else:
         replaces_a_deploys_key = previous != key
     _write_key(path, key)
@@ -182,7 +182,7 @@ def resolve_api_key(
     `--no-api-key` (remove it); return the key this deploy sets, warning when none.
     Raise RuntimeError first when `https` is set and the group would have no key."""
     check_api_key_options(api_key, no_api_key)
-    _adopt_machine_key(deployment.deployment_name())
+    _adopt_machine_key(workflow_group.workflow_group_name())
     if https and (no_api_key or (api_key is None and group_api_key() is None)):
         raise CommandError(HTTPS_NEEDS_KEY, "invalid_input")
     if no_api_key:

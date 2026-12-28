@@ -18,7 +18,7 @@ from canyonos_core.controller.health import start_health_server
 from canyonos_core.controller.orchestrator import TARGET_ENV
 from canyonos_core.controller.utils.redis_client import RedisClient
 from canyonos_core.controller.utils.redis_utils import _wait_for_redis
-from canyonos_core.schema import DEPLOYMENT_CONFIG
+from canyonos_core.schema import WORKFLOW_GROUP_CONFIG
 from canyonos_shared.redis_address import REDIS_HOST_ENV, default_redis_port
 
 logger = logging.getLogger(__name__)
@@ -56,16 +56,16 @@ def config_fingerprint(config_dir):
 
 
 def lay_out_workspace(config_dir, workspace):
-    """Write the ConfigMap's files in `config_dir` into `workspace` as the deployment's
-    folder they came from (kubernetes/manifests.py config_folder names them)."""
+    """Write the ConfigMap's files in `config_dir` into `workspace` as the workflow
+    group's folder they came from (kubernetes/manifests.py config_folder names them)."""
     shutil.rmtree(workspace, ignore_errors=True)
     for name in os.listdir(config_dir):
         source = os.path.join(config_dir, name)
         if name.startswith(".") or not os.path.isfile(source):
             continue  # the ConfigMap's ..data bookkeeping
-        project, _, file = name.partition(".")
-        target = os.path.join(workspace, project, "config", file)
-        if name == DEPLOYMENT_CONFIG:
+        workflow, _, file = name.partition(".")
+        target = os.path.join(workspace, workflow, "config", file)
+        if name == WORKFLOW_GROUP_CONFIG:
             target = os.path.join(workspace, name)
         os.makedirs(os.path.dirname(target), exist_ok=True)
         shutil.copyfile(source, target)
@@ -133,7 +133,7 @@ def run(config_path):
     from canyonos_core.controller.global_controller import GlobalController
 
     config_dir = os.path.dirname(os.path.abspath(config_path))
-    workspace = os.path.join(tempfile.gettempdir(), "canyonos-deployment")
+    workspace = os.path.join(tempfile.gettempdir(), "canyonos-workflow-group")
     try:
         lay_out_workspace(config_dir, workspace)
         controller = GlobalController(workspace)

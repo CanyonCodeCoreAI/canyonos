@@ -152,7 +152,7 @@ def generate_build_contexts(manifest, config, workspace):
             bake_targets.append(
                 {
                     "name": docker_name(agent_name),
-                    "service": agent_name,
+                    "agent_name": agent_name,
                     "context": docker_context,
                     "image_name": image_name(agent_name),
                 }

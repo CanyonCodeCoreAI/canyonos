@@ -7,7 +7,7 @@ of its image reads and writes them over standard input and output, never argumen
 
 import secrets
 
-from canyonos import deployment
+from canyonos import workflow_group
 from canyonos.docker_cmd import DOCKER_QUICK_TIMEOUT, DOCKER_RUN_TIMEOUT, run_docker
 from canyonos_shared.redis_users import USERS
 
@@ -42,7 +42,7 @@ def _run(volume, image, action, *, script=None, stdin=None):
 def read_passwords(image, volume=None):
     """Each user's current password in the login volume, {user: password}; a user with
     none is missing."""
-    volume = volume or deployment.redis_login_volume()
+    volume = volume or workflow_group.redis_login_volume()
     script = (
         f"for user in {' '.join(USERS)}; do "
         '[ -s "/s/$user" ] && printf "%s %s\\n" "$user" "$(cat "/s/$user")"; done; true'
@@ -61,9 +61,15 @@ def read_passwords(image, volume=None):
 def ensure_passwords(image):
     """Make the workflow group's login volume, with its label, and a new random password
     for each user that has none."""
-    volume = deployment.redis_login_volume()
+    volume = workflow_group.redis_login_volume()
     run_docker(
-        ["docker", "volume", "create", *deployment.deployment_label_args(), volume],
+        [
+            "docker",
+            "volume",
+            "create",
+            *workflow_group.docker_group_label_args(),
+            volume,
+        ],
         timeout=DOCKER_QUICK_TIMEOUT,
         action=f"Creating Docker volume {volume}",
         check=True,

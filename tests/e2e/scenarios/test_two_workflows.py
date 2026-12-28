@@ -28,7 +28,7 @@ from ..conftest import DEPLOY_TIMEOUT
 from ..harness import (
     canyonos,
     cli_value,
-    deployment_group,
+    docker_group,
     docker,
     group_settings,
     poll,
@@ -146,7 +146,7 @@ def test_two_workflows_share_a_workflow_group_and_sync_one(recorder, workspace):
         recorder,
         workspace,
         "gc_container_name()",
-        "from canyonos.deployment import gc_container_name",
+        "from canyonos.workflow_group import gc_container_name",
     )
     beta = workflow_name(workspace / "beta")
     assert _holds(recorder, controller, beta), "syncing alpha removed beta"
@@ -175,7 +175,7 @@ def _containers(recorder, folder):
         [
             "ps",
             "--filter",
-            f"label=com.docker.compose.project={deployment_group(recorder, folder)}",
+            f"label=com.docker.compose.project={docker_group(recorder, folder)}",
             "--format",
             "{{.Names}} {{.ID}}",
         ],

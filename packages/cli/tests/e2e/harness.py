@@ -28,7 +28,7 @@ import pexpect
 import pytest
 import yaml
 
-from canyonos.deployment import set_target
+from canyonos.workflow_group import set_target
 from canyonos.quickstart import _fetch
 
 _INHERITED_ENVIRONMENT = (

@@ -27,8 +27,8 @@ from ..harness import (
     answer,
     canyonos,
     deployed_endpoint,
-    deployment_group,
     docker,
+    docker_group,
     docker_name,
     finished,
     poll,
@@ -204,7 +204,7 @@ def rerun_deploy(recorder, images, tmp_path_factory):
             directory=directory,
             endpoint=deployed_endpoint(recorder, directory),
             store=workflow_group_redis(recorder, directory),
-            group=deployment_group(recorder, directory),
+            group=docker_group(recorder, directory),
         )
     finally:
         with fake_openrouter.shared.lock:

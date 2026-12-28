@@ -18,7 +18,7 @@ import yaml
 from rich.panel import Panel
 from rich.text import Text
 
-from canyonos import deployment, records, ui
+from canyonos import records, ui, workflow_group
 from canyonos.auth import (
     check_api_key_options,
     curl_auth,
@@ -26,7 +26,7 @@ from canyonos.auth import (
     resolve_api_key,
 )
 from canyonos.constants import (
-    deployment_config_path,
+    workflow_group_config_path,
     https_setting,
     load_yaml,
     read_config,
@@ -45,7 +45,7 @@ from canyonos.errors import CommandError
 from canyonos.targets import target
 from canyonos.theme import GREEN, WHITE
 from canyonos.init import load_state
-from canyonos.new_app import deployment_template
+from canyonos.new_app import workflow_group_template
 from canyonos.os_support import is_terminal
 from canyonos.resources import configure_resources
 from canyonos.routers import tell_routers
@@ -69,13 +69,13 @@ def _save_id(config_path, key):
     write_config(config_path, data, yaml_rt)
 
 
-def save_deployment_config(config_path):
+def save_workflow_group_config(config_path):
     """Give the workflow group a `workflow_group.yaml` when it has none, the starter's, which
     sends telemetry to the local CanyonOS API, and give it its `workflow_group_id`, the
     API's id for the workflow group."""
     if not os.path.isfile(config_path):
         with open(config_path, "w", encoding="utf-8") as f:
-            f.write(deployment_template())
+            f.write(workflow_group_template())
     _save_id(config_path, "workflow_group_id")
 
 
@@ -88,10 +88,10 @@ def is_workflow_id(value) -> bool:
         return False
 
 
-def require_deployment_id(config_path):
+def require_workflow_group_id(config_path):
     """Raise when the workflow group's `workflow_group_id` is set but is not a lowercase,
-    hyphenated UUID, the form `save_deployment_config` writes, since the CanyonOS API and
-    the Kubernetes resource names take it as written."""
+    hyphenated UUID, the form `save_workflow_group_config` writes, since the CanyonOS
+    API and the Kubernetes resource names take it as written."""
     config = read_config(config_path)
     if isinstance(config, dict) and "deployment_id" in config:
         raise CommandError(
@@ -118,17 +118,17 @@ def preview_deploy(folders, ref, add, target_name, api_key, no_api_key):
     names, replaced = {}, None
     if name:
         folders, replaced = records.enter_for_deploy(folders, ref, add=bool(add))
-        names = deployment.workflow_names_by_id()
-    require_deployment_id(deployment_config_path())
-    ids = deployment.workflow_ids(folders, add=add)
-    deployment.workflow_folders(ids)
-    config_path = deployment_config_path()
+        names = workflow_group.workflow_names_by_id()
+    require_workflow_group_id(workflow_group_config_path())
+    ids = workflow_group.workflow_ids(folders, add=add)
+    workflow_group.workflow_folders(ids)
+    config_path = workflow_group_config_path()
     if target_name:
         where = target_name
     elif os.path.isfile(config_path):
-        where = deployment.configured_target(config_path)
+        where = workflow_group.configured_target(config_path)
     else:
-        where = yaml.safe_load(deployment_template())["target"]
+        where = yaml.safe_load(workflow_group_template())["target"]
     ui.json_result.update(workflow_group=name, target=where)
     ui.would_change(f"deploy {name or 'a new workflow group'} on {where}")
     for workflow_id, folder in ids.items():
@@ -161,20 +161,20 @@ def run_deploy(
     """Deploy `folders`, and a new workflow per folder in `add`, as one workflow group
     named after this folder; `yes` skips the resource picker. With `replaced` workflow_ids,
     only those and new ones upload. With no API key the endpoint checks nothing."""
-    ids = deployment.workflow_ids(folders, add=add)
-    workflows = deployment.workflow_folders(ids)
-    new = ids.keys() - deployment.workflow_names_by_id().keys()
-    config_path = deployment_config_path()
-    require_deployment_id(config_path)
+    ids = workflow_group.workflow_ids(folders, add=add)
+    workflows = workflow_group.workflow_folders(ids)
+    new = ids.keys() - workflow_group.workflow_names_by_id().keys()
+    config_path = workflow_group_config_path()
+    require_workflow_group_id(config_path)
     check_api_key_options(api_key, no_api_key)
     # Before the key: outside a record, the workflow_group_id names the one it goes in.
-    save_deployment_config(config_path)
+    save_workflow_group_config(config_path)
     key = resolve_api_key(api_key, no_api_key, https=https_setting(config_path))
     deploy_target = target()
     deploy_target.ensure_ready()
 
-    deployment.save_workflows(config_path, ids)
-    names = deployment.workflow_names_by_id()
+    workflow_group.save_workflows(config_path, ids)
+    names = workflow_group.workflow_names_by_id()
     records.import_workflow_configs(
         workflows, replaced={names[i] for i in replaced or ()}
     )

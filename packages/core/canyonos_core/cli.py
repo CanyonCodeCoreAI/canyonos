@@ -26,9 +26,9 @@ from canyonos_core.deploy_progress import (
 )
 from canyonos_core.reconciler import providers, replicas, state
 from canyonos_core.schema import (
-    DEPLOYMENT_CONFIG,
+    WORKFLOW_GROUP_CONFIG,
     CONFIG_PATH,
-    check_deployment,
+    check_workflow_group,
     load_deployment_config,
     render_violation,
     workflow_names,
@@ -52,7 +52,7 @@ def _reject(violations, summary):
 
 def _validate_or_exit(workspace):
     """Reject the workflow group before anything is generated; return the parsed manifest."""
-    manifest, violations = check_deployment(workspace)
+    manifest, violations = check_workflow_group(workspace)
     if violations:
         _reject(
             violations,
@@ -112,8 +112,8 @@ def _cmd_deploy(args):
     signal.signal(signal.SIGUSR1, _ignore_reload)
 
     workspace = os.getcwd()
-    if not os.path.isfile(DEPLOYMENT_CONFIG):
-        logger.error("%s not found in %s", DEPLOYMENT_CONFIG, workspace)
+    if not os.path.isfile(WORKFLOW_GROUP_CONFIG):
+        logger.error("%s not found in %s", WORKFLOW_GROUP_CONFIG, workspace)
         sys.exit(1)
 
     # Stubs, protos and Docker contexts first; the images build while the controller starts.

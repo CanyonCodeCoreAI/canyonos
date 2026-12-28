@@ -27,7 +27,7 @@ from ..harness import (
     session_api_key,
     deployed_endpoint,
     deployed_workflow_id,
-    deployment_group,
+    docker_group,
     docker,
     greets,
     poll,
@@ -106,7 +106,7 @@ def _deploy(recorder, directory: Path):
 def test_two_workflow_groups_deploy_one_after_the_other_and_answer(recorder, fleet):
     for copy in COPIES:
         _deploy(recorder, fleet.dirs[copy])
-        fleet.groups[copy] = deployment_group(recorder, fleet.dirs[copy])
+        fleet.groups[copy] = docker_group(recorder, fleet.dirs[copy])
         greets(recorder, fleet.dirs[copy], copy)
     api = Api(recorder, api_url(recorder), session_api_key(recorder))
     for copy in COPIES:

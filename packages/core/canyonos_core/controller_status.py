@@ -22,9 +22,9 @@ from canyonos_core.controller.orchestrator import runtime
 from canyonos_core.reconciler import state
 from canyonos_core.reconciler.parallel import run_in_parallel
 from canyonos_core.schema import (
-    DEPLOYMENT_CONFIG,
+    WORKFLOW_GROUP_CONFIG,
     SchemaError,
-    check_deployment,
+    check_workflow_group,
     read_config,
 )
 from canyonos_core.workspace_jobs import CommandError
@@ -38,7 +38,7 @@ UNKNOWN_AGENT_EXIT_CODE = 3
 def check(workspace):
     """Check the workflow group in `workspace` before the running deploy reloads it;
     raise CommandError naming every problem when its config is invalid."""
-    _, violations = check_deployment(workspace)
+    _, violations = check_workflow_group(workspace)
     if violations:
         raise CommandError(str(SchemaError(violations)))
     return {"ok": True}
@@ -145,7 +145,7 @@ def agent_logs(workspace, name, tail):
 def _deploy_config(workspace):
     """The running deploy's `workflow_group.yaml` with its `${VAR}`s expanded from the
     `.env` beside it and this process's environment."""
-    path = os.path.join(workspace, DEPLOYMENT_CONFIG)
+    path = os.path.join(workspace, WORKFLOW_GROUP_CONFIG)
     return read_config(path, os.path.join(workspace, ".env")) or {}
 
 

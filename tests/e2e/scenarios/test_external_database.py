@@ -25,7 +25,7 @@ from ..harness import (
     canyonos,
     dashboard_port,
     deployed_endpoint,
-    deployment_group,
+    docker_group,
     docker,
     http,
     poll,
@@ -177,7 +177,7 @@ def _greet(recorder, fleet, name):
 
 def _replica_database_urls(recorder, fleet):
     """Each replica's `DATABASE_URL` lines, by container."""
-    group = deployment_group(recorder, fleet.directory)
+    group = docker_group(recorder, fleet.directory)
     replica = re.compile(rf"{re.escape(group)}-.+-[0-9a-f]{{8}}")
     containers = [
         name
@@ -203,7 +203,7 @@ def test_a_deploy_with_database_url_runs_on_that_postgres(recorder, fleet):
         recorder, ["inspect", "-f", "{{json .Config.Env}}", API_CONTAINER]
     ).stdout
     assert f"DATABASE_URL={fleet.database_url}" in inspected, inspected
-    controller = f"{deployment_group(recorder, fleet.directory)}-global-controller"
+    controller = f"{docker_group(recorder, fleet.directory)}-global-controller"
     inspected = docker(
         recorder, ["inspect", "-f", "{{json .Config.Env}}", controller]
     ).stdout

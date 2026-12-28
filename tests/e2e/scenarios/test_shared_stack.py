@@ -58,7 +58,7 @@ from ..harness import (
     dashboard_port,
     deployed_endpoint,
     deployed_workflow_id,
-    deployment_group,
+    docker_group,
     docker,
     docker_name,
     greets,
@@ -315,8 +315,8 @@ def _unreadable_records(recorder, directory: Path, port: int):
     workflows, forwards = cli_value(
         recorder,
         directory,
-        "[deployments_dir(), forwards_dir()]",
-        "from canyonos.deployment import deployments_dir; "
+        "[records_dir(), forwards_dir()]",
+        "from canyonos.workflow_group import records_dir; "
         "from canyonos.forwards import forwards_dir",
     )
     name = f"e2e-left-{secrets.token_hex(4)}"
@@ -402,7 +402,7 @@ def fleet(request, recorder, images, tmp_path_factory) -> Fleet:
             done.result()
             api_after_first = api_after_first or _api_container(recorder)
     for name in WORKFLOWS:
-        groups[name] = deployment_group(recorder, dirs[name])
+        groups[name] = docker_group(recorder, dirs[name])
     assert session_api_key(recorder) == recorder.api_key
     apis = {name: Api(recorder, api_url(recorder), keys[name]) for name in WORKFLOWS}
     return Fleet(
@@ -709,7 +709,7 @@ def test_stopping_one_leaves_the_other_and_the_stack(recorder, fleet):
                 recorder,
                 fleet.dirs[name],
                 "state_path()",
-                "from canyonos.deployment import state_path",
+                "from canyonos.workflow_group import state_path",
             )
         )
         for name in WORKFLOWS
@@ -749,7 +749,7 @@ def test_a_deploy_with_an_api_port_is_refused(recorder, fleet):
             timeout=DEPLOY_TIMEOUT,
             check=False,
         )
-        group = deployment_group(recorder, directory)
+        group = docker_group(recorder, directory)
         running = workflow_group_containers(recorder, group)
     finally:
         cleaned = stop_workflow_group(recorder, directory, clean=True)
