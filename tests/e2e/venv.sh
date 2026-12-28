@@ -39,8 +39,6 @@ UV_CACHE_DIR="${UV_CACHE_DIR:-$(uv cache dir)}"
 UV_PYTHON_INSTALL_DIR="${UV_PYTHON_INSTALL_DIR:-$(uv python dir)}"
 export UV_CACHE_DIR UV_PYTHON_INSTALL_DIR
 ARTIFACTS_DIR="${E2E_ARTIFACTS_DIR:-$(mktemp -d)}"
-# How often the CanyonOS API publishes spend, which test_governance.py waits for.
-export WORKFLOWS_TICK_INTERVAL_MS=2000
 TOOLS_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/canyonos-e2e-tools"
 HOME="$(mktemp -d)"
 export HOME

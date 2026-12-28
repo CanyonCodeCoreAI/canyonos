@@ -67,7 +67,8 @@ REMOVAL_TIMEOUT = 60
 SYNC_TIMEOUT = 300
 RELOAD_TIMEOUT = 60
 CRASH_TIMEOUT = 180
-# The CanyonOS API publishes spend every minute, unless this deploy starts it.
+# The CanyonOS API publishes spend every minute, unless a deploy of this run started it
+# (harness.API_TICK_MS).
 SPEND_TIMEOUT = 90
 # Added to the slowest reader's refresh period: the Redis round trip of its next read.
 REFRESH_MARGIN = 2
@@ -75,7 +76,7 @@ REFRESH_MARGIN = 2
 CLOCK_SKEW = 5
 # The PR every case sends, held here rather than read from workflow.yaml, whose query
 # the cases of other checks may reshape; TEXT_QUERY is the title-then-diff text
-# Workflow.review parses when `canyonos query` sends it.
+# Workflow.review parses when `canyonos query` sends it, as config/test_query.txt has it.
 QUERY = {"title": "Add retry", "diff": "+def retry(): ..."}
 TEXT_QUERY = f"{QUERY['title']}\n{QUERY['diff']}"
 SINCE_FORMAT = r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z"
@@ -350,8 +351,6 @@ def governed(recorder, images, tmp_path_factory):
     # Not deployed yet, so no record: the workflow's name is the one set above.
     agents = {f"{NAME}.{spec['name']}" for spec in manifest(folder)["agents"]}
     deployed_at = time.time()
-    # The API reads it once, when this deploy starts it.
-    os.environ["WORKFLOWS_TICK_INTERVAL_MS"] = "2000"
     try:
         canyonos(
             recorder,
@@ -377,20 +376,20 @@ def governed(recorder, images, tmp_path_factory):
             seed=_parse_rules(seed_raw),
         )
     finally:
-        os.environ.pop("WORKFLOWS_TICK_INTERVAL_MS", None)
         stop = stop_workflow_group(recorder, directory, clean=True)
     assert stop is None or stop.code == 0, stop.output[-2000:]
 
 
 def test_the_query_passes_with_every_requirement_up(recorder, governed, check):
-    """The positive control, through `canyonos query` with the text form of the PR
-    that Workflow.review parses: with TestRunnerAgent up MergeAgent is admitted and
-    the whole pipeline answers, the tests having read the title and the diff. It runs
-    as soon as the deploy returns, with no wait for the Local Controllers to re-read
-    which agents are up, as a user's first query would."""
+    """The positive control, through `canyonos query` with no query, which sends the
+    example's own test query, the PR in the text form Workflow.review parses: with
+    TestRunnerAgent up MergeAgent is admitted and the whole pipeline answers, the tests
+    having read the title and the diff. It runs as soon as the deploy returns, with no
+    wait for the Local Controllers to re-read which agents are up, as a user's first
+    query would."""
     call = canyonos(
         recorder,
-        ["query", TEXT_QUERY, "--json", "--timeout", str(REQUEST_TIMEOUT)],
+        ["query", "--json", "--timeout", str(REQUEST_TIMEOUT)],
         cwd=governed.dir,
         timeout=REQUEST_TIMEOUT + 120,
         check=False,
@@ -401,6 +400,7 @@ def test_the_query_passes_with_every_requirement_up(recorder, governed, check):
         f"still holds the snapshot from before the deploy finished\n{call.stdout}"
     )
     assert call.code == 0 and report["error"] is None, call.output[-3000:]
+    assert report["results"][0]["query"] == TEXT_QUERY, report["results"][0]
     problems = list(check.problems(report["results"][0]["result"]))
     assert not problems, problems
     assert report["results"][0]["result"]["tests"]["passed"] is True, report["results"][

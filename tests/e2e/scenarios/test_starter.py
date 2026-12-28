@@ -6,10 +6,11 @@ and answers as it is, with no LLM, through `canyonos query`, with the binary fil
 macOS hides in config/ next to it, and keeps the workflow group's id out of the
 workflow's manifest, in the workflow_group.yaml of the workflow group's record, and
 writes none in the folder it deploys from. With no `.env`, neither its agent nor
-its endpoint gets a `DATABASE_URL`: CanyonOS gives agents no database. Deployed with
-`--no-api-key` and no CANYONOS_API_KEY, it warns that it is open, publishes an
-empty key hash, prints its curl without an Authorization header, answers without a
-key, and `canyonos list` marks it `(unauthenticated)`. Its agent can import
+its endpoint gets a `DATABASE_URL`: CanyonOS gives agents no database. Its replicas ship
+the Local Controller's generated gRPC modules and no others. `canyonos list` lists it as
+running. Deployed with `--no-api-key` and no CANYONOS_API_KEY, it warns that it is open,
+publishes an empty key hash, prints its curl without an Authorization header, answers
+without a key, and `canyonos list` marks it `(unauthenticated)`. Its agent can import
 opencv-python, psycopg2-binary and psycopg, whose wheels load shared libraries the
 slim image lacks. Its agents can sit in different folders under one file name, each
 call still reaching its own agent. A deploy that cannot come up names the reason: an
@@ -21,11 +22,13 @@ one with no wheel for its Python, or one that needs a system library it lacks.""
 import re
 import shutil
 import textwrap
+from collections import Counter
 
 import pytest
 
 from ..conftest import DEPLOY_TIMEOUT
 from ..harness import (
+    VENV_DIR,
     bearer,
     canyonos,
     cli_value,
@@ -33,9 +36,12 @@ from ..harness import (
     docker_group,
     docker,
     http,
+    poll,
     record,
+    spans_of,
     workflow_dir,
     workflow_group_containers,
+    workflow_group_id,
     workflow_group_redis,
     qualified,
     stop_workflow_group,
@@ -43,6 +49,7 @@ from ..harness import (
 )
 
 TEST_TIMEOUT = 900
+SPANS_TIMEOUT = 60
 API_KEY_HASH_KEY = "auth:api_key_hash"
 BEARER = '-H "Authorization: Bearer <your api key>"'
 OPEN_WARNING = (
@@ -51,24 +58,60 @@ OPEN_WARNING = (
 )
 
 
-@pytest.fixture
-def starter(recorder, images, tmp_path):
-    """The workflow group folder of a fresh `canyonos new-app` workflow, which is in it;
-    whatever it deploys is stopped afterwards."""
-    directory = tmp_path / "starter"
+def _new_app(recorder, folder):
+    """The workflow group folder of a fresh `canyonos new-app` workflow, which is in it."""
+    directory = folder / "starter"
     workflow_dir(directory).mkdir(parents=True)
     canyonos(recorder, ["new-app"], cwd=workflow_dir(directory))
+    return directory
+
+
+@pytest.fixture
+def starter(recorder, images, tmp_path):
+    """A `_new_app` of the test's own; whatever it deploys is stopped afterwards."""
+    directory = _new_app(recorder, tmp_path)
     yield directory
     stop_workflow_group(recorder, directory, clean=True)
 
 
-def _deploy(recorder, directory, check=True):
+@pytest.fixture(scope="module")
+def deployed_starter(recorder, images, tmp_path_factory):
+    """A `_new_app` with the files macOS hides in config/, deployed with the dashboard,
+    for the tests that only read it. It runs until the module ends, so the CanyonOS stack
+    stays up for the other tests' deploys."""
+    directory = _new_app(recorder, tmp_path_factory.mktemp("deployed"))
+    config = workflow_dir(directory) / "config"
+    (config / "._policy.yaml").write_bytes(b"\0\5\26\7\0\2\0\0")
+    (config / ".DS_Store").write_bytes(b"\0\0\0\1Bud1")
+    try:
+        canyonos(
+            recorder,
+            ["deploy", "--target", recorder.target, str(workflow_dir(directory))],
+            cwd=directory,
+            timeout=DEPLOY_TIMEOUT,
+        )
+        yield directory
+    finally:
+        stop_workflow_group(recorder, directory, clean=True)
+
+
+@pytest.fixture
+def refused_by_core(recorder):
+    """For a config the deploy refuses before it builds anything, in core code every
+    target shares: only the venv run checks it, where a deploy starts no containers."""
+    if recorder.target != "venv":
+        pytest.skip("the same on every target; venv checks it")
+
+
+def _deploy(recorder, directory, *flags, check=True, keyed=True):
     return canyonos(
         recorder,
-        ["deploy", "--target", recorder.target, str(workflow_dir(directory))],
+        ["deploy", "--target", recorder.target, str(workflow_dir(directory))]
+        + ["--serve", "false", *flags],
         cwd=directory,
         timeout=DEPLOY_TIMEOUT,
         check=check,
+        keyed=keyed,
     )
 
 
@@ -96,11 +139,24 @@ def _add_to_my_agent(directory, line):
     config.write_text(text.replace(entrypoint, f"{entrypoint}    {line}\n"))
 
 
-def test_new_app_deploys_and_answers(recorder, starter):
-    config = workflow_dir(starter) / "config"
-    (config / "._policy.yaml").write_bytes(b"\0\5\26\7\0\2\0\0")
-    (config / ".DS_Store").write_bytes(b"\0\0\0\1Bud1")
-    _deploy(recorder, starter)
+def _listed(recorder, directory):
+    """The marks after the name and ID of `directory`'s workflow group on its `canyonos
+    list` line, and its `canyonos list --json` entry."""
+    name = cli_value(
+        recorder,
+        directory,
+        "workflow_group_name()",
+        "from canyonos.workflow_group import workflow_group_name",
+    )
+    listed = canyonos(recorder, ["list"], cwd=directory)
+    [line] = [line for line in listed.stdout.splitlines() if f" {name} " in line]
+    as_json = canyonos(recorder, ["list", "--json"], cwd=directory).json()
+    [entry] = [e for e in as_json["workflow_groups"] if e["name"] == name]
+    return line.split(name, 1)[1].split(maxsplit=1)[1], entry
+
+
+def test_new_app_deploys_and_answers(recorder, deployed_starter):
+    starter = deployed_starter
     call = _test(recorder, starter)
     assert call.code == 0, call.output
     result = call.json()["results"][0]["result"]
@@ -115,25 +171,19 @@ def test_new_app_deploys_and_answers(recorder, starter):
     assert not (starter / "workflow_group.yaml").exists()
 
 
+def test_a_running_deploy_is_listed_as_running(recorder, deployed_starter):
+    """On venv too, where no `state.json` is written."""
+    marks, entry = _listed(recorder, deployed_starter)
+    assert marks.startswith("running"), marks
+    assert "(unauthenticated)" not in marks, marks
+    assert entry["deployed"] is True and entry["running"] is True, entry
+    assert entry["unauthenticated"] is False, entry
+
+
 def test_a_deploy_without_an_api_key_answers_anyone(recorder, starter):
     """Run without CANYONOS_API_KEY, and `--no-api-key` removes any key the workflow
-    group's record keeps, so the deploy has no key at all; `--serve false` keeps it
-    off the shared stack."""
-    call = canyonos(
-        recorder,
-        [
-            "deploy",
-            "--target",
-            recorder.target,
-            str(workflow_dir(starter)),
-            "--no-api-key",
-            "--serve",
-            "false",
-        ],
-        cwd=starter,
-        timeout=DEPLOY_TIMEOUT,
-        keyed=False,
-    )
+    group's record keeps, so the deploy has no key at all."""
+    call = _deploy(recorder, starter, "--no-api-key", keyed=False)
     assert OPEN_WARNING in " ".join(call.output.split()), call.output
     assert BEARER not in call.output, call.output
     assert not (record(starter) / "api_key").exists()
@@ -151,15 +201,10 @@ def test_a_deploy_without_an_api_key_answers_anyone(recorder, starter):
     result = tested.json()["results"][0]["result"]
     assert result == {"answer": "MyAgent got: hello"}, tested.stdout
 
-    name = cli_value(
-        recorder,
-        starter,
-        "workflow_group_name()",
-        "from canyonos.workflow_group import workflow_group_name",
-    )
-    listed = canyonos(recorder, ["list"], cwd=starter)
-    line = next(line for line in listed.stdout.splitlines() if name in line)
-    assert "(unauthenticated)" in line, listed.output
+    marks, entry = _listed(recorder, starter)
+    assert marks.startswith("running") and "(unauthenticated)" in marks, marks
+    assert entry["deployed"] is True and entry["running"] is True, entry
+    assert entry["unauthenticated"] is True, entry
 
 
 def _replica_env(recorder, directory, replica):
@@ -239,8 +284,8 @@ SAME_FILE_NAME = {
 def test_agents_in_different_folders_can_share_a_file_name(recorder, starter):
     """Each image holds every agent's stub at its own path, so the root agent.py
     reaches first_step/agent.py and it reaches second_step/agent.py through calls,
-    each answered on its own agent's replica, never by a real module left where
-    another agent's stub belongs."""
+    each answered on its own agent's replica and recorded in the request's trace, never
+    by a real module left where another agent's stub belongs."""
     folder = workflow_dir(starter)
     shutil.rmtree(folder / "agents")
     for path, text in SAME_FILE_NAME.items():
@@ -256,15 +301,58 @@ def test_agents_in_different_folders_can_share_a_file_name(recorder, starter):
         replicas = ("toy", "toy")
     first, second = (qualified(folder, name) for name in replicas)
     assert result == {"answer": f"{first} > {second} got: hello"}, call.stdout
+    calls = ("Workflow.main", "FirstAgent.run", "SecondAgent.run")
+    expected = Counter(qualified(folder, name) for name in calls)
+
+    def recorded():
+        spans = spans_of(recorder, call.json()["request_id"])
+        return Counter(span["name"] for span in spans) == expected
+
+    poll(recorded, timeout=SPANS_TIMEOUT, what=f"the request's calls {set(expected)}")
 
 
-def test_new_app_agent_gets_no_database_url(recorder, starter):
-    assert not (workflow_dir(starter) / ".env").exists(), "the starter ships a .env"
-    _deploy(recorder, starter)
-    for replica in ("myagent",):
-        env = _replica_env(recorder, starter, replica)
-        urls = [line for line in env if line.startswith("DATABASE_URL=")]
-        assert urls == [], f"{replica}'s DATABASE_URL: {urls}"
+def test_new_app_agent_gets_no_database_url(recorder, deployed_starter):
+    env_file = workflow_dir(deployed_starter) / ".env"
+    assert not env_file.exists(), "the starter ships a .env"
+    env = _replica_env(recorder, deployed_starter, "myagent")
+    urls = [line for line in env if line.startswith("DATABASE_URL=")]
+    assert urls == [], f"myagent's DATABASE_URL: {urls}"
+
+
+def _grpc_modules(recorder, directory):
+    """The generated gRPC modules in the folder each replica runs from, by replica."""
+    if recorder.target == "venv":
+        contexts = (
+            VENV_DIR / "workspace" / workflow_group_id(directory) / "docker_container"
+        )
+        found = {
+            context.name: {path.name for path in context.glob("*_pb2*.py")}
+            for context in contexts.iterdir()
+            if context.is_dir()
+        }
+    else:
+        group = docker_group(recorder, directory)
+        find = ["find", "/app", "-maxdepth", "1", "-name", "*_pb2*.py"]
+        found = {
+            container: set(
+                docker(
+                    recorder,
+                    ["exec", container, *find, "-printf", "%f\\n"],
+                    check=False,
+                ).stdout.split()
+            )
+            for container in workflow_group_containers(recorder, group)
+        }
+    return {replica: modules for replica, modules in found.items() if modules}
+
+
+def test_replicas_ship_only_the_local_controller_grpc_modules(
+    recorder, deployed_starter
+):
+    replicas = _grpc_modules(recorder, deployed_starter)
+    assert replicas, "no replica has any generated gRPC module"
+    expected = {"local_controller_pb2.py", "local_controller_pb2_grpc.py"}
+    assert replicas == dict.fromkeys(replicas, expected)
 
 
 def test_agent_imports_packages_that_load_system_libraries(recorder, starter):
@@ -313,6 +401,7 @@ def test_unlaunchable_replica_names_its_agent(recorder, starter):
     assert "CPUs" in call.output, call.output
 
 
+@pytest.mark.usefixtures("refused_by_core")
 def test_invalid_yaml_names_the_file_and_line(recorder, starter):
     llms = workflow_dir(starter) / "config" / "llms.yaml"
     text = llms.read_text()
@@ -325,6 +414,7 @@ def test_invalid_yaml_names_the_file_and_line(recorder, starter):
     assert expected in call.output, call.output
 
 
+@pytest.mark.usefixtures("refused_by_core")
 def test_a_capped_llm_without_output_tokens_fails_the_deploy(recorder, starter):
     """With max_tokens 0 a cap could not be checked, and the gateway would fail every
     capped call."""
@@ -342,6 +432,7 @@ def test_a_capped_llm_without_output_tokens_fails_the_deploy(recorder, starter):
     assert expected in call.output, call.output
 
 
+@pytest.mark.usefixtures("refused_by_core")
 @pytest.mark.parametrize(
     ("version", "encoding"), [("3.9", "utf-8"), ("3.99", "utf-8-sig")]
 )
@@ -361,6 +452,7 @@ def test_unsupported_python_version_names_the_file_and_value(
     assert expected in call.output.splitlines(), call.output
 
 
+@pytest.mark.usefixtures("refused_by_core")
 def test_utf16_python_version_asks_for_utf8(recorder, starter):
     """What Windows PowerShell 5 writes for `echo 3.12 > .python-version`."""
     (workflow_dir(starter) / ".python-version").write_text("3.12\n", encoding="utf-16")

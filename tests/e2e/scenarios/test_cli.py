@@ -21,8 +21,8 @@ from ..harness import REPO_ROOT, canyonos, cli_env, workflow_dir, run
 from .break_manifest import MODES, break_manifest, rewrite_manifest
 
 CORE_IMAGE_MODE = "rename"
-# What _add_writes gives RiskAgent: a helper it imports that writes to a relative path,
-# and, which the check passes, a write to /tmp, a read, a write in a file no agent
+# What _add_writes gives RiskAgent: a helper it imports that writes to relative paths,
+# and, which the check passes, writes to /tmp, a read, a write in a file no agent
 # imports and one under `if __name__ == "__main__":`.
 REPORT_HELPER = "agents/report.py"
 REPORT_HELPER_SOURCE = """import os
@@ -34,8 +34,10 @@ def save_report(text):
     os.makedirs(REPORTS, exist_ok=True)
     with open(os.path.join(REPORTS, "risk.txt"), "w") as report:
         report.write(text)
+    with open("reports/latest.txt", "w") as latest:
+        latest.write(text)
 """
-REPORT_WRITE_LINES = [7, 8]
+REPORT_WRITE_LINES = [7, 8, 10]
 RISK_AGENT_WRITES = """
 
 import tempfile as _tempfile
@@ -46,6 +48,8 @@ from agents.report import save_report as _save_report
 def _scratch(text):
     with open(_tempfile.gettempdir() + "/risk.txt", "w") as scratch:
         scratch.write(text)
+    with open("/tmp/latest.txt", "w") as latest:
+        latest.write(text)
     with open("config/prompts.yaml") as prompts:
         return prompts.read()
 
@@ -163,7 +167,7 @@ def test_validate_warns_about_writes_inside_the_workflow_folder(
     canyon = _copy(portfolio, tmp_path)
     _add_writes(canyon)
     body = _validate(recorder, canyon, portfolio, 0)
-    assert (body["errors"], body["warnings"]) == (0, 2), body
+    assert (body["errors"], body["warnings"]) == (0, len(REPORT_WRITE_LINES)), body
     assert (body["ok"], body["code"]) == (True, None), body
     _assert_relative_writes(body["findings"])
 
@@ -173,7 +177,8 @@ def test_validate_warns_about_writes_inside_the_workflow_folder(
         f"warning: CANYON-RELATIVE-WRITE  {REPORT_HELPER}:{REPORT_WRITE_LINES[0]}"
         in text.output
     ), text.output
-    assert "no errors, 2 warning(s)." in text.output, text.output
+    warnings = f"no errors, {len(REPORT_WRITE_LINES)} warning(s)."
+    assert warnings in text.output, text.output
 
 
 def test_validate_says_it_checked_nothing_without_a_manifest(recorder, tmp_path):

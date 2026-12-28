@@ -18,6 +18,12 @@ containerdConfigPatches:
   - |-
     [plugins."io.containerd.grpc.v1.cri".registry]
       config_path = "/etc/containerd/certs.d"
+# Each node looks for a changed Secret or ConfigMap in its pods' volumes this often, not
+# each minute: the CanyonOS API reads the cluster's workflow groups from one.
+kubeadmConfigPatches:
+  - |
+    kind: KubeletConfiguration
+    syncFrequency: 10s
 nodes:
   - role: control-plane
     # Pod Security `restricted` for every namespace by default (pod-security.yaml).

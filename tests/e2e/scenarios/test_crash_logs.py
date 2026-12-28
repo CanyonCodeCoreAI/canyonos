@@ -155,4 +155,4 @@ def test_a_killed_replica_keeps_its_last_lines(recorder, crash_deploy):
         cwd=crash_deploy.directory,
     ).output
     assert f"--- {replica_id} (stopped) ---" in printed, printed
-    assert LAST_LINE in printed, printed
+    assert LAST_LINE in printed and TRACEBACK_LINE in printed, printed

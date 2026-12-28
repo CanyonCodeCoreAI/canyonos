@@ -23,7 +23,8 @@ OUT_SECONDS = 30
 # The Global Controller leaves a database that did not answer alone for 30 s.
 STORED_TIMEOUT = 180
 SPEND_KEY = "governance:spend"
-# The CanyonOS API's tick, which writes governance:spend, runs every minute by default.
+# The CanyonOS API's tick writes governance:spend: every minute, unless a deploy of this
+# run started it (harness.API_TICK_MS).
 SPEND_TIMEOUT = 180
 
 

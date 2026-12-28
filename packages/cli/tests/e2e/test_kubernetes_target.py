@@ -480,6 +480,7 @@ def test_status_names_a_cluster_without_canyonos_by_its_code(
     the desktop app can set it up."""
     environment, records = _kubernetes_group(cli_case, {"GET": [200, APPLIED]})
     (records / "no-api").write_text("")
+    environment |= short_waits(cli_case, "kubectl")
 
     result = cli_case.run_cli(["status", "--json"], env=environment, timeout=60)
 
@@ -612,6 +613,7 @@ def test_test_json_reports_why_it_could_not_reach_the_cluster(
     junk.chmod(0o755)
     if no_api:
         (records / "no-api").write_text("")
+        environment |= short_waits(cli_case, "kubectl")
 
     result = cli_case.run_cli(["query", "--json"], env=environment, timeout=60)
 

@@ -3,15 +3,17 @@
 
 """A workflow group's Redis stays bounded: a request ends after its workflow's max
 running time, but time spent waiting on a person does not count; a question stops
-waiting after the workflow's max question time; an input over the max input size is
-refused and recorded without the input; every key a request writes expires on its own;
-and a request's outcome leaves Redis an hour after cleanup. A max question time over
-the max waiting time is refused.
+waiting after the workflow's max question time, and with none set, after its max waiting
+time; an input over the max input size is refused and recorded without the input; every
+key a request writes expires on its own; and a request's outcome leaves Redis an hour
+after cleanup. A max question time that is no positive number, or over the max waiting
+time, is refused.
 
 The short running and question times come from the workflow's own policy.yaml
 (`limits:`), the setting a workflow uses in production, so no environment override is
 needed."""
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 import json
@@ -44,7 +46,9 @@ MAX_RUNNING_SECONDS = 5
 # How long the slow request runs: past MAX_RUNNING_SECONDS, then it would succeed.
 SLOW_SECONDS = 30
 # The workflow's max question time, short so a test can wait it out.
-MAX_QUESTION_SECONDS = 90
+MAX_QUESTION_SECONDS = 30
+# A max waiting time under the hour a question waits by default.
+MAX_WAITING_SECONDS = 45
 # The default max input size, which this workflow does not change.
 MAX_INPUT_BYTES = 20 * 1024 * 1024
 # A day: the most any key a request writes lives (redis_client.REQUEST_KEY_TTL_SECONDS).
@@ -142,6 +146,21 @@ def _sync(recorder, deploy):
         timeout=300,
         check=False,
     )
+
+
+@contextmanager
+def _synced_with(recorder, deploy, limits):
+    """The `_sync` of the workflow with `limits` in place of POLICY's, which is synced back
+    afterwards."""
+    # The copy the workflow group's record keeps since the deploy, which a sync uploads.
+    policy = workflow_config_dir(workflow_dir(deploy.directory)) / "policy.yaml"
+    policy.write_text(f"rules: []\nlimits: {json.dumps(limits)}\n")
+    try:
+        yield _sync(recorder, deploy)
+    finally:
+        policy.write_text(POLICY)
+        restored = _sync(recorder, deploy)
+    assert restored.json()["ok"] is True, restored.stdout
 
 
 def _root(store, request_id):
@@ -266,28 +285,37 @@ def test_a_question_stops_waiting_after_its_max_question_time(recorder, limits_d
     }, status
 
 
-def test_a_max_question_time_over_the_max_waiting_time_is_refused(
-    recorder, limits_deploy
-):
-    # The copy the workflow group's record keeps since the deploy, which a sync uploads.
-    policy = workflow_config_dir(workflow_dir(limits_deploy.directory)) / "policy.yaml"
-    policy.write_text(
-        "rules: []\nlimits:\n  max_waiting_seconds: 600\n  max_question_seconds: 601\n"
-    )
-    try:
-        refused = _sync(recorder, limits_deploy)
-    finally:
-        policy.write_text(POLICY)
-        # The refused reload left the deploy as it was, so syncing back changes nothing.
-        restored = _sync(recorder, limits_deploy)
-    assert refused.code == 1, refused.output
-    result = refused.json()
-    assert result["ok"] is False and result["code"] == "reload_failed", refused.stdout
-    expected = (
-        "limits.max_question_seconds can be at most limits.max_waiting_seconds (600)"
-    )
-    assert expected in " ".join(result["errors"]), refused.stdout
-    assert restored.json()["ok"] is True, restored.stdout
+def test_a_question_never_waits_past_the_max_waiting_time(recorder, limits_deploy):
+    limits = {"max_waiting_seconds": MAX_WAITING_SECONDS}
+    with _synced_with(recorder, limits_deploy, limits) as synced:
+        assert synced.json()["ok"] is True, synced.stdout
+        request_id = submit(recorder, limits_deploy.endpoint, "pause")
+        [question] = _asked(recorder, limits_deploy, request_id)["questions"]
+        waits_ms = question["expires_at"] - question["asked_at"]
+        assert abs(waits_ms - MAX_WAITING_SECONDS * 1000) <= 1000, question
+        answer(recorder, limits_deploy.endpoint, request_id, {"input": "done"})
+
+
+@pytest.mark.parametrize(
+    ("limits", "expected"),
+    [
+        (
+            {"max_waiting_seconds": 600, "max_question_seconds": 601},
+            "can be at most limits.max_waiting_seconds (600)",
+        ),
+        ({"max_question_seconds": 0}, "must be a positive number"),
+        ({"max_question_seconds": "soon"}, "must be a positive number"),
+    ],
+    ids=["over-the-waiting-time", "zero", "no-number"],
+)
+def test_a_bad_max_question_time_is_refused(recorder, limits_deploy, limits, expected):
+    with _synced_with(recorder, limits_deploy, limits) as refused:
+        assert refused.code == 1, refused.output
+        result = refused.json()
+        assert (result["ok"], result["code"]) == (False, "reload_failed"), result
+        error = " ".join(result["errors"])
+        assert "policy.yaml" in error, refused.stdout
+        assert f"limits.max_question_seconds {expected}" in error, refused.stdout
 
 
 def test_an_input_over_the_max_input_size_is_refused_and_recorded(

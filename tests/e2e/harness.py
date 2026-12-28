@@ -46,6 +46,8 @@ TERMINAL_SIZE = (40, 120)
 ESCAPE_SEQUENCE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 API_KEY_ENV = "CANYONOS_API_KEY"
 DATABASE_URL_ENV = "DATABASE_URL"
+# How often the CanyonOS API publishes each workflow's spend, which cases wait for.
+API_TICK_MS = 2000
 # On venv: where the CLI keeps api.json and the workflow group folders.
 VENV_DIR = Path.home() / ".canyonos" / "venv"
 
@@ -161,7 +163,8 @@ def cli_env(
 ) -> dict[str, str]:
     """The environment every `canyonos` command runs with: the images built from
     this checkout instead of the published ones, no usage API, so a run never
-    records or sends usage events, `api_key` as CANYONOS_API_KEY, or no CANYONOS_API_KEY at
+    records or sends usage events, a CanyonOS API that ticks every API_TICK_MS instead of each
+    minute, `api_key` as CANYONOS_API_KEY, or no CANYONOS_API_KEY at
     all when it is None, and `database_url` as DATABASE_URL, the Postgres CanyonOS
     uses instead of its own, or none at all, whatever the caller's shell holds. An image CI already built and named in its
     CANYONOS_*_IMAGE variable is kept; any other is `local`, the `:dev` tag
@@ -176,6 +179,7 @@ def cli_env(
         **os.environ,
         "CANYONOS_ENV": "development",
         "CANYONOS_USAGE_URL": "off",
+        "WORKFLOWS_TICK_INTERVAL_MS": str(API_TICK_MS),
         **{name: os.environ.get(name) or "local" for name in IMAGES},
     }
     environment.pop(API_KEY_ENV, None)

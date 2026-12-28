@@ -159,7 +159,8 @@ EOF
   cp -r /w/examples/helloworld /hw
   printf 'EXAMPLE=1\n' > /hw/helloworld/.env
   # For the replica-loss checks: "crash" ends the replica's process in the middle of
-  # the call, with no cleanup, as an OOM kill does; "sleep" keeps the call running.
+  # the call, with no cleanup, as an OOM kill does; "sleep" keeps the call running past
+  # MAX_DRAIN_SECONDS, and no longer: a drained replica exits once its calls return.
   # For the Redis restart check: "nap" answers after 40 seconds.
   # For the read-only root check: "write" says how a write to a relative path, which
   # lands in /app, and one to /tmp went.
@@ -189,7 +190,7 @@ def _hello_or_stop(self, name: str) -> str:
         _time.sleep(3)
         _os._exit(1)
     if name == "sleep":
-        _time.sleep(600)
+        _time.sleep(75)
     if name == "nap":
         _time.sleep(40)
     return _hello(self, name)
@@ -821,6 +822,30 @@ print((status["last_apply"] or {}).get("action"))'
     || fail "the project's internal traffic is not mutual TLS (lines above)"
   echo "plaintext, certificate-less and foreign-CA clients refused by Redis and by a replica's gRPC"
 
+  # Runs in a home of its own: in this one, `status` would close the cluster's forwards.
+  unreachable_status() {  # `status` with no cluster to reach fails, with its report
+    local home=/tmp/unreachable
+    mkdir -p "${home}"
+    cp -r "${HOME}/.canyonos" "${home}/"
+    rm -rf "${home}/.canyonos/forwards"
+    cat > /tmp/nowhere <<EOF
+apiVersion: v1
+kind: Config
+clusters: [{name: nowhere, cluster: {server: "https://127.0.0.1:1"}}]
+users: [{name: nobody, user: {token: none}}]
+contexts: [{name: nowhere, context: {cluster: nowhere, user: nobody, namespace: ${NS}}}]
+current-context: nowhere
+EOF
+    said="$(HOME="${home}" canyonos_in /tmp/nowhere /hw status 2>&1)" && fail "status passed with no cluster to reach: ${said}"
+    if echo "${said}" | grep -q "No CanyonOS project"; then
+      fail "status says there is no project when the cluster cannot be reached: ${said}"
+    fi
+    said="$(HOME="${home}" canyonos_in /tmp/nowhere /hw status --json 2>/dev/null)" \
+      && fail "status --json passed with no cluster to reach: ${said}"
+    echo "${said}" | python -c 'import sys, json; r = json.load(sys.stdin); assert r["errors"] and not r["running"]' \
+      || fail "status --json printed no report with its errors: ${said}"
+  }
+
   password() {  # the current password of Redis user $1
     as_deployer kubectl -n "${NS}" get secret "${project}-canyonos-redis" \
       -o go-template="{{index .data \"$1-password\" | base64decode}}"
@@ -892,7 +917,13 @@ print((status["last_apply"] or {}).get("action"))'
   redis_before="$(redis_pod)"
   declare -A old_password
   for user in ${users}; do old_password[${user}]="$(password "${user}")"; done
-  canyonos config rotate-redis-password || fail "rotate-redis-password"
+  # The operator keeps the old passwords valid for three minutes (rotationGrace), and
+  # `status` gives a cluster 30 seconds to answer: both waits pass at once.
+  canyonos config rotate-redis-password &
+  rotating=$!
+  log "status fails when the cluster cannot be reached"
+  unreachable_status
+  wait "${rotating}" || fail "rotate-redis-password"
   rotated_at="$(date +%s)"
   rotation="$(canyonos status --json | python -c 'import sys, json; print(json.load(sys.stdin)["redis_password_rotation"]["state"])')"
   [ "${rotation}" = rotated ] || fail "status reports the rotation ${rotation}"
@@ -917,13 +948,6 @@ print((status["last_apply"] or {}).get("action"))'
   requests || fail "requests after the rotation"
   until_found "/v1/workflow-groups/${project_id}/workflows/${workflow_id}/monitoring/endpoint" "${reported_url}" \
     "the CanyonOS API lost the project's Redis after the rotation"
-  # Redis's probes sign in with no password of their own: long enough for its liveness
-  # probe to give up (6 x 10 s), they still pass.
-  wait_for=$((rotated_at + 70 - $(date +%s)))
-  [ "${wait_for}" -le 0 ] || sleep "${wait_for}"
-  [ "$(as_deployer kubectl -n "${NS}" get pod "${project}-canyonos-redis-0" \
-    -o jsonpath='{.status.containerStatuses[0].restartCount}')" = "${restarts}" ] \
-    || fail "Redis restarted after the rotation: its probes lost their password"
 
   log "A deploy with a new key refuses the old one"
   old_key="${api_key}"
@@ -957,24 +981,6 @@ print((status["last_apply"] or {}).get("action"))'
   echo "${said}" | grep -q "127.0.0.1:8081" || fail "serve moved the running dashboard: ${said}"
   curl -sf -m 5 -o /dev/null http://127.0.0.1:8081/ || fail "the dashboard left 127.0.0.1:8081"
 
-  log "status fails when the cluster cannot be reached"
-  cat > /tmp/nowhere <<EOF
-apiVersion: v1
-kind: Config
-clusters: [{name: nowhere, cluster: {server: "https://127.0.0.1:1"}}]
-users: [{name: nobody, user: {token: none}}]
-contexts: [{name: nowhere, context: {cluster: nowhere, user: nobody, namespace: ${NS}}}]
-current-context: nowhere
-EOF
-  said="$(canyonos_in /tmp/nowhere /hw status 2>&1)" && fail "status passed with no cluster to reach: ${said}"
-  if echo "${said}" | grep -q "No CanyonOS project"; then
-    fail "status says there is no project when the cluster cannot be reached: ${said}"
-  fi
-  said="$(canyonos_in /tmp/nowhere /hw status --json 2>/dev/null)" \
-    && fail "status --json passed with no cluster to reach: ${said}"
-  echo "${said}" | python -c 'import sys, json; r = json.load(sys.stdin); assert r["errors"] and not r["running"]' \
-    || fail "status --json printed no report with its errors: ${said}"
-
   log "stop with no cluster to reach fails, and still closes the forwards"
   forwards() {  # the forwards' records and every kubectl or forward process, for a failure
     head -v "${HOME}"/.canyonos/forwards/* 2>&1
@@ -993,6 +999,15 @@ EOF
   said="$(workflow_up http://127.0.0.1:8080 "${workflow_id}" "${api_key}")" \
     || fail "the redeploy did not forward the CanyonOS API to 127.0.0.1:8080: ${said}"
   curl -sf -m 5 -o /dev/null http://127.0.0.1:8081/ || fail "serve did not open the dashboard again"
+
+  log "Redis's probes, which sign in with no password of their own, still pass after the rotation"
+  # Long enough after it for the liveness probe to give up (6 x 10 s).
+  wait_for=$((rotated_at + 70 - $(date +%s)))
+  [ "${wait_for}" -le 0 ] || sleep "${wait_for}"
+  [ "$(redis_pod)" = "${redis_before}" ] || fail "Redis was replaced after the rotation"
+  [ "$(as_deployer kubectl -n "${NS}" get pod "${project}-canyonos-redis-0" \
+    -o jsonpath='{.status.containerStatuses[0].restartCount}')" = "${restarts}" ] \
+    || fail "Redis restarted after the rotation: its probes lost their password"
 
   log "deploy --no-api-key opens the workflow group's calls"
   canyonos deploy helloworld --no-api-key || fail "deploy --no-api-key"

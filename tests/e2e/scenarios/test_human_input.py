@@ -791,4 +791,16 @@ def test_a_root_call_sent_again_runs_once_unless_it_is_a_rerun(
     rerun = {**payload, "rerun": "e2e-rerun"}
     assert _execute(recorder, workflow_container, taken_by, rerun) == queued
     assert store.hget(f"future:{root_id}", "taken_by") == taken_by
-    _waiting_status(recorder, human_input_deploy, request_id, count=2)
+    waiting = _waiting_status(recorder, human_input_deploy, request_id, count=2)
+
+    # `canyonos clean` waits minutes for a replica whose call still waits for its answer.
+    # The first answer can end the request, which then takes no other.
+    for question in waiting["questions"]:
+        answer(
+            recorder,
+            human_input_deploy.endpoint,
+            request_id,
+            {"input": "done"},
+            question=question["id"],
+            check=False,
+        )

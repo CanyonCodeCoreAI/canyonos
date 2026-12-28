@@ -14,6 +14,6 @@ source:
 # Never sent to OpenAI: a recording run calls OpenAI with its own OPENAI_API_KEY.
 env:
   OPENAI_API_KEY: not-a-real-openai-key
-traits: [llm, logs]
+traits: [llm, logs, gateway]
 timeout: 1800
 release_only: true

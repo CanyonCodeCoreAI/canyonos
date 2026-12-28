@@ -19,6 +19,8 @@ may write only a request's keys."""
 import time
 from pathlib import Path
 
+import pytest
+
 from ..fleet import routed_replicas, store
 from ..harness import REPO_ROOT, docker, manifest, qualified, redis_password
 
@@ -31,6 +33,7 @@ REQUEST_CLEANUP = (
 CLEANUP_IN_REPLICA = "/tmp/request_cleanup.py"
 
 
+@pytest.mark.trait("gateway")
 def test_gateway_inside_a_replica(recorder, deployed):
     served = {
         qualified(deployed.workflow_dir, route["agent"])

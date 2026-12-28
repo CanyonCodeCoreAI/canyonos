@@ -122,30 +122,28 @@ def test_https_without_a_public_ip_keeps_the_api_on_http(deployed_workflow):
 
 
 @needs_a_runtime
-@pytest.mark.parametrize("value", ["", "no"])
-def test_an_https_that_is_no_boolean_stops_the_deploy_before_the_api(
-    deployed_workflow, value: str
-):
+def test_an_https_that_is_no_boolean_stops_the_deploy_before_the_api(deployed_workflow):
     """`https` must be true or false, as the Global Controller reads it; anything else
     fails the deploy before the running API is touched."""
     case, folder = deployed_workflow
     key = secrets.token_urlsafe(24)
     deploy_starter(case, folder, f"--api-key={key}")
     api = _api_container_id()
-    _set_https(workflow_group_record(case, folder) / "workflow_group.yaml", value)
 
-    refused = case.run_cli(
-        ["deploy", STARTER, "--serve", "false"],
-        timeout=DEPLOY_TIMEOUT,
-        env=runtime_environment(),
-        cwd=folder,
-    )
+    for value in ("", "no"):
+        _set_https(workflow_group_record(case, folder) / "workflow_group.yaml", value)
+        refused = case.run_cli(
+            ["deploy", STARTER, "--serve", "false"],
+            timeout=DEPLOY_TIMEOUT,
+            env=runtime_environment(),
+            cwd=folder,
+        )
 
-    said = _said(refused)
-    assert refused.returncode == 1, said
-    assert _api_container_id() == api, f"the deploy replaced the API: {said}"
-    assert "`https`" in said and "true or false" in said, said
-    assert "Traceback" not in said, said
+        said = f"https: {value!r}: {_said(refused)}"
+        assert refused.returncode == 1, said
+        assert _api_container_id() == api, f"the deploy replaced the API: {said}"
+        assert "`https`" in said and "true or false" in said, said
+        assert "Traceback" not in said, said
 
 
 @needs_a_runtime

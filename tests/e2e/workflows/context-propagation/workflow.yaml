@@ -13,5 +13,5 @@ overlay:
   agents/workflow.py: workflow.py
 query: World
 calls: {Workflow.main: 1, HelloAgent.hello: 18, HelloAgent.python_version: 1}
-traits: [quick, text-query, context-propagation]
+traits: [quick, text-query, context-propagation, gateway]
 timeout: 180
