@@ -463,8 +463,6 @@ class Future(object):
                 f"{governance.size_text(size_bytes)}, and the limit is "
                 f"{governance.size_text(MAX_MESSAGE_BYTES)}."
             )
-        self.children = []
-        self.calculated = False
         # Why the local controller refused the call instead of queueing it, if it did.
         self.refusal = None
         # This call's record from an earlier run of its parent, when that run made it too.
@@ -723,7 +721,6 @@ class Future(object):
             raise TimeoutError(
                 f"{self.agent_name}.{self.method} did not finish within {timeout} seconds"
             ) from None
-        self.calculated = True
         return self.result
 
     def resolved(self, timeout=None, running_time=False):

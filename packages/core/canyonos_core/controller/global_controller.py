@@ -1521,7 +1521,6 @@ class GlobalController(ControllerContext):
             if status != prev:
                 if status == "healthy":
                     logger.info("Controller %s (%s) is now healthy.", name, address)
-                    self._on_controller_healthy(name, host, port)
                 else:
                     logger.warning(
                         "Controller %s (%s) status changed: %s -> %s",
@@ -1530,13 +1529,7 @@ class GlobalController(ControllerContext):
                         prev or "(none)",
                         status,
                     )
-                    self._on_controller_unhealthy(name, host, port)
                 self._last_status[address] = status
-            else:
-                if status == "healthy":
-                    self._on_controller_healthy(name, host, port)
-                else:
-                    self._on_controller_unhealthy(name, host, port)
         except Exception as e:  # noqa: BLE001
             logger.warning(
                 "Failed to poll status for replica %s (%s:%s): %s",
@@ -1669,12 +1662,6 @@ class GlobalController(ControllerContext):
                 agent_name,
                 e,
             )
-
-    def _on_controller_healthy(self, name, host, port):
-        pass
-
-    def _on_controller_unhealthy(self, name, host, port):
-        pass
 
     def _send_call(self, address, payload):
         """Send `payload` as JSON to the replica at `address` (Execute) and return its
