@@ -46,7 +46,7 @@ exception: each run makes a random key and passes it to every `canyonos` command
 written to it. The starter scenario's open deploy runs without that variable and with
 `--no-api-key`, which deletes the key in that workflow group's record. A run makes this
 machine's deploy key, `~/.canyonos/stack/deploy_key`, if there is none yet.
-`CANYONOS_USAGE_URL` is set to `off`, so a run never sends usage events.
+`CANYONOS_USAGE_URL` is set to `off`, so a run never records or sends usage events.
 
 With `--artifacts-dir`, the run writes `collected.json`, `junit.xml`, `calls.jsonl`
 and `traces/` there. `python3 tests/e2e/report.py <dir> report.md --title <title>

@@ -295,6 +295,19 @@ def test_changing_the_preference_purges_and_starts_a_new_id(
     assert usage_stack.store.events_where("installation_id", first_id) == []
 
 
+@pytest.mark.parametrize("usage_url", ["off", ""])
+def test_without_a_usage_api_no_event_is_recorded(cli, usage_url):
+    before_settings = failing_validate(cli, usage_url=usage_url)
+    assert NOTICE not in before_settings.stderr
+    assert not cli.usage.exists()
+
+    opt_in(cli)
+    assert new_app(cli, usage_url=usage_url).returncode == 0
+    assert failing_validate(cli, usage_url=usage_url).returncode != 0
+
+    assert cli.pending() == []
+
+
 def test_only_commands_that_act_on_an_app_are_reported(cli, usage_stack):
     installation_id = opt_in(cli)
     for argv in NOT_REPORTED:
@@ -336,10 +349,12 @@ def test_an_unreachable_api_changes_nothing_and_keeps_the_events(
     assert wait_until(lambda: cli.pending() == [])
 
 
-def test_events_wait_while_the_api_cannot_store_them(cli, usage_stack):
+def test_events_wait_while_the_api_cannot_store_them(cli, usage_stack, closed_url):
     installation_id = opt_in(cli)
-    failing_validate(cli, usage_url="")
-    new_app(cli, usage_url="")
+    for _ in range(2):
+        cli.run_and_settle(
+            "validate", str(cli.home / "missing.canyon"), usage_url=closed_url
+        )
     usage_stack.stop_store()
     try:
         cli.run_and_settle("validate", str(cli.home / "missing.canyon"))
@@ -355,9 +370,11 @@ def test_events_wait_while_the_api_cannot_store_them(cli, usage_stack):
     assert wait_until(lambda: cli.pending() == [])
 
 
-def test_a_resent_event_is_stored_again_under_the_same_id(cli, usage_stack):
+def test_a_resent_event_is_stored_again_under_the_same_id(cli, usage_stack, closed_url):
     installation_id = opt_in(cli)
-    new_app(cli, usage_url="")
+    cli.run_and_settle(
+        "validate", str(cli.home / "missing.canyon"), usage_url=closed_url
+    )
     [path] = cli.pending()
     contents = path.read_bytes()
     resent_id = json.loads(contents)["event_id"]

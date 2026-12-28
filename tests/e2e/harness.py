@@ -161,7 +161,7 @@ def cli_env(
 ) -> dict[str, str]:
     """The environment every `canyonos` command runs with: the images built from
     this checkout instead of the published ones, no usage API, so a run never
-    sends usage events, `api_key` as CANYONOS_API_KEY, or no CANYONOS_API_KEY at
+    records or sends usage events, `api_key` as CANYONOS_API_KEY, or no CANYONOS_API_KEY at
     all when it is None, and `database_url` as DATABASE_URL, the Postgres CanyonOS
     uses instead of its own, or none at all, whatever the caller's shell holds. An image CI already built and named in its
     CANYONOS_*_IMAGE variable is kept; any other is `local`, the `:dev` tag

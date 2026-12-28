@@ -94,10 +94,7 @@ def _make_room() -> None:
         oldest.unlink(missing_ok=True)
 
 
-def _start_reporting(command: str) -> UsageSettings | None:
-    # Nothing could ever send the event without a usage API, so the notice waits too.
-    if env.usage_url is None:
-        return None
+def _start_reporting(command: str) -> UsageSettings:
     ensure_private_dir(usage_dir())
     # Two first runs at once must show one notice and agree on one installation id.
     with file_lock(usage_dir() / "settings.lock", wait=True):
@@ -109,13 +106,18 @@ def _start_reporting(command: str) -> UsageSettings | None:
 
 
 def record_event(command: str, succeeded: bool) -> None:
-    """Add a usage event for `command` to the outbox when reporting is on and the
-    command is reported. Reporting is on by default: the first event shows the notice
-    and starts the installation id. A full outbox drops its oldest event first."""
-    if command not in REPORTED_COMMANDS or not is_reportable_version(VERSION):
+    """Add a usage event for `command` to the outbox when reporting is on, there is a
+    usage API to send it to and the command is reported. Reporting is on by default: the
+    first event shows the notice and starts the installation id. A full outbox drops its
+    oldest event first."""
+    if (
+        env.usage_url is None
+        or command not in REPORTED_COMMANDS
+        or not is_reportable_version(VERSION)
+    ):
         return
     settings = load_settings() or _start_reporting(command)
-    if settings is None or settings.installation_id is None:
+    if settings.installation_id is None:
         return
     event = build_event(
         command, succeeded, settings.installation_id, datetime.now(timezone.utc)

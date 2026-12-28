@@ -94,7 +94,7 @@ In `production`, any value but unset or `prod` stops the CLI, so a released CLI 
 uses a development artifact.
 
 Usage reports go to the production usage API only from a released CLI. In development
-they go nowhere unless `CANYONOS_USAGE_URL` names one; `bun run cli:usage:dev` runs the
+none are recorded unless `CANYONOS_USAGE_URL` names one; `bun run cli:usage:dev` runs the
 usage API locally and prints the value to export.
 
 ## Build the images

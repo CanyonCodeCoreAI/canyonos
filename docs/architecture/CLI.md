@@ -124,7 +124,7 @@ Paths are under `packages/cli/`. `pyproject.toml` installs the `canyonos` comman
 - `CANYONOS_CORE_IMAGE`: the Global Controller image; `prod`, `local` or an image.
 - `CANYONOS_API_IMAGE`, `CANYONOS_WEB_IMAGE`: the CanyonOS API's and the dashboard's images.
 - `CANYONOS_SKILL_SOURCE`: the skill `convert` installs.
-- `CANYONOS_USAGE_URL`: the usage API; empty or `off` disables it.
+- `CANYONOS_USAGE_URL`: the usage API; with it empty or `off`, no usage events are recorded and `feedback` can't be sent.
 - `CANYONOS_KIND_CLUSTER`: the kind cluster `provision local` acts on.
 - `CANYONOS_DOCKER_PLATFORM`: passed to the container for image builds.
 
