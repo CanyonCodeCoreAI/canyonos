@@ -14,7 +14,9 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 
+from rich.console import Group
 from rich.panel import Panel
+from rich.table import Table
 from rich.text import Text
 
 from canyonos import ui
@@ -288,39 +290,47 @@ def _run_query(run, timeout=REQUEST_TIMEOUT):
     )
 
 
+def _fields(rows):
+    """Return `rows`, each a label and its value as Text, as a grid that starts every
+    line of a value, wrapped ones too, in the same column."""
+    grid = Table.grid(padding=(0, 3, 0, 0))
+    grid.add_column(style="dim", min_width=len("Endpoint"), no_wrap=True)
+    grid.add_column(overflow="fold")
+    for row in rows:
+        grid.add_row(*row)
+    return grid
+
+
 def _summary_body(run):
-    """Build the text of the `canyonos query` results panel: what ran, and the result."""
-    body = Text()
-    for index, (url, query) in enumerate(zip(run.endpoints, run.queries)):
-        if index:
-            body.append("\n")
-        body.append("Endpoint   ", "dim")
-        body.append(url, WHITE)
-        body.append("\nInput      ", "dim")
-        body.append(query, WHITE)
-    body.append("\nElapsed    ", "dim")
-    body.append(f"{run.elapsed()}s", WHITE)
+    """Build the content of the `canyonos query` results panel: what ran, and the
+    result."""
+    sent = []
+    for url, query in zip(run.endpoints, run.queries):
+        sent += [("Endpoint", Text(url, WHITE)), ("Input", Text(query, WHITE))]
+    sent.append(("Elapsed", Text(f"{run.elapsed()}s", WHITE)))
 
-    body.append("\n")
+    phases = Text()
     for phase in run.phases:
-        body.append("\n")
-        body.append("✓ " if phase["ok"] else "✗ ", GREEN if phase["ok"] else "bold red")
-        body.append(f"{phase['name']:<16}", WHITE)
+        phases.append("\n")
+        phases.append(
+            "✓ " if phase["ok"] else "✗ ", GREEN if phase["ok"] else "bold red"
+        )
+        phases.append(f"{phase['name']:<16}", WHITE)
         # The failing phase's detail is the error, spelled out below in full.
-        body.append(phase["detail"] if phase["ok"] else "", "dim")
+        phases.append(phase["detail"] if phase["ok"] else "", "dim")
+    phases.append("\n")
 
-    body.append("\n\n")
-    if run.error is None:
-        for index, (url, result) in enumerate(zip(run.endpoints, run.results)):
-            if index:
-                body.append("\n\n")
-            body.append("Output     ", "dim")
-            if len(run.results) > 1:
-                body.append(f"{url}\n", "dim")
-            body.append(json.dumps(result, indent=2), WHITE)
-    else:
-        body.append(run.error, "bold red")
-    return body
+    if run.error is not None:
+        return Group(_fields(sent), phases, Text(run.error, "bold red"))
+    answered = []
+    for url, result in zip(run.endpoints, run.results):
+        output = Text(json.dumps(result, indent=2), WHITE)
+        if len(run.results) > 1:
+            output = Text(f"{url}\n", "dim").append_text(output)
+        if answered:
+            answered.append(("", Text()))
+        answered.append(("Output", output))
+    return Group(_fields(sent), phases, _fields(answered))
 
 
 def _print_summary(run):

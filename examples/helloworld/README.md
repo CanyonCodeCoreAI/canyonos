@@ -72,8 +72,8 @@ canyonos query "World"
 ✓ query           1 workflow(s) answered in 0.512s
 
 Output     {
-  "greeting": "Hello, World! I'm the HelloAgent!"
-}
+             "greeting": "Hello, World! I'm the HelloAgent!"
+           }
 ```
 
 ## 3. Send a request

@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -20,6 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
+import pexpect
 import pytest
 import yaml
 
@@ -46,6 +48,7 @@ APPLIED = {
 UPLOADED = {"generation": 1, "warnings": []}
 MANIFEST = "agents:\n  - name: Echo\n    entrypoint: agents/echo.py\n"
 CODE = "class Echo:\n    pass\n"
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 WORKFLOW_ENV = "ECHO_GREETING=hi\n"
 FAKE_KUBECTL = """\
 import json, os, sys, time
@@ -1123,6 +1126,46 @@ def test_query_sends_a_body_as_it_is_to_one_route(cli_case: CliCase, close_forwa
         if request["method"] == "POST"
     ]
     assert [(r["path"], r["body"]) for r in posted] == [("/beta", body)], posted
+
+
+def test_query_s_box_starts_every_line_of_a_value_in_the_same_column(
+    cli_case: CliCase, close_forwards
+):
+    """In a terminal, a query's and an answer's later lines, and the rest of a line too
+    long for the box, start under the value's first line, not under its label."""
+    in_cluster = "http://canyonos-api.canyonos.svc:8080"
+    endpoint = {
+        "routes": [{"arguments": ["query"], "url": f"{in_cluster}/alpha"}],
+        "webhooks": [],
+        "status_url": f"{in_cluster}/status",
+    }
+    answer = {"status": "done", "result": {"adds_code": True}}
+    environment, _ = _kubernetes_group(
+        cli_case,
+        {
+            "GET": [200, {**APPLIED, "endpoint": endpoint}],
+            "POST /alpha": [[202, {"request_id": "r-1"}]],
+            "GET /status/r-1": [[200, answer]],
+        },
+    )
+
+    child = cli_case.spawn_cli(
+        ["query", f"Add retry\n+{'x' * 70}"], env=environment, timeout=60
+    ).child
+    child.expect(pexpect.EOF)
+
+    shown = ANSI.sub("", child.before)
+    box = [line.strip("│")[4:].rstrip() for line in shown.splitlines()]
+    assert "Input      Add retry" in box and "Output     {" in box, shown
+    sent, answered = box.index("Input      Add retry"), box.index("Output     {")
+    assert box[sent + 1 : sent + 3] == [
+        f"           +{'x' * 58}",
+        f"           {'x' * 12}",
+    ], shown
+    assert box[answered + 1 : answered + 3] == [
+        '             "adds_code": true',
+        "           }",
+    ], shown
 
 
 def test_stop_in_a_workflow_folder_reaches_its_workflow_group_s_cluster(
