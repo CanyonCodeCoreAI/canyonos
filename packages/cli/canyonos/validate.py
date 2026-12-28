@@ -14,9 +14,11 @@ import subprocess
 import textwrap
 import uuid
 
-from canyonos import env, ui
+from canyonos import env, records, ui
 from canyonos.constants import (
     CANYON_DIR,
+    DEPLOYMENT_CONFIG,
+    read_config,
     workflow_config_path,
     workflow_root,
 )
@@ -28,6 +30,9 @@ from canyonos_shared.findings import ERROR, LEVELS, WARNING
 UNCHECKED = 2
 CORE_MODULE = "canyonos_core.validate"
 WORKSPACE = "/workspace"
+# How long the core image may take with `--packages`, which also fetches uv and each
+# agent's package metadata, for two platforms.
+PACKAGES_TIMEOUT = 1800
 WRAP_WIDTH = 78
 # What the renderer reads out of a finding, and the type it reads it as.
 FINDING_FIELDS = {
@@ -48,7 +53,7 @@ def _import_validate_root():
     return validate_root
 
 
-def _in_process(root):
+def _in_process(root, toy, packages):
     """Findings from the imported validator, or None when it is not there. The
     validator imports the workflow's `.env`, which is not this CLI's to keep."""
     validate_root = _import_validate_root()
@@ -56,7 +61,10 @@ def _in_process(root):
         return None
     environ = dict(os.environ)
     try:
-        return [dict(finding._asdict()) for finding in validate_root(root)]
+        return [
+            dict(finding._asdict())
+            for finding in validate_root(root, toy=toy, packages=packages)
+        ]
     finally:
         os.environ.clear()
         os.environ.update(environ)
@@ -79,9 +87,9 @@ def _mounts(root):
     ], workdir
 
 
-def _docker_argv(root, name):
-    """The `docker run` that validates `root` in the core image, replacing the image's
-    entrypoint, which starts the server."""
+def _docker_argv(root, name, toy, packages):
+    """The `docker run` that validates `root` in the core image, with `validate_root`'s
+    `toy` and `packages`, replacing the image's entrypoint, which starts the server."""
     mounts, workdir = _mounts(root)
     return [
         "docker",
@@ -99,6 +107,8 @@ def _docker_argv(root, name):
         CORE_MODULE,
         ".",
         "--json",
+        *(["--toy"] if toy else []),
+        *(["--packages"] if packages else []),
     ]
 
 
@@ -130,7 +140,7 @@ def _count(findings, level):
     return sum(finding["level"] == level for finding in findings)
 
 
-def _in_image(root):
+def _in_image(root, toy, packages):
     """Findings from the validator run inside the core image."""
     if not shutil.which("docker"):
         raise RuntimeError(
@@ -147,14 +157,15 @@ def _in_image(root):
         )
 
     name = f"canyonos-validate-{uuid.uuid4().hex[:12]}"
+    # Bounded by the pull timeout: `docker run` pulls a missing image first.
+    timeout = PACKAGES_TIMEOUT if packages else DOCKER_PULL_TIMEOUT
     try:
-        # Bounded by the pull timeout: `docker run` pulls a missing image first.
         result = subprocess.run(
-            _docker_argv(root, name),
+            _docker_argv(root, name, toy, packages),
             capture_output=True,
             encoding="utf-8",
             errors="replace",
-            timeout=DOCKER_PULL_TIMEOUT,
+            timeout=timeout,
         )
     except subprocess.TimeoutExpired:
         # Killing `docker run` leaves the container up, so this run removes it.
@@ -165,7 +176,7 @@ def _in_image(root):
         )
         raise RuntimeError(
             f"The validator in {env.core_image} did not finish within "
-            f"{DOCKER_PULL_TIMEOUT}s." + (f" {failure}" if failure else "")
+            f"{timeout}s." + (f" {failure}" if failure else "")
         ) from None
     findings = _findings_from(result.stdout)
     if findings is None:
@@ -177,12 +188,33 @@ def _in_image(root):
     return findings
 
 
-def collect_findings(root):
+def collect_findings(root, toy=False, packages=False):
     """Return every contract the folder `root` breaks, or may, each with its `level`,
-    checked here when core is installed, else inside the core image. Raises
-    RuntimeError when it can't be checked."""
-    findings = _in_process(root)
-    return _in_image(root) if findings is None else findings
+    checked here when core is installed, else inside the core image, as for a workflow
+    group in toy mode when `toy`; with `packages`, also whether uv can install each
+    agent's packages on Linux from wheels alone. Raises RuntimeError when it can't be
+    checked."""
+    findings = _in_process(root, toy, packages)
+    return _in_image(root, toy, packages) if findings is None else findings
+
+
+def _toy_mode():
+    """Whether the workflow group this folder deploys in runs in toy mode, as `deploy`
+    reads it: from the record of the one it belongs to, else from the
+    `workflow_group.yaml` its first deploy would start from, here or in the workflow
+    group folder above."""
+    here = records.matching_cwd()
+    if len(here) == 1:
+        mode = records.deploy_mode(here[0])
+    else:
+        found = [
+            path
+            for path in (DEPLOYMENT_CONFIG, os.path.join(os.pardir, DEPLOYMENT_CONFIG))
+            if os.path.isfile(path)
+        ]
+        config = read_config(found[0]) if found else {}
+        mode = config.get("deploy_mode") if isinstance(config, dict) else None
+    return str(mode).casefold() == "toy"
 
 
 def _say_wrapped(text, indent):
@@ -211,10 +243,12 @@ def _print_findings(findings, root):
         ui.ok(f"{root}: clean.")
 
 
-def run_validate(root=None, as_json=False):
-    """Report every contract the given folder, or the workflow root, breaks, or may.
-    Returns the exit status: 1 when it has an error, 0 when it has none, warnings or
-    not, and 2 when there is no workflow here to check."""
+def run_validate(root=None, as_json=False, packages=False):
+    """Report every contract the given folder, or the workflow root, breaks, or may;
+    with `packages`, also whether uv can install each agent's packages on Linux from
+    wheels alone, which needs the network. Returns the exit status: 1 when it has an
+    error, 0 when it has none, warnings or not, and 2 when there is no workflow here
+    to check."""
     ui.set_quiet(as_json)
     checks_workflow = root is None
     if checks_workflow:
@@ -229,7 +263,7 @@ def run_validate(root=None, as_json=False):
             if not os.path.isdir(root):
                 # Checked before either path: `docker run -v` would create it.
                 raise RuntimeError(f"{root} is not a directory.")
-            findings = collect_findings(root)
+            findings = collect_findings(root, _toy_mode(), packages)
         except RuntimeError as e:
             if as_json:
                 ui.write(

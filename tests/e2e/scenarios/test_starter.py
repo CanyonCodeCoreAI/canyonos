@@ -14,8 +14,9 @@ opencv-python, psycopg2-binary and psycopg, whose wheels load shared libraries t
 slim image lacks. Its agents can sit in different folders under one file name, each
 call still reaching its own agent. A deploy that cannot come up names the reason: an
 agent whose replica cannot launch, a config file that is not valid YAML, with its
-line, a `.python-version` outside 3.10 to 3.15 or not saved as UTF-8, or a package
-that needs a protobuf CanyonOS does not install."""
+line, a `.python-version` outside 3.10 to 3.15 or not saved as UTF-8, a package that
+needs a protobuf CanyonOS does not install, or a package the agent image can't build:
+one with no wheel for its Python, or one that needs a system library it lacks."""
 
 import re
 import shutil
@@ -369,4 +370,39 @@ def test_utf16_python_version_asks_for_utf8(recorder, starter):
         f"✗ Root Cause: {workflow_name(workflow_dir(starter))}/.python-version is not "
         "UTF-8 text; save it as UTF-8."
     )
+    assert expected in call.output.splitlines(), call.output
+
+
+@pytest.mark.parametrize(
+    ("requirement", "expected"),
+    [
+        # Wheels for Python 3.8 to 3.11 only; its source needs distutils, gone in 3.12.
+        (
+            "numpy==1.24.0",
+            "✗ Root Cause: `numpy==1.24.0` has no build for Python 3.12 on Linux, and "
+            "the image can't compile it. Add `.python-version` or use a package with "
+            "ready-built wheels.",
+        ),
+        # Source only, and its build needs PostgreSQL's pg_config.
+        (
+            "psycopg2==2.9.10",
+            "✗ Root Cause: Building `psycopg2==2.9.10` needs `pg_config`, from a system "
+            "library the agent image doesn't have. Use `psycopg2-binary` instead, which "
+            "has it built in.",
+        ),
+    ],
+)
+def test_a_package_the_image_cant_build_names_why(
+    recorder, starter, requirement, expected
+):
+    (workflow_dir(starter) / ".python-version").write_text("3.12\n")
+    config = _manifest(starter)
+    text = config.read_text()
+    entrypoint = "    entrypoint: agents/my_agent.py\n"
+    assert entrypoint in text, text
+    config.write_text(
+        text.replace(entrypoint, f"{entrypoint}    requirements: ['{requirement}']\n")
+    )
+    call = _deploy(recorder, starter, check=False)
+    assert call.code != 0, call.output
     assert expected in call.output.splitlines(), call.output

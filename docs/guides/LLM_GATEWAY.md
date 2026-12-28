@@ -204,8 +204,10 @@ public certificate authorities and any `CANYONOS_CA_FILE` names; see
 CanyonOS sets to `http://127.0.0.1:8081/bedrock` on every container. boto3 reads it, and
 a value in your `.env` can't override it. The gateway supports `invoke`, `converse`,
 `invoke-with-response-stream` and `converse-stream`. Bedrock is available only in an
-image that can import `boto3`: the entry's `requirements` must install it, directly or
-as a dependency.
+image that can import `boto3`, so the entry's `requirements` must list `boto3`, or a
+package the check knows installs it, such as `langchain-aws`. `canyonos validate` and
+`canyonos deploy` refuse an agent that calls Bedrock without one
+([`CANYON-REQUIREMENT-BEDROCK`](IMAGES_AND_DEPENDENCIES.md#what-canyonos-validate-checks)).
 
 The gateway does not convert between providers: the request body, model ID and response
 parsing stay as your code wrote them. Streamed responses are relayed chunk by chunk as

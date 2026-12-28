@@ -21,6 +21,7 @@ tests/e2e/cases/test_9_redis_pause.py
 tests/e2e/cases/test_9_redis_rotation.py
 tests/e2e/cases/test_9_teardown.py
 tests/e2e/scenarios/test_cli.py::test_validate_runs_in_the_core_image_without_core_installed
+tests/e2e/scenarios/test_cli.py::test_validate_packages_finds_a_package_without_wheels
 tests/e2e/scenarios/test_concurrency.py
 tests/e2e/scenarios/test_external_database.py
 tests/e2e/scenarios/test_finishing_restart.py
@@ -32,6 +33,7 @@ tests/e2e/scenarios/test_redis_upgrade.py
 tests/e2e/scenarios/test_restart_and_stop_all.py
 tests/e2e/scenarios/test_shared_stack.py
 tests/e2e/scenarios/test_starter.py::test_new_app_agent_gets_no_database_url
+tests/e2e/scenarios/test_starter.py::test_a_package_the_image_cant_build_names_why
 tests/e2e/scenarios/test_starter.py::test_agent_imports_packages_that_load_system_libraries
 tests/e2e/scenarios/test_starter.py::test_unlaunchable_replica_names_its_agent
 tests/e2e/scenarios/test_stop_and_clean.py

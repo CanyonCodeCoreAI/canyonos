@@ -66,6 +66,31 @@ RELOAD_FAILED = "Reload failed: %s"
 
 # uv's own explanation inside a buildx step, e.g. `#22 0.419 error: No solution found`.
 _STEP_DETAIL = re.compile(r"#(\d+) [\d.]+\s+((?:error|cause|hint): .*)")
+# Any output line of a buildx step, e.g. `#22 0.419 Resolved 5 packages in 1.2s`.
+_STEP_OUTPUT = re.compile(r"#(\d+) [\d.]+ ?(.*)")
+# The output lines of a step kept to explain its failure; a package build's own
+# output can run long, but what names the cause sits near its end.
+_KEPT_STEP_LINES = 400
+
+# uv building a package from source, which it does only when no wheel fits, and
+# failing: `error: Failed to build `numpy==1.24.0``.
+_SOURCE_BUILD_FAILED = re.compile(r"Failed to build `([^`]+)`")
+# The Python the image installs into: `Using Python 3.12.8 environment at: /usr/local`.
+_IMAGE_PYTHON = re.compile(r"Using Python (3\.\d+)")
+# What a package's build says when a system library it compiles against is missing:
+# its header, its config tool, its pkg-config name, or the library the linker wants.
+_MISSING_LIBRARY = (
+    re.compile(r"fatal error: ([\w./+-]+\.h): No such file or directory"),
+    re.compile(r"\b([\w.+-]+[-_]config)(?: executable)?:? not found"),
+    re.compile(r"Package '?([\w.+-]+)'? was not found in the pkg-config search path"),
+    re.compile(r"cannot find -l([\w.+-]+)"),
+)
+# Packages whose ready-built variant carries the system library they build against.
+_PREBUILT_VARIANTS = {
+    "psycopg2": "psycopg2-binary",
+    "opencv-python": "opencv-python-headless",
+    "opencv-contrib-python": "opencv-contrib-python-headless",
+}
 
 # A buildx step opening (`#22 [agent 5/9] RUN ...`) and closing (`#22 DONE 0.3s`).
 _STEP_OPEN = re.compile(r"#(\d+) (\[[^\]]+\] .+)")
@@ -122,6 +147,7 @@ class PhaseTracker:
         self.building = False
         self.in_container_log = False
         self.step_details = {}
+        self.step_lines = {}
         self.venv_build_error = []
         self.venv_build_output = deque(maxlen=20)
         # (agent, its error) from each quoted container log.
@@ -165,6 +191,7 @@ class PhaseTracker:
         detail = _STEP_DETAIL.match(line)
         if detail:
             self.step_details.setdefault(detail.group(1), []).append(detail.group(2))
+        self._keep_step_line(line)
 
         if any(marker in line for marker in _ERROR_MARKERS):
             return None, None, True
@@ -177,6 +204,7 @@ class PhaseTracker:
             self.open_steps.pop(closed.group(1), None)
         if message == BUILD_COMPLETE:
             self.open_steps.clear()
+            self.step_lines.clear()
             self.building = False
 
         count = _match(BUILDING_IMAGES, message)
@@ -218,6 +246,14 @@ class PhaseTracker:
                 return None, done, False
 
         return None, None, False
+
+    def _keep_step_line(self, line):
+        output = _STEP_OUTPUT.match(line)
+        if output:
+            kept = self.step_lines.setdefault(
+                output.group(1), deque(maxlen=_KEPT_STEP_LINES)
+            )
+            kept.append(output.group(2).strip())
 
     def oldest_open_step(self):
         """The buildx step running longest, as (name, wall-clock start), or None."""
@@ -261,14 +297,29 @@ class PhaseTracker:
         return "\n".join(lines) or BUILD_FAILED
 
     def explain_failure(self, trigger, after):
-        """Why the deploy failed, for the Root Cause line: a build step by uv's lines, a
-        replica that never came up by its container's error, a traceback by its last
-        line in `after`, and any other line by itself, without its log prefix."""
+        """Why the deploy failed, for the Root Cause line: a build step by uv's lines,
+        after a sentence on a package it could not build from source, a replica that
+        never came up by its container's error, a traceback by its last line in
+        `after`, and any other line by itself, without its log prefix."""
         if BUILD_FAILED in trigger:
             return self.explain_build_failure()
-        step = re.match(r"#(\d+) ERROR: ", trigger)
-        if step and step.group(1) in self.step_details:
-            return "\n".join(self.step_details[step.group(1)])
+        # Any line of a step can fail the deploy, a package build's traceback too,
+        # and the step goes on printing after it.
+        step = re.match(r"#(\d+) ", trigger)
+        if step:
+            number = step.group(1)
+            lines = [*self.step_lines.get(number, ())]
+            details = [*self.step_details.get(number, ())]
+            for line in after:
+                output = _STEP_OUTPUT.match(line)
+                if output and output.group(1) == number:
+                    lines.append(output.group(2).strip())
+                detail = _STEP_DETAIL.match(line)
+                if detail and detail.group(1) == number:
+                    details.append(detail.group(2))
+            explained = _explain_package_build(lines)
+            if explained or details:
+                return "\n".join([explained, *details] if explained else details)
         if READINESS_FAILED in trigger or LAUNCH_FAILED in trigger:
             errors = [error for agent, error in self.agent_errors if agent in trigger]
             if errors:
@@ -288,6 +339,38 @@ class PhaseTracker:
                 False,
             )
         return "Workflow ready", True
+
+
+def _explain_package_build(lines):
+    """Say in a sentence why the agent's packages failed to install, from uv's output
+    `lines`, when it had to build one from source and that failed: a system library
+    the image lacks, or no ready-built wheel for its Python on Linux. None otherwise."""
+    text = "\n".join(lines)
+    failed = _SOURCE_BUILD_FAILED.search(text)
+    if not failed:
+        return None
+    package = failed.group(1)
+    name = re.split(r"[\s=<>!~;@\[]", package, maxsplit=1)[0].lower().replace("_", "-")
+    for pattern in _MISSING_LIBRARY:
+        missing = pattern.search(text)
+        if missing:
+            variant = _PREBUILT_VARIANTS.get(name)
+            instead = (
+                f"Use `{variant}` instead, which has it built in."
+                if variant
+                else "Use the package's `-binary` or `-headless` variant if it has "
+                "one, or a package with ready-built wheels."
+            )
+            return (
+                f"Building `{package}` needs `{missing.group(1)}`, from a system "
+                f"library the agent image doesn't have. {instead}"
+            )
+    python = _IMAGE_PYTHON.search(text)
+    version = f"Python {python.group(1)}" if python else "this Python"
+    return (
+        f"`{package}` has no build for {version} on Linux, and the image can't "
+        "compile it. Add `.python-version` or use a package with ready-built wheels."
+    )
 
 
 _KEPT_LINES = 20_000

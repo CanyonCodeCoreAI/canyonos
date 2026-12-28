@@ -15,7 +15,6 @@ import sys
 import threading
 
 from canyonos_core import controller_status, deploy_runner, job_worker, workspace_jobs
-from canyonos_core.agent_build import normalize_requirements
 from canyonos_shared.config_env import resolve_env_file
 from canyonos_core.controller.orchestrator import runtime
 from canyonos_core.deploy_progress import (
@@ -63,37 +62,12 @@ def _validate_or_exit(workspace):
 
 
 def _checked_config(workspace):
-    """The parsed manifest and the loaded config, once the schema accepts the workflow group
-    and every agent's requirements are ones CanyonOS supports; exits otherwise."""
+    """The parsed manifest and the loaded config, once the schema accepts the workflow
+    group; exits otherwise. Each workflow's requirements were checked when it was
+    uploaded, by `canyonos validate`'s checks (`package_checks.py`)."""
     # Validate first so non-YAML files show as violations and missing code fails here.
     manifest = _validate_or_exit(workspace)
-
-    config = load_deployment_config(workspace)
-
-    from canyonos_core.stub_generator import (
-        too_new_requirements,
-        too_old_requirements,
-    )
-
-    too_old = []
-    for agent_spec in config.get("agents", []):
-        requirements = normalize_requirements(agent_spec)
-        too_old += [
-            f"{agent_spec['name']} currently requires {asked}, but CanyonOS only supports {supported}"
-            for asked, supported in too_old_requirements(requirements)
-        ]
-        for asked, tested in too_new_requirements(requirements):
-            logger.warning(
-                "%s currently requires %s, but CanyonOS has only tested %s; it may not work",
-                agent_spec["name"],
-                asked,
-                tested,
-            )
-    for message in too_old:
-        logger.error("%s", message)
-    if too_old:
-        sys.exit(1)
-    return manifest, config
+    return manifest, load_deployment_config(workspace)
 
 
 def _run_build(workspace):

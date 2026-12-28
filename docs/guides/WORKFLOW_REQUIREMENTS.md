@@ -74,7 +74,7 @@ an app that uses one has to move to a supported API first.
 [Which calls go through it](LLM_GATEWAY.md#which-calls-go-through-it) lists the exact
 paths, and [Network limits](LLM_GATEWAY.md#network-limits) the cases it can't catch,
 such as a self-hosted model served over HTTPS. For Bedrock, the entry's `requirements`
-must install `boto3`.
+must list `boto3`; see [LLM_GATEWAY.md](LLM_GATEWAY.md#which-calls-go-through-it).
 
 Keys come from environment variables or a secret store. Model names and service URLs
 can have defaults, but must be changeable at run time:
@@ -154,8 +154,9 @@ for example `langchain>=0.3,<1.0`.
 
 To check an entry, install only the base packages and its `requirements` into a fresh
 environment, then check that `python3 -m pip freeze` shows the tested version of every
-package the serving path uses. `canyonos validate` installs nothing, so a wrong package
-name only fails in the image build.
+package the serving path uses. `canyonos validate --packages` resolves each entry's
+list for Linux without installing it, so it finds a wrong package name, or a package
+with no build for the image's Python, before the image build does.
 
 Keep installs CPU-only when the app only calls a remote model: large CUDA, GPU or
 local-model packages can run the build out of disk. Each replica must also fit the

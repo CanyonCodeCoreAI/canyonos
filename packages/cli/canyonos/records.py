@@ -81,6 +81,11 @@ def workflows(name):
     ]
 
 
+def deploy_mode(name):
+    """The `deploy_mode` record `name` sets, as written, or None when it sets none."""
+    return _config(name).get("deploy_mode")
+
+
 def target(name):
     """The `target` record `name` deploys to: venv without one, None when its config
     names no target CanyonOS knows or can't be read."""

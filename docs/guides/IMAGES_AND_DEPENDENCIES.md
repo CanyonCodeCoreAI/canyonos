@@ -56,8 +56,10 @@ lists the base packages, the version caps and the floors the build enforces.
 - The LLM Gateway runs from its own Python 3.12 environment in the image, so its pins
   never meet yours. It gets `boto3` only when your code can import it.
 
-A wrong PyPI name or a missing distribution fails the image build inside
-`canyonos deploy`. `canyonos validate` installs nothing, so it can't catch either.
+A wrong PyPI name, a missing distribution or a package with no build for the image's
+Python on Linux fails the image build inside `canyonos deploy`. `canyonos validate
+--packages` finds them before the build; see
+[What `canyonos validate` checks](#what-canyonos-validate-checks).
 
 ## What the copy includes
 
@@ -120,6 +122,11 @@ installs a package or serves a request. `canyonos deploy` runs the same checks f
 and stops before building anything if they find an error or can't run. It builds
 anyway on warnings, and prints them.
 
+The `CANYON-REQUIREMENT-TOY` check needs the workflow group's `deploy_mode`. Deploy
+reads it from the workflow group's record; `canyonos validate` reads it there too when
+the folder belongs to one workflow group, else from the `workflow_group.yaml` in the
+folder it runs from or the workflow group folder above it.
+
 Unless `canyonos-core` is installed on this machine, `canyonos validate` runs in the
 CanyonOS core image, so it needs Docker running here; without it, it exits `2`.
 
@@ -150,6 +157,38 @@ file handlers and `basicConfig(filename=...)`; and `to_csv`, `to_excel`, `to_jso
 `to_parquet`, `to_pickle`, `savefig` and `save`. It follows a path through
 `os.path.join`, `Path`, `/`, an f-string and a name bound once in the file, and counts
 `os.getcwd()` and `Path.cwd()` as relative.
+
+The `CANYON-REQUIREMENT-*` checks read each agent's `requirements` and the code its
+`entrypoint` runs: its own file and the workflow files it imports, up to another agent's
+`entrypoint`.
+
+| Code                          | Level   | What it checks                                                                                           |
+| ----------------------------- | ------- | -------------------------------------------------------------------------------------------------------- |
+| `CANYON-REQUIREMENT-FLOOR`    | Error   | No requirement allows only versions below a base package's floor, such as `protobuf<5`                   |
+| `CANYON-REQUIREMENT-TOY`      | Error   | In toy mode, no two agents of a workflow pin different versions of one package                           |
+| `CANYON-REQUIREMENT-BEDROCK`  | Error   | An agent calling Bedrock lists `boto3` in its `requirements`, or a package known to install it           |
+| `CANYON-REQUIREMENT-UNTESTED` | Warning | No requirement asks for a base package newer than its cap                                                |
+| `CANYON-REQUIREMENT-GIT`      | Warning | A `git+` requirement names a full commit SHA, not a branch or tag                                        |
+| `CANYON-REQUIREMENT-GPU`      | Warning | An agent that installs `torch` or `tensorflow` sets `resources.gpu`                                      |
+| `CANYON-REQUIREMENT-IMPORT`   | Warning | Each package the code imports is in the agent's `requirements`, by the name PyPI installs, like `pillow` |
+
+The import check knows the usual names that differ, such as `PIL` for `pillow`, `cv2`
+for `opencv-python` and `yaml` for `pyyaml`. It leaves out imports inside a `try` that
+catches `ImportError` and under `if TYPE_CHECKING:`. A requirement named for the start
+of an import also counts: `azure-storage-blob` for `azure.storage.blob`, `llama-index`
+for `llama_index.core`. Any other package one of the requirements installs as a
+dependency still gets the warning: list it to keep it.
+
+`canyonos validate --packages` also asks uv to resolve each agent's packages, as the
+image build would, for the image's [Python](#python-version) on Linux x86_64 and arm64,
+from ready-built wheels only. In toy mode it resolves each workflow's agents together.
+It reports `CANYON-PACKAGES`, an error, for a package with no wheel for that Python
+and platform, which the build would have to compile without a compiler, for a name
+PyPI doesn't have, and for versions that conflict. It needs the network to read the
+package index, but downloads only metadata, and builds and installs nothing on this
+machine; it runs in the core image unless `canyonos-core` is installed here. A
+requirement given as a URL, such as `git+https://...`, is left out: only building it
+could check it.
 
 Each finding names its file, and line when it has one, why the code breaks in the image
 and how to fix it. `--json` gives each one a `level`, `error` or `warning`, and counts both.

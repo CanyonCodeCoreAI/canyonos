@@ -156,7 +156,9 @@ new text back into `prompts.yaml`.
 **Cause:** an earlier deploy failed because an agent couldn't load (often
 `ModuleNotFoundError`, followed by `✗ Teardown incomplete`). It left the workflow group's
 Redis and metrics containers running, and `stop` doesn't remove them.
-`canyonos validate` doesn't catch a missing package.
+`canyonos validate` warns about an import no requirement is named for
+(`CANYON-REQUIREMENT-IMPORT`), but not one your code makes at run time, such as with
+`importlib`.
 
 **Solution:** first, fix the original error. For a missing package, list it under the
 agent in the record's `config/workflow_config.yaml`:
@@ -198,6 +200,22 @@ canyonos deploy <workflow folder>...
 
 The database keeps its data in the Docker volume `canyonos-db-data`, which only
 `canyonos clean --all` removes.
+
+### Deploy fails because a package can't be built
+
+``✗ Root Cause: `numpy==1.24.0` has no build for Python 3.15 on Linux, and the image can't compile it.``
+or
+``✗ Root Cause: Building `psycopg2==2.9.10` needs `pg_config`, from a system library the agent image doesn't have.``
+
+**Cause:** the package has no ready-built wheel for the image's Python on Linux, so the
+build tried to compile it from source. Agent images have no compiler and few system
+libraries.
+
+**Solution:** for a missing system library, use the package the message suggests, such
+as `psycopg2-binary`, or the package's `-binary` or `-headless` variant. Otherwise pin
+a version with wheels for that Python, or add a `.python-version` with a Python it has
+wheels for; see [Python version](IMAGES_AND_DEPENDENCIES.md#python-version). Run
+`canyonos validate --packages` to check every agent before you deploy again.
 
 ### Deploy fails because an agent can't start
 

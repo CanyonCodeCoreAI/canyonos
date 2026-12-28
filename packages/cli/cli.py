@@ -894,12 +894,23 @@ def _run_command(settings_at_start):
 
     validate = add(
         "validate",
-        lambda args: sys.exit(run_validate(args.root, as_json=args.json)),
+        lambda args: sys.exit(
+            run_validate(args.root, as_json=args.json, packages=args.packages)
+        ),
     )
     validate.add_argument(
         "root",
         nargs="?",
         help="The folder to check (default: the workflow root)",
+    )
+    validate.add_argument(
+        "--packages",
+        action="store_true",
+        help=(
+            "Also check with uv that each agent's packages install on Linux from "
+            "ready-built wheels, for its Python; needs the network, builds and "
+            "installs nothing"
+        ),
     )
     validate.add_argument(
         "--json",

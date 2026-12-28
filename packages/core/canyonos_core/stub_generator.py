@@ -542,7 +542,7 @@ def _docker_daemon_platform():
     return result.stdout.strip()
 
 
-def _platform_overrides(requirements):
+def platform_overrides(requirements):
     """Defines the range of versions protobuf can take."""
     specifier = PROTOBUF_FLOOR.specifier
     for requirement in requirements:
@@ -638,19 +638,26 @@ def _forced_conflict_errors(forced_ranges):
     )
 
 
-def _app_install_command(overrides, requirements, target):
-    """The shell command that installs the agent's packages with uv's `target` flag, capped at the versions CanyonOS has tested.
-    It fails when an installed package needs a version of a forced package outside the range the install allows it."""
-    forced = " ".join(f"'{override}'" for override in overrides)
+def tested_caps(requirements):
+    """The constraint that keeps each base package below the next major version
+    CanyonOS has not tested, except those the agent's `requirements` ask to pass,
+    as `{name: "<major+1>"}`."""
     asked_newer = {
         Requirement(requirement).name.lower()
         for requirement, _ in too_new_requirements(requirements)
     }
-    caps = {
+    return {
         name: f"<{major + 1}"
         for name, major in TESTED_MAJOR_VERSIONS.items()
         if name not in asked_newer
     }
+
+
+def _app_install_command(overrides, requirements, target):
+    """The shell command that installs the agent's packages with uv's `target` flag, capped at the versions CanyonOS has tested.
+    It fails when an installed package needs a version of a forced package outside the range the install allows it."""
+    forced = " ".join(f"'{override}'" for override in overrides)
+    caps = tested_caps(requirements)
     # The override hides other packages' bounds from uv, but the tested cap still holds.
     forced_ranges = [
         f"{override},{caps[name]}"
@@ -735,7 +742,7 @@ def build_bundle_venv(bundle_dir, workflow_dir, requirements, run):
     # psutil gives local_controller the process's memory and CPU, which Docker reads from cgroups.
     install = (
         _app_install_command(
-            _platform_overrides(requirements),
+            platform_overrides(requirements),
             requirements,
             '--python "$env/bin/python"',
         )
@@ -797,7 +804,7 @@ def generate_docker(
 
     os.makedirs(output_dir, exist_ok=True)
 
-    overrides = _platform_overrides(requirements or [])
+    overrides = platform_overrides(requirements or [])
     requirements_txt = (
         "\n".join(BASE_AGENT_REQUIREMENTS + list(requirements or [])) + "\n"
     )

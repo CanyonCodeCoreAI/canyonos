@@ -6,11 +6,16 @@ clean port, refuses a broken manifest before any image is built, names each key 
 retired `type: database` agent gets wrong, warns about agent code that writes inside
 the workflow folder without failing, says it checked nothing when there is no
 manifest, and runs the same checks inside the core image when the CLI is installed
-without CanyonOS Core, as the published one is."""
+without CanyonOS Core, as the published one is. It checks each agent's packages: a pin
+below CanyonOS's floor, a Bedrock call without boto3 and, in toy mode, two agents
+pinning different versions of one package are errors; a git branch, torch without a
+GPU and an import no requirement names are warnings, which leave it exiting 0. With
+`--packages` it finds a package with no wheel for the image's Python on Linux."""
 
 import shutil
 
 import pytest
+import yaml
 
 from ..harness import REPO_ROOT, canyonos, cli_env, workflow_dir, run
 from .break_manifest import MODES, break_manifest, rewrite_manifest
@@ -223,3 +228,145 @@ def test_validate_runs_in_the_core_image_without_core_installed(
     )
     assert call.code == 0, call.output
     _assert_relative_writes(call.json()["findings"])
+
+
+def _requirements(canyon, requirements):
+    """Give each agent named in `requirements` that list as its `requirements`."""
+
+    def edit(manifest):
+        for agent in manifest["agents"]:
+            if agent["name"] in requirements:
+                agent["requirements"] = requirements[agent["name"]]
+
+    rewrite_manifest(canyon, edit)
+
+
+def _found(body):
+    return sorted(
+        (finding["level"], finding["code"], finding["summary"])
+        for finding in body["findings"]
+    )
+
+
+def test_validate_checks_each_agents_packages(recorder, staged, tmp_path):
+    portfolio = workflow_dir(staged("portfolio"))
+    broken = _copy(portfolio, tmp_path)
+    _requirements(
+        broken,
+        {
+            # Drops boto3, which IntentAgent imports to call Bedrock.
+            "IntentAgent": ["protobuf<5"],
+            "MetricsAgent": [
+                "torch",
+                "requests @ git+https://github.com/psf/requests@main",
+                "google-auth",
+            ],
+        },
+    )
+    with (broken / "agents" / "metrics_agent.py").open("a") as source:
+        # google-auth installs google.oauth2, though it isn't named for it.
+        source.write("\nimport yaml\nfrom google.oauth2 import service_account\n")
+
+    body = _validate(recorder, broken, portfolio, 1)
+    assert (body["errors"], body["warnings"]) == (2, 4), body
+    assert _found(body) == [
+        (
+            "error",
+            "CANYON-REQUIREMENT-BEDROCK",
+            '`IntentAgent` calls Bedrock ("bedrock-runtime"), but its `requirements` '
+            "don't install `boto3`",
+        ),
+        (
+            "error",
+            "CANYON-REQUIREMENT-FLOOR",
+            "`IntentAgent` requires `protobuf<5`, but CanyonOS only supports "
+            "`protobuf>=6.31.1`",
+        ),
+        (
+            "warning",
+            "CANYON-REQUIREMENT-GIT",
+            "`MetricsAgent` installs `requests` from git at `main`, not at a commit",
+        ),
+        (
+            "warning",
+            "CANYON-REQUIREMENT-GPU",
+            "`MetricsAgent` installs `torch` but asks for no GPU",
+        ),
+        (
+            "warning",
+            "CANYON-REQUIREMENT-IMPORT",
+            "`IntentAgent` imports `boto3`, which no package in its `requirements` "
+            "is named for",
+        ),
+        (
+            "warning",
+            "CANYON-REQUIREMENT-IMPORT",
+            "`MetricsAgent` imports `yaml`, which no package in its `requirements` "
+            "is named for",
+        ),
+    ], body
+    imports = [f for f in body["findings"] if "`yaml`" in f["summary"]]
+    assert "Add `pyyaml` to its `requirements`." in imports[0]["mechanism"], imports
+
+
+def test_validate_exits_0_on_warnings_alone(recorder, staged, tmp_path):
+    portfolio = workflow_dir(staged("portfolio"))
+    broken = _copy(portfolio, tmp_path)
+    _requirements(broken, {"MetricsAgent": ["torch"]})
+    body = _validate(recorder, broken, portfolio, 0)
+    assert (body["errors"], body["warnings"]) == (0, 1), body
+
+
+def test_validate_rejects_clashing_versions_in_toy_mode(recorder, staged, tmp_path):
+    """Each agent has its own image, so its pins are its own, until toy mode installs
+    a workflow's agents' packages together. Validate reads `deploy_mode` from the
+    `workflow_group.yaml` the first deploy starts from, in the workflow group folder."""
+    group = staged("portfolio")
+    portfolio = workflow_dir(group)
+    broken = _copy(portfolio, tmp_path)
+    _requirements(
+        broken,
+        {
+            "PriceAgent": ["yfinance>=0.2.40,<2.0", "lxml<6.2.1"],
+            "MetricsAgent": ["lxml==6.2.1"],
+        },
+    )
+    assert _validate(recorder, broken, portfolio, 0)["findings"] == []
+
+    group_config = group / "workflow_group.yaml"
+    config = yaml.safe_load(group_config.read_text())
+    group_config.write_text(yaml.safe_dump({**config, "deploy_mode": "toy"}))
+    findings = _validate(recorder, broken, portfolio, 1)["findings"]
+    assert [(f["code"], f["summary"]) for f in findings] == [
+        (
+            "CANYON-REQUIREMENT-TOY",
+            "`MetricsAgent` requires `lxml==6.2.1`, but `PriceAgent` requires "
+            "`lxml<6.2.1`",
+        )
+    ], findings
+
+
+def test_validate_packages_finds_a_package_without_wheels(
+    recorder, images, staged, tmp_path
+):
+    """Run as the published CLI runs it, in the core image, which has no uv of its
+    own: numpy 1.24.0 has wheels for Python 3.8 to 3.11 only."""
+    portfolio = workflow_dir(staged("portfolio"))
+    broken = _copy(portfolio, tmp_path)
+    (broken / ".python-version").write_text("3.12\n")
+    _requirements(broken, {"MetricsAgent": ["numpy==1.24.0"]})
+    call = _published_cli(
+        recorder,
+        ["canyonos", "validate", str(broken), "--json", "--packages"],
+        portfolio,
+    )
+    assert call.code == 1, call.output
+    summaries = [
+        finding["summary"]
+        for finding in call.json()["findings"]
+        if finding["code"] == "CANYON-PACKAGES"
+    ]
+    assert (
+        "`MetricsAgent` needs `numpy==1.24.0`, which has no build for Python 3.12 on "
+        "Linux x86_64 and arm64"
+    ) in summaries, call.stdout

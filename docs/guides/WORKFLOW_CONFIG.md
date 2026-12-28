@@ -182,14 +182,15 @@ Each agent's image installs the platform's base list plus that entry's
 | `redis`      | `>=3.5`    | `<9` |
 
 The cap is the next major version after the one the build has tested. Your list can ask
-for a newer one, which only warns. A pin below the floor, such as `protobuf<5`, fails
-the build before Docker runs. The LLM Gateway has its own virtualenv in the image, so
-its pins never meet yours.
+for a newer one, which `canyonos validate` reports as a warning. A pin below the floor,
+such as `protobuf<5`, is an error, so `canyonos deploy` stops before it builds anything.
+The LLM Gateway has its own virtualenv in the image, so its pins never meet yours.
 
 Declare every runtime distribution per entry, by the name PyPI installs, not the name
 Python imports: `import yaml` installs as `PyYAML`, `import cv2` as `opencv-python`, and
 `import speech_recognition` as `SpeechRecognition`. A wrong name passes the schema and
-fails in the image build. Which versions to pin is in
+fails in the image build; `canyonos validate --packages` finds it first. Which versions
+to pin is in
 [What a workflow needs](WORKFLOW_REQUIREMENTS.md#4-dependencies-declared-in-the-workflow-config).
 
 To build an entry's list, follow module-level imports out of its entrypoint into the

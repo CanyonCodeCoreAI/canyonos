@@ -73,7 +73,8 @@ never raises. It runs in two places:
   CanyonOS API runs in the container, then `reload_config`).
 
 `check_workflow` checks one workflow's files the same way. `canyonos validate` (Core
-`validate.py`) runs it and adds the checks the schema cannot make. The in-cluster build
+`validate.py`) runs it and adds the checks the schema cannot make, those of each agent's
+packages in `package_checks.py`. The in-cluster build
 on Kubernetes checks its config with `_validate_or_exit` (`kubernetes/commands.py`).
 
 | Module                 | What it holds                                                                    |

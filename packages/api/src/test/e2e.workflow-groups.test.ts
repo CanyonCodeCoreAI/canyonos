@@ -164,6 +164,22 @@ async function helloworld_files(): Promise<Record<string, string>> {
   return files;
 }
 
+const MANIFEST = 'config/workflow_config.yaml';
+
+/** helloworld's files, with each agent named in `requirements` given that list as its own. */
+async function helloworld_requiring(
+  requirements: Record<string, string[]>
+): Promise<Record<string, string>> {
+  const files = await helloworld_files();
+  const manifest = Bun.YAML.parse(files[MANIFEST]!) as {
+    agents: { name: string; requirements?: string[] }[];
+  };
+  for (const agent of manifest.agents) {
+    if (requirements[agent.name]) agent.requirements = requirements[agent.name];
+  }
+  return { ...files, [MANIFEST]: Bun.YAML.stringify(manifest, null, 2) };
+}
+
 const v1 = (
   path: string,
   init: Omit<RequestInit, 'headers'> & { headers?: Record<string, string> } = {}
@@ -179,6 +195,49 @@ const put_workflow = (workflow_id: string, archive: Uint8Array<ArrayBuffer>) =>
     headers: { 'content-type': 'application/gzip' },
     body: archive,
   });
+
+/** What `put-workflow` answers for `files` uploaded as workflow `workflow`, run as the API
+ * runs it: in a job container of the core image, with no network, in its /workspace, whose
+ * workflow_group.yaml is `group_config`. `python` runs `canyonos_core.cli` with the arguments
+ * after it. Throws unless it exits with `exit_code`. */
+async function put_workflow_job<Answer>(
+  workflow: string,
+  files: Record<string, string>,
+  {
+    python = 'python -m canyonos_core.cli',
+    group_config = 'target: docker',
+    exit_code = 0,
+  }: { python?: string; group_config?: string; exit_code?: number } = {}
+): Promise<{ answer: Answer; stderr: string }> {
+  const child = Bun.spawn(
+    [
+      'docker',
+      'run',
+      '--rm',
+      '-i',
+      '--network',
+      'none',
+      '-e',
+      `GROUP_CONFIG=${group_config}`,
+      '--entrypoint',
+      'sh',
+      CORE_IMAGE,
+      '-c',
+      'mkdir -p /tmp/workspace && cd /tmp/workspace && ' +
+        'printf "%s\\n" "$GROUP_CONFIG" > workflow_group.yaml && ' +
+        'cat > /tmp/upload.tar.gz && ' +
+        `${python} put-workflow ${workflow} --archive /tmp/upload.tar.gz`,
+    ],
+    { stdin: await gzip_tar(files), stdout: 'pipe', stderr: 'pipe' }
+  );
+  const [stdout, stderr, exited] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  if (exited !== exit_code) throw new Error(`put-workflow exited ${exited}: ${stdout}${stderr}`);
+  return { answer: JSON.parse(stdout) as Answer, stderr };
+}
 
 const group = () => api.v1['workflow-groups'][workflow_group_id]!;
 
@@ -392,6 +451,21 @@ describe('the workflow groups API drives the Global Controller container', () =>
       expect(no_manifest.status).toBe(400);
       expect(await no_manifest.json()).toMatchObject({
         error: 'workflow_groups.workflow_invalid',
+      });
+
+      // A pin below CanyonOS's floor is an error, so the image is never built; the check's
+      // warnings come back beside it.
+      const below_floor = await put_workflow(
+        helloworld_id,
+        await gzip_tar(
+          await helloworld_requiring({ HelloAgent: ['protobuf<5'], Workflow: ['torch'] })
+        )
+      );
+      expect(below_floor.status).toBe(400);
+      expect(await below_floor.json()).toMatchObject({
+        error: 'workflow_groups.workflow_invalid',
+        findings: [expect.stringContaining('CANYON-REQUIREMENT-FLOOR')],
+        warnings: [expect.stringContaining('CANYON-REQUIREMENT-GPU')],
       });
 
       expect((await group().workflows.get({ $headers: authorized })).data).toEqual({
@@ -1168,43 +1242,8 @@ describe("put-workflow reads each upload's agent graph from its code", () => {
     routes: { agent: string; method: string | null }[];
   };
 
-  /** What `put-workflow` answers for `files` uploaded as workflow `workflow`, run as the API
-   * runs it: in a job container of the core image, with no network, in its /workspace.
-   * `python` runs `canyonos_core.cli` with the arguments after it. */
-  async function put_workflow_job(
-    workflow: string,
-    files: Record<string, string>,
-    python = 'python -m canyonos_core.cli'
-  ): Promise<{ answer: { graph: Graph | null }; stderr: string }> {
-    const child = Bun.spawn(
-      [
-        'docker',
-        'run',
-        '--rm',
-        '-i',
-        '--network',
-        'none',
-        '--entrypoint',
-        'sh',
-        CORE_IMAGE,
-        '-c',
-        'mkdir -p /tmp/workspace && cd /tmp/workspace && echo "target: docker" > workflow_group.yaml && ' +
-          'cat > /tmp/upload.tar.gz && ' +
-          `${python} put-workflow ${workflow} --archive /tmp/upload.tar.gz`,
-      ],
-      { stdin: await gzip_tar(files), stdout: 'pipe', stderr: 'pipe' }
-    );
-    const [stdout, stderr, exit_code] = await Promise.all([
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-      child.exited,
-    ]);
-    if (exit_code !== 0) throw new Error(`put-workflow exited ${exit_code}: ${stdout}${stderr}`);
-    return { answer: JSON.parse(stdout) as { graph: Graph | null }, stderr };
-  }
-
   async function graph_of(workflow: string, files: Record<string, string>): Promise<Graph> {
-    const { answer, stderr } = await put_workflow_job(workflow, files);
+    const { answer, stderr } = await put_workflow_job<{ graph: Graph | null }>(workflow, files);
     if (!answer.graph) throw new Error(`put-workflow read no graph: ${stderr}`);
     return answer.graph;
   }
@@ -1431,13 +1470,45 @@ describe("put-workflow reads each upload's agent graph from its code", () => {
       'runpy.run_module("canyonos_core.cli", run_name="__main__")\'',
     ].join('\n');
 
-    const { answer, stderr } = await put_workflow_job(
+    const { answer, stderr } = await put_workflow_job<{ graph: Graph | null }>(
       'helloworld',
       await helloworld_files(),
-      failing_read
+      { python: failing_read }
     );
 
     expect(answer).toMatchObject({ graph: null, test_query: 'CanyonOS' });
     expect(stderr).toContain("Could not read helloworld's agent graph");
+  }, 60_000);
+});
+
+// Uploads the check passes are run here, not through the API, whose upload would start a deploy
+// that builds their images.
+describe('put-workflow checks the packages of each upload as `canyonos validate` does', () => {
+  test('an upload with only warnings is kept, and answers its warnings', async () => {
+    const { answer } = await put_workflow_job<{ warnings: string[] }>(
+      'helloworld',
+      await helloworld_requiring({ HelloAgent: ['torch'] })
+    );
+
+    expect(answer.warnings).toEqual([expect.stringContaining('CANYON-REQUIREMENT-GPU')]);
+  }, 60_000);
+
+  test('agents pinning different versions of one package are refused only in a toy-mode workflow group', async () => {
+    const files = await helloworld_requiring({
+      HelloAgent: ['lxml==6.0.0'],
+      Workflow: ['lxml==6.0.1'],
+    });
+
+    const separate = await put_workflow_job<{ warnings: string[] }>('helloworld', files);
+    expect(separate.answer.warnings).toEqual([]);
+
+    const toy = await put_workflow_job<{ code: string; findings: string[] }>('helloworld', files, {
+      group_config: 'target: docker\ndeploy_mode: toy',
+      exit_code: 1,
+    });
+    expect(toy.answer).toMatchObject({
+      code: 'workflow_invalid',
+      findings: [expect.stringContaining('CANYON-REQUIREMENT-TOY')],
+    });
   }, 60_000);
 });

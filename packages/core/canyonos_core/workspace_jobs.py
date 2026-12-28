@@ -94,7 +94,11 @@ def put_workflow(workspace, name, archive_path):
                 archive.extractall(checked, members, filter="tar")
                 warnings = _env_warnings(checked, name)
                 warnings += _validate(
-                    checked, name, warnings, _keys_in_secret(workspace)
+                    checked,
+                    name,
+                    warnings,
+                    _keys_in_secret(workspace),
+                    _toy_mode(workspace),
                 )
                 graph = _graph(checked, name)
             previous = _read_entries(workspace, name) or {}
@@ -157,13 +161,20 @@ def _keys_in_secret(workspace):
     )
 
 
-def _validate(workflow_dir, name, warnings, keys_in_secret):
+def _toy_mode(workspace):
+    """Whether the workflow group in `workspace` runs in toy mode."""
+    path = os.path.join(workspace, DEPLOYMENT_CONFIG)
+    config = read_config(path, os.path.join(workspace, ".env"))
+    return str(config.get("deploy_mode")).casefold() == "toy"
+
+
+def _validate(workflow_dir, name, warnings, keys_in_secret, toy):
     """Return the text of each warning `canyonos validate` reports for workflow `name`,
     unpacked in `workflow_dir`. Raise CommandError with each error it reports, and
     `warnings` and its own, when it reports any."""
     texts = {ERROR: [], WARNING: []}
     try:
-        for finding in validate_root(workflow_dir, keys_in_secret):
+        for finding in validate_root(workflow_dir, keys_in_secret, toy=toy):
             texts[finding.level].append(
                 finding_text(finding._replace(path=os.path.join(name, finding.path)))
             )

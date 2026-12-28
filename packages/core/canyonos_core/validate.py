@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """Checks the Python beside a workflow's config that the schema can't read: a class the
-controller loads by name, or a method the executor calls without awaiting."""
+controller loads by name, or a method the executor calls without awaiting. What each
+agent's packages would do in its image is checked in `package_checks`."""
 
 import argparse
 import ast
@@ -13,6 +14,7 @@ import textwrap
 from collections import Counter
 from typing import NamedTuple
 
+from canyonos_core.package_checks import check_packages
 from canyonos_core.schema import CONFIG_PATH, check_workflow
 from canyonos_shared.agent_image import FLAT_FILES
 from canyonos_shared.findings import ERROR, WARNING
@@ -714,9 +716,11 @@ class _Report:
             return path
 
 
-def validate_root(root, keys_in_secret=False):
+def validate_root(root, keys_in_secret=False, toy=False, packages=False):
     """Every violation in the workflow at `root`, schema first, contracts after.
-    `keys_in_secret` is `check_workflow`'s."""
+    `keys_in_secret` is `check_workflow`'s; `toy` when its workflow group runs in toy
+    mode; `packages` to also resolve each agent's packages with uv, which needs the
+    network (see `package_checks`)."""
     root = os.path.abspath(root)
     if not os.path.isfile(os.path.join(root, CONFIG_PATH)):
         raise ManifestNotFound(
@@ -750,6 +754,7 @@ def validate_root(root, keys_in_secret=False):
         _check_package_reexport(report, root, agent_spec)
 
     _check_flat_collisions(report, root)
+    check_packages(report, root, manifest, toy=toy, compile_packages=packages)
     _check_relative_writes(report, root, entrypoint_paths)
     return _sorted(report.findings)
 
@@ -827,10 +832,22 @@ def main(argv=None):
         help="the workflow directory holding config/ (default: the cwd)",
     )
     parser.add_argument("--json", action="store_true", help="emit findings as JSON")
+    parser.add_argument(
+        "--toy",
+        action="store_true",
+        help="check as for a workflow group in toy mode, which installs a workflow's "
+        "agents' packages together",
+    )
+    parser.add_argument(
+        "--packages",
+        action="store_true",
+        help="also resolve each agent's packages with uv for Linux, from wheels "
+        "alone; needs the network",
+    )
     args = parser.parse_args(argv)
 
     try:
-        findings = validate_root(args.root)
+        findings = validate_root(args.root, toy=args.toy, packages=args.packages)
     except ManifestNotFound as error:
         print(str(error), file=sys.stderr)
         if args.json:
