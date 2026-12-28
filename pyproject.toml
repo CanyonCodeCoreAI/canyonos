@@ -30,7 +30,7 @@ canyonos-shared = { workspace = true }
 [dependency-groups]
 dev = [
     "ruff==0.16.10",
-    "ty==0.0.85",
+    "ty==1.5.0",
     "canyonos-core",
     "canyonos",
     "reuse==6.2.0",
