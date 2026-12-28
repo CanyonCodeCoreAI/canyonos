@@ -72,7 +72,7 @@ def _otel_table(otel):
         title_style=HEADER,
     )
     for col in ("Name", "Protocol", "Endpoint", "Insecure", "Headers"):
-        table.add_column(col)
+        table.add_column(col, overflow="fold")
 
     for dest in destinations:
         headers = dest.get("headers") or {}
@@ -92,8 +92,8 @@ def _kv_table(title, data):
     table = Table(
         title=title, border_style=BORDER, header_style=HEADER, title_style=HEADER
     )
-    table.add_column("Setting", style="bold")
-    table.add_column("Value")
+    table.add_column("Setting", style="bold", overflow="fold")
+    table.add_column("Value", overflow="fold")
 
     if isinstance(data, dict):
         for key, value in data.items():

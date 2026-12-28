@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 from pyfiglet import figlet_format
 from rich.console import Group
-from rich.markdown import Markdown
+from rich.markdown import Markdown, TableDataElement
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
@@ -45,6 +45,18 @@ COMMANDS = {
     "/clear": "clear the screen",
     "/quit": "leave the chat",
 }
+
+
+class _TableCell(TableDataElement):
+    def __init__(self, justify):
+        super().__init__(justify)
+        self.content.overflow = "fold"
+
+
+class _Markdown(Markdown):
+    """Markdown that wraps a word too long for its table column, where Rich cuts it."""
+
+    elements = {**Markdown.elements, "th_open": _TableCell, "td_open": _TableCell}
 
 
 def _load_workflows():
@@ -133,7 +145,7 @@ def _answer_in_boxes(question, schema):
     which maps it to its Python type name, in a box, and return the answers by key;
     Ctrl-C or Ctrl-D stops waiting for the workflow instead."""
     ui.say("The workflow asks:")
-    ui.panel(Markdown(question))
+    ui.panel(_Markdown(question))
     labels = [f"{key} ({kind})" for key, kind in schema.items()]
     values = tui.input_form(labels, "answer the question above · enter send")
     if values is None:
@@ -150,12 +162,14 @@ def _grid(rows, padding=(0, 2, 0, 0)):
     grid = Table.grid(padding=padding, collapse_padding=False)
     for row in rows:
         grid.add_row(*row)
+    for column in grid.columns:
+        column.overflow = "fold"
     return grid
 
 
 def _styled(value):
     if isinstance(value, str):
-        return Markdown(value) if "\n" in value else Text(value, WHITE)
+        return _Markdown(value) if "\n" in value else Text(value, WHITE)
     if isinstance(value, bool) or value in (None, [], {}):
         return Text(json.dumps(value), "yellow")
     if isinstance(value, (int, float)):
@@ -186,7 +200,7 @@ def _show(result):
     """Show a workflow's result after a green ●: text as Markdown, anything else laid out
     by `_styled`; a dict's text with line breaks and lists of dicts come last, each under
     its key in bold green, using the full width and a blank line apart."""
-    shown = Markdown(result) if isinstance(result, str) else _styled(result)
+    shown = _Markdown(result) if isinstance(result, str) else _styled(result)
     if isinstance(result, dict):
         wide = [
             key

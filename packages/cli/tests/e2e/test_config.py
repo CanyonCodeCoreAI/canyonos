@@ -1,9 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""`canyonos config` through the installed command: its menus on a terminal delete a
-value, go into a section and quit from there; `get`, `set` and `unset` read and change
-one value without a terminal; and `workflow_group.yaml` keeps what was saved."""
+"""`canyonos config` through the installed command: its menus on a terminal show every
+value whole, delete a value, go into a section and quit from there; `get`, `set` and
+`unset` read and change one value without a terminal; and `workflow_group.yaml` keeps
+what was saved."""
 
 from __future__ import annotations
 
@@ -58,6 +59,28 @@ def test_change_deletes_a_value_and_quits_from_a_section(cli_case: CliCase):
     assert "Saved 1 change(s)" in shown, shown
     saved = yaml.safe_load(config_path.read_text(encoding="utf-8"))
     assert saved == {key: CONFIG[key] for key in ("workflow_group_id", "otel")}, saved
+
+
+def test_view_shows_all_of_values_longer_than_the_terminal(cli_case: CliCase):
+    endpoint = f"https://collector.example.com/{'a' * 80}/END"
+    key_path = f"/home/{'b' * 80}/END"
+    config = {
+        "ssh_private_key_path": key_path,
+        "otel": {"destinations": [{"name": "collector", "endpoint": endpoint}]},
+    }
+    (cli_case.cwd / "workflow_group.yaml").write_text(yaml.safe_dump(config))
+    child = cli_case.spawn_cli(["config"], timeout=30).child
+
+    child.expect_exact(ACTION_MENU)
+    child.send(VIEW)
+    child.expect(pexpect.EOF)
+    shown = ANSI.sub("", child.before)
+
+    rows = [line.split("│")[1:-1] for line in shown.splitlines() if line[:1] == "│"]
+    destinations = [row for row in rows if len(row) == 5]
+    settings = [row for row in rows if len(row) == 2]
+    assert "".join(row[2].strip() for row in destinations) == endpoint, shown
+    assert "".join(row[1].strip() for row in settings) == key_path, shown
 
 
 @pytest.mark.parametrize("choice", [VIEW, CHANGE], ids=["view", "change"])
