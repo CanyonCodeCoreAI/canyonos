@@ -274,7 +274,7 @@ def _format_source(source):
 _GENERATED_DIRS = {"docker_container", "stubs", "grpc_stubs"}
 
 # The Global Controller reads config/ from /workspace; agents get it through Redis.
-_ROOT_SKIPPED_DIRS = _GENERATED_DIRS | {"config"}
+ROOT_SKIPPED_DIRS = _GENERATED_DIRS | {"config"}
 
 # A macOS virtualenv or cache is dead weight in a linux image, at best.
 _SKIPPED_DIRS = {"__pycache__", "node_modules", "venv", "site-packages"}
@@ -370,7 +370,7 @@ def _sweep_workflow_files(workflow_dir, exclude_dir=None):
             elif name in _SKIPPED_DIRS or name.endswith(".egg-info"):
                 if name != "__pycache__":
                     host_local.append(rel_dir)
-            elif not (at_root and name in _ROOT_SKIPPED_DIRS):
+            elif not (at_root and name in ROOT_SKIPPED_DIRS):
                 kept_dirs.append(name)
         dirs[:] = kept_dirs
 

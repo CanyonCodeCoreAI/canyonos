@@ -15,8 +15,8 @@ a dict's keys stand for it beside one.
 How a name is found in each kind of file:
 
 - Python: a module-level `NAME = value`. The value may use the module's own earlier
-  names, in f-strings too, products such as `24 * 3600`, and frozenset(), set(),
-  tuple() or list().
+  names, in f-strings too, products such as `24 * 3600`, `|` between two sets, and
+  frozenset(), set(), tuple() or list().
 - TypeScript: `const NAME = value;`, exported or not, with a number, a product of
   numbers, a string, or an array of them.
 - Go: `NAME = value` (a const, alone or in a block), with a number, a product of
@@ -193,6 +193,10 @@ PAIRS = [
      f"{API}/workflow-groups/workflow-groups.venv.ts", "UNKNOWN_AGENT_EXIT_CODE"),
     (f"{CORE}/kubernetes/names.py", "MAX_OBJECT_NAME",
      f"{OPERATOR}/builders/names.go", "MaxObjectName"),
+    # The folders CanyonOS writes at a workflow's root, which the convert skill refuses in
+    # an import root.
+    (f"{CORE}/stub_generator.py", "ROOT_SKIPPED_DIRS",
+     "skills/converting-to-canyonos/prepare.py", "RESERVED_NAMES"),
 ]  # fmt: skip
 
 
@@ -228,6 +232,11 @@ def _python_value(node, names):
         and not node.keywords
     ):
         return _COLLECTIONS[node.func.id](_python_value(node.args[0], names))
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+        left = _python_value(node.left, names)
+        right = _python_value(node.right, names)
+        if isinstance(left, (set, frozenset)) and isinstance(right, (set, frozenset)):
+            return left | right
     if isinstance(node, ast.JoinedStr):
         parts = []
         for part in node.values:
