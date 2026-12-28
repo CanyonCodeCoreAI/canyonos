@@ -25,7 +25,6 @@ from canyonos_core.controller.controller_context import (
     ControllerContext,
     _is_local_host,
     _redis_connect_host,
-    default_redis_port,
     list_replicas,
 )
 from canyonos_core.auth import API_KEY_HASH_KEY, api_key_hash_from_env
@@ -41,6 +40,7 @@ from canyonos_core.endpoint import (
 )
 from canyonos_shared.endpoint import IDENTITY_KEY
 from canyonos_shared.failure_codes import REQUEST_FINISHED, REQUEST_TIMED_OUT
+from canyonos_shared.redis_address import default_redis_port
 from canyonos_shared.routing import ROUTING_UP_KEY
 from canyonos_core.scaling import contract
 from canyonos_core.controller.utils import (

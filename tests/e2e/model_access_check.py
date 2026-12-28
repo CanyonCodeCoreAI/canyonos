@@ -125,7 +125,8 @@ def check(name, ok, detail=""):
 
 def start_gateway(model_url):
     """Start the gateway and its proxy as the Local Controller does, with
-    CANYONOS_MODEL_URL set to `model_url` or unset, and wait for it."""
+    CANYONOS_MODEL_URL set to `model_url` or unset, and wait for it. Its empty
+    CANYONOS_REDIS_PORT means Redis's default port."""
     env = {
         k: v for k, v in BASE_ENV.items() if k not in ("HTTPS_PROXY", "SSL_CERT_FILE")
     }
@@ -135,7 +136,7 @@ def start_gateway(model_url):
             "GATEWAY_HOST": "127.0.0.1",
             "GATEWAY_PORT": "8081",
             "CANYONOS_REDIS_HOST": os.environ["REDIS_HOST"],
-            "CANYONOS_REDIS_PORT": "6379",
+            "CANYONOS_REDIS_PORT": "",
             "CANYONOS_AGENT_NAME": AGENT,
             "CANYONOS_AGENTS": json.dumps({AGENT: "agents/model_agent.py"}),
             "OPENROUTER_UPSTREAM_URL": f"http://127.0.0.1:{OPENROUTER_PORT}",

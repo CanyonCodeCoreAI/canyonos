@@ -3,7 +3,9 @@
 
 """The mitmproxy every HTTP(S) call in an agent container leaves through, run in the
 gateway's process. It decrypts calls to known LLM hosts only, sends their LLM calls to
-the gateway and passes every other call through untouched, counting it by host."""
+the gateway and passes every other call through untouched, counting it by host. With
+CANYONOS_UPSTREAM_PROXY set, every connection it makes, but the one to the gateway, goes
+through that proxy."""
 
 from __future__ import annotations
 
@@ -11,7 +13,9 @@ import asyncio
 import json
 import logging
 import os
+import re
 import threading
+from urllib.parse import unquote, urlsplit
 
 from canyonos_core.llm_gateway.hooks import (
     GATEWAY_HOST,
@@ -26,6 +30,17 @@ from canyonos_core.llm_gateway.pricing import (
     MODEL_ACCESS_HOST,
     is_model_access,
     llm_host,
+)
+
+# The proxy, such as a company's, that the gateway's own calls and every connection its
+# proxy makes leave through, `http://[user:password@]host:port`; unset, they go out
+# directly. Both come from the workflow's `.env`.
+UPSTREAM_PROXY = os.environ.get("CANYONOS_UPSTREAM_PROXY") or None
+# A PEM file of certificate authorities to trust beside the public ones, such as a
+# company proxy's, relative to the workflow root, where the replica runs.
+CA_FILE = os.environ.get("CANYONOS_CA_FILE") or None
+PEM_CERTIFICATE = re.compile(
+    r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", re.DOTALL
 )
 
 
@@ -86,31 +101,91 @@ class LlmCalls:
                 f"{req.scheme}://{req.pretty_host}:{req.port}"
             )
             req.url = f"{GATEWAY_HOST}/{provider}{req.path}"
+            if flow.server_conn.via:
+                # The gateway is in this container: reach it directly, as a server and
+                # not a proxy is asked, without the upstream proxy's credentials. A new
+                # connection, as the client's next call on this one may still go upstream.
+                from mitmproxy.connection import Server  # ty: ignore[unresolved-import]
+
+                flow.server_conn = Server(address=(req.host, req.port))
+                req.authority = ""
+                req.headers.pop("Proxy-Authorization", None)
 
     def responseheaders(self, flow):
         """Relay every response as it arrives, so streamed LLM output is not held back."""
         flow.response.stream = True
 
 
+def _named_certificates() -> str:
+    """The PEM certificates in CA_FILE, or "" when it is unset. Raises, naming the file,
+    when it can't be read or holds no certificate."""
+    if not CA_FILE:
+        return ""
+    try:
+        with open(CA_FILE) as f:
+            certificates = PEM_CERTIFICATE.findall(f.read())
+    except (OSError, UnicodeDecodeError) as e:
+        raise RuntimeError(
+            f"CANYONOS_CA_FILE names {CA_FILE}, which can't be read: {e}"
+        ) from e
+    if not certificates:
+        raise RuntimeError(
+            f"CANYONOS_CA_FILE names {CA_FILE}, which holds no PEM certificate"
+        )
+    return "".join(f"{certificate}\n" for certificate in certificates)
+
+
+def _upstream_options() -> dict:
+    """The mitmproxy options that send every connection it makes through UPSTREAM_PROXY,
+    or {} when it is unset. Its credentials go in `upstream_auth`, as a mode can't
+    carry them. Raises when it isn't an http:// or https:// proxy."""
+    if not UPSTREAM_PROXY:
+        return {}
+    url = urlsplit(
+        UPSTREAM_PROXY if "://" in UPSTREAM_PROXY else f"http://{UPSTREAM_PROXY}"
+    )
+    if url.scheme not in ("http", "https") or not url.hostname:
+        raise RuntimeError(
+            f"CANYONOS_UPSTREAM_PROXY is {url.scheme}://{url.hostname}, not an http:// "
+            "or https:// proxy"
+        )
+    options = {"mode": [f"upstream:{url.scheme}://{url.netloc.rpartition('@')[2]}"]}
+    if url.username:
+        options["upstream_auth"] = (
+            f"{unquote(url.username)}:{unquote(url.password or '')}"
+        )
+    return options
+
+
 def start() -> None:
     """Run mitmproxy on PROXY_PORT in a background thread, then write PROXY_CA_BUNDLE so the
-    container's clients trust the certificates it presents. Raises if it does not come up."""
+    container's clients trust the certificates it presents: the public roots, CA_FILE's
+    and the proxy's own. Raises if it does not come up."""
     import certifi
     from mitmproxy.options import Options  # ty: ignore[unresolved-import]
     from mitmproxy.tools.dump import DumpMaster  # ty: ignore[unresolved-import]
 
     confdir = os.path.dirname(PROXY_CA_BUNDLE)
+    os.makedirs(confdir, exist_ok=True)
+    # The roots the proxy checks hosts' certificates with: the clients' own, without
+    # the proxy's CA.
+    roots = os.path.join(confdir, "roots.pem")
+    with open(certifi.where()) as public, open(roots, "w") as trusted:
+        trusted.write(public.read().rstrip("\n") + "\n" + _named_certificates())
+    options = {
+        "listen_host": "127.0.0.1",
+        "listen_port": PROXY_PORT,
+        "confdir": confdir,
+        "connection_strategy": "lazy",
+        "ssl_verify_upstream_trusted_ca": roots,
+        **_upstream_options(),
+    }
     logging.getLogger("mitmproxy").setLevel(logging.WARNING)
     addon = LlmCalls()
 
     async def run():
         master = DumpMaster(Options(), with_termlog=False, with_dumper=False)
-        master.options.update(
-            listen_host="127.0.0.1",
-            listen_port=PROXY_PORT,
-            confdir=confdir,
-            connection_strategy="lazy",
-        )
+        master.options.update(**options)
         master.addons.add(addon)
         await master.run()
 
@@ -120,8 +195,8 @@ def start() -> None:
     if not addon.listening.wait(30):
         raise RuntimeError(f"LLM proxy did not listen on port {PROXY_PORT}")
     with (
-        open(certifi.where()) as roots,
+        open(roots) as trusted,
         open(os.path.join(confdir, "mitmproxy-ca-cert.pem")) as ca,
         open(PROXY_CA_BUNDLE, "w") as bundle,
     ):
-        bundle.write(roots.read() + ca.read())
+        bundle.write(trusted.read() + ca.read())

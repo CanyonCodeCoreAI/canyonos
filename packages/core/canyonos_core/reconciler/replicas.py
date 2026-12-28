@@ -49,6 +49,11 @@ from canyonos_core.reconciler.providers.shared_utils.llm_gateway_env import (
 from canyonos_core.reconciler.providers.shared_utils.resource_limits import (
     resource_limit_args,
 )
+from canyonos_shared.redis_address import (
+    DEFAULT_REDIS_PORT,
+    REDIS_HOST_ENV,
+    REDIS_PORT_ENV,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -122,7 +127,7 @@ def stop_every_process():
 def prepare_replica_redis(controller, host, user):
     """Start the Redis a replica on `host` reports to again if it died since its machine
     started, load the functions replicas call into it, and return its port and client."""
-    redis_port = controller.redis_ports.get(host, 6379)
+    redis_port = controller.redis_ports.get(host, DEFAULT_REDIS_PORT)
     machine_redis = controller.machine_redis_for_replica(
         {"private_host": host, "redis_port": redis_port}
     )
@@ -154,8 +159,8 @@ def replica_env(
         # The replica builds its ID from these, as `replica_id` was built.
         replica_identity.AGENT_ENV: agent_spec["name"],
         replica_identity.UID_ENV: replica_uid,
-        "CANYONOS_REDIS_HOST": redis_host,
-        "CANYONOS_REDIS_PORT": str(redis_port),
+        REDIS_HOST_ENV: redis_host,
+        REDIS_PORT_ENV: str(redis_port),
         **(
             {
                 "CANYONOS_BUDGET_REDIS": f"{private_ip_for_other_machines(controller)}:"
@@ -244,7 +249,7 @@ def start_redis(controller, host, user):
     if _is_local_host(host):
         return
     name = redis_container_name(host)
-    redis_port = controller.redis_ports.get(host, 6379)
+    redis_port = controller.redis_ports.get(host, DEFAULT_REDIS_PORT)
     machine_redis = controller.machine_redis_for_replica(
         {"private_host": host, "redis_port": redis_port}
     )
@@ -402,9 +407,9 @@ def start_metrics_collector(controller, host, user, image, redis_port, wants_gpu
         cmd += [
             # With --network=host, the machine's published Redis port is on loopback.
             "-e",
-            "CANYONOS_REDIS_HOST=localhost",
+            f"{REDIS_HOST_ENV}=localhost",
             "-e",
-            f"CANYONOS_REDIS_PORT={redis_port}",
+            f"{REDIS_PORT_ENV}={redis_port}",
             "-e",
             f"CANYONOS_METRICS_KEY={machine_metrics_key(host)}",
             "-e",

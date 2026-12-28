@@ -16,6 +16,7 @@ from canyonos_core.kubernetes.api import (
     pod_machine_rows,
 )
 from canyonos_core.kubernetes.names import agent_object_name, resource_name
+from canyonos_shared.redis_address import REDIS_HOST_ENV, default_redis_port
 
 logger = logging.getLogger(__name__)
 
@@ -49,13 +50,13 @@ class KubernetesOrchestrator:
     def start_support_services(self):
         """Use the project's Redis, which the operator runs and names in
         CANYONOS_REDIS_HOST / CANYONOS_REDIS_PORT."""
-        host = os.environ.get("CANYONOS_REDIS_HOST")
+        host = os.environ.get(REDIS_HOST_ENV)
         if not host:
             raise RuntimeError(
-                "CANYONOS_REDIS_HOST is unset: on Kubernetes the operator names the "
+                f"{REDIS_HOST_ENV} is unset: on Kubernetes the operator names the "
                 "project's Redis."
             )
-        port = int(os.environ.get("CANYONOS_REDIS_PORT") or 6379)
+        port = default_redis_port()
         self.gc.redis = RedisClient(host=host, port=port)
 
     def register_background_processes(self, supervisor):

@@ -33,7 +33,6 @@ from canyonos.api import (
 )
 from canyonos.auth import API_KEY_HASH_ENV, hash_api_key
 from canyonos.constants import (
-    DEFAULT_REDIS_PORT,
     deployment_config_path,
     existing_config_path,
     local_redis_port,
@@ -48,16 +47,17 @@ from canyonos.stack import (
 )
 from canyonos.env import VERSION
 from canyonos.errors import CommandError
-from canyonos.init import (
-    DATABASE_URL_ENV,
-    REDIS_HOST_ENV,
-    REDIS_PORT_ENV,
-)
+from canyonos.init import DATABASE_URL_ENV
 from canyonos.os_support import make_private_dir, spawn_detached, write_private_file
 from canyonos.routers import tell_routers
 from canyonos.targets import delete_each
 from canyonos_shared import docker_names
 from canyonos_shared.port_utils import claim_ports
+from canyonos_shared.redis_address import (
+    DEFAULT_REDIS_PORT,
+    REDIS_HOST_ENV,
+    REDIS_PORT_ENV,
+)
 from canyonos_shared.redis_users import PASSWORD_ENV
 
 VENV_DIR = Path.home() / ".canyonos" / "venv"
@@ -166,7 +166,7 @@ def _ensure_api():
         "API_URL": f"http://127.0.0.1:{port}",
         "CANYONOS_TARGET": "venv",
         "DOCKER_SOCKET": "",
-        "CANYONOS_REDIS_HOST": "127.0.0.1",
+        REDIS_HOST_ENV: "127.0.0.1",
         "CANYONOS_WORKSPACE_DIR": str(WORKSPACE_DIR),
         "CANYONOS_CORE_PYTHON": core_python,
         DATABASE_URL_ENV: os.environ.get(DATABASE_URL_ENV) or str(DATABASE_DIR),

@@ -29,8 +29,8 @@ _SESSION.mount("http://", _ADAPTER)
 DROP_REQUEST_HEADERS = {
     "connection",
     "keep-alive",
-    "gateway-authenticate",
-    "gateway-authorization",
+    "proxy-authenticate",
+    "proxy-authorization",
     "te",
     "trailers",
     "transfer-encoding",

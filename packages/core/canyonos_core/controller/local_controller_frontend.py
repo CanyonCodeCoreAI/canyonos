@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 
 import local_controller_pb2
 import local_controller_pb2_grpc
+from canyonos_shared.redis_address import default_redis_host, default_redis_port
 
 try:
     from canyonos_core.controller.utils.redis_client import (
@@ -111,8 +112,8 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
         self.request_queue = queue.Queue()
         self.my_address = my_address
         self.started_at = started_at
-        redis_host = os.environ.get("CANYONOS_REDIS_HOST", "localhost")
-        redis_port = int(os.environ.get("CANYONOS_REDIS_PORT", 6379))
+        redis_host = default_redis_host()
+        redis_port = default_redis_port()
         try:
             from canyonos_core.controller.utils.redis_client import RedisClient
         except ImportError:

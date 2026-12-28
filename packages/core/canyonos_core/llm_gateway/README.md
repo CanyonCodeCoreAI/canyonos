@@ -86,6 +86,8 @@ boto3.client("bedrock-runtime").invoke_model(
 | `OPENAI_UPSTREAM_URL` | unset | send calls addressed to OpenAI (`api.openai.com`) here instead, such as a test's stand-in |
 | `OPENROUTER_UPSTREAM_URL` | unset | send calls addressed to OpenRouter here instead, such as a test's stand-in |
 | `CANYONOS_MODEL_URL` | unset | the CanyonOS model passthrough the workflow calls; calls to its host under its path are read like a known LLM host's, priced as Baseten, and get the workflow attribution headers |
+| `CANYONOS_UPSTREAM_PROXY` | unset | an http:// or https:// proxy, with user:password@ when it needs them, that the gateway's own calls and every connection its proxy makes leave through |
+| `CANYONOS_CA_FILE` | unset | a PEM file of certificate authorities, relative to the workflow root, added to the bundle the proxy writes and to the roots it checks hosts against |
 
 ## Telemetry & Metrics
 

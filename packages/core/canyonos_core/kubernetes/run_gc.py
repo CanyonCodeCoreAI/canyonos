@@ -19,6 +19,7 @@ from canyonos_core.controller.orchestrator import TARGET_ENV
 from canyonos_core.controller.utils.redis_client import RedisClient
 from canyonos_core.controller.utils.redis_utils import _wait_for_redis
 from canyonos_core.schema import DEPLOYMENT_CONFIG
+from canyonos_shared.redis_address import REDIS_HOST_ENV, default_redis_port
 
 logger = logging.getLogger(__name__)
 
@@ -104,10 +105,10 @@ def run(config_path):
         raise SystemExit(
             f"run-gc runs the Global Controller on Kubernetes; set {TARGET_ENV}=kubernetes."
         )
-    redis_host = os.environ.get("CANYONOS_REDIS_HOST")
+    redis_host = os.environ.get(REDIS_HOST_ENV)
     if not redis_host:
         raise SystemExit(
-            "CANYONOS_REDIS_HOST is unset: the operator names the project's Redis there."
+            f"{REDIS_HOST_ENV} is unset: the operator names the project's Redis there."
         )
 
     # Alive while this process answers: a Global Controller that crashes exits.
@@ -127,7 +128,7 @@ def run(config_path):
     except RuntimeError as e:
         _exit_with(e)
 
-    wait_for_redis(redis_host, int(os.environ.get("CANYONOS_REDIS_PORT") or 6379))
+    wait_for_redis(redis_host, default_redis_port())
 
     from canyonos_core.controller.global_controller import GlobalController
 

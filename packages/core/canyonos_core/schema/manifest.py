@@ -27,6 +27,7 @@ from canyonos_core.reconciler.providers.shared_utils.resource_limits import (
     DEFAULT_CPU,
     DEFAULT_MEMORY_MB,
 )
+from canyonos_shared.redis_address import DEFAULT_REDIS_PORT
 from canyonos_shared.targets import TARGETS, default_target
 from canyonos_shared.workflow_files import DEPLOYMENT_CONFIG
 from canyonos_core.schema._checks import (
@@ -177,7 +178,7 @@ class RedisSpec:
     """The `redis` section: where the workflow group's Redis runs."""
 
     host: str = "localhost"
-    port: int = 6379
+    port: int = DEFAULT_REDIS_PORT
     db: int = 0
 
 
@@ -1140,6 +1141,6 @@ def _redis(collector, node):
         return RedisSpec()
     return RedisSpec(
         host=_string(collector, block, "host", "redis", "localhost") or "localhost",
-        port=_port(collector, block, "port", "redis", 6379),
+        port=_port(collector, block, "port", "redis", DEFAULT_REDIS_PORT),
         db=_integer(collector, block, "db", "redis", 0, 0),
     )

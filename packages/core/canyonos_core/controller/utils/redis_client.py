@@ -532,7 +532,7 @@ def write_unless_locked(
 
 
 class RedisClient(object):
-    def __init__(self, host="localhost", port=6379, db=0, timeout=None, patient=False):
+    def __init__(self, host, port, db=0, timeout=None, patient=False):
         """A `patient` client waits out a Redis outage of up to OUTAGE_WAIT_SECONDS: use
         it for work a caller waits on. With `timeout` seconds instead, a command that
         cannot connect or answer within it fails at once, with no retry."""

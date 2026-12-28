@@ -25,6 +25,7 @@ from canyonos_core.schema._checks import (
     _string,
     _string_mapping,
 )
+from canyonos_shared.redis_address import DEFAULT_REDIS_PORT
 
 SECTION = "kubernetes"
 KEYS = frozenset(
@@ -75,7 +76,7 @@ class KubernetesRedis:
     storage: str = "1Gi"
     storage_class: str | None = None
     host: str | None = None
-    port: int = 6379
+    port: int = DEFAULT_REDIS_PORT
     tls: bool = False
     password_secret: str | None = None
 
@@ -144,7 +145,7 @@ def _redis(collector, block):
         ),
         storage_class=_string(collector, node, "storage_class", prefix),
         host=host,
-        port=_port(collector, node, "port", prefix, 6379),
+        port=_port(collector, node, "port", prefix, DEFAULT_REDIS_PORT),
         tls=_boolean(collector, node, "tls", prefix, False),
         password_secret=_string(collector, node, "password_secret", prefix),
     )

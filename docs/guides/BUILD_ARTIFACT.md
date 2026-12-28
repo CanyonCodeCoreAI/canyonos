@@ -107,9 +107,12 @@ copies the one beside the `workflow_group.yaml` it starts from, readable only by
 Before it builds anything, `canyonos deploy` warns about keys that `.env.example` in the
 root lists but `.env` leaves out or empty.
 
-Don't put the Bedrock endpoint URL or the proxy variables in `.env`: CanyonOS sets those
-on every replica, and its values win over the file. See
-[LLM Gateway](LLM_GATEWAY.md#what-goes-in-env).
+Don't put the Bedrock endpoint URL or the proxy variables in `.env`: CanyonOS sets the
+Bedrock endpoint on every replica, over the file's, and leaves the proxy variables
+(`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` and `ALL_PROXY`, in any case) out of what it
+hands the replicas. See [LLM Gateway](LLM_GATEWAY.md#what-goes-in-env). A company
+proxy and its certificate authority have their own lines; see
+[Behind a company network](LLM_GATEWAY.md#behind-a-company-network).
 
 Hidden files such as `.env` never reach an image. Never put any other secret in the
 root: the copy would bake it into every image. The copy does drop PEM private keys and

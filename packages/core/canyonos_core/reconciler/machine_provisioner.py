@@ -18,6 +18,7 @@ from canyonos_core.controller.utils.container_names import COLLECTOR_IMAGE
 from canyonos_core.controller.orchestrator import runtime
 from canyonos_core.reconciler import providers, replicas, state
 from canyonos_core.reconciler.parallel import run_in_parallel
+from canyonos_shared.redis_address import DEFAULT_REDIS_PORT
 
 logger = logging.getLogger(__name__)
 
@@ -243,7 +244,7 @@ class MachineProvisioner(object):
             host,
             machine.get("user"),
             COLLECTOR_IMAGE,
-            self.controller.redis_ports.get(host, 6379),
+            self.controller.redis_ports.get(host, DEFAULT_REDIS_PORT),
             wants_gpu,
         )
 

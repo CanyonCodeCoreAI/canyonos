@@ -119,6 +119,11 @@ PAIRS = [
      f"{API}/workflow-groups/workflow-groups.apply.ts", "WORKFLOW_GROUP_CONFIG"),
     (f"{SHARED}/workflow_files.py", "DEPLOYMENT_CONFIG",
      f"{API}/workflow-groups/workflow-groups.kubernetes.ts", "WORKFLOW_GROUP_CONFIG"),
+    # Where the API finds the Redis it reads at start, which the CLI sets on venv.
+    *(
+        (f"{SHARED}/redis_address.py", name, f"{API}/core/env.ts", name)
+        for name in ("REDIS_HOST_ENV", "REDIS_PORT_ENV", "DEFAULT_REDIS_PORT")
+    ),
     # What the operator hands core's pods, and the Redis keys it writes for them.
     (f"{SHARED}/auth.py", "API_KEY_HASH_ENV", f"{OPERATOR}/builders/auth.go", "EnvAPIKeyHash"),
     (f"{SHARED}/internal_tls.py", "CA_CERT_ENV", f"{OPERATOR}/builders/tls.go", "envTLSCACert"),
@@ -130,8 +135,12 @@ PAIRS = [
     (f"{SHARED}/routing.py", "AGENTS_SET_KEY", f"{OPERATOR}/redisstate/redisstate.go", "AgentsKey"),
     (f"{SHARED}/routing.py", "ROUTING_UP_KEY", f"{OPERATOR}/redisstate/redisstate.go", "UpKey"),
     (f"{SHARED}/docker_names.py", "DOCKER_PROJECT_ENV", f"{OPERATOR}/builders/build.go", "envDockerProject"),
+    (f"{SHARED}/redis_address.py", "REDIS_HOST_ENV", f"{OPERATOR}/builders/gc.go", "envRedisHost"),
+    (f"{SHARED}/redis_address.py", "REDIS_PORT_ENV", f"{OPERATOR}/builders/gc.go", "envRedisPort"),
+    (f"{SHARED}/redis_address.py", "DEFAULT_REDIS_PORT", f"{OPERATOR}/builders/redis.go", "RedisPort"),
     (f"{SHARED}/redis_users.py", "USERNAME_ENV", f"{OPERATOR}/builders/gc.go", "envRedisUsername"),
     (f"{SHARED}/redis_users.py", "PASSWORD_ENV", f"{OPERATOR}/builders/gc.go", "envRedisPassword"),
+    (f"{CORE}/controller/utils/internal_tls.py", "REDIS_TLS_ENV", f"{OPERATOR}/builders/gc.go", "envRedisTLS"),
     (f"{CORE}/controller/utils/container_names.py", "CONTAINER_PORT",
      f"{OPERATOR}/redisstate/redisstate.go", "ReplicaPort"),
     # The Redis users the Docker target and the operator both have, and where the

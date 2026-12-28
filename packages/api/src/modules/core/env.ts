@@ -61,9 +61,14 @@ export function resolveRedisPasswordKey(
   return key;
 }
 
+// canyonos_shared/redis_address.py's, which `bun run copied-values:check` checks these against.
+const REDIS_HOST_ENV = 'CANYONOS_REDIS_HOST';
+const REDIS_PORT_ENV = 'CANYONOS_REDIS_PORT';
+const DEFAULT_REDIS_PORT = 6379;
+
 const canyonos = {
-  redisHost: env.CANYONOS_REDIS_HOST ?? 'host.docker.internal',
-  redisPort: parseInteger(env.CANYONOS_REDIS_PORT, 6379),
+  redisHost: env[REDIS_HOST_ENV] ?? 'host.docker.internal',
+  redisPort: parseInteger(env[REDIS_PORT_ENV], DEFAULT_REDIS_PORT),
   redisPasswordKey: resolveRedisPasswordKey(env.REDIS_PASSWORD_ENCRYPTION_KEY, environment),
   // Kubernetes: the workflows (and their Redis) the operator lists for this API.
   workflowsFile: env.CANYONOS_PROJECTS_FILE ?? null,

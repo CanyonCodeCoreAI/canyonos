@@ -74,9 +74,20 @@ The agent is never told about the gateway. The container's environment sends its
 1. Whatever launches the replica sets the variables: `llm_gateway_env.py` on Docker and EC2, `agent.go` in the operator.
 2. `AWS_ENDPOINT_URL_BEDROCK_RUNTIME` points at `http://127.0.0.1:8081/bedrock`, so boto3 sends Bedrock calls straight to the gateway.
 3. `HTTP_PROXY` and `HTTPS_PROXY` point at `http://127.0.0.1:8082`, so every other HTTP(S) call goes to the proxy. They are uppercase only, so gRPC between controllers skips it.
-4. `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE` and `AWS_CA_BUNDLE` point at a bundle the proxy writes: system roots plus its own CA. Clients then trust the proxy's certificates.
+4. `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE` and `AWS_CA_BUNDLE` point at a bundle the proxy writes: certifi's roots, the certificates in the PEM file `CANYONOS_CA_FILE` names, if any, and its own CA. Clients then trust the proxy's certificates. The proxy checks the hosts it decrypts against the same roots, without its own CA (`roots.pem` beside the bundle).
 5. The proxy decrypts only hosts in `LLM_HOSTS`, which includes the host of `CANYONOS_MODEL_URL` when the container sets it. A `POST` to an OpenAI-format or Anthropic path with a string `model` in its JSON body goes to the gateway. Everything else goes to its host unchanged.
 6. `NO_PROXY` keeps localhost and the cloud metadata addresses direct, so boto3 still gets its credentials.
+7. None of the proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `ALL_PROXY`, in any case) reaches a replica from `.env`: `env_file.workflow_env_file_args` hands Docker and EC2 a copy without them, and venv and the Kubernetes Secret leave them out (`env_file.is_proxy_variable`). Most clients read the lowercase ones before the uppercase ones CanyonOS sets.
+
+### Through a company proxy
+
+`CANYONOS_UPSTREAM_PROXY`, from the workflow's `.env`, names a proxy the gateway's traffic leaves through:
+
+- The gateway sets `HTTP_PROXY` and `HTTPS_PROXY` in its own process to it, before it makes its provider clients, so its calls to providers, Bedrock and the workflow's router go through it. The Local Controller removed the ones naming the gateway's own proxy from the gateway's environment.
+- mitmproxy runs in `upstream:` mode, so every connection it makes goes through it: a `CONNECT` for HTTPS, absolute-form for plain HTTP. Credentials in the URL become `upstream_auth`.
+- A call the proxy hands the gateway gets a new, direct connection to `127.0.0.1:8081`, in origin form and without `Proxy-Authorization`; the client's next call on the same connection still goes upstream.
+
+Agents never see the upstream proxy in their proxy variables, so every call still passes the gateway first. There is no list of hosts that skip it.
 
 Calls that miss all of this reach the provider directly. The user guide lists them in [Code that bypasses the gateway](../guides/LLM_GATEWAY.md#code-that-bypasses-the-gateway).
 

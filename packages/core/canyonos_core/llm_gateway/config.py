@@ -12,6 +12,8 @@ import os
 from dataclasses import dataclass
 from typing import Optional
 
+from canyonos_shared.redis_address import default_redis_host, default_redis_port
+
 
 @dataclass
 class Config:
@@ -50,8 +52,8 @@ class Config:
                 "BEDROCK_UPSTREAM_URL",
                 f"https://bedrock-runtime.{region}.amazonaws.com",
             ),
-            redis_host=os.getenv("CANYONOS_REDIS_HOST", "localhost"),
-            redis_port=int(os.getenv("CANYONOS_REDIS_PORT", "6379")),
+            redis_host=default_redis_host(),
+            redis_port=default_redis_port(),
             budget_redis=os.getenv("CANYONOS_BUDGET_REDIS"),
             openai_upstream_url=os.getenv("OPENAI_UPSTREAM_URL", "").rstrip("/"),
             openrouter_upstream_url=os.getenv("OPENROUTER_UPSTREAM_URL", "").rstrip(

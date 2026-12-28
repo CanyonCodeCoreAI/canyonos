@@ -25,7 +25,7 @@ from canyonos_core.controller.utils.container_names import (
     redis_container_name,
     workspace_volume_name,
 )
-from canyonos_core.controller.utils.env_file import env_file_args
+from canyonos_core.controller.utils.env_file import workflow_env_file_args
 from canyonos_shared.port_utils import is_port_conflict
 from canyonos_core.llm_gateway.hooks import GATEWAY_PORT, PROXY_CA_BUNDLE, PROXY_PORT
 from canyonos_core.reconciler import providers
@@ -261,8 +261,8 @@ def _publish_args(bind_ip, host_port, container_port):
 @contextmanager
 def _image_args(controller, agent_spec, image, host, user):
     """Yield the trailing `docker run` args: the agent's own image and its workflow's
-    `.env`, whose lines never override the -e flags before it."""
-    with env_file_args(
+    `.env`, less its proxy variables, whose lines never override the -e flags before it."""
+    with workflow_env_file_args(
         controller,
         controller.env_file_of(agent_spec),
         host,

@@ -15,6 +15,11 @@ from canyonos_core.controller.utils.config_specs import read_config_specs
 from canyonos_core.controller.utils.redis_client import RedisClient, hide_password
 from canyonos_core.reconciler import providers
 from canyonos_core.schema import CONFIG_PATH, load_deployment_config
+from canyonos_shared.redis_address import (
+    DEFAULT_REDIS_PORT,
+    default_redis_host,
+    default_redis_port,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -85,16 +90,10 @@ def run_on_machine(config, cmd, host, user=None):
         raise RuntimeError(f"Could not run command on {host}: {e}") from None
 
 
-def default_redis_port():
-    """This machine's Redis port when the config sets none: the one `canyonos deploy`
-    picked, or 6379. Read when a connection is made, never on import."""
-    return int(os.environ.get("CANYONOS_REDIS_PORT") or 6379)
-
-
 def _redis_connect_host(host):
     """Host to open a Redis connection to from this process."""
     if _is_local_host(host):
-        return os.environ.get("CANYONOS_REDIS_HOST", "localhost")
+        return default_redis_host()
     return host
 
 
@@ -213,7 +212,7 @@ class ControllerContext(object):
         if host in self.machine_redis:
             return self.machine_redis[host]
 
-        port = int(replica.get("redis_port") or 6379)
+        port = int(replica.get("redis_port") or DEFAULT_REDIS_PORT)
         client = RedisClient(host=_redis_connect_host(host), port=port)
         self.machine_redis[host] = client
         return client

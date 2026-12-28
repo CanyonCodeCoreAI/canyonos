@@ -405,6 +405,11 @@ CanyonOS also sets these on each replica with `-e`, and they win over `.env`:
 | `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `AWS_CA_BUNDLE` | Trust the gateway's certificates                           |
 | `AWS_ENDPOINT_URL_BEDROCK_RUNTIME`                     | Send boto3 Bedrock calls to the gateway                    |
 
+The lowercase `http_proxy`, `https_proxy` and `no_proxy`, and `ALL_PROXY` in any case,
+never reach a replica from `.env`, as most clients would read them first. A company
+proxy and its certificate authority go in `CANYONOS_UPSTREAM_PROXY` and
+`CANYONOS_CA_FILE`; see [Behind a company network](LLM_GATEWAY.md#behind-a-company-network).
+
 A Redis client in your code that defaults to `localhost` reaches the container's own
 loopback, not the workflow group's Redis. Build it from `CANYONOS_REDIS_HOST`,
 `CANYONOS_REDIS_PORT`, `CANYONOS_REDIS_USERNAME` (redis-py's `username`) and

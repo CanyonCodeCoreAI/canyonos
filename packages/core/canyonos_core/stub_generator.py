@@ -870,6 +870,7 @@ CMD ["python", "canyonos_replica_output.py", "local_controller.py", "--port", "{
         f.write(dockerfile)
 
     # A toy bundle runs this on the base image; it installs each package set once.
+    # The install runs before the gateway is up, so without its proxy, and through CANYONOS_UPSTREAM_PROXY when set.
     if agent_name not in entrypoints:
         install = _app_install_command(
             overrides, requirements or [], '--python "$env/app/bin/python"'
@@ -885,6 +886,7 @@ env={TOY_PACKAGES_DIR}/envs/{key}
 mkdir -p {TOY_PACKAGES_DIR}/envs
 (
 unset {" ".join(_llm_gateway_env_vars())}
+[ -z "$CANYONOS_UPSTREAM_PROXY" ] || export HTTP_PROXY="$CANYONOS_UPSTREAM_PROXY" HTTPS_PROXY="$CANYONOS_UPSTREAM_PROXY"
 (
 flock 9
 if [ ! -f "$env/done" ]; then

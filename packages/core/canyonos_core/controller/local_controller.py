@@ -150,6 +150,12 @@ from canyonos_shared.failure_codes import (
     SEND_FAILED,
     UNKNOWN_METHOD,
 )
+from canyonos_shared.redis_address import (
+    REDIS_HOST_ENV,
+    REDIS_PORT_ENV,
+    default_redis_host,
+    default_redis_port,
+)
 from canyonos_shared.routing import (
     ROUTING_ADDRESSES_KEY,
     ROUTING_REPLICAS_KEY,
@@ -359,8 +365,8 @@ class LocalController(object):
 
         self._my_address = f"{self.agent_host}:{self.public_port}"
 
-        redis_host = os.environ.get("CANYONOS_REDIS_HOST", "localhost")
-        redis_port = int(os.environ.get("CANYONOS_REDIS_PORT", 6379))
+        redis_host = default_redis_host()
+        redis_port = default_redis_port()
         self.redis = RedisClient(host=redis_host, port=redis_port, patient=True)
         # The main machine's Redis, where the CanyonOS API reads outcomes and questions.
         main_address = os.environ.get("CANYONOS_BUDGET_REDIS")
@@ -673,15 +679,16 @@ class LocalController(object):
                     ) from e
 
         gateway_env = os.environ.copy()
-        # The gateway's own calls to providers must not loop back through its proxy.
+        # The gateway's own calls to providers must not loop back through its proxy; they
+        # go out directly, or through CANYONOS_UPSTREAM_PROXY (llm_gateway/__main__.py).
         gateway_env.pop("HTTP_PROXY", None)
         gateway_env.pop("HTTPS_PROXY", None)
         gateway_env.update(
             {
                 "GATEWAY_HOST": "127.0.0.1",
                 "GATEWAY_PORT": str(GATEWAY_PORT),
-                "CANYONOS_REDIS_HOST": redis_host,
-                "CANYONOS_REDIS_PORT": str(redis_port),
+                REDIS_HOST_ENV: redis_host,
+                REDIS_PORT_ENV: str(redis_port),
             }
         )
         # The image gives the gateway its own venv so its packages never share versions with the agent's.

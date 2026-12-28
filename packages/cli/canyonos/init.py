@@ -25,7 +25,6 @@ from canyonos import (
     ui,
 )
 from canyonos.constants import (
-    DEFAULT_REDIS_PORT,
     dashboard_port,
     deployment_config_path,
     existing_config_path,
@@ -46,12 +45,15 @@ from canyonos.docker_cmd import (
 )
 from canyonos.errors import CommandError
 from canyonos_shared import docker_names, redis_users
+from canyonos_shared.redis_address import (
+    DEFAULT_REDIS_PORT,
+    REDIS_HOST_ENV,
+    REDIS_PORT_ENV,
+)
 
 
 # `env.PROD_CORE_IMAGE`, unless a developer points it at their checkout's build.
 GC_IMAGE = env.core_image
-REDIS_HOST_ENV = "CANYONOS_REDIS_HOST"
-REDIS_PORT_ENV = "CANYONOS_REDIS_PORT"
 # The CanyonOS API's database, where the Global Controller writes metrics, spans and
 # logs. Always set, empty for none, so the workflow group's `.env`, which it loads
 # without overriding, never fills it with a URL meant for workflow code.

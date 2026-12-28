@@ -10,11 +10,11 @@ import sys
 import threading
 import time
 
-from canyonos_core.controller.controller_context import default_redis_port
 from canyonos_core.controller.orchestrator import runtime
 from canyonos_core.controller.utils.container_names import redis_container_name
 from canyonos_core.machine_metrics_poller.poller import MachineMetricsPoller
 from canyonos_core.reconciler import reconciler, replicas, state
+from canyonos_shared.redis_address import default_redis_port
 
 logger = logging.getLogger(__name__)
 

@@ -21,6 +21,8 @@ except ImportError:
 
 import psutil
 
+from canyonos_shared.redis_address import default_redis_host, default_redis_port
+
 logger = logging.getLogger("machine_metrics")
 
 DEFAULT_POLL_INTERVAL = 1.0
@@ -205,12 +207,10 @@ def main():
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
-    redis_host = os.environ.get("CANYONOS_REDIS_HOST", "localhost")
-    redis_port = int(os.environ.get("CANYONOS_REDIS_PORT", 6379))
     interval = float(os.environ.get("CANYONOS_POLL_INTERVAL", DEFAULT_POLL_INTERVAL))
 
     poller = MachineMetricsPoller(
-        RedisClient(host=redis_host, port=redis_port),
+        RedisClient(host=default_redis_host(), port=default_redis_port()),
         _metrics_key_from_env(),
         interval,
     )

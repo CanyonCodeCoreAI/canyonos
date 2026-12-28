@@ -13,7 +13,6 @@ import yaml
 
 from canyonos_core.controller.controller_context import (
     _redis_connect_host,
-    default_redis_port,
     list_replicas,
     run_on_machine,
 )
@@ -29,6 +28,7 @@ from canyonos_core.schema import (
     read_config,
 )
 from canyonos_core.workspace_jobs import CommandError
+from canyonos_shared.redis_address import default_redis_port
 
 _READ_ERRORS = (OSError, yaml.YAMLError, redis.RedisError)
 # argparse already exits 2 for a malformed command line.

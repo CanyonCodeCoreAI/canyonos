@@ -26,6 +26,8 @@ const (
 	// RedisComponent is the app.kubernetes.io/name label of the project's Redis
 	// objects and pod, named RedisName.
 	RedisComponent = "canyonos-redis"
+	// RedisPort is canyonos_shared's DEFAULT_REDIS_PORT, which `bun run copied-values:check`
+	// checks it against.
 	RedisPort      = 6379
 	RedisImage     = "redis:7.4-alpine"
 	RedisConfigKey = "redis.conf"

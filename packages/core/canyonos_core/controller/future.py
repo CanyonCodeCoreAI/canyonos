@@ -51,6 +51,7 @@ from canyonos_shared.failure_codes import (
     REPLICA_REMOVED_ERROR,
     SEND_FAILED,
 )
+from canyonos_shared.redis_address import default_redis_host, default_redis_port
 
 try:
     from canyonos_core.controller import governance
@@ -401,8 +402,8 @@ class Future(object):
     result is in Redis. Pass it to another agent call and that call waits for it."""
 
     redis = RedisClient(
-        host=os.environ.get("CANYONOS_REDIS_HOST", "localhost"),
-        port=int(os.environ.get("CANYONOS_REDIS_PORT", 6379)),
+        host=default_redis_host(),
+        port=default_redis_port(),
         patient=True,
     )
 
@@ -753,8 +754,8 @@ def _reset_after_fork():
     # A channel or Redis lock copied mid-use from the parent can deadlock the child.
     Future._stub = None
     Future.redis = RedisClient(
-        host=os.environ.get("CANYONOS_REDIS_HOST", "localhost"),
-        port=int(os.environ.get("CANYONOS_REDIS_PORT", 6379)),
+        host=default_redis_host(),
+        port=default_redis_port(),
         patient=True,
     )
 

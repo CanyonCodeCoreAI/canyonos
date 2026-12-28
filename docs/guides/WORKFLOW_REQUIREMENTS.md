@@ -177,9 +177,10 @@ Calendar, Serper or Tavily. For each one:
 
 Don't commit real credentials.
 
-Calls to outside services leave through the gateway's proxy, so a network that only
-allows traffic through a company proxy doesn't work; see
-[Network limits](LLM_GATEWAY.md#network-limits).
+Calls to outside services leave through the gateway's proxy. On a network that only
+allows traffic through a company proxy, or that inspects TLS, name the proxy and its
+certificate authority in `.env`; see
+[Behind a company network](LLM_GATEWAY.md#behind-a-company-network).
 
 An app that searches or processes documents must also make its data available: include
 a small test dataset, or document how production data is mounted.

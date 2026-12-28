@@ -13,6 +13,8 @@ import sys
 import threading
 import time
 
+from canyonos_shared.redis_address import default_redis_host, default_redis_port
+
 try:
     from canyonos_core.controller.utils import replica_identity
     from canyonos_core.controller.utils.redis_client import (
@@ -180,8 +182,8 @@ def main(argv):
         supervise(
             replica_id,
             command,
-            os.environ.get("CANYONOS_REDIS_HOST", "localhost"),
-            int(os.environ.get("CANYONOS_REDIS_PORT", 6379)),
+            default_redis_host(),
+            default_redis_port(),
         )
     )
 

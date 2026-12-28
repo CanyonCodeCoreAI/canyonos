@@ -196,7 +196,9 @@ known hosts listed under [Model prices](#model-prices) and the host of
 
 For those known hosts, the proxy answers with its own certificates, signed by a
 certificate authority it creates when the container starts. `SSL_CERT_FILE`,
-`REQUESTS_CA_BUNDLE` and `AWS_CA_BUNDLE` point clients at a file that trusts it.
+`REQUESTS_CA_BUNDLE` and `AWS_CA_BUNDLE` point clients at a file that trusts it, the
+public certificate authorities and any `CANYONOS_CA_FILE` names; see
+[Behind a company network](#behind-a-company-network).
 
 **Bedrock calls** reach the gateway through `AWS_ENDPOINT_URL_BEDROCK_RUNTIME`, which
 CanyonOS sets to `http://127.0.0.1:8081/bedrock` on every container. boto3 reads it, and
@@ -215,6 +217,42 @@ they arrive.
 | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | OpenAI-format and Anthropic | Your code's own key. The gateway passes `Authorization` and `x-api-key` through unchanged, so put the provider's key (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `BASETEN_API_KEY`, ...) wherever your code reads it from.                                                                                            |
 | Bedrock                     | The gateway's: it uses the usual AWS credentials from the container environment, which reach the container through the workflow's `.env`. `botocore` signs requests even when the endpoint is overridden, so a caller may need placeholder AWS credentials; the gateway re-issues the call upstream with its own.  |
+
+## Behind a company network
+
+Two lines in the workflow's `.env` let its agents work on a network that inspects TLS
+or lets traffic out only through a company proxy:
+
+```bash
+CANYONOS_CA_FILE=certs/company-ca.pem
+CANYONOS_UPSTREAM_PROXY=http://user:password@proxy.example.com:3128
+```
+
+| Variable                  | What it does                                                                                                                                                                                                                                                                                                                                                                  |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CANYONOS_CA_FILE`        | A PEM file of one or more certificate authorities, such as the one your company's proxy signs with. A relative path is from the workflow root, so put the file in the workflow, outside its root `config/` folder and any hidden folder, and it reaches the image. Its certificates are added to the bundle the gateway writes, beside the public ones and the gateway's own. |
+| `CANYONOS_UPSTREAM_PROXY` | An `http://` or `https://` proxy, with `user:password@` when it needs them. The gateway sends its own calls through it, and its proxy every call it passes on. With `deploy_mode: toy` on Docker, the replica's package install goes through it too.                                                                                                                          |
+
+The certificates in `CANYONOS_CA_FILE` are trusted by the agent's clients, through
+`SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE` and `AWS_CA_BUNDLE`, by the gateway's own calls
+and by its proxy. They never replace the gateway's certificate authority, so model calls
+are still caught. A file that is missing or holds no PEM certificate stops the replica,
+with the reason in its log.
+
+With `CANYONOS_UPSTREAM_PROXY` set, the gateway stays the only way out: agents still
+send their calls to the gateway's proxy, and only the gateway talks to yours. Every
+call it sends leaves through your proxy, calls to internal hosts and to the workflow's
+[router](WORKFLOW_CONFIG.md#router) included; only `127.0.0.1`, `localhost` and the
+cloud metadata addresses are reached directly. Calls between agents and to the
+workflow group's Redis don't use HTTP proxies.
+
+Don't set `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` or `ALL_PROXY`, in any case, in
+`.env`: CanyonOS leaves them out of what it hands the replicas, as they would send calls
+around the gateway. On Kubernetes, that is true of the Secret CanyonOS makes from
+`.env`; a Secret you name yourself with `envSecret` reaches the agents as it is, so
+leave them out of it.
+
+Both lines are read when a replica starts, so a change takes a redeploy.
 
 ## Code that bypasses the gateway
 
@@ -269,9 +307,10 @@ Every HTTP(S) call from an agent container, except to `127.0.0.1`, `localhost` a
 cloud metadata addresses, goes through the gateway's proxy on `127.0.0.1:8082`. That
 means:
 
-- Company proxies aren't supported. CanyonOS sets `HTTPS_PROXY` itself, so a proxy in
-  your `.env` is ignored and calls go out directly. On a network that only allows
-  traffic through a company proxy, every call fails.
+- A company proxy goes in `CANYONOS_UPSTREAM_PROXY`, not in the proxy variables; see
+  [Behind a company network](#behind-a-company-network). With it set, every call the
+  gateway sends goes through that proxy, internal hosts included: there is no list of
+  hosts to reach directly.
 - Clients that skip the proxy or pin certificates aren't recorded or fail; see
   [Code that bypasses the gateway](#code-that-bypasses-the-gateway).
 - HTTPS LLM calls to a host the proxy doesn't know, such as a self-hosted vLLM behind

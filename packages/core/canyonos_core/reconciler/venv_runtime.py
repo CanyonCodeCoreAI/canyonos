@@ -15,6 +15,7 @@ from canyonos_core.controller.controller_context import _is_local_host
 from canyonos_core.controller.utils import internal_ca
 from canyonos_shared.config_env import read_dotenv
 from canyonos_core.controller.utils.container_names import container_name, docker_name
+from canyonos_core.controller.utils.env_file import is_proxy_variable
 from canyonos_core.controller.utils.redis_client import PASSWORD_ENV
 from canyonos_core.llm_gateway.hooks import GATEWAY_PORT, PROXY_PORT
 from canyonos_core.reconciler.providers.shared_utils.resource_limits import (
@@ -103,7 +104,11 @@ def launch(
         controller.workspace, "docker_container", docker_name(agent_name)
     )
     env_file = controller.env_file_of(agent_spec)
-    workflow_env = read_dotenv(env_file) if env_file else {}
+    workflow_env = {
+        name: value
+        for name, value in (read_dotenv(env_file) if env_file else {}).items()
+        if not is_proxy_variable(name)
+    }
     with open(os.path.join(cwd, BUNDLE_ENV_FILE)) as f:
         bundle_env = json.load(f)
     command = [

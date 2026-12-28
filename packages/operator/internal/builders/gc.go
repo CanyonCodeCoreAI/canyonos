@@ -33,11 +33,17 @@ const (
 
 	gcConfigPath = "/etc/canyonos/config"
 	apiGroup     = "canyonos.canyoncode.ai"
+	// envRedisHost and envRedisPort hold the address of the project's Redis: canyonos_shared's
+	// REDIS_HOST_ENV and REDIS_PORT_ENV, which `bun run copied-values:check` checks them against.
+	envRedisHost = "CANYONOS_REDIS_HOST"
+	envRedisPort = "CANYONOS_REDIS_PORT"
 	// envRedisUsername names the Redis user core logs in as: canyonos_shared's
 	// USERNAME_ENV, which `bun run copied-values:check` checks it against.
 	envRedisUsername = "CANYONOS_REDIS_USERNAME"
 	// envRedisPassword holds its password: canyonos_shared's PASSWORD_ENV, checked the same way.
 	envRedisPassword = "CANYONOS_REDIS_PASSWORD"
+	// envRedisTLS turns on TLS to an external Redis: core's REDIS_TLS_ENV, checked the same way.
+	envRedisTLS = "CANYONOS_REDIS_TLS"
 )
 
 // GCServiceAccount is the global controller's identity, the only CanyonOS pod with
@@ -190,12 +196,12 @@ func gcEnv(p *canyonosv1alpha1.CanyonProject, apiNamespace string) []corev1.EnvV
 func RedisEnv(p *canyonosv1alpha1.CanyonProject, user string) []corev1.EnvVar {
 	host, port := RedisHostPort(p)
 	env := []corev1.EnvVar{
-		{Name: "CANYONOS_REDIS_HOST", Value: host},
-		{Name: "CANYONOS_REDIS_PORT", Value: strconv.Itoa(int(port))},
+		{Name: envRedisHost, Value: host},
+		{Name: envRedisPort, Value: strconv.Itoa(int(port))},
 	}
 	if p.Spec.Redis.Mode == RedisModeExternal {
 		if p.Spec.Redis.TLS {
-			env = append(env, corev1.EnvVar{Name: "CANYONOS_REDIS_TLS", Value: "true"})
+			env = append(env, corev1.EnvVar{Name: envRedisTLS, Value: "true"})
 		}
 		if secret := p.Spec.Redis.PasswordSecretRef; secret != "" {
 			env = append(env,

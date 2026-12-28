@@ -663,6 +663,12 @@ def docker_name(agent: str) -> str:
     return agent.lower().replace(".", "--")
 
 
+# A proxy variable in every staged `.env`, which CanyonOS leaves out of what it hands the
+# replicas. Were it to reach one, its clients would send every call around the LLM
+# gateway, and the gateway case and the model calls' tokens would fail.
+PROXY_PROBE = {"no_proxy": "*"}
+
+
 def stage(recorder: Recorder, workflow, parent: Path, secrets: dict[str, str]) -> Path:
     """Copy `workflow` into `parent/<name>/<name>` and return `parent/<name>`, the
     workflow group folder to run `canyonos` from, whose `workflow_group.yaml` the
@@ -674,11 +680,12 @@ def stage(recorder: Recorder, workflow, parent: Path, secrets: dict[str, str]) -
     source from this repo sits in; then its committed port as `.canyon`; then its
     overlay files; then its `workflow_group.yaml`, if any, moved up into the workflow group
     folder; then the workflow's `env` and `secrets`, the fake Bedrock's address as
-    `BEDROCK_UPSTREAM_URL`, the fake OpenRouter's as `OPENROUTER_UPSTREAM_URL`, and the
+    `BEDROCK_UPSTREAM_URL`, the fake OpenRouter's as `OPENROUTER_UPSTREAM_URL`, the
     replay stand-in's OpenAI as `OPENAI_UPSTREAM_URL` and its saved Yahoo Finance prices
-    as `PRICE_HISTORY_URL`, added to the workflow folder's `.env`. The workflow group
-    folder's `workflow_group.yaml` gets the run's `target`; on venv also a one-second
-    `poll_interval` and no fixed Redis port, and the fakes answer at 127.0.0.1."""
+    as `PRICE_HISTORY_URL`, and PROXY_PROBE, added to the workflow folder's `.env`. The
+    workflow group folder's `workflow_group.yaml` gets the run's `target`; on venv also a
+    one-second `poll_interval` and no fixed Redis port, and the fakes answer at
+    127.0.0.1."""
     from .workflows import Git
 
     workspace = parent / workflow.name
@@ -726,7 +733,7 @@ def stage(recorder: Recorder, workflow, parent: Path, secrets: dict[str, str]) -
             name: url.replace("host.docker.internal", "127.0.0.1")
             for name, url in fakes.items()
         }
-    _write_env(staged / ".env", {**workflow.env, **secrets, **fakes})
+    _write_env(staged / ".env", {**workflow.env, **secrets, **fakes, **PROXY_PROBE})
     return workspace
 
 

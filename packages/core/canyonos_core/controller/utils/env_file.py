@@ -5,7 +5,8 @@
 Hand an agent's workflow `.env` to its containers.
 
 Containers on this machine read it directly, remote ones get a short-lived 0600
-copy, and either way it reaches Docker as `--env-file`.
+copy, and either way it reaches Docker as `--env-file`. Its proxy variables never
+reach a replica.
 """
 
 import logging
@@ -14,6 +15,53 @@ import tempfile
 from contextlib import contextmanager
 
 logger = logging.getLogger(__name__)
+
+# The proxy variables HTTP clients read, in any case. CanyonOS sets HTTP_PROXY,
+# HTTPS_PROXY and NO_PROXY on every replica so its calls leave through the LLM gateway
+# (llm_gateway_env.py); most clients read the lowercase ones first, so none of them
+# comes from `.env`. A company proxy goes in CANYONOS_UPSTREAM_PROXY instead.
+PROXY_VARIABLES = frozenset({"http_proxy", "https_proxy", "no_proxy", "all_proxy"})
+
+
+def is_proxy_variable(name):
+    """Whether `name`, as a `.env` line names it, is one of PROXY_VARIABLES."""
+    return name.strip().lower() in PROXY_VARIABLES
+
+
+@contextmanager
+def workflow_env_file_args(controller, env_file_path, host, user, is_local):
+    """
+    Yield the `docker run` flags that hand an agent's replica its workflow's `.env`, as
+    env_file_args does, without the lines that set a proxy variable. A file with any
+    goes as a private copy without them, deleted once the `with` body ends.
+    """
+    if not env_file_path:
+        yield []
+        return
+    with open(env_file_path, "rb") as f:
+        lines = f.readlines()
+    # Docker reads a line's name up to its `=`, after a byte-order mark and blanks.
+    kept = [
+        line
+        for line in lines
+        if not is_proxy_variable(
+            line.lstrip(b"\xef\xbb\xbf \t")
+            .partition(b"=")[0]
+            .decode("utf-8", "replace")
+        )
+    ]
+    if len(kept) == len(lines):
+        with env_file_args(controller, env_file_path, host, user, is_local) as args:
+            yield args
+        return
+    descriptor, path = tempfile.mkstemp(prefix="canyonos-", suffix=".env")
+    try:
+        with os.fdopen(descriptor, "wb") as output:
+            output.writelines(kept)
+        with env_file_args(controller, path, host, user, is_local) as args:
+            yield args
+    finally:
+        os.remove(path)
 
 
 @contextmanager

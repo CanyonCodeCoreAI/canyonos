@@ -13,7 +13,6 @@ from ruamel.yaml.error import MarkedYAMLError
 from canyonos.errors import CommandError
 from canyonos_shared.workflow_files import CANYON_DIR, DEPLOYMENT_CONFIG
 
-DEFAULT_REDIS_PORT = 6379
 DEFAULT_DASHBOARD_PORT = 8081
 DEFAULT_API_PORT = 8080
 
