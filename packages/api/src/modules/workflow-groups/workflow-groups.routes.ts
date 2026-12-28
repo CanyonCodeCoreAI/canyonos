@@ -8,6 +8,7 @@ import type { Context } from 'elysia';
 import { databasePlugin } from '@api/db/database';
 import { early_refusal, payloadTooLarge } from '@core/errors';
 
+import { decoded_segment } from '../auth/auth.plugin';
 import { budgetRoutes } from '../budget/budget.routes';
 import { governanceRoutes } from '../governance/governance.routes';
 import { metricsRoutes } from '../metrics/metrics.routes';
@@ -131,7 +132,7 @@ export const workflowGroupsRoutes = new Elysia({ prefix: PREFIX, name: 'workflow
         )
       );
     }
-    const release = upload_started(decodeURIComponent(match[1]!));
+    const release = upload_started(decoded_segment(match[1]!));
     upload_releases.set(request, release);
     request.signal.addEventListener('abort', release, { once: true });
   })

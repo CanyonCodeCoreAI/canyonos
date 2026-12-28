@@ -4,7 +4,7 @@
 import { Elysia } from 'elysia';
 import postgres from 'postgres';
 
-import { serviceUnavailable, translate_errors } from '@core/errors';
+import { causes, serviceUnavailable, translate_errors } from '@core/errors';
 import { LOG_DOMAINS, logger } from '@core/logger';
 
 import { sql } from './client';
@@ -96,8 +96,6 @@ const SOCKET_CODES = new Set([
   'EAI_AGAIN',
 ]);
 const SERVER_STATES = new Set(['57P01', '57P02', '57P03']);
-// Drizzle wraps the driver's error in its own, as `cause`.
-const MAX_CAUSES = 4;
 
 function is_connection_failure(error: Error): boolean {
   const code = (error as { code?: unknown }).code;
@@ -110,12 +108,7 @@ function is_connection_failure(error: Error): boolean {
 
 /** Whether `error`, or what it wraps, is the database driver failing to reach the database. */
 export function is_database_connection_error(error: unknown): boolean {
-  let cause = error;
-  for (let depth = 0; cause instanceof Error && depth < MAX_CAUSES; depth += 1) {
-    if (is_connection_failure(cause)) return true;
-    cause = cause.cause;
-  }
-  return false;
+  return causes(error).some(is_connection_failure);
 }
 
 /** A query found the database gone after it was ready: every route that needs it answers 503

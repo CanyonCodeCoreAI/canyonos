@@ -246,7 +246,8 @@ Settings are written with a colon, such as `max_reruns:`, and aren't checked.
 - **Owner:** `packages/core/canyonos_core/controller/utils/redis_memory.py`
 - **Reuse:** `RedisMemoryGuard.make_room`; a new kind of data to drop is one more step in it.
 - **Change together:** `packages/api/src/modules/runtime/runtime.requests.ts`, which refuses
-  calls at the same `REFUSE_RATIO`, and the counters in
+  calls at the same `REFUSE_RATIO`, `packages/api/src/modules/core/redis.ts`, which answers a
+  write a full Redis refuses with the same error code, and the counters in
   `packages/core/canyonos_core/schema/otel_metrics.py`.
 - **Read:** `docs/architecture/CONTROLLER.md`
 - **E2E:** `tests/e2e/cases/test_9_redis_memory.py`
@@ -298,3 +299,17 @@ Settings are written with a colon, such as `max_reruns:`, and aren't checked.
   `packages/cli/canyonos/targets/`.
 - **Read:** `docs/architecture/RECONCILER.md`
 - **E2E:** `tests/e2e/scenarios/test_stop_and_clean.py`
+
+## Unexpected errors
+
+- **Does:** turns an error no code expects into its cause, what to do about it and a
+  `canyonos feedback` command that reports it.
+- **Reach it:** any `canyonos` command that crashes, or a 500 from the CanyonOS API.
+- **Owner:** `packages/cli/canyonos/crash.py` for the CLI and
+  `packages/api/src/modules/core/errors.ts` for the API.
+- **Reuse:** `translate_errors` for a library's error that has a known fix, and `causes` to
+  look under the error Drizzle throws. In the CLI, raise a `CommandError` instead.
+- **Change together:** `feedback_command` in `packages/cli/canyonos/ui.py`, which finds the
+  command only at the end of a message, on a line of its own.
+- **Read:** `docs/guides/CLI.md`
+- **E2E:** `packages/cli/tests/e2e/test_unexpected_error.py`

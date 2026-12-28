@@ -177,10 +177,13 @@ terminals. Otherwise it fails or lists the choices, as each command below says.
   group, workflow, environment or folder), `ambiguous` (it could mean several, so name
   one by its ID), `invalid_input` (a flag, value or setting to correct), `needs_terminal`
   (it would ask a question; the error says how to answer it up front), `not_signed_in`
-  (run `canyonos login`), `tool_missing` (a program to install, such as `kubectl`) or
-  `unreachable` (an API, the platform or the cluster doesn't answer). Anything else is
-  `failed`, and `errors` says why. A mistyped command or flag is `invalid_input` too, and
-  exits 2. `deploy` adds what `status --json` prints under `status`,
+  (run `canyonos login`), `tool_missing` (a program to install, such as `kubectl`),
+  `unreachable` (an API, the platform or the cluster doesn't answer) or
+  `unexpected_error` ([one the CLI doesn't expect](#unexpected-errors), with its
+  `error_id`). Anything else is `failed`, and `errors` says why. An unexpected error, the
+  CLI's or the CanyonOS API's, adds `feedback_command`, the command that reports it. A
+  mistyped command or flag is `invalid_input` too, and exits 2.
+  `deploy` adds what `status --json` prints under `status`,
   `stop` and `clean` the `workflow_groups` they acted on, `logs` the lines it read under
   `logs`, `status` its health `checks`, `sync` the `reload` it applied, `provision aws` the
   `machine` it launched (ID, address, region, SSH user and key) and `provision teardown aws`
@@ -484,3 +487,34 @@ Canyon Code right away, with the CLI version, your OS and your CPU type. When us
 reporting has an installation id, that is sent too. Otherwise no installation id is
 sent, and the command asks first: `-y` or `--yes` skips the question, and a run without
 a terminal and without `--yes` sends nothing.
+
+### Unexpected errors
+
+When a command hits an error it doesn't expect, it shows the error itself with an error
+ID, and exits 1. If the cause is on your machine, it also says what to do: free up space
+on a full disk, get access to a file or folder, or leave a folder that no longer exists.
+It saves the full traceback in `~/.canyonos/errors/<error ID>.log`, which only you can
+read, and keeps the last 20. With `--json` the message is in `errors`, or on stderr when
+the JSON object can't be written, such as to a full disk.
+
+When the CanyonOS API hits one, it answers 500 `internal_error` with a request ID. The
+answer names the cause only to this machine's deploy key, which every command but `query`
+and `chat` sends on Docker and venv. For any other caller, such as the dashboard, the
+cause is in the API's log. Search it for the request ID:
+
+```bash
+docker logs canyonos-api 2>&1 | grep "<request ID>"                          # Docker
+grep "<request ID>" ~/.canyonos/venv/api.log                                 # venv
+kubectl -n canyonos logs deploy/canyonos-api -c api | grep "<request ID>"    # Kubernetes
+```
+
+Both end with a command to copy, which reports the error to Canyon Code:
+
+```bash
+canyonos feedback 'canyonos new-app: PermissionError at canyonos.new_app:59, error ID 48feb740'
+canyonos feedback 'CanyonOS API error on GET /v1/workflow-groups, request ID 01a2a4dc-039f-7000-82b2-1ea79a79cc0e'
+```
+
+The command holds what it shows and nothing else: no path, argument, cause or traceback.
+It asks before sending when `feedback` does, so a coding agent adds `--yes` once you
+agree.

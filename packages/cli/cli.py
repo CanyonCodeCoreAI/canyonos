@@ -25,6 +25,7 @@ from canyonos.convert import (
     SCOPES as CONVERT_SCOPES,
     run_convert,
 )
+from canyonos.crash import report_crash
 from canyonos.deploy import preview_deploy, run_deploy
 from canyonos.errors import CommandError
 from canyonos.feedback import run_feedback
@@ -94,6 +95,12 @@ def add_api_key_options(command):
     return command
 
 
+def _typed_command():
+    """The command as typed, such as `canyonos deploy`; `canyonos` when it is none."""
+    command = " ".join(word for word in sys.argv[1:2] if word in DESCRIPTIONS)
+    return f"canyonos {command}".strip()
+
+
 class _CommandParser(argparse.ArgumentParser):
     """Says where to look after a mistyped command or flag, and with --json reports it in
     the JSON object every failure prints."""
@@ -104,8 +111,7 @@ class _CommandParser(argparse.ArgumentParser):
 
     def error(self, message):
         """Report `message` and exit 2, as argparse does."""
-        command = " ".join(word for word in sys.argv[1:2] if word in DESCRIPTIONS)
-        message = f"{message}. See `{f'canyonos {command}'.strip()} --help`."
+        message = f"{message}. See `{_typed_command()} --help`."
         if "--json" not in sys.argv:
             super().error(message)
         ui.fail(message)
@@ -139,6 +145,20 @@ def main():
     except KeyboardInterrupt:
         ui.say("Cancelled.")
         sys.exit(130)
+    except BrokenPipeError:
+        ui.drop_output()
+        sys.exit(1)
+    except Exception as e:  # noqa: BLE001
+        report_crash(_typed_command(), e)
+        try:
+            if "--json" in sys.argv:
+                _print_json_result(1, "unexpected_error")
+            sys.stdout.flush()
+        except OSError:
+            ui.drop_output()
+            if ui.console.quiet:
+                ui.write("\n".join(ui.failures) + "\n", stderr=True)
+        sys.exit(1)
 
 
 def _usage_command(args):

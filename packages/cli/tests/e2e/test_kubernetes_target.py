@@ -1049,6 +1049,52 @@ def test_test_polls_through_a_503_and_stops_at_an_http_error(
     assert reads == ["Bearer e2e-key"] * 2, reads
 
 
+@pytest.mark.parametrize("command", [["query"], ["config", "rotate-redis-password"]])
+def test_an_unexpected_api_error_is_shown_with_the_command_that_reports_it(
+    cli_case: CliCase, close_forwards, command: list[str]
+):
+    """The `canyonos feedback` command the CanyonOS API's 500 ends with is shown whole
+    on a line of its own, and is the `feedback_command` of `--json`."""
+    in_cluster = "http://canyonos-api.canyonos.svc:8080"
+    route = {
+        "workflow": "alpha",
+        "agent": "Echo",
+        "method": "run",
+        "arguments": ["query"],
+        "url": f"{in_cluster}/alpha",
+    }
+    endpoint = {
+        "routes": [route],
+        "webhooks": [],
+        "status_url": f"{in_cluster}/status",
+    }
+    report_it = "canyonos feedback 'CanyonOS API error on POST /x, request ID r-500'"
+    unexpected = {
+        "error": "internal_error",
+        "message": f"The CanyonOS API hit an unexpected error. Try again:\n\n{report_it}",
+        "request_id": "r-500",
+    }
+    environment, _ = _kubernetes_group(
+        cli_case,
+        {
+            "GET": [200, {**APPLIED, "endpoint": endpoint}],
+            f"GET /v1/workflow-groups/{WORKFLOW_GROUP_ID}/workflows": [
+                [200, {"workflows": []}]
+            ],
+            "POST": [500, unexpected],
+        },
+    )
+
+    text = cli_case.run_cli(command, env=environment, timeout=60)
+    as_json = cli_case.run_cli([*command, "--json"], env=environment, timeout=60)
+
+    assert text.returncode == as_json.returncode == 1, _said(text)
+    assert "The CanyonOS API hit an unexpected error" in _said(text), _said(text)
+    assert report_it in (text.stdout + text.stderr).splitlines(), _said(text)
+    report = json.loads(as_json.stdout)
+    assert report["ok"] is False and report["feedback_command"] == report_it, report
+
+
 def test_config_rotate_redis_password_asks_the_api_and_waits(
     cli_case: CliCase, close_forwards
 ):

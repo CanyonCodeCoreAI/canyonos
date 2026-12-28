@@ -5,7 +5,7 @@ import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { SQL } from 'drizzle-orm';
 
-import { unprocessable } from '@core/errors';
+import { causes, unprocessable } from '@core/errors';
 
 const STEP_MINUTES = [1, 5, 15, 30, 60, 180, 360, 720, 1440, 4320] as const;
 
@@ -95,10 +95,7 @@ export type GridQuery = TimeRange & { readonly time_zone?: string };
 
 // Postgres raises 22023 for a zone ICU accepts but it lacks; Drizzle wraps that error in `cause`.
 function isUnknownTimeZone(error: unknown): boolean {
-  for (let cursor = error; cursor != null; cursor = (cursor as { cause?: unknown }).cause) {
-    if ((cursor as { code?: unknown }).code === '22023') return true;
-  }
-  return false;
+  return causes(error).some((cause) => (cause as { code?: unknown }).code === '22023');
 }
 
 /** Runs a bucketed read, answering 422 rather than 500 for a zone Postgres does not know. */

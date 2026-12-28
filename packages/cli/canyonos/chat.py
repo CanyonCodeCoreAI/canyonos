@@ -26,11 +26,12 @@ from canyonos.deploy import is_workflow_id
 from canyonos.api import (
     ApiError,
     deployed_endpoint,
+    error_detail,
     existing_deploy,
     request_status_url,
 )
 from canyonos.os_support import write_private_file
-from canyonos.query import _error_body, _parse_answer, _query_route, _Run
+from canyonos.query import _parse_answer, _query_route, _Run
 from canyonos.theme import GREEN, WHITE
 from utils import tui
 
@@ -260,7 +261,8 @@ def _show_recent(workflow, sign):
         ui.fail(str(e))
         return
     except urllib.error.HTTPError as e:
-        ui.fail(f"Could not read request {picked['id']}: {_error_body(e)['error']}")
+        detail = error_detail(e.read(), e.code)["error"]
+        ui.fail(f"Could not read request {picked['id']}: {detail}")
         return
     except OSError as e:
         ui.fail(f"Could not reach the workflow at {url}: {e}")

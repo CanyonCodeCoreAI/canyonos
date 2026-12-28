@@ -8,6 +8,8 @@ Messages are emitted as literal text, never as rich markup, so a path or an
 error containing square brackets can't be swallowed as a style tag.
 """
 
+import os
+import re
 import sys
 from contextlib import contextmanager
 from types import SimpleNamespace
@@ -32,6 +34,7 @@ _messages = console
 failures = []
 # What a command reports in its `--json` result besides `ok` and `errors`.
 json_result = {}
+_FEEDBACK_COMMAND = re.compile(r"^canyonos feedback '[^'\n]+'$", re.MULTILINE)
 
 
 def set_quiet(quiet):
@@ -65,10 +68,25 @@ def write(text, stderr=False):
     stream.flush()
 
 
+def feedback_command(message):
+    """The `canyonos feedback` command a crash and the CanyonOS API's 500 put on a line of
+    `message`, or None. Only one quoted argument counts, so it is safe to paste."""
+    found = _FEEDBACK_COMMAND.search(str(message))
+    return found and found.group()
+
+
+def drop_output():
+    """Discard what is still to be written to a stdout that takes no more: its reader,
+    such as the `head` in `canyonos logs | head`, has gone, or its disk is full."""
+    os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+
+
 def _emit(message, style, symbol=None, target=None):
     parts = [(f"{symbol} ", style)] if symbol else []
     parts.append((str(message), WHITE if symbol else style))
-    (target or _messages).print(Text.assemble(*parts))
+    for line in Text.assemble(*parts).split("\n", allow_blank=True):
+        whole = feedback_command(line.plain) is not None
+        (target or _messages).print(line, soft_wrap=whole)
 
 
 def say(message):
@@ -97,8 +115,11 @@ def note(message):
 
 
 def fail(message):
-    """Show an error message on stderr, marked with a red ✗, and keep it in `failures`."""
+    """Show an error message on stderr, marked with a red ✗, and keep it in `failures`,
+    and the command that reports it, if any, in the `--json` result."""
     failures.append(str(message))
+    if command_to_copy := feedback_command(message):
+        json_result["feedback_command"] = command_to_copy
     _emit(message, "bold red", "✗", err_console)
 
 

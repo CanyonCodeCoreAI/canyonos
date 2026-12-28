@@ -288,7 +288,9 @@ killed. The code is in `controller/utils/redis_memory.py`.
 - **The limit.** Redis's `maxmemory` is 300 MB, 60% of its container's 512 MiB, on
   Docker, EC2 and Kubernetes. The rest is headroom for the copy Redis makes when it
   rewrites its AOF. At the limit Redis refuses writes and never evicts a key
-  (`noeviction`). Persistence stays on.
+  (`noeviction`). The CanyonOS API answers a change it refuses with `503`
+  `runtime.redis_full`, or `runtime.redis_disk_failed` when Redis can't write to its
+  disk. Persistence stays on.
 - **Watching it.** Every poll, the Global Controller reads `INFO memory` and writes
   the hash `redis:memory`. It also records it as the metrics
   `canyonos.redis.memory.used`, `.limit` and `.utilization`. The `controller` user is

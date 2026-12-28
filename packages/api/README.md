@@ -69,4 +69,7 @@ made live through the API. A route on a workflow whose Redis it can't use answer
 error, such as `registry.workflow_not_running`, `registry.controller_unreachable` or
 `registry.redis_auth_failed`.
 
+An error the API does not know answers 500 `internal_error` with its request ID, which its log
+line holds too. The message names the cause only to the deploy key.
+
 To run it locally, see [DEVELOPMENT.md](../../docs/contributing/DEVELOPMENT.md).

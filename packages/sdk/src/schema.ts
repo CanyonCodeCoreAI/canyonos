@@ -1493,6 +1493,8 @@ export interface components {
         | 'workflow_groups.rotation_running'
         | 'registry.registration_failed'
         | 'registry.workflow_taken'
+        | 'runtime.redis_full'
+        | 'runtime.redis_disk_failed'
         | 'database.unavailable'
         | 'kubernetes.error'
         | 'docker.disabled'
@@ -1501,6 +1503,7 @@ export interface components {
         | 'docker.error'
         | 'docker.not_found'
         | 'docker.conflict'
+        | 'bad_request'
         | 'validation_error'
         | 'internal_error'
         | 'not_found';

@@ -9,7 +9,7 @@ import type { Context } from 'elysia';
 
 import { database_state, require_database } from '@api/db/database';
 import { config } from '@core/env';
-import { early_refusal, known_app_error, unauthorized } from '@core/errors';
+import { early_refusal, known_app_error, show_causes_to, unauthorized } from '@core/errors';
 import type { AppError } from '@core/errors';
 
 import { workflow_groups_repo } from '../workflow-groups/workflow-groups.repo';
@@ -61,8 +61,9 @@ export function is_routed_to(request: Request, pattern: RegExp): boolean {
   );
 }
 
-function decoded(segment: string | undefined): string | undefined {
-  if (segment === undefined) return undefined;
+/** `segment` of a request's path, percent-decoded, or as it is when it is not valid
+ * percent-encoding. */
+export function decoded_segment(segment: string): string {
   try {
     return decodeURIComponent(segment);
   } catch {
@@ -76,8 +77,8 @@ function decoded(segment: string | undefined): string | undefined {
 export function routed_workflow_group_id(request: Request): string | null {
   const id =
     routed_params(request).workflow_group_id ??
-    decoded(WORKFLOW_GROUP_PATH.exec(new URL(request.url).pathname)?.[1]);
-  return id && WORKFLOW_GROUP_ID.test(id) ? id.toLowerCase() : null;
+    decoded_segment(WORKFLOW_GROUP_PATH.exec(new URL(request.url).pathname)?.[1] ?? '');
+  return WORKFLOW_GROUP_ID.test(id) ? id.toLowerCase() : null;
 }
 
 /** The workflow id of the GROUP_KEY_PATH route that answers `request`, as the router reads it. */
@@ -114,6 +115,8 @@ export const DEPLOY_KEY_UNSET = deploy_key_hash === null;
 /** Whether `key_hash` is this machine's deploy key's; never while the API has none. */
 export const is_deploy_key = (key_hash: Buffer | null): boolean =>
   deploy_key_hash !== null && key_hash !== null && opens(key_hash, deploy_key_hash);
+
+show_causes_to((request) => is_deploy_key(sent_key_hash(request)));
 
 /** The workflow groups a caller opens: every one, as the deploy key does, or those of `ids`. */
 export type OpenedWorkflowGroups = 'every' | { readonly ids: readonly string[] };

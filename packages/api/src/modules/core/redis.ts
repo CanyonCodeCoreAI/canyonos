@@ -3,7 +3,7 @@
 
 import { RedisClient } from 'bun';
 
-import { badGateway } from './errors';
+import { badGateway, serviceUnavailable, translate_errors } from './errors';
 import type { AppError } from './errors';
 
 /** Where a Redis is and how to sign in to it: tls is true for TLS alone, or the client
@@ -40,6 +40,31 @@ const SIGN_IN_CHECK_TIMEOUT_MS = 1000;
 /** The errors Redis answers a refused sign-in with. */
 const SIGN_IN_REFUSED = /^-(NOAUTH|WRONGPASS|ERR invalid password)/;
 const UPDATE_ATTEMPTS = 5;
+
+/** How Redis words a refused write when it can't save to its disk; group 1 is why. */
+const DISK_FAILED = /^MISCONF (.*?)\.?$/s;
+
+// A write a workflow group's Redis refuses because its memory is full or its disk fails answers
+// 503 with what to do about it, not 500.
+translate_errors((error) => {
+  if (!(error instanceof Error)) return null;
+  if (error.message.startsWith('OOM ')) {
+    return serviceUnavailable(
+      'runtime.redis_full',
+      "The workflow group's Redis is full, so it refused this change. CanyonOS removes the data of finished calls from it: try again in a few minutes.",
+      { cause: error }
+    );
+  }
+  const disk_failure = DISK_FAILED.exec(error.message)?.[1];
+  if (disk_failure) {
+    return serviceUnavailable(
+      'runtime.redis_disk_failed',
+      `The workflow group's Redis can't write to its disk: ${disk_failure}. Check the free disk space of the machine it runs on, then try again.`,
+      { cause: error }
+    );
+  }
+  return null;
+});
 
 class ConnectTimedOut extends Error {}
 

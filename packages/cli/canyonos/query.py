@@ -29,6 +29,7 @@ from canyonos.api import (
     answers_url,
     await_request,
     deployed_endpoint,
+    error_detail,
     existing_deploy,
     request_status_url,
     test_queries,
@@ -41,19 +42,6 @@ REQUEST_TIMEOUT = 300
 SUBMIT_TIMEOUT = 30
 # A request waiting on the person: a question, or a budget question to approve.
 WAITING_STATUSES = ("input_required", "waiting_for_approval")
-
-
-def _error_body(e):
-    """The CanyonOS API's JSON error object; `{"error": <raw body>}` when it isn't
-    one with an `error` field."""
-    body = e.read().decode(errors="replace").strip()
-    try:
-        parsed = json.loads(body)
-    except ValueError:
-        parsed = None
-    if isinstance(parsed, dict) and parsed.get("error"):
-        return parsed
-    return {"error": body or f"HTTP {e.code}"}
 
 
 def _send_query(url, body, headers):
@@ -213,7 +201,7 @@ def _query_route(run, url, workflow_group_id, body, timeout, sign, answer=_type_
     try:
         request_id = _send_query(url, body, sign())
     except urllib.error.HTTPError as e:
-        detail = _error_body(e)["error"]
+        detail = error_detail(e.read(), e.code)["error"]
         if e.code == 403:
             raise CommandError(
                 f"Workflow query was refused: {detail}. "
@@ -252,8 +240,9 @@ def _query_route(run, url, workflow_group_id, body, timeout, sign, answer=_type_
         try:
             _send_query(answer_url, body, sign())
         except urllib.error.HTTPError as e:
+            detail = error_detail(e.read(), e.code)["error"]
             raise CommandError(
-                f"Could not send the answer to {answer_url}: {_error_body(e)['error']}"
+                f"Could not send the answer to {answer_url}: {detail}"
             ) from None
         except OSError as e:
             raise CommandError(
@@ -321,7 +310,9 @@ def _summary_body(run):
     phases.append("\n")
 
     if run.error is not None:
-        return Group(_fields(sent), phases, Text(run.error, "bold red"))
+        command = ui.feedback_command(run.error)
+        error = run.error.removesuffix(command or "").rstrip()
+        return Group(_fields(sent), phases, Text(error, "bold red"))
     answered = []
     for url, result in zip(run.endpoints, run.results):
         output = Text(json.dumps(result, indent=2), WHITE)
@@ -348,6 +339,8 @@ def _print_summary(run):
             padding=(1, 4),
         )
     )
+    if command := ui.feedback_command(run.error):
+        ui.command(command)
     ui.blank()
 
 
@@ -365,6 +358,7 @@ def _payload(run):
         "request_id": run.request_id,
         "answer_url": run.answer_url,
         "error": run.error,
+        "feedback_command": ui.feedback_command(run.error),
     }
 
 

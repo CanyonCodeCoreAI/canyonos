@@ -54,9 +54,9 @@ def register_with_api(state: dict, *, required: bool = False) -> None:
     except RegistrationError as e:
         if required:
             raise RuntimeError(
-                f"Could not register this workflow group with the CanyonOS API: {e}. "
-                "Its status and `canyonos query` read it through the API; fix "
-                "that and run `canyonos deploy` again."
+                "Could not register this workflow group with the CanyonOS API, which its "
+                "status and `canyonos query` read it through. Fix this, then run "
+                f"`canyonos deploy` again: {e}"
             ) from None
         ui.warn(f"The CanyonOS API won't show this workflow group: {e}")
         ui.hint("Run `canyonos serve` to try again.")

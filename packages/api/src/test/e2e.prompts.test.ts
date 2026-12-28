@@ -7,6 +7,7 @@ import { asc, eq } from 'drizzle-orm';
 
 import { db } from '@api/db/client';
 import { systemPrompts } from '@api/db/schema';
+import type { ApiError } from '@core/errors';
 
 import {
   reconcile_live_prompts,
@@ -430,6 +431,34 @@ describe('a prompt write whose publish to Redis fails', () => {
 
     expect(res.error?.status as number).toBe(500);
     expect([await recorded(workflow_id), await read_prompts_config()]).toEqual(before);
+  });
+
+  test('is answered with its request ID, what to do next and a command that reports it', async () => {
+    const { workflow_id } = await running_workflow();
+    const failed_create = async (request_id: string) => {
+      fail_publish();
+      const res = await group_workflow(workflow_id).prompts['app.intent.parse']!.versions.post(
+        EDIT,
+        { headers: { ...key_headers, 'x-request-id': request_id } }
+      );
+      expect(res.error?.status as number).toBe(500);
+      return res.error?.value as unknown as ApiError;
+    };
+
+    const answer = await failed_create('req-1');
+    const [explanation, command] = answer.message.split('\n\n');
+
+    expect([answer.error, answer.request_id]).toEqual(['internal_error', 'req-1']);
+    expect(explanation).toContain('request ID req-1');
+    expect(explanation).toContain('Try again');
+    expect(command).toBe(
+      "canyonos feedback 'CanyonOS API error on POST /v1/workflow-groups/:workflow_group_id" +
+        "/workflows/:workflow_id/prompts/:name/versions, request ID req-1'"
+    );
+    expect(answer.message).not.toContain('redis down');
+
+    const unsafe = await failed_create("a'$(reboot)`id`");
+    expect(unsafe.message.split('\n\n')[1]).toEndWith(", request ID arebootid'");
   });
 
   test('set live keeps the previous live version', async () => {

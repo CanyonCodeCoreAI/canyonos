@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { Elysia, ValidationError } from 'elysia';
+import { Elysia, ParseError, ValidationError } from 'elysia';
 import { z } from 'zod';
 
 import { logger } from './logger';
@@ -138,6 +138,49 @@ export function known_app_error(error: unknown): AppError | null {
   return known instanceof AppError ? known : null;
 }
 
+const MAX_CAUSES = 4;
+
+/** `error`, then each error it wraps as its `cause`, such as the database's own under the one
+ * Drizzle throws. */
+export function causes(error: unknown): Error[] {
+  const found: Error[] = [];
+  let cause = error;
+  while (cause instanceof Error && found.length < MAX_CAUSES) {
+    found.push(cause);
+    cause = cause.cause;
+  }
+  return found;
+}
+
+let runs_the_api = (_request: Request): boolean => false;
+
+/** Has the 500 for an error the API does not know name its cause to the callers `check` finds to
+ * run this API; the auth module sets it. Any other caller gets its request ID only. */
+export function show_causes_to(check: (request: Request) => boolean): void {
+  runs_the_api = check;
+}
+
+/** What went wrong, for a person: the innermost cause, since the error around it can hold a
+ * query's parameters. */
+function cause_text(error: unknown): string {
+  const cause = causes(error).at(-1);
+  return cause ? `${cause.name}: ${cause.message}` : String(error);
+}
+
+/** What a 500 for an error the API does not know says: its `cause`, when the caller may see it,
+ * its request ID, what to do next and, on the last line, the `canyonos feedback` command that
+ * reports it. A caller can pick the request ID, so the command keeps only characters that are
+ * safe inside its quotes. */
+function unexpected_error_message(called: string, request_id: string, cause: string | null) {
+  const report = `CanyonOS API error on ${called}, request ID ${request_id}`;
+  const [what, logged] = cause === null ? ['. ', 'cause'] : [`: ${cause}\n`, 'full trace'];
+  return (
+    `The CanyonOS API hit an unexpected error (request ID ${request_id})${what}Try again. If it ` +
+    `fails again, the API's log has the ${logged} under that ID, and this command reports it to ` +
+    `Canyon Code:\n\ncanyonos feedback '${report.replace(/[^\w .,:/*-]/g, '')}'`
+  );
+}
+
 export const errorPlugin = new Elysia({ name: 'plugin.error' })
   .guard({
     response: {
@@ -155,7 +198,7 @@ export const errorPlugin = new Elysia({ name: 'plugin.error' })
       504: ApiErrorSchema,
     },
   })
-  .onError(({ code, error: thrown, status, set }) => {
+  .onError(({ code, error: thrown, status, set, request, route }) => {
     const request_id = current_request()?.request_id;
     if (code === 'NOT_FOUND') {
       return status(404, { error: 'not_found', message: 'Resource not found', request_id });
@@ -188,7 +231,21 @@ export const errorPlugin = new Elysia({ name: 'plugin.error' })
         request_id,
       });
     }
+    if (error instanceof ParseError) {
+      logger.warn('Malformed request body', { error });
+      return status(400, {
+        error: 'bad_request',
+        message: 'The request body is not valid JSON. Fix it and send it again.',
+        request_id,
+      });
+    }
     logger.error('Unhandled error', { error });
-    return status(500, { error: 'internal_error', message: 'Internal server error', request_id });
+    const called = `${request.method} ${route || 'before it reached a route'}`;
+    const cause = runs_the_api(request) ? cause_text(error) : null;
+    return status(500, {
+      error: 'internal_error',
+      message: unexpected_error_message(called, request_id ?? 'unknown', cause),
+      request_id,
+    });
   })
   .as('global');
