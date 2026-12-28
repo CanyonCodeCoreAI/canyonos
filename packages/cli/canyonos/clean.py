@@ -13,6 +13,7 @@ from canyonos import convert, workflow_group, records, selection, ui
 from canyonos.constants import CANYON_DIR, WORKFLOW_GROUP_CONFIG
 from canyonos.errors import CommandError
 from canyonos.init import docker_env
+from canyonos.serve import warn_of_lost_telemetry
 from canyonos.stop import (
     agent_images,
     ensure_api_for_stop,
@@ -166,8 +167,10 @@ def run_clean(all_workflow_groups=False, refs=(), dry_run=False):
         ensure_api_for_stop()
     stop = stopper(choice)
     cleaned = [_clean_workflow_group(target, stop) for target in choice.workflow_groups]
-    if deployed and not stop_unused_stack(deployed):
-        cleaned.append(False)
+    if deployed:
+        if not stop_unused_stack(deployed):
+            cleaned.append(False)
+        warn_of_lost_telemetry()
     if not all(cleaned):
         ui.fail("Clean incomplete; see the warnings above.")
         return False

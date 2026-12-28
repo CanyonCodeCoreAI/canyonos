@@ -74,8 +74,9 @@ setting that fixes it.
 
 The API runs in the container `canyonos-api`, its database in `canyonos-db`, with its
 data in the Docker volume `canyonos-db-data`, and the dashboard in `canyonos-dashboard`,
-all in the Compose project `canyonos-stack`. The CLI keeps their settings, logs and this
-machine's deploy key in `~/.canyonos/stack/`.
+all in the Compose project `canyonos-stack`. The CLI keeps their settings, logs, the
+database's password and this machine's deploy key in `~/.canyonos/stack/`. It makes the
+password once, at random, so only the CanyonOS API and the Global Controllers can log in.
 
 A CLI before 0.2.5 named them `canyonos-dashboard-*`, in the project
 `canyonos-dashboard`, and kept that folder in `~/.canyonos/dashboard/`. The first command
@@ -84,8 +85,16 @@ command that starts the CanyonOS API, such as `canyonos serve` or `deploy`, stop
 old project, copies its database into `canyonos-db-data` when CanyonOS runs its own
 database and that volume is empty, and removes the old containers. The old database's
 volume stays until `canyonos clean --all`. Until v0.2.6, `canyonos stop` and `clean`
-also act on a leftover old project. Workflow groups deployed before the upgrade keep
-working; deploy them again to move them to the new names.
+also act on a leftover old project.
+
+Before 0.2.5 the database had the same password on every machine. The first start of the
+CanyonOS API after the upgrade gives it one of this machine's and keeps its data.
+Workflow groups deployed before the upgrade keep answering at first, but their new spans,
+logs and metrics don't reach the database. Finished requests then stay in their Redis,
+and once it is [nearly full](../architecture/CONTROLLER.md#redis-memory) the CanyonOS API
+refuses their new calls. Deploy them again soon, which also moves them to the new names.
+`canyonos serve`, `deploy`, `sync`, `stop` and `clean` name those still running, as does a
+command like `status` or `query` when it starts the CanyonOS API.
 
 ## Run several workflows
 

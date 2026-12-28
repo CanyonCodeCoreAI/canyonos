@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 services:
-  # Fast-path bundled DB, hardcoded creds -- fine for local dev, not for anything real.
   db:
     image: postgres:16-alpine
     # Fixed names: a workflow group's containers reach the api and db by them.
@@ -13,10 +12,10 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: canyonos
-      POSTGRES_PASSWORD: canyonos
+      POSTGRES_PASSWORD: ${CANYONOS_DB_PASSWORD}
       POSTGRES_DB: canyonos
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U canyonos"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U canyonos"]
       interval: 2s
       timeout: 3s
       retries: 20

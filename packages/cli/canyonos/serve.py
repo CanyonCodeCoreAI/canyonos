@@ -37,6 +37,8 @@ from .stack import (
     api_https,
     api_deploy_key_hash,
     deploy_key,
+    groups_on_another_database,
+    has_db_password,
     https_on,
     run_stack,
     running_api_image,
@@ -156,10 +158,12 @@ def _image_id(image: str) -> str | None:
 
 def _api_is_current(https: bool) -> bool:
     """True when the running CanyonOS API takes this machine's deploy key, runs the
-    image this CLI uses and serves HTTPS when `https`, and only then. A workflow group's
-    own key never makes it stale: the API reads those from its database."""
+    image this CLI uses and serves HTTPS when `https`, and only then, and its database
+    has a password of this machine's. A workflow group's own key never makes it stale:
+    the API reads those from its database."""
     return (
         api_deploy_key_hash() == hash_api_key(deploy_key())
+        and has_db_password()
         and running_api_image() == _image_id(env.api_image)
         and api_https() == https
     )
@@ -178,9 +182,9 @@ def _start_api(renewed: tuple[str, ...], https: bool) -> None:
 
 
 def ensure_api(https: bool) -> bool:
-    """Start the database and CanyonOS API for a Docker deploy command, unless one runs
-    with this machine's deploy key, this CLI's image and HTTPS only if `https`. Returns
-    whether it was down; raises RuntimeError when it can't start or answer `/v1`."""
+    """Start the database and CanyonOS API for a Docker deploy command, unless one that
+    `_api_is_current` accepts runs. Returns whether it was down; raises RuntimeError when
+    it can't start or answer `/v1`."""
     try:
         with stack_lock():
             api_up = running_api_port() is not None
@@ -191,6 +195,21 @@ def ensure_api(https: bool) -> bool:
         _start_api(renewed=("api",), https=https)
     probe()
     return not api_up
+
+
+def warn_of_lost_telemetry() -> None:
+    """Name the workflow groups that can't write to the CanyonOS API's database, such as
+    those deployed before it got a password of this machine's. For a command that
+    started the API, once it has replaced or stopped the workflow groups it acts on."""
+    groups = groups_on_another_database()
+    if not groups:
+        return
+    ui.warn(
+        "Deployed before the CanyonOS API's database changed, so their new spans, logs "
+        "and metrics don't reach it, and they refuse new calls once their Redis fills "
+        f"up: {', '.join(groups)}"
+    )
+    ui.hint("Run `canyonos deploy --workflow-group <workflow group>` for each.")
 
 
 def _controller_exists(state: dict) -> bool:
@@ -229,6 +248,8 @@ def start_api_if_down(state: dict) -> None:
         _start_api(renewed=(), https=api_https())
     except RuntimeError as e:
         ui.warn(str(e))
+        return
+    warn_of_lost_telemetry()
 
 
 def _requires_key(api_url: str | None) -> bool:

@@ -21,6 +21,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterator
+from urllib.parse import urlsplit
 
 from canyonos import env, ports, ui, workflow_group
 from canyonos.auth import hash_api_key
@@ -41,6 +42,7 @@ from canyonos.os_support import (
     make_private_dir,
     write_private_file,
 )
+from canyonos_shared.docker_names import DOCKER_PROJECT_ENV
 from canyonos_shared.port_utils import (
     DEFAULT_MAX_PORT_ATTEMPTS,
     clashed_port,
@@ -79,8 +81,11 @@ SERVICE_IMAGES = {
 LOCK_WAIT_MESSAGE = (
     "waiting for another canyonos command to finish with the CanyonOS stack"
 )
-# Made once per machine and kept in `.env`; the API encrypts Redis passwords with it.
-SECRET_KEYS = ("CANYONOS_REDIS_PASSWORD_ENCRYPTION_KEY",)
+# Made once per machine and kept in `.env`: the key the API encrypts Redis passwords
+# with, and the password of the stack's own `db`.
+REDIS_ENCRYPTION_KEY_ENV = "CANYONOS_REDIS_PASSWORD_ENCRYPTION_KEY"
+DB_PASSWORD_ENV = "CANYONOS_DB_PASSWORD"
+SECRET_KEYS = (REDIS_ENCRYPTION_KEY_ENV, DB_PASSWORD_ENV)
 # Machine deploy key, sent on every CLI API call; only it can create a workflow group.
 DEPLOY_KEY_FILE = "deploy_key"
 DEPLOY_KEY_HASH_ENV = "CANYONOS_DEPLOY_KEY_HASH"
@@ -91,11 +96,10 @@ HTTPS_DIR_ENV = "CANYONOS_HTTPS_DIR"
 HTTPS_USER_ENV = "CANYONOS_HTTPS_USER"
 # Postgres for the API and every Global Controller: your URL, kept in `.env`, else `db`.
 DATABASE_URL_ENV = "DATABASE_URL"
-LOCAL_DATABASE_URL = "postgresql://canyonos:canyonos@canyonos-db:5432/canyonos"
-# The pre-0.2.5 LOCAL_DATABASE_URL a stack's `.env` may keep, also the stack's own `db`.
-LEGACY_LOCAL_DATABASE_URL = (
-    "postgresql://canyonos:canyonos@canyonos-dashboard-db:5432/canyonos"
-)
+# Run by psql in the `db` container, whose POSTGRES_PASSWORD is the one in `.env`.
+SET_DB_PASSWORD = r"""\getenv password POSTGRES_PASSWORD
+ALTER USER canyonos PASSWORD :'password';
+"""
 SERVICE_PORTS = {
     "web": (8080, DEFAULT_DASHBOARD_PORT, None),
     "api": (8080, DEFAULT_API_PORT, "the CanyonOS API"),
@@ -150,9 +154,11 @@ def _run(
     argv: list[str],
     env: dict[str, str] | None = None,
     timeout: float | None = None,
+    stdin: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         argv,
+        input=stdin,
         capture_output=True,
         check=False,
         encoding="utf-8",
@@ -163,7 +169,7 @@ def _run(
 
 
 def _state_dir() -> Path:
-    """The stack's folder, holding the deploy key and the Redis password encryption key.
+    """The stack's folder, holding the deploy key and the stack's other secrets.
     The first call moves the pre-0.2.5 folder here and leaves a link at its old path."""
     home = Path.home() / ".canyonos"
     state_dir = home / "stack"
@@ -325,23 +331,46 @@ def running_api_port() -> int | None:
     return _published_port("api", SERVICE_PORTS["api"][0])
 
 
+def _container_envs(containers: list[str]) -> list[dict[str, str]]:
+    """The environment variables of each of `containers` that exists."""
+    if not containers:
+        return []
+    inspect = ["docker", "container", "inspect", "--format", "{{json .Config.Env}}"]
+    inspected = _run([*inspect, *containers])
+    return [
+        dict(line.partition("=")[::2] for line in json.loads(variables))
+        for variables in inspected.stdout.splitlines()
+        if variables
+    ]
+
+
 def running_api_database_url() -> str | None:
     """The DATABASE_URL the CanyonOS API container runs with, or None when there is no
     such container."""
-    result = _run(
+    for variables in _container_envs([_container_name("api")]):
+        return variables.get(DATABASE_URL_ENV)
+    return None
+
+
+def groups_on_another_database() -> list[str]:
+    """The workflow groups whose running Global Controller has another DATABASE_URL than
+    the CanyonOS API, which it got when it was deployed."""
+    controllers = _run(
         [
             "docker",
-            "container",
-            "inspect",
-            "--format",
-            "{{json .Config.Env}}",
-            _container_name("api"),
+            "ps",
+            "--quiet",
+            "--filter",
+            f"label={workflow_group.ROLE_LABEL}={workflow_group.GC_ROLE}",
         ]
     )
-    if result.returncode != 0:
-        return None
-    variables = dict(line.partition("=")[::2] for line in json.loads(result.stdout))
-    return variables.get(DATABASE_URL_ENV)
+    database_url = running_api_database_url()
+    return sorted(
+        variables[DOCKER_PROJECT_ENV]
+        for variables in _container_envs(controllers.stdout.split())
+        if variables.get(DATABASE_URL_ENV) != database_url
+        and DOCKER_PROJECT_ENV in variables
+    )
 
 
 def running_api_image() -> str | None:
@@ -598,22 +627,43 @@ def deploy_key() -> str:
     return key
 
 
-def _stack_secrets(env_path: Path) -> dict[str, str]:
-    """Each of the stack's secrets: the one its `.env` already holds, or a new random one."""
+def has_db_password() -> bool:
+    """False when the stack was never started here or was last started by an older CLI,
+    which gave every machine's `db` the same password."""
+    return _read_existing_secret(_state_dir() / ".env", DB_PASSWORD_ENV) is not None
+
+
+def _stack_secrets(
+    env_path: Path, keys: tuple[str, ...] = SECRET_KEYS
+) -> dict[str, str]:
+    """The secrets named `keys`: each one `env_path` already holds, or a new random one."""
     return {
         key: _read_existing_secret(env_path, key) or secrets.token_urlsafe(32)
-        for key in SECRET_KEYS
+        for key in keys
     }
 
 
-def _api_database_url(env_path: Path) -> str:
-    """The CanyonOS API's database: the URL of yours the stack's `.env` keeps, whatever
-    the shell holds; else the shell's DATABASE_URL, which is then kept; else the stack's
+def is_own_database(url: str) -> bool:
+    """Whether `url` names the stack's own `db`, by its host now or before 0.2.5."""
+    try:
+        host = urlsplit(url).hostname
+    except ValueError:
+        return False
+    return host in {_container_name("db"), LEGACY_DB_CONTAINER}
+
+
+def _own_database_url(password: str) -> str:
+    return f"postgresql://canyonos:{password}@{_container_name('db')}:5432/canyonos"
+
+
+def _your_database_url(env_path: Path) -> str | None:
+    """The Postgres of yours the CanyonOS API keeps its data in: the URL the stack's
+    `.env` keeps, else the shell's DATABASE_URL, which is then kept; None for the stack's
     own `db`. A shell with another URL only gets a warning naming the file to change."""
     kept = _read_existing_secret(env_path, DATABASE_URL_ENV)
     shell = os.environ.get(DATABASE_URL_ENV)
-    if not kept or kept in {LOCAL_DATABASE_URL, LEGACY_LOCAL_DATABASE_URL}:
-        return shell or LOCAL_DATABASE_URL
+    if not kept or is_own_database(kept):
+        return shell if shell and not is_own_database(shell) else None
     if shell and shell != kept:
         ui.warn(
             "DATABASE_URL in this shell is not the CanyonOS API's database, which "
@@ -629,12 +679,13 @@ def _env_line(key: str, value: str) -> str:
 
 
 def _prepare(
-    stack: Stack, https: bool, database_url: str
+    stack: Stack, https: bool, your_database_url: str | None
 ) -> tuple[dict[str, str], str]:
     try:
         make_private_dir(stack.state_dir)
+        stack_secrets = _stack_secrets(stack.env_path)
         managed_env = {
-            **_stack_secrets(stack.env_path),
+            **stack_secrets,
             "CANYONOS_API_IMAGE": API_IMAGE,
             "CANYONOS_WEB_IMAGE": WEB_IMAGE,
             **{
@@ -644,7 +695,8 @@ def _prepare(
             # The API's address for its workflow URLs: EC2's public IP, else loopback.
             "CANYONOS_PUBLIC_HOST": public_ip() or "127.0.0.1",
             **_https_env(https),
-            DATABASE_URL_ENV: database_url,
+            DATABASE_URL_ENV: your_database_url
+            or _own_database_url(stack_secrets[DB_PASSWORD_ENV]),
             DEPLOY_KEY_HASH_ENV: hash_api_key(deploy_key()),
             # The API runs each Global Controller on the engine the CLI created it on.
             "CANYONOS_DOCKER_SOCKET": mounted_docker_socket(),
@@ -795,6 +847,29 @@ def _project_has_containers(stack: Stack, manifest: Path) -> bool:
     except OSError:
         return False
     return result.returncode == 0 and bool(result.stdout.strip())
+
+
+def _start_database(stack: Stack, manifest: Path, managed_env: dict[str, str]) -> None:
+    """Start the stack's own `db` and give it the password `.env` keeps, whichever one
+    its data was made with. Raises PhaseFailure."""
+    up = ["up", "-d", "--wait", "--wait-timeout", "180", "db"]
+    psql = ["docker", "exec", "-i", _container_name("db"), "psql", "-U", "canyonos"]
+    try:
+        started = _run(
+            [*_compose_argv(stack, manifest), *up], env=_compose_env(managed_env)
+        )
+        if started.returncode != 0:
+            raise PhaseFailure("start", _start_failure_message(started, managed_env))
+        changed = _run([*psql, "-v", "ON_ERROR_STOP=1"], stdin=SET_DB_PASSWORD)
+    except OSError:
+        raise PhaseFailure("start", "could not run docker to start the database")
+    if changed.returncode != 0:
+        raise PhaseFailure(
+            "start",
+            _command_failure_message(
+                "could not set the database's password", changed, managed_env
+            ),
+        )
 
 
 def _start(
@@ -1150,14 +1225,14 @@ def run_stack(
                     lambda: report(ServeResult(True, "validate", LOCK_WAIT_MESSAGE))
                 )
             )
-            database_url = _api_database_url(_state_dir() / ".env")
-            if database_url != LOCAL_DATABASE_URL:
+            your_database_url = _your_database_url(_state_dir() / ".env")
+            if your_database_url is not None:
                 services = tuple(service for service in services if service != "db")
             _adopt_legacy_stack(local_database="db" in services)
             stack = _validate(configured_port, services)
             report(ServeResult(True, "validate", "stack prerequisites validated"))
 
-            managed_env, prepare_message = _prepare(stack, https, database_url)
+            managed_env, prepare_message = _prepare(stack, https, your_database_url)
             if https and "api" in services:
                 services = (*services, HTTPS_SERVICE)
             report(ServeResult(True, "prepare", prepare_message))
@@ -1178,6 +1253,8 @@ def run_stack(
             if "api" in renewed or running_api_port() is None:
                 _leave_workflow_group_networks()
             _remove(stack, manifest, managed_env, renewed)
+            if "db" in services:
+                _start_database(stack, manifest, managed_env)
             stack, managed_env = _start(
                 stack,
                 manifest,

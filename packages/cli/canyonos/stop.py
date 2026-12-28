@@ -37,7 +37,7 @@ from canyonos.stack import (
 )
 from canyonos.init import docker_env, load_state
 from canyonos.routers import tell_routers
-from canyonos.serve import ensure_api
+from canyonos.serve import ensure_api, warn_of_lost_telemetry
 from canyonos.usage.consent import is_interactive
 from utils.tui import select_menu
 
@@ -656,4 +656,6 @@ def run_stop(all_workflow_groups=False, refs=(), from_folder=False, dry_run=Fals
         ]
         return all(reported) and choice.ok
     ensure_api_for_stop()
-    return stop_workflow_groups(choice) and choice.ok
+    stopped = stop_workflow_groups(choice)
+    warn_of_lost_telemetry()
+    return stopped and choice.ok

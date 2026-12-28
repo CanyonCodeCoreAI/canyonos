@@ -39,6 +39,7 @@ from canyonos.constants import (
     workflow_group_config_path,
 )
 from canyonos.stack import (
+    REDIS_ENCRYPTION_KEY_ENV,
     PhaseFailure,
     _endpoint_healthy,
     _stack_secrets,
@@ -152,7 +153,7 @@ def _ensure_api():
     with ports.held():
         port = ports.pick(8080, "CanyonOS API", ports.claimed())
         claim_ports([port])
-    api_secrets = _stack_secrets(VENV_DIR / "api.env")
+    api_secrets = _stack_secrets(VENV_DIR / "api.env", (REDIS_ENCRYPTION_KEY_ENV,))
     write_private_file(
         VENV_DIR / "api.env",
         "".join(f"{name}={value}\n" for name, value in api_secrets.items()),
@@ -170,9 +171,7 @@ def _ensure_api():
         "CANYONOS_WORKSPACE_DIR": str(WORKSPACE_DIR),
         "CANYONOS_CORE_PYTHON": core_python,
         DATABASE_URL_ENV: os.environ.get(DATABASE_URL_ENV) or str(DATABASE_DIR),
-        "REDIS_PASSWORD_ENCRYPTION_KEY": api_secrets[
-            "CANYONOS_REDIS_PASSWORD_ENCRYPTION_KEY"
-        ],
+        "REDIS_PASSWORD_ENCRYPTION_KEY": api_secrets[REDIS_ENCRYPTION_KEY_ENV],
         "CANYONOS_DEPLOY_KEY_HASH": hash_api_key(deploy_key()),
         "WORKFLOWS_TICK_INTERVAL_MS": os.environ.get("WORKFLOWS_TICK_INTERVAL_MS", ""),
     }

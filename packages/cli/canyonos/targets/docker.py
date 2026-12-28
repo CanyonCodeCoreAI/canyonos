@@ -67,7 +67,11 @@ def bring_up(key, banner):
     workflow group with the API, before the upload starts it."""
     from canyonos.auth import gc_env
     from canyonos.init import load_state, run_init
-    from canyonos.serve import ensure_api, register_with_api
+    from canyonos.serve import (
+        ensure_api,
+        register_with_api,
+        warn_of_lost_telemetry,
+    )
 
     # First: replacing an old Global Controller and running the new one go through it.
     https = stack.https_on(https_setting(workflow_group_config_path()))
@@ -79,6 +83,7 @@ def bring_up(key, banner):
         raise
     # Before the upload, so the API knows the Global Controller's Redis in time.
     register_with_api(load_state(), required=True)
+    warn_of_lost_telemetry()
 
 
 def router_api_url():
@@ -150,12 +155,17 @@ def workflow_images(name, workflow):
 
 
 def serve(restart):
-    from canyonos.serve import register_running_workflows, serve_stack
+    from canyonos.serve import (
+        register_running_workflows,
+        serve_stack,
+        warn_of_lost_telemetry,
+    )
 
     result = serve_stack(renewed=("api",) if restart else (), https=stack.api_https())
     if not result.ok:
         sys.exit(1)
     register_running_workflows()
+    warn_of_lost_telemetry()
     return result.url, f"http://127.0.0.1:{stack.running_api_port()}"
 
 
@@ -221,7 +231,7 @@ def _postgres_check():
     """The CanyonOS API's database: the stack's own Postgres container, healthy, or a
     Postgres of yours, named without its password."""
     database_url = stack.running_api_database_url()
-    if database_url not in (None, stack.LOCAL_DATABASE_URL):
+    if database_url is not None and not stack.is_own_database(database_url):
         where = urlsplit(database_url)
         return _check(
             "Postgres",

@@ -333,7 +333,8 @@ then. On Kubernetes, the new operator restarts Redis once to give it the limit.
 On Docker, the CLI never talks to the Global Controller's container. It creates the
 container with `docker create`, publishing no port, and talks to the CanyonOS API: the
 Bun API in `packages/api`, which runs in `canyonos-api` with the host's Docker socket. `deploy`, `sync`, `stop` and `clean` start the API first, with the
-CanyonOS API's database, when it is down or runs another key or image (`ensure_api` in
+CanyonOS API's database, when it is down, runs another key or image, or was last started
+by a CLI before 0.2.5 (`ensure_api` in
 `packages/cli/canyonos/serve.py`); a command that only reads starts it only when it is
 down (`start_api_if_down`). The CLI uploads the workflow group to
 `/v1/workflow-groups/<workflow_group_id>` (`src/modules/workflow-groups/`), and the API

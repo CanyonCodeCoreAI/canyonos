@@ -197,9 +197,10 @@ def _running_state():
         return None
     if "api_url" not in state:
         from canyonos.stack import api_https
-        from canyonos.serve import ensure_api
+        from canyonos.serve import ensure_api, warn_of_lost_telemetry
 
         ensure_api(api_https())
+        warn_of_lost_telemetry()
     if workflow_group_status(state) is None:
         raise NoDeployError(
             "Nothing is running for this workflow group. Run `canyonos stop` to clean up."
