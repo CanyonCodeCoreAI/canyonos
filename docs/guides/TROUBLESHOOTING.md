@@ -10,7 +10,7 @@ what to include.
 Run these from one of your workflow group's workflow folders:
 
 - `canyonos --version` shows which version you have installed.
-- `docker info` confirms Docker is running.
+- `docker info` confirms Docker is running, for a deploy with `target: docker`.
 - `canyonos status` shows whether the workflow group is running, its workflow and
   dashboard URLs, any agent that couldn't start, and each unhealthy part with its fix. Use these URLs rather than the
   default ports, which change when they're already taken.

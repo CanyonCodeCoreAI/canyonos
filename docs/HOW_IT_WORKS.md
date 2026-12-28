@@ -6,13 +6,13 @@ part works inside, see [Architecture](architecture/README.md).
 ## The big picture
 
 You run `canyonos deploy <workflow folder>...` from any folder. It starts the CanyonOS
-API, on port `8080`, its database, and the dashboard. The API starts the Global
-Controller, and the Global Controller starts everything else: your agents and Redis to
-keep track of them. A request comes in through the API, which sends it to a replica of
-the agent that serves it. Your agents call each other to answer it, and every step is
-recorded in the API's database. The dashboard is optional: a web app that reads the API,
-as your own app or a script can. On Kubernetes, the CanyonOS operator in the cluster
-starts these parts instead; see [Where it runs](#where-it-runs).
+API, on port `8080`, its database and, on Docker, the dashboard. The API starts the
+Global Controller, and the Global Controller starts everything else: your agents and
+Redis to keep track of them. A request comes in through the API, which sends it to a
+replica of the agent that serves it. Your agents call each other to answer it, and every
+step is recorded in the API's database. The dashboard is optional: a web app that reads
+the API, as your own app or a script can. On Kubernetes, the CanyonOS operator in the
+cluster starts these parts instead; see [Where it runs](#where-it-runs).
 
 The CLI and the API call what one `canyonos deploy` starts a *workflow group*: one
 Global Controller and Redis for every workflow folder it names. Its ID is the
@@ -29,8 +29,8 @@ One CanyonOS API serves every workflow group on the machine.
 | CLI                   | The `canyonos` commands you run: deploy, test, stop, logs and the rest                                            | [CLI reference](guides/CLI.md)                                     |
 | Workflow config       | Lists a workflow's agents, what each one installs and runs on, and the methods the endpoint serves                | [Configure your workflow](guides/CONFIGURE.md)                     |
 | Workflow group config | `workflow_group.yaml`: where the workflow group runs, and the settings all its workflows share                    | [Configure your workflow](guides/CONFIGURE.md)                     |
-| Global Controller     | Builds an image per agent, starts the agents, and replaces any that fail                                          | [Controller](architecture/CONTROLLER.md)                           |
-| Agents and replicas   | Each agent runs in containers of its own; a replica is one copy, and autoscaling adds or removes copies with load | [Autoscaling](guides/SCALING.md)                                   |
+| Global Controller     | Starts the agents, on Docker from an image it builds for each, and replaces any that fail                         | [Controller](architecture/CONTROLLER.md)                           |
+| Agents and replicas   | A replica is one copy of an agent, in a container of its own; without Docker, a workflow's agents share a process | [Autoscaling](guides/SCALING.md)                                   |
 | CanyonOS API          | Takes requests on port `8080` that carry the workflow group's API key, and keeps every workflow's data            | [API key](guides/AUTHORIZATION.md)                                 |
 | Endpoint              | The routes the API serves for each workflow; the API sends each request to the agent that serves it               | [Endpoint](guides/RUNTIME_CONTRACT.md#endpoint)                    |
 | Local Controller      | Runs in every replica and carries calls between agents                                                            | [Controller](architecture/CONTROLLER.md)                           |
@@ -42,11 +42,12 @@ One CanyonOS API serves every workflow group on the machine.
 
 ## Where it runs
 
-| Where                | What runs there                                                                  | Read more                          |
-| -------------------- | -------------------------------------------------------------------------------- | ---------------------------------- |
-| Locally, with Docker | Everything                                                                       | [Local](guides/LOCAL.md)           |
-| EC2                  | Your agents, on EC2 machines; the rest stays on the machine that runs the deploy | [EC2](guides/EC2.md)               |
-| Kubernetes           | Everything, in a namespace it may share, run by the CanyonOS operator            | [Kubernetes](guides/KUBERNETES.md) |
+| Where                                | What runs there                                                                               | Read more                                        |
+| ------------------------------------ | --------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| Locally, without Docker, the default | Everything but the dashboard; each workflow's agents share one process, and no image is built | [Without Docker](guides/LOCAL.md#without-docker) |
+| Locally, with Docker                 | Everything                                                                                    | [Local](guides/LOCAL.md)                         |
+| EC2                                  | Your agents, on EC2 machines; the rest stays on the machine that runs the deploy              | [EC2](guides/EC2.md)                             |
+| Kubernetes                           | Everything, in a namespace it may share, run by the CanyonOS operator                         | [Kubernetes](guides/KUBERNETES.md)               |
 
 ## Next
 

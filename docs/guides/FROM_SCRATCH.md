@@ -4,7 +4,9 @@
 they run in `config/`, with a template for every file. This guide fills it in, step by
 step.
 
-You need CanyonOS [installed](../INSTALLATION.md) and Docker running.
+You need CanyonOS [installed](../INSTALLATION.md). By default the workflow runs
+[without Docker](LOCAL.md#without-docker); [step 6](#6-choose-where-it-runs) has the other
+places it can run.
 
 ## 1. Create the layout
 
@@ -214,8 +216,9 @@ By default the workflow runs locally, without Docker: for that, go on to
 [Where a workflow deploys](LOCAL.md#where-a-workflow-deploys) explains the `target` and
 `provider` settings behind these.
 
-The next steps are for Docker and EC2. On Kubernetes, see [Kubernetes](KUBERNETES.md);
-Kubernetes deploys don't support multi-folder workflow groups yet.
+The next steps are for this machine and EC2. On Kubernetes, see
+[Kubernetes](KUBERNETES.md); Kubernetes deploys don't support multi-folder workflow
+groups yet.
 
 ## 7. Run it
 
@@ -228,10 +231,10 @@ canyonos query "your query"                # send one request
 `<your api key>` is any string you choose. `--api-key` sets it as the key every request
 must carry; later deploys reuse it (see [API key](AUTHORIZATION.md)).
 
-`canyonos deploy` first shows each agent's CPU, memory, GPU and replicas. Choose
-**1. Deploy**, or **2. Configure an agent** to change them first. When the terminal
-shows **Deploy is live**, the workflow is up. `canyonos query` then ends with **Query
-answered** and the workflow's answer.
+On Docker and EC2, `canyonos deploy` first shows each agent's CPU, memory, GPU and
+replicas. Choose **1. Deploy**, or **2. Configure an agent** to change them first. When
+the terminal shows **Deploy is live**, the workflow is up. `canyonos query` then ends
+with **Query answered** and the workflow's answer.
 
 The deploy keeps the workflow group's `workflow_group.yaml` in its record,
 `~/.canyonos/workflows/my-workflow-<id>/`, not in `my-workflow/`, and copies `config/`
@@ -257,8 +260,9 @@ curl -H "Authorization: Bearer <your api key>" http://127.0.0.1:8080/status/<req
 
 ### Watch it on the dashboard
 
-The deploy starts the [dashboard](DASHBOARD.md) at `http://127.0.0.1:8081`. Open it to
-see each request, the agents it reached, its model calls and their cost. If the
+On Docker and EC2, the deploy starts the [dashboard](DASHBOARD.md) at
+`http://127.0.0.1:8081`; [without Docker](LOCAL.md#without-docker) there is none. Open it
+to see each request, the agents it reached, its model calls and their cost. If the
 dashboard isn't running, start it on its own:
 
 ```bash
@@ -268,22 +272,22 @@ canyonos serve
 ## 8. Stop
 
 ```bash
-canyonos stop     # remove the containers, keep the images for a quick redeploy
-canyonos clean    # also remove the agents' images
+canyonos stop     # stop the workflow group; on Docker, keep the images for a quick redeploy
+canyonos clean    # on Docker, also remove the agents' images
 ```
 
 ## Estimated time
 
 Most of the time goes into your agents' code. The CanyonOS part is short:
 
-| Step                     | Your time                                  | Waiting                                                                                                |
-| ------------------------ | ------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
-| 1. Create the layout     | One command                                | None                                                                                                   |
-| 3. List your agents      | One entry per agent in the workflow config | None                                                                                                   |
-| 4. Turn on what you need | A few minutes per file                     | None                                                                                                   |
-| 5. Add your keys         | About a minute                             | None                                                                                                   |
-| 6. Choose where it runs  | Nothing for Docker on this machine         | None                                                                                                   |
-| 7. Run it                | Three commands                             | Under a minute for a small workflow once the CanyonOS images are on the machine; longer the first time |
+| Step                     | Your time                                  | Waiting                                                                                                 |
+| ------------------------ | ------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| 1. Create the layout     | One command                                | None                                                                                                    |
+| 3. List your agents      | One entry per agent in the workflow config | None                                                                                                    |
+| 4. Turn on what you need | A few minutes per file                     | None                                                                                                    |
+| 5. Add your keys         | About a minute                             | None                                                                                                    |
+| 6. Choose where it runs  | Nothing for this machine, without Docker   | None                                                                                                    |
+| 7. Run it                | Three commands                             | About 20 seconds for a small workflow, longer the first time; see [Local](LOCAL.md#check-it) for Docker |
 
 ## Next
 

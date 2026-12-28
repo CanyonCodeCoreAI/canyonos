@@ -13,12 +13,12 @@ its folder. Run the other commands from one of its workflow folders. A typical s
 
 ```bash
 cd my-workflow
-# build the images, start the workflow, save its workflow group's API key, open the dashboard
+# start the workflow and save its workflow group's API key
 canyonos deploy . --api-key <your api key>
 canyonos query "hello"                 # send one query end to end
 canyonos logs my-workflow.MyAgent     # print one agent's logs
-canyonos serve                        # open the dashboard, signed in
-canyonos stop                         # take the deploy down, keeping its images
+canyonos serve                        # on Docker or Kubernetes, open the dashboard, signed in
+canyonos stop                         # take the deploy down
 ```
 
 From any other folder, `canyonos context --set-group <workflow group>` picks the workflow
@@ -56,7 +56,7 @@ terminals. Otherwise it fails or lists the choices, as each command below says.
 
 | Command     | What it does                                                                           |
 | ----------- | -------------------------------------------------------------------------------------- |
-| `deploy`    | Build an image per agent, start the workflow, and open the dashboard                   |
+| `deploy`    | Start the workflow; on Docker or Kubernetes, build images and open the dashboard       |
 | `query`     | Send a prompt or a JSON body to the running workflows and show the answers             |
 | `chat`      | Send queries to the running workflows and answer their questions                       |
 | `status`    | Show whether a workflow group is running and healthy, and where it answers             |
@@ -65,6 +65,12 @@ terminals. Otherwise it fails or lists the choices, as each command below says.
 | `sync`      | Apply changes you made by hand in the record's `config/` to the running workflow group |
 | `serve`     | Start the CanyonOS API and the dashboard if they're down, and open it signed in        |
 
+- By default, `deploy` runs each workflow as a process on this machine,
+  [without Docker](LOCAL.md#without-docker), with no images to build and no dashboard.
+  `deploy --target docker` sets `target: docker` in the workflow group's
+  `workflow_group.yaml`: it needs Docker, builds an image per agent, asks about each
+  agent's resources first, and opens the dashboard. Run `canyonos stop` before you change
+  a running workflow group's target: the new deploy doesn't stop the old one.
 - `deploy <folder>...` deploys the workflow folders it names as one workflow group: the
   recorded one that has exactly those folders, by absolute path, else a new one. Two
   folders with the same name are two workflow groups.
@@ -146,7 +152,9 @@ terminals. Otherwise it fails or lists the choices, as each command below says.
 - `serve` opens the dashboard signed in, with the workflow group's API key in the
   link's `#key=` fragment, which the browser never sends to a server; the sign-in screen saves it and
   drops the fragment. For a workflow group with no key, it opens the dashboard as it is.
-  On Docker, `serve --restart` starts the CanyonOS API in a new container.
+  [Without Docker](LOCAL.md#without-docker) there is no dashboard, so it prints the
+  CanyonOS API's address. On Docker, `serve --restart` starts the CanyonOS API in a new
+  container.
 - `stop`, `clean`, `provision teardown` and `context --delete`
   take `--dry-run`: they show what they would remove, and remove nothing. With `--json`,
   `would_remove` lists it. `stop` and `clean` don't ask the CanyonOS API, so machines
@@ -350,7 +358,7 @@ canyonos stop --all                 # every workflow group on this machine
 
 | Command | What it does                                                                                                   |
 | ------- | -------------------------------------------------------------------------------------------------------------- |
-| `stop`  | Remove the workflow group's containers, workspace and network, keeping its images and `.canyon`                |
+| `stop`  | Stop the workflow group, keeping its `.canyon` and, on Docker, its images                                      |
 | `clean` | Stop the workflow group, then remove the agents' images and the workflow group's record, its settings included |
 
 - Both work from any folder. Name workflow groups by name (with or without the start of
@@ -361,8 +369,8 @@ canyonos stop --all                 # every workflow group on this machine
   list them: tick the ones you want with space, then press enter. Without a terminal
   they list them and act on none, so pass the names. `stop` lists only the deployed
   ones.
-- `stop` also stops the CanyonOS API, its database and the dashboard, keeping the
-  database's data, when no other workflow group runs.
+- On Docker, `stop` also stops the CanyonOS API, its database and the dashboard, keeping
+  the database's data, when no other workflow group runs.
 - `clean` removes the workflow group's record, `~/.canyonos/workflows/<workflow
 group>/`, its `workflow_group.yaml` and each workflow's `config/`
   among them, and the skills `convert` installed in its workflow folders, keeping their
@@ -410,7 +418,10 @@ group>/`, its `workflow_group.yaml` and each workflow's `config/`
   It keeps the cluster's Terraform state in `~/.canyonos/clusters/`, so tear it down
   from the same machine. Then deploy to it as in [OpenShift](KUBERNETES.md#openshift).
 - `deploy`, `status`, `query`, `logs`, `serve`, `stop` and `clean` use the
-  `target` in the workflow group's `workflow_group.yaml`, else `docker`. See
+  `target` in the workflow group's `workflow_group.yaml`, else `venv`, this machine
+  [without Docker](LOCAL.md#without-docker), or `docker` with an EC2 `provider`.
+  `target: docker` runs each agent in its own container, with the dashboard. See
+  [Where a workflow deploys](LOCAL.md#where-a-workflow-deploys),
   [Kubernetes workflow group](KUBERNETES.md) and [EC2 workflow group](EC2.md).
 
 ## Other commands

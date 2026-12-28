@@ -12,9 +12,11 @@ and change the same data through the API, with the same [API key](AUTHORIZATION.
 
 ## Open it
 
-`canyonos deploy` starts the dashboard and prints its address: `http://127.0.0.1:8081`,
-or the next free port if `8081` is taken. On an EC2 machine, the address uses the
-machine's public IP. To open it, starting it if it's down:
+With `target: docker`, `canyonos deploy` starts the dashboard and prints its address:
+`http://127.0.0.1:8081`, or the next free port if `8081` is taken. On an EC2 machine, the
+address uses the machine's public IP. A deploy
+[without Docker](LOCAL.md#without-docker), the default, has no dashboard. To open
+the dashboard, starting it if it's down:
 
 ```bash
 canyonos serve

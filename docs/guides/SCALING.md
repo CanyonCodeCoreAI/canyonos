@@ -2,7 +2,9 @@
 
 CanyonOS can add and remove replicas of each agent as its load changes, following a
 scaling policy you can change while the workflow runs. Each agent starts at the policy's
-`min_replicas`. Without a policy, every agent runs one replica.
+`min_replicas`. Without a policy, every agent runs one replica. A policy does nothing
+[without Docker](LOCAL.md#without-docker), the default, where one process holds all of a
+workflow's agents: autoscaling needs `target: docker` or `target: kubernetes`.
 
 **Estimated time:** about 2 minutes. A policy is a five-line file or one API request,
 and the Global Controller applies it on its next poll, 5 seconds by default.

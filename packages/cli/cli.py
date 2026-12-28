@@ -414,7 +414,7 @@ def _run_command(settings_at_start):
         "--serve",
         type=_parse_bool,
         metavar="true|false",
-        help="Automatically launch the local dashboard (canyonos serve) once the workflow is up (default: true)",
+        help="On Docker or Kubernetes, open the dashboard (canyonos serve) once the workflow is up (default: true)",
     )
     deploy.add_argument(
         "-v",
@@ -432,9 +432,10 @@ def _run_command(settings_at_start):
     deploy.add_argument(
         "--target",
         choices=targets.TARGETS,
-        help="Deploy to Docker on this machine, or to the Kubernetes cluster kubectl "
-        "points at, and keep it as the workflow group's target (default: the one its "
-        "workflow_group.yaml sets, else docker). Kubernetes without a `kubernetes:` "
+        help="Deploy to this machine without Docker (venv) or with it (docker), or to the "
+        "Kubernetes cluster kubectl points at, and keep it as the workflow group's target "
+        "(default: the one its workflow_group.yaml sets, else venv, or docker with an EC2 "
+        "provider). Kubernetes without a `kubernetes:` "
         "block gets the local cluster's (canyonos provision local)",
     )
     deploy.add_argument(

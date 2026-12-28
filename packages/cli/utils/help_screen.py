@@ -15,7 +15,7 @@ from canyonos.theme import GREEN, WHITE
 # in the other.
 DEPLOY = (
     "deploy",
-    "Build and launch workflows as one workflow group, then open the dashboard",
+    "Launch workflows as one workflow group, without Docker or a dashboard by default",
 )
 
 SECTIONS = (
@@ -57,7 +57,7 @@ SECTIONS = (
             ),
             (
                 "stop",
-                "Stop the workflow group and remove its containers, keeping its images",
+                "Stop the workflow group, keeping its images on Docker",
             ),
             (
                 "clean",
@@ -121,7 +121,7 @@ DESCRIPTIONS = dict(_ALL_COMMANDS)
 # Shown at the end of `canyonos <command> --help`.
 EXAMPLES = {
     "deploy": (
-        "canyonos deploy ./my-workflow                 # deploy it, open the dashboard",
+        "canyonos deploy ./my-workflow                 # deploy it, without Docker by default",
         "canyonos deploy ./my-workflow --yes --json    # ask nothing, print JSON",
         "canyonos deploy ./my-workflow --yes --detach  # return once it has started",
     ),

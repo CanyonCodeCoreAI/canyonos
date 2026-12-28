@@ -33,7 +33,7 @@ trusts with one step.**
 
 A workflow folder holds the workflow; one lead agent receives each request and calls
 the others. Each agent is a class in its own file, and one agent calls another as if it
-were a local function; CanyonOS carries the call to the other agent's container. Your
+were a local function; CanyonOS carries the call to the other agent. Your
 code says what the application does, and the config says how it runs: how many
 replicas, what resources, which models.
 
@@ -53,12 +53,16 @@ canyonos query "hello"                           # sends it one request
 ```
 
 `<your api key>` is any string you choose; every request must then carry it. The deploy
-shows each agent's resources first: choose **1. Deploy**. It ends with **Deploy is
-live**, and the query with **Query answered** and the workflow's answer.
+ends with **Deploy is live**, and the query with **Query answered** and the workflow's
+answer.
 
-**Estimated time:** a few minutes with Docker running. The deploy is live in under a
-minute for a small workflow once the CanyonOS images are on the machine; the first
-deploy takes longer while Docker downloads them.
+**Estimated time:** a small workflow is live in about 20 seconds. The first deploy on a
+machine also waits for its downloads.
+
+By default the workflow runs [without Docker](guides/LOCAL.md#without-docker), as a
+process on your machine with no dashboard. With `target: docker`, which needs Docker,
+each agent runs in its own container and the deploy starts the
+[dashboard](guides/DASHBOARD.md); see [Local](guides/LOCAL.md).
 
 [Start from scratch](guides/FROM_SCRATCH.md) takes it from there, step by step.
 

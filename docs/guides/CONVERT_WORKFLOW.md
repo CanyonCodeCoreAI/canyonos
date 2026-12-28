@@ -97,7 +97,7 @@ By default the workflow runs locally, without Docker: for that, go on to
 [Where a workflow deploys](LOCAL.md#where-a-workflow-deploys) explains the `target` and
 `provider` settings behind these.
 
-The next steps are for Docker and EC2. On Kubernetes, `canyonos deploy` builds and
+The next steps are for this machine and EC2. On Kubernetes, `canyonos deploy` builds and
 starts it in the cluster without the resource step below; see
 [Kubernetes](KUBERNETES.md). Kubernetes deploys don't support multi-folder workflow groups
 yet.
@@ -114,10 +114,10 @@ canyonos deploy . --api-key <your api key>
 to this workflow group must carry; later deploys of it reuse it (see
 [API key](AUTHORIZATION.md)).
 
-It first shows each agent's CPU, memory, GPU and replicas. Choose **1. Deploy**, or
-**2. Configure an agent** to change them first. When it's up, it shows **Deploy is
-live** with the endpoint and the dashboard address. Then send it the query in
-`test_query.txt`:
+On Docker and EC2, it first shows each agent's CPU, memory, GPU and replicas. Choose
+**1. Deploy**, or **2. Configure an agent** to change them first. When it's up, it shows
+**Deploy is live** with the endpoint and, on Docker and EC2, the dashboard address. Then
+send it the query in `test_query.txt`:
 
 ```bash
 canyonos query
@@ -159,8 +159,9 @@ question); answer it with the `curl` the deploy prints under **respond to agent*
 
 ### Watch it on the dashboard
 
-The deploy starts the [dashboard](DASHBOARD.md) at `http://127.0.0.1:8081`. Open it to
-see each request, the agents it reached, its model calls and their cost. If the
+On Docker and EC2, the deploy starts the [dashboard](DASHBOARD.md) at
+`http://127.0.0.1:8081`; [without Docker](LOCAL.md#without-docker) there is none. Open it
+to see each request, the agents it reached, its model calls and their cost. If the
 dashboard isn't running, start it on its own:
 
 ```bash
@@ -170,7 +171,7 @@ canyonos serve
 ## 6. Stop
 
 ```bash
-canyonos stop     # remove the containers, keep everything else
+canyonos stop     # stop the workflow group, keep everything else
 canyonos clean    # also delete the agents' images and the workflow group's records
 ```
 
@@ -179,12 +180,12 @@ that line and commit `.canyon` if you want to keep it.
 
 ## Estimated time
 
-| Step                    | Your time                          | Waiting                                                                                                                                       |
-| ----------------------- | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1. Convert              | Two answers                        | Around 10 to 20 minutes while your coding agent works, longer for larger repos                                                                |
-| 2. Add your keys        | About a minute                     | None                                                                                                                                          |
-| 3. Choose where it runs | Nothing for Docker on this machine | None                                                                                                                                          |
-| 4. Deploy               | One command, then `canyonos query`  | Around 2 to 5 minutes for the first deploy while the images build, about 1 minute for a redeploy; longer for agents with large `requirements` |
+| Step                    | Your time                                | Waiting                                                                                                                                                                                                                |
+| ----------------------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1. Convert              | Two answers                              | Around 10 to 20 minutes while your coding agent works, longer for larger repos                                                                                                                                         |
+| 2. Add your keys        | About a minute                           | None                                                                                                                                                                                                                   |
+| 3. Choose where it runs | Nothing for this machine, without Docker | None                                                                                                                                                                                                                   |
+| 4. Deploy               | One command, then `canyonos query`       | About 20 seconds for a small workflow, longer the first time. On Docker, around 2 to 5 minutes for the first deploy while the images build, about 1 minute for a redeploy; longer for agents with large `requirements` |
 
 ## Next
 

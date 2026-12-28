@@ -93,10 +93,11 @@ Each agent is measured on its own load. See [Autoscaling](SCALING.md).
 
 ## Run it somewhere else
 
-`provider` in `workflow_group.yaml` decides where the agents run: `local` (Docker on
-this machine, the default), or `ec2-pool` and `ec2-assign` for EC2 machines.
-`target: kubernetes` in `workflow_group.yaml` moves the whole workflow group to a Kubernetes
-cluster; Kubernetes deploys don't support multi-folder workflow groups yet.
-`target: venv` runs it on this machine without Docker; see
-[Without Docker](LOCAL.md#without-docker). See
+By default, the workflow group runs on this machine
+[without Docker](LOCAL.md#without-docker), with `target: venv` in `workflow_group.yaml`.
+`target: docker` runs each agent in its own container and starts the dashboard. With it,
+`provider` decides where the agents run: `local` (this machine, the default), or
+`ec2-pool` and `ec2-assign` for EC2 machines.
+`target: kubernetes` moves the whole workflow group to a Kubernetes cluster; Kubernetes
+deploys don't support multi-folder workflow groups yet. See
 [Local](LOCAL.md), [EC2](EC2.md) and [Kubernetes](KUBERNETES.md).

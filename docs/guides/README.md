@@ -23,7 +23,7 @@
 
 ## Deploy
 
-- [Local](LOCAL.md): everything on this machine, with Docker.
+- [Local](LOCAL.md): everything on this machine, without Docker by default, or with it.
 - [EC2](EC2.md): agents on EC2 machines, with `provider: ec2-pool` or `ec2-assign`.
 - [Kubernetes](KUBERNETES.md): the whole workflow on a Kubernetes cluster, run by the
   CanyonOS operator.

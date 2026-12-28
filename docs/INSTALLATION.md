@@ -2,10 +2,11 @@
 
 ## Requirements
 
-- **Must have:** [Docker](https://docs.docker.com/get-docker/) with Compose v2, unless you
-  deploy [without Docker](guides/LOCAL.md#without-docker) with `target: venv`, as
-  `canyonos quickstart` does on macOS and Linux.
+- **Must have:** on macOS and Linux, nothing but CanyonOS: by default, a deploy runs
+  [without Docker](guides/LOCAL.md#without-docker), and so does `canyonos quickstart`.
 - **Optional**, each only for its task:
+    - [Docker](https://docs.docker.com/get-docker/) with Compose v2, to deploy with
+      `target: docker` or on EC2. A deploy on a Windows machine needs it.
     - A coding agent that runs in your terminal, such as Claude Code or Codex, to
       [convert an existing workflow](guides/CONVERT_WORKFLOW.md).
     - A CanyonOS model key, for agents that call models through

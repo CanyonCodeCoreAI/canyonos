@@ -81,7 +81,7 @@ environment you set up on your own machines, follow the next section.
 
 ## On your own machines
 
-With only the open-source CLI, deploying locally with Docker, on EC2 or on Kubernetes,
+With only the open-source CLI, deploying on this machine, on EC2 or on Kubernetes,
 you give the workflow the three variables yourself.
 
 ### 1. Get a model key

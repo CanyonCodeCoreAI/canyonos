@@ -151,7 +151,8 @@ If something goes wrong, see [Troubleshooting](TROUBLESHOOTING.md).
 
 The quickest way to run a workflow on your machine, and the default: leave `target` unset
 or put `target: venv` in its `workflow_group.yaml`, then `canyonos deploy .` as above. It
-needs nothing installed but CanyonOS: no Docker, Postgres or Redis.
+needs nothing installed but CanyonOS: no Docker, Postgres or Redis. It runs on macOS and
+Linux; on Windows, set `target: docker`.
 
 ```yaml
 target: venv
