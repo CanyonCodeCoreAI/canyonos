@@ -116,6 +116,30 @@ docker build -f packages/web/Dockerfile --target canyonos --build-arg VITE_API_U
   bumped but not released yet points at images that don't exist, so use `local` while
   developing.
 
+## Bump uv
+
+Agent images, toy bundles, the CLI, `canyonos provision` and the kind E2E all use one
+uv version, `UV_VERSION` in `packages/core/shared/canyonos_shared/uv_version.py`.
+Dependabot can change only the CLI's copy, so its weekly updates skip uv. To move to a
+new release, first pin it in the CLI, which updates `uv.lock` too, and look up its
+image's digest:
+
+```bash
+uv add --package canyonos "uv==<version>"
+docker buildx imagetools inspect ghcr.io/astral-sh/uv:<version> --format '{{.Manifest.Digest}}'
+```
+
+Then set the same version and digest in:
+
+- `packages/core/shared/canyonos_shared/uv_version.py`: `UV_VERSION`, and the digest in
+  `UV_IMAGE`;
+- `packages/core/canyonos_core/agent_base/Dockerfile`: the `uv` stage's image;
+- `scripts/kind/e2e.sh`: `UV_VERSION`.
+
+`bun run copied-values:check` fails until all of them match, but it can't tell whether
+the digest is that version's. Dependabot still opens a pull request for a uv security
+fix, with only the CLI's copy changed; set the others on its branch the same way.
+
 ## Run the API and the dashboard with hot reload
 
 To change the API or web code without rebuilding images, run them on the host.

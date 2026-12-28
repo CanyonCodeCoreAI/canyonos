@@ -12,6 +12,13 @@ updates:
     groups:
       minor-and-patch:
         update-types: [minor, patch]
+    # Version updates only: docs/contributing/DEVELOPMENT.md#bump-uv bumps uv by hand.
+    ignore:
+      - dependency-name: uv
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+          - version-update:semver-patch
 
   - package-ecosystem: github-actions
     directory: /
