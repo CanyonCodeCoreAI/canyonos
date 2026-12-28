@@ -25,11 +25,18 @@ except ImportError:
 
 try:
     from canyonos_core.controller.utils.grpc_options import (
+        MAX_MESSAGE_BYTES,
         call_with_retry,
         open_channel,
+        send_error_text,
     )
 except ImportError:
-    from grpc_options import call_with_retry, open_channel
+    from grpc_options import (
+        MAX_MESSAGE_BYTES,
+        call_with_retry,
+        open_channel,
+        send_error_text,
+    )
 
 try:
     from canyonos_core.controller.utils.log_entry import (
@@ -448,6 +455,13 @@ class Future(object):
                         f"Argument '{key}' of {agent_name}.{method} can't be sent: {error}."
                     ) from None
             raise
+        size_bytes = len(args_json.encode())
+        if size_bytes > MAX_MESSAGE_BYTES:
+            raise ValueError(
+                f"The arguments of {agent_name}.{method} can't be sent: they are "
+                f"{governance.size_text(size_bytes)}, and the limit is "
+                f"{governance.size_text(MAX_MESSAGE_BYTES)}."
+            )
         self.children = []
         self.calculated = False
         # Why the local controller refused the call instead of queueing it, if it did.
@@ -636,8 +650,7 @@ class Future(object):
             logger.error(
                 "gRPC call failed for %s.%s: %s", self.agent_name, self.method, e
             )
-            # A failed RPC's own text is a multi-line dump; its details are the reason.
-            reason = e.details() if isinstance(e, grpc.Call) else e
+            reason = send_error_text(e, request)
             if isinstance(e, grpc.Call) and e.code() in (
                 grpc.StatusCode.UNAVAILABLE,
                 grpc.StatusCode.DEADLINE_EXCEEDED,

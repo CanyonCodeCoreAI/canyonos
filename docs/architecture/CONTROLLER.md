@@ -407,7 +407,10 @@ Startup on Docker and EC2:
 4. Wait up to 360 seconds for every agent's replicas to report `healthy`, and for the
    Reconciler to put every agent in `routing_table:up`, so a first call to an agent with
    `requires` isn't refused with `DependencyDown`. A launch error or a failed replica
-   fails the deploy at once.
+   fails the deploy at once. An agent still starting after 10 seconds is logged by name,
+   and again with how long it took (`controller/utils/slow_starts.py`);
+   `deploy_progress.py` shows both in the deploy's output. A deploy that adds a workflow
+   to a running workflow group waits for its agents the same way.
 
 Then it polls every 5 seconds (`poll_interval`): replica status and metrics, telemetry
 from each machine, scaling, and a restart of any supervised process that exited or of a
@@ -476,8 +479,11 @@ Startup:
    starts the metrics loop, so a slow agent constructor still heartbeats.
 7. Imports each file in `CANYONOS_AGENTS` (agent name to file: one agent, or every agent
    of a toy bundle) and instantiates its class, then runs each call on the agent it
-   names. If one fails, the replica is marked `failed`, the gateway killed, and the
-   process exits. Otherwise the status becomes `healthy`.
+   names. The agent it loads now is `loading_agent` in its metrics hash. If one fails, the
+   replica prints the traceback and an `AgentStartError:` line with the agent, its error
+   and the line of the workflow's code it came from, which becomes the deploy's Root
+   Cause. It records the same text in `replica_failures:<agent>`, is marked `failed`,
+   kills the gateway and exits. Otherwise the status becomes `healthy`.
 
 Then it takes requests off a queue until the process stops or a drain ends.
 
@@ -883,7 +889,7 @@ The keys another component or a contributor needs. The Reconciler's are in
 | `workflow_group:applied_deploy`                                   | a SHA-256 of the files of the deploy the Global Controller last applied (`workflow_group.yaml`, the `.env` files, each workflow's `code` and `config` fingerprints as the CanyonOS API counts them) and its API key hash. A start that applies the same one is a restart and keeps `workflow_group:finishing`. A deploy that changes nothing never reaches the Global Controller | rewritten when a deploy changes it |
 | `router:urls`                                                     | each workflow's `router:`, which its LLM gateways ask before each model call | rewritten on each config publish |
 | `routing_table:addresses`, `:stateful`, `:replicas`, `:up`        | where each agent's replicas are                                 | kept current by the Reconciler or operator         |
-| `controller:<host>:<port>:status`, `:metrics`, `:draining`        | replica status, heartbeat and counters (`canyonos.agent.results.dropped` among them), drain flag | deleted when the replica is removed; heartbeat every `CANYONOS_POLL_INTERVAL` (5 s) |
+| `controller:<host>:<port>:status`, `:metrics`, `:draining`        | replica status, heartbeat and counters (`canyonos.agent.results.dropped` among them), the agent it loads while it starts (`loading_agent`), drain flag | deleted when the replica is removed; heartbeat every `CANYONOS_POLL_INTERVAL` (5 s) |
 | `replica:<replica_id>:output`                                    | a stream of the replica's stdout and stderr lines not stored yet, at most 5,000. The process the agent's container starts runs the Local Controller as a child and appends each line once a second, and the last ones after the child stops, even on a crash ([Replica output](#replica-output)) | the Global Controller deletes each line once the CanyonOS API's database took it; expires 24 h after its last write |
 | `replica_failures:<agent>`                                        | the agent's last 50 replica failures, newest first, each `{"at", "replica_id", "reason"}` (`at` in epoch seconds): written by a replica that gives up, and by the Reconciler for one that stopped reporting or ran on another machine; the CanyonOS API reports the last hour | expires a day after its last write |
 | `limits:max_input_bytes`, `limits:max_running_seconds`, `limits:max_waiting_seconds`, `limits:max_question_seconds`, `limits:max_reruns` | each workflow's request limits from the `limits:` of its `policy.yaml`, by workflow name, on every machine's Redis | rewritten on each config publish |

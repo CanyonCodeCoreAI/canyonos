@@ -489,7 +489,10 @@ export const venv_target: WorkflowGroupTarget = {
       version: progress?.version ?? null,
       running,
       phase: phase && (DEPLOY_PHASES as readonly string[]).includes(phase) ? phase : null,
-      message: rebuild === 'running' ? 'Building the new venvs...' : (progress?.message ?? null),
+      message:
+        phase === 'up'
+          ? null
+          : (progress?.message ?? (rebuild === 'running' ? 'Building the new venvs...' : null)),
       steps: progress?.steps ?? [],
       slowest_step: progress?.slowest_step ?? null,
       idle_seconds: progress?.idle_seconds ?? null,

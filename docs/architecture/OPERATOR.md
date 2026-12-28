@@ -153,7 +153,9 @@ operator of this release; its pods restart once.
 6. A pod still stopping a minute after its grace period ends counts as lost and is
    force-deleted so the StatefulSet can replace it.
 7. A pod whose container cannot start (an image it cannot pull, a crash loop) makes its
-   CanyonAgent `Ready=False` with reason `CannotStart`, which fails a deploy at once.
+   CanyonAgent `Ready=False` with reason `CannotStart`, which fails a deploy at once. The
+   deploy gives the error the agent failed to load with, read from its pod's log, or else
+   the pod's reason.
 8. The operator's `/healthz` fails once one reconcile has run for 15 minutes, so its
    liveness probe restarts it, as the Global Controller restarts a stalled Reconciler.
 

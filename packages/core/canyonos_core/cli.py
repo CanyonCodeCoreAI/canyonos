@@ -23,6 +23,7 @@ from canyonos_core.deploy_progress import (
     DEPLOYING,
     RELOAD_FAILED,
     RELOADED,
+    RELOADING,
 )
 from canyonos_core.reconciler import providers, replicas, state
 from canyonos_core.schema import (
@@ -219,7 +220,7 @@ def _cmd_deploy(args):
             logger.error(RELOAD_FAILED, e)
 
     def _reload_handler(sig, frame):
-        logger.info("Received %s, reloading config...", signal.Signals(sig).name)
+        logger.info(RELOADING, signal.Signals(sig).name)
         if sig == signal.SIGUSR1:
             # On its own thread: the main loop keeps watching the agents as it builds.
             threading.Thread(target=_reload, args=(True,), daemon=True).start()

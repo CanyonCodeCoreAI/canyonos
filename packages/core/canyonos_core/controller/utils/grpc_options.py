@@ -7,9 +7,11 @@ import time
 import grpc
 
 try:
+    from canyonos_core.controller.governance import size_text
     from canyonos_core.controller.utils import internal_tls
 except ImportError:
     import canyonos_internal_tls as internal_tls
+    from canyonos_governance import size_text
 
 logger = logging.getLogger(__name__)
 
@@ -88,3 +90,16 @@ def call_with_retry(fn, address):
             )
             time.sleep(backoff)
             backoff = min(backoff * 2, 8)
+
+
+def send_error_text(error, request):
+    """Why sending `request` failed with `error`, for the caller of the call it carried:
+    its size when that is over MAX_MESSAGE_BYTES, else gRPC's reason without the
+    multi-line dump a failed RPC's own text is."""
+    size_bytes = request.ByteSize()
+    if size_bytes > MAX_MESSAGE_BYTES:
+        return (
+            f"it is {size_text(size_bytes)} as sent, and the limit is "
+            f"{size_text(MAX_MESSAGE_BYTES)}."
+        )
+    return error.details() if isinstance(error, grpc.Call) else error

@@ -64,6 +64,12 @@ const REMOVE_WORKFLOWS_TIMEOUT_SECONDS = 60;
 const BUNDLE_TIMEOUT_SECONDS = 300;
 const EXPLAINED_FAILURE_EXIT_CODE = 1;
 const ERROR_TEXT_CHARACTERS = 300;
+// The start of the line a pod prints when its agent fails to load (core's
+// canyonos_shared/agent_image.py), and how much of the pod's log is read for it.
+const AGENT_START_ERROR = 'AgentStartError: ';
+const START_ERROR_LOG_LINES = '40';
+// How many agents a deploy's message names.
+const WAITING_AGENTS_NAMED = 3;
 // Reasons the operator gives for a CanyonAgent that will never start as configured.
 const FATAL_REASONS = ['NameMismatch', 'Unsupported', 'ProjectNotFound', 'CannotStart'];
 // Reasons the operator gives for a CanyonProject that will never start as it is: an operator
@@ -313,14 +319,45 @@ async function project_objects(
   return { project: projects[0] ?? null, agents };
 }
 
-/** Why each of `agents` will never start as configured, as the operator reports it. */
-function never_starting(agents: CanyonAgent[]): string[] {
-  return agents.flatMap((agent) => {
+const name_of = (agent: CanyonAgent): string => agent.spec?.agentName ?? agent.metadata.name;
+
+/** The error the pod that `message` starts with printed when its agent failed to load, which names
+ * the agent and the line of its code; null when it printed none. */
+async function start_error(deploy: ClusterDeploy, message: string): Promise<string | null> {
+  const { namespace } = placed(deploy);
+  const pod = message.split(' ')[0]!;
+  // The run that crashed is the previous one once its container has restarted.
+  const logs = await Promise.all(
+    [false, true].map((previous) =>
+      k8s.pod_log(namespace, pod, { tail: START_ERROR_LOG_LINES, previous }).catch(() => '')
+    )
+  );
+  const line = logs.flatMap(split_lines).find((printed) => printed.startsWith(AGENT_START_ERROR));
+  return line?.slice(AGENT_START_ERROR.length) ?? null;
+}
+
+/** Why each of `agents` will never start as configured: the error it failed to load with, else what
+ * the operator reports. */
+async function never_starting(deploy: ClusterDeploy, agents: CanyonAgent[]): Promise<string[]> {
+  const reasons = agents.map(async (agent) => {
     const ready = conditions_of(agent).Ready;
-    return ready?.reason && FATAL_REASONS.includes(ready.reason)
-      ? [`${agent.spec?.agentName}: ${ready.message}`]
-      : [];
+    if (!ready?.reason || !FATAL_REASONS.includes(ready.reason)) return null;
+    const error =
+      ready.reason === 'CannotStart' ? await start_error(deploy, ready.message ?? '') : null;
+    return error ?? `${name_of(agent)}: ${ready.message}`;
   });
+  return (await Promise.all(reasons)).filter((reason) => reason !== null);
+}
+
+/** What a deploy does now, naming the ones of its `agents` it is `waiting` for. */
+function waiting_message(doing: string, agents: CanyonAgent[], waiting: CanyonAgent[]): string {
+  if (waiting.length === 0) return `${doing}...`;
+  const named = waiting.slice(0, WAITING_AGENTS_NAMED).map(name_of).join(', ');
+  const more = waiting.length - WAITING_AGENTS_NAMED;
+  return (
+    `${doing} (${agents.length - waiting.length}/${agents.length} ready), ` +
+    `waiting for ${named}${more > 0 ? ` and ${more} more` : ''}...`
+  );
 }
 
 /** A CanyonProject in `namespace`, with `labels`, of another workflow group than
@@ -553,7 +590,9 @@ async function deploy_in_cluster(
     while (deploy.phase === 'starting' && (await poll(deploy, deadline))) {
       const { project, agents } = await project_objects(deploy);
       const refused = project ? conditions_of(project).Ready : undefined;
-      const fatal = never_starting(agents);
+      const fatal = await never_starting(deploy, agents);
+      const waiting = agents.filter((agent) => conditions_of(agent).Ready?.status !== 'True');
+      deploy.message = waiting_message('Starting agents', agents, waiting);
       if (refused?.reason && PROJECT_FATAL_REASONS.includes(refused.reason)) {
         fail(deploy, 'Deploy failed.', 'deploy_failed', refused.message ?? refused.reason);
       } else if (fatal.length > 0) {
@@ -561,7 +600,8 @@ async function deploy_in_cluster(
       } else if (
         project &&
         agents.length > 0 &&
-        [project, ...agents].every((object) => conditions_of(object).Ready?.status === 'True')
+        conditions_of(project).Ready?.status === 'True' &&
+        waiting.length === 0
       ) {
         await record_deployed(workflow_group_id, deploy, project);
         deploy.phase = 'up';
@@ -734,11 +774,11 @@ async function reload(
 async function rolled_out(deploy: ClusterDeploy, deadline: number): Promise<string | null> {
   while (await poll(deploy, deadline)) {
     const { project, agents } = await project_objects(deploy);
-    const fatal = never_starting(agents);
+    const fatal = await never_starting(deploy, agents);
     if (fatal.length > 0) return fatal.join('\n');
     // An agent the workflow group no longer has is draining out of it: nothing to wait for.
     const staying = agents.filter((agent) => agent.metadata.deletionTimestamp === undefined);
-    const current = staying.every((agent) => {
+    const waiting = staying.filter((agent) => {
       const conditions = conditions_of(agent);
       // Back to its own count, all ready: a surge update's extra replica is gone, and the last
       // replica it replaced serves.
@@ -746,14 +786,17 @@ async function rolled_out(deploy: ClusterDeploy, deadline: number): Promise<stri
       const settled =
         (agent.status?.replicas ?? 0) === agent.spec?.replicas &&
         (agent.status?.readyReplicas ?? 0) === agent.spec?.replicas;
-      return (
+      const current =
         agent.status?.observedGeneration === agent.metadata.generation &&
         conditions.Updated?.status === 'True' &&
         conditions.Ready?.status === 'True' &&
-        settled
-      );
+        settled;
+      return !current;
     });
-    if (project && conditions_of(project).Ready?.status === 'True' && current) return null;
+    if (project && conditions_of(project).Ready?.status === 'True' && waiting.length === 0) {
+      return null;
+    }
+    deploy.message = waiting_message('Rolling the new images out', staying, waiting);
   }
   return 'The deploy was stopped.';
 }
@@ -906,7 +949,7 @@ function agents_of(
   return agents.map((agent) => {
     const ready = conditions_of(agent).Ready;
     const fatal = ready?.reason && [...FATAL_REASONS, 'Unschedulable'].includes(ready.reason);
-    const name = agent.spec?.agentName ?? agent.metadata.name;
+    const name = name_of(agent);
     // Agents are named `<workflow>.<agent>`.
     const workflow_id = ids[name.split('.')[0]!];
     return {

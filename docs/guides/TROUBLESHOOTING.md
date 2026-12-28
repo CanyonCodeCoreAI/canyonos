@@ -199,6 +199,32 @@ canyonos deploy <workflow folder>...
 The database keeps its data in the Docker volume `canyonos-db-data`, which only
 `canyonos clean --all` removes.
 
+### Deploy fails because an agent can't start
+
+`<workflow>.MyAgent could not start: ValueError: ... (line 12 of its entrypoint: ...)`
+
+**Cause:** the agent's module or its class's `__init__` raised an error or called
+`sys.exit`. The message ends with the innermost line of your own code, in the agent's
+`entrypoint` or in the file it names. The full traceback is in the log above it.
+
+**Solution:** fix that line, then run `canyonos deploy <workflow folder>...`.
+
+A deploy that changes the code of a workflow that already runs on Docker, EC2 or venv
+doesn't wait for its new agents. If one can't start, the old ones keep serving and
+`canyonos status` shows this message.
+
+### Deploy waits a long time for one agent
+
+`Starting agents (1/2 ready), waiting for <workflow>.MyAgent...` or
+`<workflow>.MyAgent took 45s to start`
+
+**Cause:** the agent's module or its class's `__init__` does slow work, such as loading a
+model or calling another service. CanyonOS names every agent that takes over 10 seconds,
+and on Docker, EC2 and venv a deploy fails when an agent isn't ready after 360 seconds.
+
+**Solution:** move the slow work to the first call that needs it, or leave it if the wait
+is fine.
+
 ### Pressing Ctrl-C didn't cancel the deploy
 
 `Stopped monitoring log stream.`
@@ -340,6 +366,16 @@ applies the record's `config/`.
 canyonos logs <workflow>.MyAgent --no-follow --tail 50
 ```
 
+### `signal only works in main thread`
+
+**Cause:** CanyonOS runs agent methods in threads, and Python sets signal handlers only in
+the main thread. The call often comes from a library that uses `signal.alarm` as a
+timeout.
+
+**Solution:** use the library's own timeout setting, or a `timeout` argument, instead of a
+signal. A handler that isn't for a timeout can be set in the agent's `__init__`, which
+runs in the main thread.
+
 ### Requests fail because the agent stopped
 
 `stopped before it finished: its replica is gone`
@@ -433,6 +469,17 @@ with no `returns` type.
 
 **Solution:** use the result without `.value()`, and declare `returns` for the function
 under `functions` in the record's `config/workflow_config.yaml`.
+
+### A result or an argument is too large
+
+`it is 65 MB, and the limit is 64 MB`
+
+**Cause:** one call's result, or its arguments together, can be at most 64 MB as JSON.
+JSON writes some characters as several, so a value can be larger as sent than in your
+code.
+
+**Solution:** pass less, such as a summary or one page at a time, or save the data where
+both agents can read it, such as a bucket, and pass its address.
 
 ### Calls to several agents run one at a time
 

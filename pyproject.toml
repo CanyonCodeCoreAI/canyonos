@@ -62,6 +62,7 @@ external = ["BLE001"]
 
 [tool.ty.environment]
 python = ".venv"
+python-version = "3.11"
 # Lets ty resolve canyonos_shared, which the CLI and core both import.
 root = [".", "packages/core/shared"]
 

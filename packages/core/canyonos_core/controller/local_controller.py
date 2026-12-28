@@ -11,11 +11,13 @@ import logging
 import os
 import queue
 import random
+import re
 import secrets
 import signal
 import sys
 import threading
 import time
+import traceback
 import uuid
 import importlib.util
 from collections import deque
@@ -44,6 +46,7 @@ try:
     )
     from canyonos_core.controller.utils.gpu_metrics import read_gpu_percent
     from canyonos_core.controller.utils.redis_client import (
+        LOADING_AGENT_FIELD,
         OUTAGE_WAIT_SECONDS,
         REQUEST_ENDED_FIELD,
         REQUEST_ENDED_REPLY,
@@ -62,6 +65,7 @@ try:
     from canyonos_core.controller.utils.grpc_options import (
         call_with_retry,
         open_channel,
+        send_error_text,
     )
     from canyonos_core.controller.utils.log_handler import LogHandler
     from canyonos_core.controller.utils.log_entry import (
@@ -80,6 +84,7 @@ except ImportError:
     from local_controller_frontend import STARTED_AT_METADATA, start_server
     from log_handler import LogHandler
     from redis_client import (
+        LOADING_AGENT_FIELD,
         OUTAGE_WAIT_SECONDS,
         REQUEST_ENDED_FIELD,
         REQUEST_ENDED_REPLY,
@@ -96,7 +101,7 @@ except ImportError:
     )
     import canyonos_replica_identity as replica_identity
     import canyonos_request_end as request_end
-    from grpc_options import call_with_retry, open_channel
+    from grpc_options import call_with_retry, open_channel, send_error_text
     from log_entry import build_failure_entry, log_commands
     from worker_controller import MAX_WORKERS, WorkerLimit
 
@@ -132,6 +137,7 @@ except ImportError:
     )
     import canyonos_lazy as lazy_values
     import human_input
+from canyonos_shared.agent_image import AGENT_START_ERROR
 from canyonos_shared.endpoint import PERSON_AGENT_NAME
 from canyonos_shared.failure_codes import (
     INVALID_ARGUMENT,
@@ -209,6 +215,15 @@ RETIRED_CHANNEL_CLOSE_SECONDS = 60
 # How much longer than its workflow's max running time a call waits on another's result.
 RESULT_WAIT_MARGIN_SECONDS = 300
 ENDPOINT_LOG_SOURCE = "Endpoint"
+# The most of an agent's own error kept when it fails to load.
+START_ERROR_CHARACTERS = 500
+# Python's error for a signal handler set outside the main thread, and what it means here.
+SIGNAL_ERROR = "only works in main thread"
+SIGNAL_HINT = (
+    "CanyonOS runs agent methods in threads, so they can't set signal handlers: use a "
+    "library's own timeout instead of signal.alarm, and set any other handler in the "
+    "agent's __init__."
+)
 MAX_GATEWAY_RESTARTS = 3
 # A gateway that ran this long before exiting starts its restart count over.
 GATEWAY_STABLE_SECONDS = 600
@@ -271,19 +286,41 @@ class ResultDropped(AgentCallError):
 
 
 def _store_refusal_text(what, error):
-    """Why Redis did not store the call's `what` (input, result), for its caller."""
+    """Why Redis did not store a call's `what` (its input or its result), for its
+    caller."""
     text = str(error)
     if text.startswith(VALUE_TOO_LARGE):
-        return f"The call's {what} is too large to store. {text[len(VALUE_TOO_LARGE) :].strip()}"
-    return f"Redis did not store the call's {what}. {text}"
+        size, limit = map(int, re.findall(r"\d+", text))
+        return (
+            f"The {what} is too large to store: it is {governance.size_text(size)}, "
+            f"and the limit is {governance.size_text(limit)}."
+        )
+    return f"Redis did not store the {what}. {text}"
 
 
 class ResultNotStored(AgentCallError):
     """Redis refused or missed a call's result past its outage wait. The call itself
     worked, so this is not counted as the agent's failure."""
 
-    def __init__(self, error):
-        super().__init__(_store_refusal_text("result", error))
+
+class AgentStartError(Exception):
+    """An agent of this replica failed to load. The text names the agent, its error and
+    the line it came from, and becomes the deploy's Root Cause, read from this process's
+    output after AGENT_START_ERROR."""
+
+
+def _start_error_text(agent_name, agent_path, error):
+    """One line saying that `agent_name` failed to load with `error`, and the innermost
+    line of the workflow's own code it came from."""
+    root, entrypoint = os.path.split(os.path.realpath(agent_path))
+    reason = " ".join(f"{type(error).__name__}: {error}".split())
+    text = f"{agent_name} could not start: {reason[:START_ERROR_CHARACTERS]}"
+    for frame in reversed(traceback.extract_tb(error.__traceback__)):
+        if lazy_values.is_workflow_file(frame.filename, root):
+            path = os.path.relpath(os.path.realpath(frame.filename), root)
+            place = "its entrypoint" if path == entrypoint else path
+            return f"{text} (line {frame.lineno} of {place}: {frame.line})"
+    return text
 
 
 def _log_budget_answer(reply, agent, more, limit, spent):
@@ -495,15 +532,16 @@ class LocalController(object):
         self._metrics_thread.start()
 
         # After the gateway, which an agent constructor may call.
-        self.agents = self._load_agents()
-        if self.agents is None:
+        try:
+            self.agents = self._load_agents()
+        except AgentStartError as error:
             self._metrics_stop_event.set()
             self._metrics_thread.join(timeout=2)
-            self.mark_failed("The agent failed to load")
+            self.mark_failed(str(error))
             self.server.stop(0)
             stop_health_server(self._health_server)
             self._gateway_process.kill()
-            raise RuntimeError(f"Failed to load configured agent {self.agent_name}.")
+            sys.exit(1)
 
         if runs_agent:
             self._malloc_trim = (
@@ -908,29 +946,35 @@ class LocalController(object):
             self._shutdown_at = remove_at
 
     def _load_agents(self):
-        """Load and instantiate every agent in CANYONOS_AGENTS; return them by name, or
-        None as soon as one fails."""
+        """Load and instantiate every agent in CANYONOS_AGENTS and return them by name,
+        raising AgentStartError as soon as one fails. The one loading now is in this
+        replica's metrics in Redis, where the Global Controller reads which one is slow."""
         agents = {}
         for agent_name, agent_file in self.agent_files.items():
             # So LLM calls made at import or in __init__ carry the agent's name.
             canyonos_context.set_current_agent(agent_name)
+            self._quietly(
+                lambda: self.redis.hset(
+                    self._metrics_key, LOADING_AGENT_FIELD, agent_name
+                ),
+                f"record that {agent_name} is loading",
+            )
             agents[agent_name] = self._load_agent(agent_name, agent_file)
-            if agents[agent_name] is None:
-                return None
+        self._quietly(
+            lambda: self.redis.hdel(self._metrics_key, LOADING_AGENT_FIELD),
+            "record that every agent loaded",
+        )
         return agents
 
     def _load_agent(self, agent_name, agent_file):
-        """Dynamically load and instantiate the agent class."""
+        """Dynamically load and instantiate the agent class. A failure's traceback and
+        text go straight to stderr, since the agent's code may have turned logging off."""
         # A dotted name, so importlib sets __package__ and relative imports resolve.
         agent_module_name = (
             agent_file.replace(".py", "").replace(os.sep, ".").replace("/", ".")
         )
 
         agent_path = os.path.abspath(str(agent_file))
-
-        if not os.path.exists(agent_path):
-            logger.error(f"Agent file not found at {agent_path}")
-            return None
 
         try:
             # Rewrites agent code as it loads, so a Future waits only where it's used.
@@ -940,28 +984,22 @@ class LocalController(object):
                 agent_path,
                 loader=lazy_values.loader_for(agent_module_name, agent_path),
             )
-            if spec is None or getattr(spec, "loader", None) is None:
-                logger.error(
-                    f"Cannot find spec or loader for module {agent_module_name} at {agent_path}"
-                )
-                return None
-            loader = spec.loader
-            assert loader is not None
+            assert spec is not None and spec.loader is not None, agent_path
 
             module = importlib.util.module_from_spec(spec)
             sys.modules[agent_module_name] = module
-            loader.exec_module(module)
+            spec.loader.exec_module(module)
 
             # The agent is named `<workflow>.<class>`; its module defines the class.
             agent_class = getattr(module, agent_name.rsplit(".", 1)[-1])
             agent_instance = agent_class()
             logger.info(f"Successfully loaded and instantiated agent: {agent_name}")
             return agent_instance
-        except Exception as e:
-            logger.exception(
-                f"Failed to load agent {agent_name} from {agent_file}: {type(e).__name__}: {e}"
-            )
-            return None
+        except (Exception, SystemExit) as e:
+            traceback.print_exc()
+            error = AgentStartError(_start_error_text(agent_name, agent_path, e))
+            print(f"{AGENT_START_ERROR}{error}", file=sys.stderr, flush=True)
+            raise error from None
 
     def _refresh_rules(self):
         """Replace the governance snapshot, keeping the previous one when Redis can't
@@ -2033,7 +2071,9 @@ class LocalController(object):
             self._mark_future_failed(
                 future_id,
                 request_id,
-                AgentCallError(_store_refusal_text("input", error)),
+                AgentCallError(
+                    _store_refusal_text(f"input of {agent_name}.{function}", error)
+                ),
                 origin,
                 log_entry=False,
             )
@@ -2174,7 +2214,11 @@ class LocalController(object):
                     f"the result of future {future_id}",
                 )
             except redis.RedisError as store_error:
-                raise ResultNotStored(store_error) from None
+                raise ResultNotStored(
+                    _store_refusal_text(
+                        f"result of {agent_name}.{function}", store_error
+                    )
+                ) from None
             if written == REQUEST_ENDED_REPLY:
                 logger.info(
                     "Not storing the result of %s.%s: request %s already ended",
@@ -2211,7 +2255,9 @@ class LocalController(object):
                     future_id,
                     serialized,
                 )
-        except Exception as e:  # noqa: BLE001
+        except (Exception, SystemExit) as e:  # noqa: BLE001
+            if SIGNAL_ERROR in str(e) and SIGNAL_HINT not in str(e):
+                e.args = (f"{e}. {SIGNAL_HINT}",)
             logger.error("Failed to execute %s.%s: %s", agent_name, function, e)
 
             # Keep only the agent's own frames in the logged traceback.
@@ -2371,7 +2417,9 @@ class LocalController(object):
         )
         # Before the callback is added, since it may run at once and count it back down.
         self._count_unsent(1)
-        call.add_done_callback(lambda done: self._on_forwarded(done, address, data))
+        call.add_done_callback(
+            lambda done: self._on_forwarded(done, address, data, request)
+        )
 
     def _count_unsent(self, change):
         """Adjust the count of forwards this replica sent on that their target has not
@@ -2386,7 +2434,7 @@ class LocalController(object):
             self.request_queue.put(payload)
         self._count_unsent(-1)
 
-    def _on_forwarded(self, call, address, data):
+    def _on_forwarded(self, call, address, data, request):
         """When the replica was unreachable or did not answer in time, mark it down and
         put the request back on the request queue; any other failure, or running out
         of retries, fails the request."""
@@ -2406,7 +2454,7 @@ class LocalController(object):
         )
         if not no_answer or retries > FORWARD_RETRIES:
             logger.error("Failed to forward request to %s: %s", address, error)
-            reason = error.details()
+            reason = send_error_text(error, request)
             if no_answer:
                 replicas = len(self._routing.get(data.get("service")) or [])
                 reason = f"it didn't answer in time ({retries} tries across its {replicas} replica(s))"
@@ -2502,10 +2550,10 @@ class LocalController(object):
             )
             # A failed call keeps its own error; only an undeliverable result becomes one.
             if not failed:
-                reason = e.details() if isinstance(e, grpc.Call) else e
                 error_message = (
                     f"Could not send the result of {snapshot.get('service')}."
-                    f"{snapshot.get('method')} back to its caller: {reason}"
+                    f"{snapshot.get('method')} back to its caller: "
+                    f"{send_error_text(e, request)}"
                 )
                 self._mark_future_failed(
                     future_id,

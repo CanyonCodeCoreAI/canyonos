@@ -185,6 +185,8 @@ REQUEST_ENDED_FIELD = "request_ended"
 # The metric of outcomes dropped because cleanup locked their request, and their error.
 RESULTS_DROPPED_METRIC = "canyonos.agent.results.dropped"
 RESULT_DROPPED_MESSAGE = "Request already finished, so this call's result was dropped"
+# The field of a replica's metrics hash that names the agent it loads while it starts.
+LOADING_AGENT_FIELD = "loading_agent"
 
 
 def count_dropped(client, metrics_key, request_id, future_id):

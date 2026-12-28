@@ -31,5 +31,9 @@ FLAT_FILES = frozenset(FLAT_SOURCES)
 # The flat files a replica runs: the output wrapper, which runs the Local Controller.
 REPLICA_COMMAND = ("canyonos_replica_output.py", "local_controller.py")
 
+# The start of the last line a replica prints when an agent fails to load. The rest names
+# the agent, its error and the line of the workflow's code it came from.
+AGENT_START_ERROR = "AgentStartError: "
+
 # The Python agents run on when their workflow has no .python-version.
 DEFAULT_IMAGE_PYTHON_VERSION = "3.13"

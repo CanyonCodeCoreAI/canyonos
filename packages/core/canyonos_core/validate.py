@@ -245,8 +245,7 @@ def _check_adapter(report, root, entrypoint_path, agent_spec):
             entrypoint_path,
             0,
             f"the entrypoint does not parse: {error}",
-            "_load_agent exec_module's it and swallows the exception; the first "
-            "request answers 'No agent loaded'.",
+            "The agent's replica can't load it, so the agent would not start.",
         )
         return
 
@@ -261,8 +260,8 @@ def _check_adapter(report, root, entrypoint_path, agent_spec):
             entrypoint_path,
             1,
             f"no class named `{agent_spec.name}` at module level (found: {found})",
-            "_load_agent does getattr(module, CANYONOS_AGENT_NAME) and swallows "
-            "the AttributeError. The class name must equal the entry's name exactly.",
+            "The agent's replica loads the class by the entry's name, so the agent "
+            "would not start. The two names must be exactly the same.",
         )
         return
 
@@ -285,9 +284,8 @@ def _check_constructor(report, name, methods):
         path,
         init.lineno,
         f"`{name}.__init__` requires {', '.join(required)}",
-        "_load_agent calls agent_class() with no arguments; the TypeError is "
-        "swallowed and the first request answers 'No agent loaded'. Read "
-        "configuration from the environment inside __init__ instead.",
+        "The agent's replica calls it with no arguments, so the agent would not "
+        "start. Read configuration from the environment inside __init__ instead.",
     )
 
 

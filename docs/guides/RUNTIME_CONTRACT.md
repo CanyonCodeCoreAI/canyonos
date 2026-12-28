@@ -55,10 +55,14 @@ result = getattr(agent, method_name)(**args)
 | Relative imports  | A relative import in the entrypoint fails with `attempted relative import with no known parent package`. Modules it imports absolutely keep theirs                                                                                                                                                       |
 | File names        | A segment that isn't a Python identifier, such as `06_agent.py`, loads, but a caller's `from steps.06_agent import X` is a `SyntaxError`                                                                                                                                                                 |
 
+Methods run in threads, so they can't set a signal handler (`signal.signal`). The import
+and the constructor run in the main thread, so they can.
+
 Readiness is published only after the agent has loaded. If the import or the
-constructor raises, the replica reports `failed`, stops serving and exits.
-`canyonos deploy` then prints the last lines of the container's log between
-`--- begin container log` and `--- end container log`, and fails.
+constructor raises or calls `sys.exit`, the replica reports `failed`, stops serving and
+exits. `canyonos deploy` then prints the last lines of the container's log between
+`--- begin container log` and `--- end container log`, and fails with the agent, its
+error and the line of your code it came from as the `Root Cause`.
 
 ## Agent functions and stubs
 

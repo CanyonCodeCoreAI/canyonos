@@ -10,6 +10,8 @@ import threading
 import time
 from collections import deque
 
+from canyonos_shared.agent_image import AGENT_START_ERROR
+
 _TRACEBACK = "Traceback (most recent call last):"
 
 # Substrings of a fatal deploy line; not `WARNING:`, which most runs log harmlessly.
@@ -53,7 +55,12 @@ READINESS_FAILED = "failed to become healthy"
 # Its verdict when a replica's launch failed, e.g. an EC2 replica that never answered.
 LAUNCH_FAILED = "could not start:"
 
-# What the deploy process logs after a SIGHUP, once the reload is done.
+# What the global controller logs of an agent that is slow to start, and once it has.
+STILL_STARTING = "Agent %s is still starting after %ds."
+SLOW_STARTED = "Agent %s took %ds to start."
+
+# What the deploy process logs after a SIGHUP or SIGUSR1, and once the reload is done.
+RELOADING = "Received %s, reloading config..."
 RELOADED = "Config reloaded."
 RELOAD_FAILED = "Reload failed: %s"
 
@@ -68,6 +75,9 @@ _STEP_CLOSE = re.compile(r"#(\d+) (?:DONE|CACHED|ERROR|CANCELED)\b")
 _EXCEPTION_LINE = re.compile(
     r"[A-Za-z_][\w.]*(?:Error|Exception|Exit|Interrupt)\b(?::.*)?"
 )
+
+# How many slow agents the progress line names.
+_SLOW_AGENTS_NAMED = 3
 
 # Strict, so buildx's `ERROR: failed to solve: ...` is not read as a log line.
 _LOG_LINE = re.compile(r"[A-Z]+:[^\s:]+:(.*)")
@@ -106,6 +116,7 @@ class PhaseTracker:
         self.spinner = None
         self.replicas_total = 0
         self.replicas_ready = set()
+        self.slow_agents = []
         self.open_steps = {}
         # The controller starts while images build; its steps must not hide the build.
         self.building = False
@@ -113,15 +124,26 @@ class PhaseTracker:
         self.step_details = {}
         self.venv_build_error = []
         self.venv_build_output = deque(maxlen=20)
+        # (agent, its error) from each quoted container log.
         self.agent_errors = []
         self._quoted_agent = None
         self._quoted_error = None
         self._quoted_exception = None
+        self._quoted_start_error = None
 
     def _agent_progress(self):
-        if self.replicas_total:
-            return f"Starting agents ({len(self.replicas_ready)}/{self.replicas_total} ready)..."
-        return "Starting agents..."
+        if not self.replicas_total:
+            return "Starting agents..."
+        progress = (
+            f"Starting agents ({len(self.replicas_ready)}/{self.replicas_total} ready)"
+        )
+        if self.slow_agents:
+            progress += (
+                f", waiting for {', '.join(self.slow_agents[:_SLOW_AGENTS_NAMED])}"
+            )
+            if len(self.slow_agents) > _SLOW_AGENTS_NAMED:
+                progress += f" and {len(self.slow_agents) - _SLOW_AGENTS_NAMED} more"
+        return f"{progress}..."
 
     def parse_line(self, line):
         """Read one deploy log line and return the progress message `canyonos deploy`
@@ -176,6 +198,18 @@ class PhaseTracker:
             self.spinner = self._agent_progress()
             return self.spinner, None, False
 
+        slow = _match(STILL_STARTING, message)
+        if slow:
+            self.slow_agents.append(slow.group(1))
+            self.spinner = self._agent_progress()
+            return self.spinner, None, False
+        started = _match(SLOW_STARTED, message)
+        if started:
+            agent, seconds = started.groups()
+            self.slow_agents = [a for a in self.slow_agents if a != agent]
+            self.spinner = self._agent_progress()
+            return self.spinner, f"{agent} took {seconds}s to start", False
+
         for log_format, spinner, done in _PHASES:
             if _match(log_format, message):
                 if spinner and spinner != self.spinner and not self.building:
@@ -193,17 +227,24 @@ class PhaseTracker:
         self._quoted_agent = agent_name
         self._quoted_error = None
         self._quoted_exception = None
+        self._quoted_start_error = None
 
     def _quote(self, payload):
-        if payload.startswith("ERROR:") and self._quoted_error is None:
+        if payload.startswith(AGENT_START_ERROR):
+            self._quoted_start_error = payload[len(AGENT_START_ERROR) :]
+        elif payload.startswith("ERROR:") and self._quoted_error is None:
             self._quoted_error = _log_message(payload) or payload
         elif _EXCEPTION_LINE.fullmatch(payload):
             self._quoted_exception = payload
 
     def _close_quote(self):
-        error = self._quoted_error or self._quoted_exception
-        if error:
-            self.agent_errors.append(f"{self._quoted_agent}: {error}")
+        error = self._quoted_start_error
+        if error is None and (self._quoted_error or self._quoted_exception):
+            error = (
+                f"{self._quoted_agent}: {self._quoted_error or self._quoted_exception}"
+            )
+        if error and (self._quoted_agent, error) not in self.agent_errors:
+            self.agent_errors.append((self._quoted_agent, error))
 
     def read_venv_build_output(self, line):
         """Keep uv's latest `error:` line, and the last lines printed since."""
@@ -228,10 +269,10 @@ class PhaseTracker:
         step = re.match(r"#(\d+) ERROR: ", trigger)
         if step and step.group(1) in self.step_details:
             return "\n".join(self.step_details[step.group(1)])
-        if self.agent_errors and (
-            READINESS_FAILED in trigger or LAUNCH_FAILED in trigger
-        ):
-            return "\n".join(self.agent_errors)
+        if READINESS_FAILED in trigger or LAUNCH_FAILED in trigger:
+            errors = [error for agent, error in self.agent_errors if agent in trigger]
+            if errors:
+                return "\n".join(errors)
         if _TRACEBACK in trigger:
             for line in after:
                 if _EXCEPTION_LINE.fullmatch(line.rstrip()):
@@ -267,6 +308,7 @@ class DeployProgress:
         self.error_code = None
         self.root_cause = None
         self.reload = None
+        self.reloading = False
         # Counts the reloads answered, so a caller that sent a SIGHUP sees its answer.
         self.reload_seq = 0
         self.deployed = deployed
@@ -277,7 +319,6 @@ class DeployProgress:
         self.last_output = None
         self.stopping = False
         self.finished = False
-        self.reload_answered = False
         # Held while the fields change; notified on each new line and on finish.
         self.changed = threading.Condition()
         self._trigger = None
@@ -298,33 +339,31 @@ class DeployProgress:
             self.tracker.read_venv_build_output(message[len(VENV_BUILD_OUTPUT) :])
             return
         reload_failed = _match(RELOAD_FAILED, message)
-        if message == RELOADED:
-            self.reload = {"ok": True, "error": None}
-            self.reload_answered = True
-            self.reload_seq += 1
+        if _match(RELOADING, message):
+            self.tracker, self.message = PhaseTracker(), None
+            self.reloading = True
+        elif message == RELOADED:
+            self._answer_reload({"ok": True, "error": None})
         elif reload_failed:
-            error = reload_failed.group(1)
-            if error == BUILD_FAILED:
-                error = self.tracker.explain_build_failure()
-            self.reload = {"ok": False, "error": error}
-            self.reload_answered = True
-            self.reload_seq += 1
+            error = self.tracker.explain_failure(reload_failed.group(1), [])
+            self._answer_reload({"ok": False, "error": error})
 
         if self._trigger is not None:
             self._after.append(line)
             self.root_cause = self.tracker.explain_failure(self._trigger, self._after)
             return
-        if self.phase != "starting":
+        if self.phase != "starting" and not self.reloading:
             return
         spinner, done, is_error = self.tracker.parse_line(line)
-        if is_error:
+        if is_error and not self.reloading:
             self.phase, self.error, self._trigger = "failed", "Deploy failed.", line
             self.error_code = "deploy_failed"
             self.root_cause = self.tracker.explain_failure(line, self._after)
             return
         if done:
             self.steps.append(done)
-        if spinner:
+        # A reload has a message only while it waits for agents; the API has one for its build.
+        if spinner and (not self.reloading or self.tracker.replicas_total):
             self.message = spinner
         if _match(WORKFLOW_UP, message):
             summary, all_ready = self.tracker.agents_ready_message()
@@ -335,6 +374,11 @@ class DeployProgress:
                 self.phase = "failed"
                 self.error = f"Deploy is incomplete: {summary.lower()}."
                 self.error_code = "deploy_incomplete"
+
+    def _answer_reload(self, reload):
+        self.reload = reload
+        self.reload_seq += 1
+        self.reloading = False
 
     def finish(self, returncode):
         """Settle the phase once the deploy process has exited with `returncode`."""

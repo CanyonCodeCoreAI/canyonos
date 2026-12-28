@@ -97,6 +97,8 @@ PAIRS = [
      f"{API}/runtime/runtime.contract.ts", "FINISHING_KEY"),
     (f"{CORE}/controller/utils/otel_writer.py", "OUTPUT_SOURCE",
      f"{API}/telemetry/telemetry.contract.ts", "REPLICA_OUTPUT_SOURCE"),
+    (f"{SHARED}/agent_image.py", "AGENT_START_ERROR",
+     f"{API}/workflow-groups/workflow-groups.kubernetes.ts", "AGENT_START_ERROR"),
     (f"{CORE}/controller/scaling.py", "METRICS", f"{API}/scaling/scaling.types.ts", "SCALING_METRICS"),
     (f"{CORE}/controller/scaling.py", "MIN_REPLICAS_FLOOR",
      f"{API}/scaling/scaling.types.ts", "MIN_REPLICAS_FLOOR"),

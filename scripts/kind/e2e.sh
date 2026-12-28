@@ -72,7 +72,8 @@
 #     the Secret and writes its own docker config), and which the pods name to pull
 #     with; and the builds' ServiceAccount canyonos-build goes with the last build.
 #     The kind registry takes any login or none, so this does not prove the Secret's
-#     credentials are the ones the push used.
+#     credentials are the ones the push used;
+#   - a deploy whose agent can't start says the agent's error and the line that raised it.
 #
 # Usage: scripts/kind/e2e.sh [recovery|api|workflows]   (all of them by default;
 # CANYONOS_KIND_CLUSTER names another cluster than canyonos)
@@ -1070,7 +1071,9 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
   alpha_before="$(pods_of "${alpha}")"
   beta_before="$(pods_of "${beta}")"
   echo "# a code change" >> /alpha/agents/hello_agent.py
-  multi ../alpha ../beta || fail "the redeploy of a code change in ${alpha}"
+  said="$(multi ../alpha ../beta 2>&1)" || fail "the redeploy of a code change in ${alpha}: ${said}"
+  echo "${said}" | grep -q "Rolling the new images out ([0-9]*/[0-9]* ready), waiting for ${alpha}\.HelloAgent" \
+    || fail "the redeploy did not name the agent it waited for: ${said}"
   touch /tmp/stop-poll
   wait "${poller}" || true
   rm -f /tmp/stop-poll
@@ -1155,6 +1158,13 @@ for path in glob.glob(os.path.expanduser("~/.canyonos/workflows/*/workflow_group
   echo "${answer}" | grep -q "Hello, toy! I'm the HelloAgent!" || fail "toy answered: ${answer}"
   canyonos_in "${DEPLOYER}" /toy stop || fail "toy stop"
 
+  log "a deploy whose agent can't start says the agent's error and the line that raised it"
+  cp -r /w/examples/helloworld /broken
+  kubernetes_block /broken "${NS}"
+  printf '\n\nraise RuntimeError("e2e: no model")\n' >> /broken/helloworld/agents/hello_agent.py
+  said="$(canyonos_in "${DEPLOYER}" /broken deploy helloworld 2>&1)" && fail "deploy passed an agent that can't start"
+  echo "${said}" | grep -q 'Root Cause: [^ ]*\.HelloAgent could not start: RuntimeError: e2e: no model (line [0-9]* of its entrypoint: raise RuntimeError("e2e: no model"))$' \
+    || fail "deploy did not say why the agent can't start: ${said}"
 }
 
 if [ "${1:-}" = "--inside" ]; then

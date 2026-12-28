@@ -820,7 +820,7 @@ class _RewritingLoader(importlib.machinery.SourceFileLoader):
         super().exec_module(module)
 
 
-def _is_workflow_file(path, root):
+def is_workflow_file(path, root):
     """True when `path` is the workflow's own Python code under `root`."""
     path, root = os.path.realpath(path), os.path.realpath(root)
     if not path.endswith(".py") or os.path.commonpath([path, root]) != root:
@@ -913,7 +913,7 @@ def calls_agents(path, root):
                 if _scan(imported, root)[0]:
                     found = True
                     break
-                if imported not in seen and _is_workflow_file(imported, root):
+                if imported not in seen and is_workflow_file(imported, root):
                     seen.add(imported)
                     pending.append(imported)
         _CALLS_AGENTS[path] = found
@@ -933,7 +933,7 @@ class _WorkflowFinder(importlib.abc.MetaPathFinder):
             spec is None
             or spec.origin is None
             or not isinstance(spec.loader, importlib.machinery.SourceFileLoader)
-            or not _is_workflow_file(spec.origin, self.root)
+            or not is_workflow_file(spec.origin, self.root)
         ):
             return None
         _WORKFLOW_MODULES.add(fullname)

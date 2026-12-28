@@ -102,6 +102,7 @@ from canyonos_core.controller.utils.redis_container import (
 )
 from canyonos_core.controller.utils import request_end
 from canyonos_core.controller.utils.redis_client import (
+    LOADING_AGENT_FIELD,
     REQUEST_ENDED_FIELD,
     RedisClient,
     connection_options,
@@ -113,6 +114,7 @@ from canyonos_core.controller.utils import postgres_writer, redis_upgrade
 from canyonos_core.controller.utils.redis_memory import RedisMemoryGuard
 from canyonos_core.controller.utils.grpc_options import open_channel
 from canyonos_core.controller.utils.request_cleanup import cleanup_requests
+from canyonos_core.controller.utils.slow_starts import SlowStarts
 from canyonos_core.schema import (
     SchemaError,
     check_deployment,
@@ -1094,6 +1096,7 @@ class GlobalController(ControllerContext):
         ready = set()
         pending = []
         healthy = {}
+        slow_starts = SlowStarts()
 
         logger.info(
             WAITING_FOR_REPLICAS,
@@ -1105,6 +1108,7 @@ class GlobalController(ControllerContext):
             replicas = list_replicas(self.redis)
             pending = []
             healthy = {}
+            loading = {}
             not_up = set()
             machine_redis_clients = {}
             for replica in replicas:
@@ -1117,6 +1121,7 @@ class GlobalController(ControllerContext):
                 address = replica["address"]
                 status = machine_redis.get(f"controller:{address}:status")
                 if status == "healthy":
+                    loading[replica["replica_id"]] = None
                     healthy[name] = healthy.get(name, 0) + 1
                     if address not in ready:
                         logger.info(REPLICA_READY, name, address)
@@ -1124,6 +1129,15 @@ class GlobalController(ControllerContext):
                         ready.add(address)
                 else:
                     pending.append((replica, status))
+                    if status not in _TERMINAL_STATUSES:
+                        # A toy replica loads its agents one by one, under a name of its own.
+                        loading[replica["replica_id"]] = (
+                            machine_redis.hget(
+                                f"controller:{address}:metrics", LOADING_AGENT_FIELD
+                            )
+                            or name
+                        )
+            slow_starts.update(loading)
 
             if all(healthy.get(name, 0) >= want for name, want in expected.items()):
                 not_up = {
@@ -1215,6 +1229,11 @@ class GlobalController(ControllerContext):
         machine_errors = self.redis.hgetall(state.MACHINE_ERRORS_KEY)
         raise RuntimeError(
             f"Agent replica(s) {READINESS_FAILED} within {waited}s: {summary}"
+            + (
+                f"; still starting: {', '.join(sorted(slow_starts.agents))}"
+                if slow_starts.agents and not terminal
+                else ""
+            )
             + "".join(
                 f"; machine type {machine_type} {LAUNCH_FAILED} {error}"
                 for machine_type, error in machine_errors.items()
