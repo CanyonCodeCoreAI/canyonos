@@ -69,7 +69,7 @@ class Reconciler(object):
         # A replica that has never reported yet is still starting, not unhealthy.
         self.startup_grace = max(30, 3 * self.context.poll_interval)
 
-        self._seen_healthy = set()  # replica_id, once it has answered at least once
+        self._seen_healthy = set()  # replica_id, once it has answered and reported
         # Address -> when this reconciler first saw that replica's heartbeat stale.
         self._stale_since = {}
 
@@ -395,9 +395,11 @@ class Reconciler(object):
 
     def _is_healthy(self, replica, replica_id):
         """Return True if the replica answers on its port and reports fresh metrics, or
-        has not answered yet but may still be starting."""
+        has not reported yet but may still be starting."""
         if self._port_is_open(replica) and self._reports_are_fresh(replica):
-            self._seen_healthy.add(replica_id)
+            # A replica writes its status together with its first heartbeat.
+            if self._status(replica):
+                self._seen_healthy.add(replica_id)
             return True
         if replica_id not in self._seen_healthy and self._may_still_be_booting(replica):
             return True

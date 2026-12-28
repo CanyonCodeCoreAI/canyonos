@@ -251,7 +251,10 @@ class ReplicaProvisioner(object):
         replica_runtime = runtime()
         if replica_runtime.publishes_port(machine):
             host_port, *gateway_ports = self._claim_host_ports(
-                machine["private_host"], key, replica_runtime.CLAIMED_PORT_FIELDS
+                machine["private_host"],
+                key,
+                replica_runtime.CLAIMED_PORT_FIELDS,
+                replica_runtime.FIRST_CLAIMED_PORT,
             )
         else:
             host_port, gateway_ports = CONTAINER_PORT, []
@@ -467,9 +470,10 @@ class ReplicaProvisioner(object):
         )
         return removed
 
-    def _claim_host_ports(self, host, key, fields):
-        """Claim the lowest free port on a machine for each of one replica's `fields`, record
-        the claims in Redis under those fields, and return the ports in their order."""
+    def _claim_host_ports(self, host, key, fields, first_port):
+        """Claim the lowest free port from `first_port` on a machine for each of one
+        replica's `fields`, record the claims in Redis under those fields, and return the
+        ports in their order."""
         # Held across scan and write so two reconcilers can't claim the same port.
         with self.redis.lock(f"port_claim_lock:{host}", PORT_CLAIM_LOCK_SECONDS):
             # Raw scan: port claims from this pass must count as used too.
@@ -484,8 +488,7 @@ class ReplicaProvisioner(object):
                 for field in fields
                 if replica.get(field)
             }
-            # From the container port, so a replica alone on a machine publishes the port it listens on.
-            port = CONTAINER_PORT
+            port = first_port
             ports = []
             # Other workflow groups' processes on this machine hold or claim ports too.
             local = _is_local_host(host)

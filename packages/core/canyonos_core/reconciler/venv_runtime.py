@@ -39,6 +39,8 @@ from canyonos_shared.agent_image import REPLICA_COMMAND
 
 # A venv replica's LLM gateway and proxy listen on this machine too.
 CLAIMED_PORT_FIELDS: tuple[str, ...] = ("host_port", "gateway_port", "proxy_port")
+# Below the ports Linux and macOS give outgoing connections (from 32768 and from 49152).
+FIRST_CLAIMED_PORT: int = 20051
 # Nothing starts the Global Controller's process again when it crashes.
 RESTARTS_ON_FAILURE: bool = False
 # The Global Controller runs this machine's metrics collector as a thread.

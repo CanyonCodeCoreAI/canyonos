@@ -121,12 +121,8 @@ _METRIC_COLUMNS = {
     "data_point_attributes": "jsonb",
 }
 
-_INSERT_METRICS = _insert("otel_metrics", _METRIC_COLUMNS)
-
-_typed_metric_columns = ", ".join(
-    f"{name} {kind}" for name, kind in _METRIC_COLUMNS.items()
-)
-_UPSERT_ROLLUPS = f"""
+_INSERT_METRICS_AND_ROLLUPS = f"""
+    WITH stored AS ({_insert("otel_metrics", _METRIC_COLUMNS)} RETURNING *)
     INSERT INTO otel_metric_rollups AS r (
         metric_name, metric_type, metric_unit, service_name, resource_attributes,
         data_point_attributes, bucket_start_unix_nano, sum, count, min, max, last_value,
@@ -136,7 +132,7 @@ _UPSERT_ROLLUPS = f"""
         data_point_attributes, time_unix_nano - time_unix_nano %% {ROLLUP_NANOS},
         sum(value), count(*), min(value), max(value),
         (array_agg(value ORDER BY time_unix_nano DESC))[1], max(time_unix_nano)
-    FROM jsonb_to_recordset(%s) AS record({_typed_metric_columns})
+    FROM stored
     GROUP BY 1, 2, 3, 4, 5, 6, 7
     ON CONFLICT (metric_name, series_key, bucket_start_unix_nano) DO UPDATE SET
         sum = r.sum + excluded.sum,
@@ -157,9 +153,9 @@ _retry_at = 0
 _last_sample_time = {}
 
 
-def _write(records, *statements):
-    """Run each SQL statement with the JSON array of `records` as its one parameter, in one
-    transaction, one caller at a time; a database that does not answer is tried three
+def _write(records, statement):
+    """Run the SQL statement with the JSON array of `records` as its one parameter, in its
+    own transaction, one caller at a time; a database that does not answer is tried three
     times. False when it did not answer or is not ready yet: the caller keeps the records."""
     global _connection, _reachable, _retry_at
     # Empty on Kubernetes, where the CanyonOS API gets telemetry from the collector.
@@ -181,12 +177,12 @@ def _write(records, *statements):
                         keepalives_interval=5,
                         keepalives_count=3,
                         tcp_user_timeout=10_000,
-                        # PGlite shares one session, where prepared statement names clash.
+                        # PGlite shares one session: prepared statement names clash, and an
+                        # open transaction holds up the CanyonOS API's queries.
                         prepare_threshold=None,
+                        autocommit=True,
                     )
-                with _connection.transaction():
-                    for sql in statements:
-                        _connection.execute(sql, [Jsonb(records)])
+                _connection.execute(statement, [Jsonb(records)])
             except psycopg.OperationalError as error:
                 if attempts_left:
                     continue
@@ -374,5 +370,5 @@ def write_logs(records):
 
 def write_metrics(records):
     """Insert metric records into `otel_metrics` and add them to their five-minute
-    rollups in the same transaction. False when the database did not answer."""
-    return _write(records, _INSERT_METRICS, _UPSERT_ROLLUPS)
+    rollups in the same statement. False when the database did not answer."""
+    return _write(records, _INSERT_METRICS_AND_ROLLUPS)

@@ -63,6 +63,7 @@ class Runtime(Protocol):
     """The names every runtime module defines, and the only ones callers may use."""
 
     CLAIMED_PORT_FIELDS: tuple[str, ...]
+    FIRST_CLAIMED_PORT: int
     RESTARTS_ON_FAILURE: bool
     RUNS_COLLECTOR_CONTAINER: bool
 

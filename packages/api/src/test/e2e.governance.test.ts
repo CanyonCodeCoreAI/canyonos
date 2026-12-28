@@ -14,6 +14,7 @@ import { config } from '@core/env';
 
 import { publish_spend, PUBLISH_SPEND_FAILED } from '../modules/governance/governance.publisher';
 import { for_each_registered_workflow } from '../modules/registry/registry.service';
+import { workflow_groups_repo } from '../modules/workflow-groups/workflow-groups.repo';
 import { group_workflow, setupE2ETests } from './e2e.setup';
 import {
   read_desired_replicas,
@@ -566,6 +567,23 @@ describe('workflow governance', () => {
 
     await publish_spend_once();
 
+    expect(await read_governance_spend()).toEqual({});
+    // The round waits on every registered Redis, and one that never answers takes the 5 s
+    // connection timeout.
+  }, 15_000);
+
+  test('publishing skips a workflow while its workflow group is stopped', async () => {
+    const { workflow_id } = await governed_workflow();
+    await register_at(workflow_id, config.canyonos.redisPort);
+    await seed_governance_spend({ ReviewAgent: 7 });
+
+    // A test workflow is its own group.
+    await workflow_groups_repo.stop(workflow_id);
+    await publish_spend_once();
+    expect(await read_governance_spend()).toEqual({ ReviewAgent: 7 });
+
+    await workflow_groups_repo.claim(workflow_id, null, undefined);
+    await publish_spend_once();
     expect(await read_governance_spend()).toEqual({});
     // The round waits on every registered Redis, and one that never answers takes the 5 s
     // connection timeout.

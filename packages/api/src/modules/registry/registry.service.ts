@@ -54,8 +54,8 @@ const REGISTERED_WORKFLOW_JOBS: readonly RegisteredWorkflowsJob[] = [
   { job: reconcile_live_prompts, failure_message: RECONCILE_PROMPTS_FAILED },
 ];
 
-/** Runs job on workflow_id's Redis while the controller there runs it, and while the registry's
- * source still has its workflow group. */
+/** Runs job on workflow_id's Redis while the controller there runs it, and until its workflow
+ * group stops or leaves the registry's source. */
 async function run_on_running_workflow(
   workflow_id: string,
   job: RegisteredWorkflowJob

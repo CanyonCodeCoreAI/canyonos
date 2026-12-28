@@ -57,6 +57,8 @@ logger = logging.getLogger(__name__)
 
 # The record fields of the ports a replica claims on its machine: its published port.
 CLAIMED_PORT_FIELDS: tuple[str, ...] = ("host_port",)
+# A replica alone on a machine publishes the port it listens on.
+FIRST_CLAIMED_PORT: int = CONTAINER_PORT
 # Docker starts the Global Controller's container again when it crashes.
 RESTARTS_ON_FAILURE: bool = True
 # This machine's metrics collector is a container each reconcile pass starts again.

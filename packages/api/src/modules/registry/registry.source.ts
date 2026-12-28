@@ -215,7 +215,8 @@ export interface RegistrySource {
     workflow_group_id: string,
     operation: (redis: RedisClient, workflow_ids: string[]) => Promise<T>
   ): Promise<T | null>;
-  /** Whether the background jobs may run on workflow_id: not once its group left the source. */
+  /** Whether the background jobs may run on workflow_id: not once its group stopped or left the
+   * source. */
   runs(workflow_id: string): Promise<boolean>;
   /** The client certificate workflow_id's workflow group takes on its internal traffic, its
    * Redis and its runtime's gRPC; null where that traffic is plaintext. */
@@ -279,8 +280,8 @@ const registered_source: RegistrySource = {
       (redis) => operation(redis, workflow_ids)
     );
   },
-  async runs() {
-    return true;
+  async runs(workflow_id: string) {
+    return !(await workflow_groups_repo.stopped_for(workflow_id));
   },
   async internal_tls(workflow_id: string) {
     return (await registry_repo.find_redis(workflow_id))?.redis_tls ?? null;

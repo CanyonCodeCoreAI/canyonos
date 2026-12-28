@@ -73,6 +73,16 @@ jobs:
     # The core and API image builds and a dozen real deploys, five of them the API
     # lifecycle cases', on top of the rest of the suite.
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each job's pytest -k expression: the last one runs what the others leave out.
+        tests: >-
+          ${{ fromJSON(inputs.tests && format('[{0}]', toJSON(inputs.tests)) || '[
+            "quickstart or kubernetes_target",
+            "api_lifecycle or stack_upgrade",
+            "not (quickstart or kubernetes_target or api_lifecycle or stack_upgrade)"
+          ]') }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -91,6 +101,11 @@ jobs:
 
       - run: bun install --frozen-lockfile
       - run: uv sync --locked
+
+      # The quickstart cases start their own; the service would hold its port.
+      - run: |
+          sudo apt-get install -y redis-server
+          sudo systemctl disable --now redis-server
 
       # The bundled Hello World case deploys for real, so the Global Controller
       # needs an image, built from the cache core-image.yml fills on main, and so
@@ -114,7 +129,7 @@ jobs:
       - name: Run CLI E2E tests
         run: bun run cli:test:e2e
         env:
-          PYTEST_ADDOPTS: --basetemp=${{ runner.temp }}/cli-e2e ${{ inputs.tests && format('-k "{0}"', inputs.tests) || '' }}
+          PYTEST_ADDOPTS: --basetemp=${{ runner.temp }}/cli-e2e -k "${{ matrix.tests }}"
           # `development` because an image override is refused in production.
           CANYONOS_ENV: development
           CANYONOS_CORE_IMAGE: canyonos-core:ci
@@ -123,7 +138,7 @@ jobs:
       - if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: cli-e2e-results
+          name: cli-e2e-results-${{ strategy.job-index }}
           path: ${{ runner.temp }}/cli-e2e/artifacts
           retention-days: 7
 

@@ -125,7 +125,7 @@ A replica is alive while it keeps writing a heartbeat.
   `poll_interval` by the reconciler's clock. Both checks must pass. The second wait
   covers a Redis outage: no replica can report then, so every heartbeat is old until
   its replica writes the next one.
-- **Startup grace.** A replica that has never been seen healthy is forgiven for
+- **Startup grace.** A replica that has not written a heartbeat yet is forgiven for
   `max(30, 3 * poll_interval)` seconds from `created_at`.
 - **A Redis read error is not unhealthy.** An outage says nothing about the replica.
 

@@ -4,7 +4,7 @@
 import { and, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 
 import { db } from '@api/db/client';
-import { workflowGroups } from '@api/db/schema';
+import { workflowGroups, workflows } from '@api/db/schema';
 import type { DeployedFingerprints, StoredLastApply, StoredWorkflow } from '@api/db/schema';
 
 export type WorkflowGroupRow = typeof workflowGroups.$inferSelect;
@@ -43,6 +43,17 @@ export const workflow_groups_repo = {
         )
       )
       .orderBy(workflowGroups.id);
+  },
+
+  /** Whether the workflow group of workflow_id is stopped; false for a workflow in none. */
+  async stopped_for(workflow_id: string): Promise<boolean> {
+    const [row] = await db
+      .select({ stopped_at: workflowGroups.stopped_at })
+      .from(workflows)
+      .innerJoin(workflowGroups, eq(workflowGroups.id, workflows.workflow_group_id))
+      .where(eq(workflows.id, workflow_id))
+      .limit(1);
+    return Boolean(row?.stopped_at);
   },
 
   /** The API key hash of the workflow group, stopped or not, read fresh each time so a changed
