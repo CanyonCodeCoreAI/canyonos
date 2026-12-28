@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Optional, TypeGuard
+from typing import Optional
+
+from canyonos_shared.values import is_number
 
 log = logging.getLogger("llm_gateway")
 
@@ -64,17 +66,13 @@ def _validate_priced_entry(name: str, llm: dict) -> None:
     caps = agents.items()
     if all(cap is None for _, cap in caps):
         return
-    if not _is_number(llm.get("max_tokens")) or llm["max_tokens"] <= 0:
+    if not is_number(llm.get("max_tokens")) or llm["max_tokens"] <= 0:
         raise ValueError(
             f"llms.yaml entry {name}: max_tokens must be a positive number to enforce "
             "a cap"
         )
     for agent, cap in caps:
-        if cap is not None and not _is_number(cap):
+        if cap is not None and not is_number(cap):
             raise ValueError(
                 f"llms.yaml entry {name}: cap for {agent} must be a number, got {cap!r}"
             )
-
-
-def _is_number(value) -> TypeGuard[int | float]:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)

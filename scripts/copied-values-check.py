@@ -32,6 +32,9 @@ Values two artifacts can both import belong in canyonos_shared
 
 - the CLI or core writes a canyonos_shared string as a literal, or has a function with
   the body of one of its functions: import it instead;
+- two module-level functions in core have the same body, whatever their parameters are
+  called, and it uses one of them: keep one and import it, from canyonos_shared when a
+  flat module needs it;
 - the CLI, core's flat modules (agent_image.FLAT_SOURCES) and the rest of core each
   write the same string as a module-level constant: move it into canyonos_shared;
 - the TypeScript or Go of the CanyonOS API, the dashboard, the usage API or the
@@ -53,6 +56,7 @@ import re
 import subprocess
 import sys
 import tomllib
+from copy import deepcopy
 from pathlib import Path
 
 import yaml
@@ -544,15 +548,29 @@ def _python_constants(tree):
                     yield statement.lineno, target.id, statement.value.value
 
 
-def _function_bodies(tree):
-    """Each function's body without its docstring, dumped so equal code compares equal."""
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            body = node.body
-            if ast.get_docstring(node) is not None:
-                body = body[1:]
-            if body:
-                yield node.lineno, node.name, ast.dump(ast.Module(body, []))
+def _function_bodies(nodes):
+    """Each function in `nodes` as (line, name, body, whether the body uses a parameter).
+    The body has no docstring and its parameters are numbered in the order it uses them,
+    dumped so equal code compares equal."""
+    for node in nodes:
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        body = node.body
+        if ast.get_docstring(node) is not None:
+            body = body[1:]
+        if not body:
+            continue
+        module = deepcopy(ast.Module(body, []))
+        parameters = {
+            arg.arg for arg in ast.walk(node.args) if isinstance(arg, ast.arg)
+        }
+        numbered = {}
+        for child in ast.walk(module):
+            field = {ast.Name: "id", ast.arg: "arg"}.get(type(child))
+            name = field and getattr(child, field)
+            if name in parameters:
+                setattr(child, field, numbered.setdefault(name, f"${len(numbered)}"))
+        yield node.lineno, node.name, ast.dump(module), bool(numbered)
 
 
 _SOURCE_STRING = re.compile(
@@ -598,9 +616,9 @@ def _source_files(prefixes):
 
 
 def unpaired_copies(paired):
-    """Every copy of a canyonos_shared value or function, of a constant the CLI and core
-    both write, or of a number core names, that no pair covers. `paired` holds the
-    strings each file's pairs read there."""
+    """Every copy of a canyonos_shared value or function, of a function in core, of a
+    constant the CLI and core both write, or of a number core names, that no pair covers.
+    `paired` holds the strings each file's pairs read there."""
     shared_values, shared_bodies, numbers = {}, {}, {}
     for file in sorted((ROOT / SHARED).glob("*.py")):
         text = file.read_text(encoding="utf-8")
@@ -610,14 +628,14 @@ def unpaired_copies(paired):
             for string in _strings(value):
                 if _counts(string):
                     shared_values.setdefault(string, f"{file.stem}.{name}")
-        for _, name, body in _function_bodies(ast.parse(text)):
+        for _, name, body, _ in _function_bodies(ast.walk(ast.parse(text))):
             shared_bodies.setdefault(body, f"{file.stem}.{name}")
     flat_sources = python_value(
         (ROOT / SHARED / "agent_image.py").read_text(encoding="utf-8"), "FLAT_SOURCES"
     )
     flat_files = {f"{CORE}/{'/'.join(parts)}" for parts in flat_sources.values()}
 
-    failures, constants = [], {}
+    failures, constants, core_bodies = [], {}, {}
     for path in _source_files(CLI_SOURCES + CORE_SOURCES):
         if not path.endswith(".py"):
             continue
@@ -627,13 +645,16 @@ def unpaired_copies(paired):
             for name, value in python_values(text).items():
                 if type(value) in (int, float):
                     numbers.setdefault((name, value), path)
+            for line, name, body, uses_parameter in _function_bodies(tree.body):
+                if uses_parameter and body not in shared_bodies:
+                    core_bodies.setdefault(body, []).append(f"{path}:{line} {name}")
         for line, string in _python_strings(tree):
             if string in shared_values and string not in paired.get(path, ()):
                 failures.append(
                     f"{path}:{line}: {string!r} is canyonos_shared's "
                     f"{shared_values[string]}: import it rather than write it again"
                 )
-        for line, name, body in _function_bodies(tree):
+        for line, name, body, _ in _function_bodies(ast.walk(tree)):
             if body in shared_bodies:
                 failures.append(
                     f"{path}:{line}: {name} has the body of canyonos_shared's "
@@ -658,6 +679,13 @@ def unpaired_copies(paired):
             failures.append(
                 f"{value!r} is a constant in {places}: put it in canyonos_shared and "
                 "import it on both sides"
+            )
+
+    for places in core_bodies.values():
+        if len(places) > 1:
+            failures.append(
+                f"{' and '.join(places)} have the same body: keep one and import it, "
+                "from canyonos_shared when a flat module needs it"
             )
 
     paired_names = {pair[side : side + 2] for pair in PAIRS for side in (0, 2)}
@@ -724,7 +752,7 @@ def main():
     if not failures:
         print(
             f"{len(PAIRS)} copied values match, and nothing else copies a value "
-            "canyonos_shared holds or the CLI and core both need"
+            "canyonos_shared holds or the CLI and core both need, or a function in core"
         )
     return 1 if failures else 0
 

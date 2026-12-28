@@ -8,6 +8,7 @@ import logging
 
 from canyonos_core.reconciler import state
 from canyonos_core.scaling import contract
+from canyonos_shared.values import is_number
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +47,7 @@ def policy_error(policy):
         return f"metric must be one of {', '.join(METRICS)}"
     for field in ("scale_up_above", "scale_down_below"):
         value = policy.get(field)
-        if not _is_number(value) or not value >= 0:
+        if not is_number(value) or not value >= 0:
             return f"{field} must be a number >= 0"
     if policy["scale_down_below"] >= policy["scale_up_above"]:
         return "scale_down_below must be less than scale_up_above"
@@ -112,7 +113,7 @@ def _decide(policy, samples):
 
     metric = policy["metric"]
     values = [s.get(metric) for s in samples]
-    if not all(_is_number(v) for v in values):
+    if not all(is_number(v) for v in values):
         return 0, None
     low, high = min(values), max(values)
     window = f"{metric} {low:.1f}..{high:.1f} over {len(values)} samples"
@@ -128,7 +129,3 @@ def _is_int(value):
     if isinstance(value, float):
         return value.is_integer()
     return isinstance(value, int) and not isinstance(value, bool)
-
-
-def _is_number(value):
-    return isinstance(value, (int, float)) and not isinstance(value, bool)

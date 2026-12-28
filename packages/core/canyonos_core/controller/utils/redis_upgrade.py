@@ -14,6 +14,7 @@ from canyonos_core.controller.utils.redis_client import (
     PASSWORD_ENV,
     connection_options,
 )
+from canyonos_shared.values import as_text
 
 # How many keys each SCAN step and each write batch covers.
 _BATCH = 500
@@ -78,7 +79,7 @@ def read_keys(source):
         pipe = source.pipeline(transaction=False)
         for key in batch:
             pipe.type(key)
-        types = [_text(kind) for kind in pipe.execute()]
+        types = [as_text(kind) for kind in pipe.execute()]
         pipe = source.pipeline(transaction=False)
         for key, kind in zip(batch, types):
             if kind == "string":
@@ -95,7 +96,7 @@ def read_keys(source):
                 pipe.exists(key)
             else:
                 raise RuntimeError(
-                    f"Key {_text(key)} is a Redis {kind}, which CanyonOS can't move"
+                    f"Key {as_text(key)} is a Redis {kind}, which CanyonOS can't move"
                 )
             pipe.pttl(key)
         replies = pipe.execute()
@@ -142,7 +143,3 @@ def _batches(items):
             batch = []
     if batch:
         yield batch
-
-
-def _text(value):
-    return value.decode() if isinstance(value, bytes) else value

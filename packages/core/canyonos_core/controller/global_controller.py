@@ -89,6 +89,7 @@ from canyonos_shared.config_env import expand_env_value
 from canyonos_core.controller.utils import internal_ca
 from canyonos_core.controller.utils.process_supervisor import ProcessSupervisor
 from canyonos_shared.port_utils import is_port_conflict
+from canyonos_shared.values import is_number
 from canyonos_core.controller.utils.redis_utils import _wait_for_redis
 from canyonos_core.reconciler.providers.shared_utils.resource_limits import (
     resource_limit_args,
@@ -482,7 +483,7 @@ class GlobalController(ControllerContext):
             entries, path = _read_config_file(config_dir, "llms", None)
             max_cost = (entries or {}).pop("max_cost_per_request", None)
             if max_cost is not None:
-                if not llms._is_number(max_cost) or max_cost <= 0:
+                if not is_number(max_cost) or max_cost <= 0:
                     raise RuntimeError(
                         f"{path}: max_cost_per_request must be a positive number"
                     )
@@ -495,7 +496,7 @@ class GlobalController(ControllerContext):
                 if (
                     on_max_cost not in ("stop", "ask")
                     and not (isinstance(model, str) and model)
-                    and not (llms._is_number(approve_amount) and approve_amount > 0)
+                    and not (is_number(approve_amount) and approve_amount > 0)
                 ):
                     raise RuntimeError(
                         f"{path}: on_max_cost must be stop, ask, {{ask: <USD>}} or "

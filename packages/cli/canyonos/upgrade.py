@@ -28,6 +28,7 @@ else:
 from canyonos import env, ui
 from canyonos.errors import CommandError
 from canyonos.os_support import shell_command
+from canyonos_shared.values import is_number
 
 _RAW_MAIN = "https://raw.githubusercontent.com/CanyonCodeCoreAI/canyonos/main"
 POLICY_URL = f"{_RAW_MAIN}/packages/cli/supported-versions.json"
@@ -80,7 +81,7 @@ def _read_cache():
     if not isinstance(cache, dict):
         return None
     checked_at, policy = cache.get("checked_at"), cache.get("policy")
-    if isinstance(checked_at, bool) or not isinstance(checked_at, (int, float)):
+    if not is_number(checked_at):
         return None
     if policy is not None and parse_policy(policy) is None:
         return None

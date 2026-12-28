@@ -16,6 +16,8 @@ import threading
 import time
 from importlib import metadata
 
+from canyonos_shared.values import is_number
+
 logger = logging.getLogger(__name__)
 
 POLL_SECONDS = 0.1
@@ -80,11 +82,7 @@ def _read_request(path, request_id):
     timeout = request.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS)
     if timeout is None:
         timeout = DEFAULT_TIMEOUT_SECONDS
-    if (
-        isinstance(timeout, bool)
-        or not isinstance(timeout, (int, float))
-        or timeout <= 0
-    ):
+    if not is_number(timeout) or timeout <= 0:
         raise BadRequest("The job request's timeout_seconds is not a positive number.")
     return workflow_group_id, command, timeout
 

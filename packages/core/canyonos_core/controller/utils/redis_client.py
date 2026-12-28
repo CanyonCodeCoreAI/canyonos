@@ -18,6 +18,7 @@ from redis.credentials import CredentialProvider
 from redis.retry import Retry
 
 from canyonos_shared.redis_users import PASSWORD_ENV, PASSWORD_FILE_ENV, USERNAME_ENV
+from canyonos_shared.values import as_text
 
 try:
     from canyonos_core.controller.utils import internal_tls
@@ -393,10 +394,6 @@ for _name, _value in (
     _FUNCTION_LIBRARY_CODE = _FUNCTION_LIBRARY_CODE.replace(_name, str(_value))
 
 
-def _text(value):
-    return value.decode() if isinstance(value, bytes) else value
-
-
 def _loaded_library_code(client):
     """The code of the FUNCTION_LIBRARY Redis holds, or None when it holds none."""
     reply = client.execute_command(
@@ -405,9 +402,9 @@ def _loaded_library_code(client):
     for library in reply or []:
         if not isinstance(library, dict):
             library = dict(zip(library[::2], library[1::2]))
-        fields = {_text(name): value for name, value in library.items()}
-        if _text(fields.get("library_name")) == FUNCTION_LIBRARY:
-            return _text(fields.get("library_code"))
+        fields = {as_text(name): value for name, value in library.items()}
+        if as_text(fields.get("library_name")) == FUNCTION_LIBRARY:
+            return as_text(fields.get("library_code"))
     return None
 
 
@@ -527,7 +524,7 @@ def write_unless_locked(
         reply = call_function(
             client, "write_unless_ended", [lock, unless_ended, *once], args
         )
-        return REQUEST_ENDED_REPLY if _text(reply) == REQUEST_ENDED_REPLY else reply
+        return REQUEST_ENDED_REPLY if as_text(reply) == REQUEST_ENDED_REPLY else reply
     return call_function(client, "write_unless_locked", [lock, *once], args)
 
 
@@ -580,17 +577,11 @@ class RedisClient(object):
         return self.client.set(key, value, nx=nx, ex=ex)
 
     def get(self, key):
-        value = self.client.get(key)
-        if value is not None:
-            return self._decode(value)
-        return None
+        return as_text(self.client.get(key))
 
     def mget(self, keys):
         """The value of each key in `keys`, in one round trip; None for a missing one."""
-        return [
-            self._decode(value) if value is not None else None
-            for value in self.client.mget(keys)
-        ]
+        return [as_text(value) for value in self.client.mget(keys)]
 
     def delete(self, *keys):
         self.client.delete(*keys)
@@ -617,15 +608,12 @@ class RedisClient(object):
         return self.client.lrem(key, count, value)
 
     def rpop(self, key):
-        value = self._once_client().rpop(key)
-        if isinstance(value, (bytes, str)):
-            return self._decode(value)
-        return None
+        return as_text(self._once_client().rpop(key))
 
     def brpop(self, key, timeout=0):
         result = self._blocking_client(timeout).brpop(key, timeout=timeout)
         if result is not None:
-            return self._decode(result[1])
+            return as_text(result[1])
         return None
 
     def hset(self, name, field, value):
@@ -653,14 +641,11 @@ class RedisClient(object):
         return self.client.hincrby(name, field, amount)
 
     def hget(self, name, field):
-        value = self.client.hget(name, field)
-        if value is not None:
-            return self._decode(value)
-        return None
+        return as_text(self.client.hget(name, field))
 
     def hgetall(self, name):
         data = self.client.hgetall(name)
-        return {self._decode(k): self._decode(v) for k, v in data.items()}
+        return {as_text(k): as_text(v) for k, v in data.items()}
 
     def hashes(self, names):
         """Every hash in `names`, each read whole, in one round trip; a missing one
@@ -669,8 +654,7 @@ class RedisClient(object):
         for name in names:
             pipe.hgetall(name)
         return [
-            {self._decode(k): self._decode(v) for k, v in data.items()}
-            for data in pipe.execute()
+            {as_text(k): as_text(v) for k, v in data.items()} for data in pipe.execute()
         ]
 
     def sadd(self, name, *values):
@@ -680,7 +664,7 @@ class RedisClient(object):
         self.client.srem(name, *values)
 
     def smembers(self, name):
-        return {self._decode(v) for v in self.client.smembers(name)}
+        return {as_text(v) for v in self.client.smembers(name)}
 
     def sets(self, names):
         """Every set in `names`, each read whole, in one round trip; a missing one
@@ -688,7 +672,7 @@ class RedisClient(object):
         pipe = self.client.pipeline(transaction=False)
         for name in names:
             pipe.smembers(name)
-        return [{self._decode(v) for v in members} for members in pipe.execute()]
+        return [{as_text(v) for v in members} for members in pipe.execute()]
 
     def push_capped(self, name, value, max_length):
         pipe = self.client.pipeline()
@@ -698,19 +682,14 @@ class RedisClient(object):
 
     def lrange(self, name, start=0, end=-1):
         """Get a range of list values, newest first for lists written by push_capped."""
-        return [self._decode(v) for v in self.client.lrange(name, start, end)]
+        return [as_text(v) for v in self.client.lrange(name, start, end)]
 
     def scan_keys(self, pattern):
         keys = []
         cursor = 0
         while True:
             cursor, batch = self.client.scan(cursor, match=pattern, count=100)
-            keys.extend(self._decode(k) for k in batch)
+            keys.extend(as_text(k) for k in batch)
             if cursor == 0:
                 break
         return keys
-
-    def _decode(self, value: bytes | str) -> str:
-        if isinstance(value, bytes):
-            return value.decode("utf-8")
-        return value

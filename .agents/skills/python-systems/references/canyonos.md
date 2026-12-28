@@ -20,10 +20,10 @@ Read this only for CanyonOS Python changes. Read the matching document in
 | Redis access                          | `RedisClient` in `controller/utils/redis_client.py`             |
 | Child-process lifecycle               | `ProcessSupervisor` in `controller/utils/process_supervisor.py` |
 | `.env` loading and `${VAR}` expansion | `packages/core/shared/canyonos_shared/config_env.py`            |
+| A Redis reply as text, a number check | `packages/core/shared/canyonos_shared/values.py`                |
 | User-config validation                | `canyonos_core/schema/`                                         |
 | Container names                       | `controller/utils/container_names.py`                           |
 | CLI output                            | `canyonos/ui.py` (`say`, `ok`, `fail`, `warn`, `hint`)          |
-| Redis in tests                        | `_FakeRedis` in `packages/core/tests/fakes.py`                  |
 
 The Local Controller is the per-replica request fast path: run or forward the
 request and report its result. Keep decisions, bookkeeping, aggregation, and
@@ -46,8 +46,8 @@ dispatch path, identifier scheme, or Redis read-back for the same work.
   provider's folder under `reconciler/providers/`. Everywhere else, call
   providers through the interface in `reconciler/providers/__init__.py`
   (`providers.get(name)` and the functions every provider defines). Never import
-  a provider's module directly or check a provider's name. `ProviderBoundaryTests`
-  in `packages/core/tests/test_providers.py` fails if core code breaks this.
+  a provider's module directly or check a provider's name. `bun run check`
+  fails if core code breaks this.
 - Add shipped non-Python files through package-data.
 - New background threads need a name. Failed loop iterations must be logged and
   the loop must continue when recovery is safe.
@@ -59,7 +59,6 @@ dispatch path, identifier scheme, or Redis read-back for the same work.
 `canyonos.ui`, never bare `print`.
 
 ```bash
-uv run pytest packages/core/tests/test_<area>.py
 uv run pytest packages/cli/tests
 bun run check
 uv run pytest tests/e2e/cases --workflow=portfolio # real deploy and query; needs AWS credentials

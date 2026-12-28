@@ -161,6 +161,7 @@ from canyonos_shared.routing import (
     ROUTING_REPLICAS_KEY,
     ROUTING_STATEFUL_KEY,
 )
+from canyonos_shared.values import as_text
 
 human_input.install()
 
@@ -1551,7 +1552,7 @@ class LocalController(object):
         for raw in self.main_redis.client.lrange(
             f"request:{request_id}:waiting", 0, -1
         ):
-            raw = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+            raw = as_text(raw)
             try:
                 if json.loads(raw).get("future_id") == future_id:
                     entries.append(raw)

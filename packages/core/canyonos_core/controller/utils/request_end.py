@@ -9,6 +9,8 @@ import json
 import logging
 import time
 
+from canyonos_shared.values import as_text
+
 logger = logging.getLogger(__name__)
 
 # Heartbeats a replica may miss before the calls it took fail.
@@ -100,9 +102,7 @@ def heartbeats(client, addresses):
     for address, (started_at, observed_at) in zip(addresses, pipe.execute()):
         if started_at is None or observed_at is None:
             continue
-        if isinstance(started_at, bytes):
-            started_at = started_at.decode()
-        found[address] = (started_at, float(observed_at))
+        found[address] = (as_text(started_at), float(observed_at))
     return found
 
 

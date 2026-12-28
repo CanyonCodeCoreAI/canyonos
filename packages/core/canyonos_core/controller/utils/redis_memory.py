@@ -11,6 +11,7 @@ import time
 import redis
 
 from canyonos_core.controller.utils import redis_users
+from canyonos_shared.values import as_text
 
 logger = logging.getLogger(__name__)
 
@@ -70,10 +71,6 @@ return math.max(size, 1)
 _drop_field = redis.Redis().register_script(_DROP_FIELD_SCRIPT)
 _publish_fields = redis.Redis().register_script(_PUBLISH_SCRIPT)
 _drop_model_responses = redis.Redis().register_script(_DROP_MODEL_RESPONSES_SCRIPT)
-
-
-def _decode(value):
-    return value.decode() if isinstance(value, bytes) else value
 
 
 def _waiting_key(request_id):
@@ -278,7 +275,7 @@ class RedisMemoryGuard:
         """Batches of up to _BATCH keys matching `pattern`, decoded."""
         batch = []
         for key in self._client.scan_iter(match=pattern, count=_SCAN_COUNT):
-            batch.append(_decode(key))
+            batch.append(as_text(key))
             if len(batch) >= _BATCH:
                 yield batch
                 batch = []
@@ -319,7 +316,7 @@ class RedisMemoryGuard:
                 request_id, finished_at = replies[2 * index]
                 size = int(replies[2 * index + 1] or 0)
                 if request_id and finished_at and size >= min_bytes:
-                    candidates.append((key, _decode(request_id)))
+                    candidates.append((key, as_text(request_id)))
             if not candidates:
                 continue
             stored = self.stored_futures() if self.stored_futures else set()
@@ -397,7 +394,7 @@ class RedisMemoryGuard:
             pipe = self._client.pipeline(transaction=False)
             for key in keys:
                 pipe.hget(key, "request_id")
-            request_ids = [_decode(request_id) for request_id in pipe.execute()]
+            request_ids = [as_text(request_id) for request_id in pipe.execute()]
             pipe = self._client.pipeline(transaction=False)
             for key, request_id in zip(keys, request_ids):
                 _drop_model_responses(

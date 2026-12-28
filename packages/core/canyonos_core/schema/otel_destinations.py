@@ -6,6 +6,8 @@ with, and the form the OpenTelemetry Collector's config is written from."""
 
 import math
 
+from canyonos_shared.values import is_number
+
 SUPPORTED_PROTOCOLS = ("grpc", "http", "http/protobuf")
 DESTINATION_KEYS = frozenset(
     {"name", "protocol", "endpoint", "headers", "insecure", "timeout"}
@@ -74,7 +76,7 @@ def destination_problems(destination):
 
 def _positive_number(value):
     """`value` as a finite float above zero, or None."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if not is_number(value):
         return None
     try:
         number = float(value)

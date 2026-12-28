@@ -8,6 +8,7 @@ import difflib
 import math
 
 from canyonos_shared.config_env import ENV_REF, expand_env_value
+from canyonos_shared.values import is_number
 from canyonos_core.schema.errors import SchemaViolation
 from canyonos_core.schema.yaml_lines import line_of
 
@@ -149,7 +150,7 @@ def _port(collector, node, key, prefix, default):
 
 def _as_finite_float(value):
     """`value` as a finite float, or None."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if not is_number(value):
         return None
     try:
         number = float(value)

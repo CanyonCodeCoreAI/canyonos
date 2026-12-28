@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 import local_controller_pb2
 import local_controller_pb2_grpc
 from canyonos_shared.redis_address import default_redis_host, default_redis_port
+from canyonos_shared.values import as_text
 
 try:
     from canyonos_core.controller.utils.redis_client import (
@@ -69,10 +70,6 @@ TAKE_TIMEOUT_SECONDS = 3
 QUEUED = "Request queued successfully"
 # What Execute decides for a root call (_take_root_call).
 RUN, TAKEN, REFUSED = "run", "taken", "refused"
-
-
-def _text(value):
-    return value.decode("utf-8") if isinstance(value, bytes) else value
 
 
 def root_taken_key(future_id, rerun=None):
@@ -255,11 +252,11 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
                     # Its request already finished: nothing to run.
                     self._forget_taken(key)
                     return TAKEN
-                if _text(reply) != "already written":
+                if as_text(reply) != "already written":
                     return RUN
                 # Taken already: run it only if this process took it and its answer was lost.
                 taken_by, taken_started_at = (
-                    _text(value)
+                    as_text(value)
                     for value in client.hmget(
                         f"future:{future_id}", TAKEN_BY_FIELD, TAKEN_STARTED_AT_FIELD
                     )

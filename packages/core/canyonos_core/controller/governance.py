@@ -18,6 +18,7 @@ from canyonos_shared.failure_codes import (
     SPEND_LIMIT,
 )
 from canyonos_shared.routing import ROUTING_UP_KEY
+from canyonos_shared.values import as_text, is_number
 
 POLICY_RULES_KEY = "policy:rules"
 CONFIG_KEY = "governance:config"
@@ -72,7 +73,7 @@ def parse_limits(document, path):
                 f"{path}: limits.{name} is not a setting; use "
                 f"{', '.join(LIMIT_SETTINGS)}"
             )
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+        if not is_number(value) or value <= 0:
             raise ValueError(f"{path}: limits.{name} must be a positive number")
         if name in WHOLE_NUMBER_LIMITS and value != int(value):
             raise ValueError(f"{path}: limits.{name} must be a whole number")
@@ -98,7 +99,7 @@ def workflow_limit(redis, key, workflow, default):
     `default` when the workflow sets none or it can't be read."""
     try:
         value = redis.hget(key, workflow)
-        return int(float(_text(value))) if value is not None else default
+        return int(float(as_text(value))) if value is not None else default
     except Exception as exc:
         logger.warning("Using the default for %s: %s", key, exc)
         return default
@@ -201,11 +202,7 @@ def _spend_rule(rule, path):
     if not isinstance(rule, dict):
         raise ValueError(f"{path}: must be a mapping")
     above_usd = rule.get("above_usd")
-    if (
-        isinstance(above_usd, bool)
-        or not isinstance(above_usd, (int, float))
-        or above_usd <= 0
-    ):
+    if not is_number(above_usd) or above_usd <= 0:
         raise ValueError(f"{path}.above_usd: must be a positive number")
     action = rule.get("action")
     if not isinstance(action, dict) or action.get("kind") not in ACTION_KINDS:
@@ -323,10 +320,6 @@ def seed(existing, from_yaml, now):
     return {"agents": agents}
 
 
-def _text(value):
-    return value.decode("utf-8") if isinstance(value, bytes) else value
-
-
 def _spend(raw):
     """Each agent's USD spend; anything unreadable counts as no spend, so no rule trips."""
     try:
@@ -335,11 +328,7 @@ def _spend(raw):
         return {}
     if not isinstance(spend, dict):
         return {}
-    return {
-        name: float(usd)
-        for name, usd in spend.items()
-        if isinstance(usd, (int, float)) and not isinstance(usd, bool)
-    }
+    return {name: float(usd) for name, usd in spend.items() if is_number(usd)}
 
 
 def _agents(raw, previous):
@@ -371,7 +360,7 @@ def load(redis, previous=None):
             if spend_raw is None and previous is not None
             else _spend(spend_raw)
         ),
-        up=frozenset(_text(agent) for agent in up),
+        up=frozenset(as_text(agent) for agent in up),
     )
 
 
@@ -417,7 +406,7 @@ def _down(rules, agent, redis):
     ]
     if missing and redis is not None:
         try:
-            up = {_text(name) for name in redis.smembers(ROUTING_UP_KEY)}
+            up = {as_text(name) for name in redis.smembers(ROUTING_UP_KEY)}
         except Exception as exc:
             logger.warning(
                 "Refusing on the last snapshot of %s: %s", ROUTING_UP_KEY, exc

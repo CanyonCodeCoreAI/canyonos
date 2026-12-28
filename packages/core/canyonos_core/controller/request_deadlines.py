@@ -17,15 +17,12 @@ from canyonos_core.controller.utils.redis_client import (
     request_clock_key,
 )
 from canyonos_core.llm_gateway.budget import REQUEST_KEYS as BUDGET_KEYS
+from canyonos_shared.values import as_text
 
 logger = logging.getLogger(__name__)
 
 # How often the expiry of a waiting request's keys is renewed to REQUEST_KEY_TTL_SECONDS.
 RENEW_SECONDS = 3600
-
-
-def _text(value):
-    return value.decode("utf-8") if isinstance(value, bytes) else value
 
 
 def _now_ms():
@@ -37,7 +34,7 @@ def _questions(raw_entries):
     questions = []
     for raw in raw_entries or []:
         try:
-            entry = json.loads(_text(raw))
+            entry = json.loads(as_text(raw))
         except (TypeError, ValueError):
             continue
         if isinstance(entry, dict):
@@ -55,7 +52,7 @@ def _is_live(question, now_ms):
 def request_keys(client, request_id):
     """Every key of `request_id` in one machine's Redis, as cleanup deletes them."""
     future_ids = [
-        _text(fid) for fid in client.smembers(f"request:{request_id}:futures")
+        as_text(fid) for fid in client.smembers(f"request:{request_id}:futures")
     ]
     return [
         f"request:{request_id}:futures",
@@ -127,7 +124,7 @@ def _limits(main):
     """Each workflow's max running and waiting time, in seconds, by workflow name."""
     return {
         key: {
-            _text(name): int(float(_text(value)))
+            as_text(name): int(float(as_text(value)))
             for name, value in main.client.hgetall(key).items()
         }
         for key in (
@@ -144,7 +141,7 @@ def check_open_requests(main, clients, end_request):
     opened = main.client.zrange(OPEN_REQUESTS_KEY, 0, -1, withscores=True)
     if not opened:
         return []
-    requests = [(_text(member), int(score)) for member, score in opened]
+    requests = [(as_text(member), int(score)) for member, score in opened]
     pipe = main.client.pipeline(transaction=False)
     for request_id, _ in requests:
         pipe.get(f"request:{request_id}:future")
@@ -153,7 +150,7 @@ def check_open_requests(main, clients, end_request):
     replies = pipe.execute()
     pipe = main.client.pipeline(transaction=False)
     for index in range(len(requests)):
-        root_id = _text(replies[3 * index])
+        root_id = as_text(replies[3 * index])
         pipe.hmget(
             f"future:{root_id or ''}",
             "failed",
@@ -170,9 +167,9 @@ def check_open_requests(main, clients, end_request):
     taken = []
     clocks = _ClockWrites(main)
     for index, (request_id, sent_at) in enumerate(requests):
-        root_id = _text(replies[3 * index])
+        root_id = as_text(replies[3 * index])
         failed, result, agent, method, taken_by, taken_started_at = (
-            _text(value) for value in roots[index]
+            as_text(value) for value in roots[index]
         )
         if not root_id or agent is None:
             gone.append(request_id)
@@ -180,7 +177,7 @@ def check_open_requests(main, clients, end_request):
         if str(failed) == "1" or result is not None:
             gone.append(request_id)
             continue
-        clock = {_text(k): _text(v) for k, v in replies[3 * index + 2].items()}
+        clock = {as_text(k): as_text(v) for k, v in replies[3 * index + 2].items()}
         try:
             ended = _check(
                 main,

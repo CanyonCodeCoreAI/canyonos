@@ -24,6 +24,7 @@ from canyonos_core.controller.utils.log_entry import (
     sequence,
 )
 from canyonos_core.llm_gateway import pricing
+from canyonos_shared.values import as_text
 
 
 logger = logging.getLogger(__name__)
@@ -173,11 +174,6 @@ def _span_row(raw, hourly_costs, workflow_group_id):
     return row
 
 
-def _text(value):
-    """A Redis reply as text."""
-    return value.decode("utf-8") if isinstance(value, bytes) else value
-
-
 def _stream_entries(redis_client, rows, log_cursors=None):
     """Each call's log stream entries, oldest first, as {future_id: [(log_id, entry)]}, and
     the last stream id read of each; with `log_cursors`, only those after its cursor. Reads
@@ -197,11 +193,11 @@ def _stream_entries(redis_client, rows, log_cursors=None):
     for future_id, stream in zip(future_ids, pipe.execute()):
         entries = []
         for stream_id, fields in stream:
-            stream_id = _text(stream_id)
+            stream_id = as_text(stream_id)
             read_to[future_id] = stream_id
             text = fields.get(ENTRY_FIELD.encode()) or fields.get(ENTRY_FIELD)
             try:
-                entry = json.loads(_text(text))
+                entry = json.loads(as_text(text))
             except (json.JSONDecodeError, TypeError):
                 logger.warning(
                     "Dropping an unreadable log entry of future %s", future_id
@@ -372,8 +368,8 @@ def store_replica_output(redis_client, workflow_group_id, workflow_ids):
             )
             record = _output_record(
                 replica_id,
-                _text(entry_id),
-                _text(raw),
+                as_text(entry_id),
+                as_text(raw),
                 workflow_group_id,
                 workflow_ids,
             )
