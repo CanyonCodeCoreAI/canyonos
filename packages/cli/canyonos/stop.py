@@ -9,6 +9,7 @@ picks, or every one with --all, keeping images and `.canyon`. `canyonos deploy` 
 
 import os
 import shutil
+import time
 from dataclasses import replace
 
 from canyonos import records, selection, ui, workflow_group
@@ -40,6 +41,8 @@ from canyonos.routers import tell_routers
 from canyonos.serve import ensure_api, warn_of_lost_telemetry
 from canyonos.usage.consent import is_interactive
 from utils.tui import select_menu
+
+_REMOVE_TREE_TRIES = 5
 
 
 def _container_state(container_id, env):
@@ -466,13 +469,26 @@ def remove_images(references):
     return [failure] if failure else []
 
 
+def remove_tree(folder):
+    """Delete `folder`, if it is there, even while another process, such as the
+    background usage sender, deletes files in it; raises OSError when it stays."""
+    for tries_left in reversed(range(_REMOVE_TREE_TRIES)):
+        try:
+            shutil.rmtree(folder)
+            return
+        except FileNotFoundError:
+            if not os.path.exists(folder):
+                return
+            if not tries_left:
+                raise
+        time.sleep(0.1)
+
+
 def _remove_home():
     """Delete `~/.canyonos`; returns what it couldn't."""
     home = os.path.dirname(workflow_group.records_dir())
     try:
-        shutil.rmtree(home)
-    except FileNotFoundError:
-        pass
+        remove_tree(home)
     except OSError as e:
         return [f"Removing {home} failed: {e}"]
     return []

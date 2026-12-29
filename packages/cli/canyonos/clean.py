@@ -18,6 +18,7 @@ from canyonos.stop import (
     agent_images,
     ensure_api_for_stop,
     remove_images,
+    remove_tree,
     report_workflow_group_resources,
     report_images,
     stop_all,
@@ -68,21 +69,21 @@ def _remove_local_files(folder, names=_LOCAL_FILES):
     return removed_all
 
 
-def _remove_records(name):
+def _remove_record(name):
     """Delete workflow group `name`'s record under `~/.canyonos/workflows/`, its
     `workflow_group.yaml` and its Redis password among them; False when it stayed."""
-    records = workflow_group.state_dir(name)
-    if os.path.realpath(os.getcwd()) == os.path.realpath(records):
+    record = workflow_group.state_dir(name)
+    if not os.path.exists(record):
+        return True
+    if os.path.realpath(os.getcwd()) == os.path.realpath(record):
         # Leave it: what runs next, like `docker compose`, needs a folder that exists.
         os.chdir(workflow_group.records_dir())
     try:
-        shutil.rmtree(records)
-    except FileNotFoundError:
-        return True
+        remove_tree(record)
     except OSError as error:
-        ui.warn(f"Could not remove {records}: {error}")
+        ui.warn(f"Could not remove {record}: {error}")
         return False
-    ui.ok(f"Removed {records}.")
+    ui.ok(f"Removed {record}.")
     return True
 
 
@@ -125,11 +126,11 @@ def _clean_workflow_group(target, stop):
             f"{target.name}'s folders are not on this machine any more, so only its "
             "deploy, records and images were removed."
         )
-    records_removed = _remove_records(target.name)
+    record_removed = _remove_record(target.name)
     failures = remove_images([agent_images(target.name)])
     for failure in failures:
         ui.warn(failure)
-    return removed and records_removed and not failures
+    return removed and record_removed and not failures
 
 
 def _candidates():
