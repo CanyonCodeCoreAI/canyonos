@@ -3,13 +3,16 @@
 
 import { RedisClient } from 'bun';
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
-import { DrizzleQueryError } from 'drizzle-orm';
+import { DrizzleQueryError, eq } from 'drizzle-orm';
 
+import { db } from '@api/db/client';
+import { workflows } from '@api/db/schema';
 import { workflow_groups_repo } from '@api/modules/workflow-groups/workflow-groups.repo';
 import { config } from '@core/env';
 import type { ApiError } from '@core/errors';
 
 import { setupE2ETests } from './e2e.setup';
+import { spawn_api } from './process-test.utils';
 import {
   read_max_cost_per_request,
   reset_controller,
@@ -167,4 +170,61 @@ describe('a failure the user can fix says how, not that it is unexpected', () =>
       },
     });
   });
+});
+
+describe('the log of a refused request', () => {
+  const CLOSED_PORT = 1;
+  const LOG_TIMEOUT_MS = 5_000;
+
+  beforeEach(reset_controller);
+
+  test('is an info line below 500, an error line from 500 up, and none for a 401', async () => {
+    const { workflow_id: stopped } = await create_test_workflow({ name: 'Stopped' });
+    const { workflow_id: unreachable } = await create_test_workflow({ name: 'Unreachable' });
+    await db
+      .update(workflows)
+      .set({ redis_port: CLOSED_PORT })
+      .where(eq(workflows.id, unreachable));
+    const server = await spawn_api({ LOG_LEVEL: 'info' });
+    const prompts_of = (workflow_id: string) =>
+      `/v1/workflow-groups/${workflow_id}/workflows/${workflow_id}/prompts`;
+    const status_of = async (path: string, key: string, request_id: string) => {
+      const headers = { ...bearer(key), 'x-request-id': request_id };
+      return (await fetch(`${server.url}${path}`, { headers })).status;
+    };
+    const logged = () =>
+      server
+        .output()
+        .split('\n')
+        .slice(0, -1)
+        .filter((line) => line.includes('"request_id":"log-'))
+        .map((line) => JSON.parse(line) as Record<string, unknown>)
+        .filter(({ _metric }) => !_metric);
+    try {
+      expect(await status_of('/v1/auth/check', 'wrong-key', 'log-401')).toBe(401);
+      expect(await status_of(prompts_of(stopped), TEST_API_KEY, 'log-404')).toBe(404);
+      expect(await status_of(prompts_of(unreachable), TEST_API_KEY, 'log-502')).toBe(502);
+
+      const deadline = Date.now() + LOG_TIMEOUT_MS;
+      while (!logged().some(({ status }) => status === 502) && Date.now() < deadline) {
+        await Bun.sleep(50);
+      }
+      expect(logged()).toMatchObject([
+        {
+          request_id: 'log-404',
+          level: 'info',
+          status: 404,
+          error_code: 'registry.workflow_not_running',
+        },
+        {
+          request_id: 'log-502',
+          level: 'error',
+          status: 502,
+          error_code: 'registry.controller_unreachable',
+        },
+      ]);
+    } finally {
+      await server.stop();
+    }
+  }, 40_000);
 });

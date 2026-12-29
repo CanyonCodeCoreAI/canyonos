@@ -208,7 +208,8 @@ export const errorPlugin = new Elysia({ name: 'plugin.error' })
       set.status = error.status;
       name_scheme(set);
       if (error.status !== 401) {
-        logger.error('App error', {
+        const log = error.status >= 500 ? logger.error : logger.info;
+        log('App error', {
           error,
           error_code: error.code,
           status: error.status,
