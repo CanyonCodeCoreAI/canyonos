@@ -137,11 +137,14 @@ def open_forward(
     spawn_detached(_forward_command(_record_path(name)), cwd=forwards_dir())
     # Ready when its kubectl writes its pid; the port answering may be another forward.
     deadline = time.monotonic() + READY_TIMEOUT_SECONDS
+    error = None
     while time.monotonic() < deadline:
         if os.path.exists(_pid_path(name)):
             return record["port"]
+        error = _last_error(name)
+        if is_missing(error):
+            break
         time.sleep(0.5)
-    error = _last_error(name)
     close_forward(name)
     raise CommandError(
         f"Could not keep {service} in {namespace} on 127.0.0.1:{record['port']}: "
@@ -218,15 +221,21 @@ def _run_quietly(command):
 
 
 def _last_error(name):
-    with contextlib.suppress(OSError):
+    with contextlib.suppress(OSError, IndexError):
         with open(_log_path(name), encoding="utf-8") as f:
             return f.read().strip().splitlines()[-1]
     return None
 
 
+def is_missing(error):
+    """Whether `error` is kubectl's answer that the forward's namespace or Service, not
+    one of its pods, isn't in the cluster."""
+    return "(NotFound)" in (error or "") and "(NotFound): pods " not in error
+
+
 def run_forward(record_path):
-    """Be the forward recorded at `record_path`: keep kubectl's port-forward up, and
-    the record touched, until the record is removed."""
+    """Be the forward recorded at `record_path`, unless its Service is missing: keep
+    kubectl's port-forward up, and the record touched, until the record is removed."""
     from canyonos.kubectl import PortForward
 
     record = _read(record_path)
@@ -249,6 +258,8 @@ def run_forward(record_path):
                     with contextlib.suppress(OSError):
                         with open(f"{base}.log", "w", encoding="utf-8") as log:
                             log.write(f"{error}\n")
+                    if is_missing(str(error)):
+                        return
             # kubectl's own pid, for close_forward should this process be killed.
             pid = getattr(forward, "pid", None)
             if pid is not None and pid != written_pid:

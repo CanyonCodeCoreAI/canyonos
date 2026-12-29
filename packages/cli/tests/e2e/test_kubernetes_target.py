@@ -75,6 +75,12 @@ elif "port-forward" in args and os.path.exists(os.path.join(here, "no-api")):
     print('Error from server (NotFound): namespaces "canyonos" not found',
           file=sys.stderr)
     sys.exit(1)
+elif "port-forward" in args and os.path.exists(os.path.join(here, "fails-once")):
+    # An error that is gone when the forward is tried again.
+    failure = os.path.join(here, "fails-once")
+    print(open(failure).read(), file=sys.stderr)
+    os.remove(failure)
+    sys.exit(1)
 elif "port-forward" in args:
     local, remote = args[-1].split(":")
     answers = json.load(open(os.path.join(here, "answers.json")))
@@ -476,13 +482,12 @@ def test_status_names_a_cluster_without_canyonos_by_its_code(
     cli_case: CliCase, close_forwards
 ):
     """A cluster CanyonOS isn't installed on (made, but `provision local` stopped before
-    installing it): `status --json` says so and names the failure `canyonos_missing`, so
-    the desktop app can set it up."""
+    installing it): `status --json` says so at once and names the failure
+    `canyonos_missing`, so the desktop app can set it up."""
     environment, records = _kubernetes_group(cli_case, {"GET": [200, APPLIED]})
     (records / "no-api").write_text("")
-    environment |= short_waits(cli_case, "kubectl")
 
-    result = cli_case.run_cli(["status", "--json"], env=environment, timeout=60)
+    result = cli_case.run_cli(["status", "--json"], env=environment, timeout=20)
 
     assert result.returncode == 1, _said(result)
     report = json.loads(result.stdout)
@@ -490,6 +495,28 @@ def test_status_names_a_cluster_without_canyonos_by_its_code(
     assert "CanyonOS isn't installed on the cluster kind-e2e" in report["errors"][0], (
         report
     )
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        'Error from server (NotFound): pods "canyonos-api-5d8f" not found',
+        "error: unable to forward port because pod is not running. "
+        "Current status=Pending",
+    ],
+    ids=["pod-replaced", "pod-starting"],
+)
+def test_status_waits_for_a_cluster_whose_api_pod_is_not_there_yet(
+    cli_case: CliCase, close_forwards, error: str
+):
+    environment, records = _kubernetes_group(cli_case, UNKNOWN_GROUP)
+    (records / "fails-once").write_text(error)
+
+    result = cli_case.run_cli(["status", "--json"], env=environment, timeout=60)
+
+    # 3: the API answered that no deploy of this workflow group runs.
+    assert result.returncode == 3, _said(result)
+    assert len(_port_forwards(records)) == 2
 
 
 def test_a_context_without_a_token_fails_and_says_so(cli_case: CliCase):
@@ -613,9 +640,8 @@ def test_test_json_reports_why_it_could_not_reach_the_cluster(
     junk.chmod(0o755)
     if no_api:
         (records / "no-api").write_text("")
-        environment |= short_waits(cli_case, "kubectl")
 
-    result = cli_case.run_cli(["query", "--json"], env=environment, timeout=60)
+    result = cli_case.run_cli(["query", "--json"], env=environment, timeout=20)
 
     assert result.returncode == 1, _said(result)
     report = json.loads(result.stdout)

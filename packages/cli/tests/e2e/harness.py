@@ -447,14 +447,10 @@ def reported_tcp_address(path: Path) -> Callable[[OwnedService], str | None]:
     return probe
 
 
-# As sitecustomize.py, it shortens how long the CLI waits for one program, and for a
-# kubectl port-forward to come up.
+# As sitecustomize.py, it shortens how long the CLI waits for one program.
 _SHORT_WAITS = """\
 import subprocess
 
-from canyonos import forwards
-
-forwards.READY_TIMEOUT_SECONDS = 10
 run = subprocess.run
 
 
@@ -470,8 +466,7 @@ subprocess.run = run_briefly
 
 def short_waits(case: CliCase, program: str) -> dict[str, str]:
     """The environment that has the CLI give up on a `program` that hangs after 3
-    seconds, and on a port-forward that does not come up after 10, for a case that can't
-    wait as long as the CLI does."""
+    seconds, for a case that can't wait the minutes the CLI does."""
     folder = case.root / "short-waits"
     folder.mkdir()
     (folder / "sitecustomize.py").write_text(_SHORT_WAITS.format(program=program))

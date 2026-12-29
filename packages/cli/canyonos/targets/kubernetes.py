@@ -14,7 +14,13 @@ from canyonos import env, ui
 from canyonos.constants import workflow_group_config_path, read_config
 from canyonos.workflow_group import workflow_group_name
 from canyonos.errors import CommandError
-from canyonos.forwards import DASHBOARD, close_forward, forward_port, open_forward
+from canyonos.forwards import (
+    DASHBOARD,
+    close_forward,
+    forward_port,
+    is_missing,
+    open_forward,
+)
 from canyonos.kubectl import kubectl
 from canyonos.kubernetes_local import LOCAL_KUBERNETES
 from canyonos.api import delete_workflow_group
@@ -158,7 +164,7 @@ def state():
             shared=True,
         )
     except RuntimeError as error:
-        if "(NotFound)" not in str(error):
+        if not is_missing(str(error)):
             raise
         raise CanyonOSMissingError(
             f"CanyonOS isn't installed on the cluster {current_context() or ''}: it has "
