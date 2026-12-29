@@ -7,19 +7,24 @@
 # it throughout) and the three suites of scripts/kind/e2e.sh (the chart with the
 # builder, the CanyonOS API and the dashboard, a deploy with the real CLI through that
 # API by a user who may only edit one namespace, requests, the dashboard, a Redis
-# password rotation, stop and clean). It runs for the same packages as the Docker E2E
-# (e2e.yml), since a change anywhere in them can break the deploy, plus the operator and
-# the kind scripts: on main and on a pull request with the `e2e` label.
+# password rotation, stop and clean). On main it runs for the same packages as the Docker
+# E2E (e2e.yml), since a change anywhere in them can break the deploy, plus the operator
+# and the kind scripts. On a pull request it runs when the `e2e` label is added, only for
+# the Kubernetes code, the operator, the Dockerfiles and the kind scripts.
 
 name: Kubernetes E2E
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
+    types: [labeled]
     paths:
-      - "packages/cli/**"
-      - "packages/core/**"
-      - "packages/api/**"
+      - "packages/**/*kube*"
+      - "packages/**/kubernetes/**"
+      - "packages/*/Dockerfile"
+      - "packages/cli/canyonos/forwards.py"
+      - "packages/cli/canyonos/targets/__init__.py"
+      - "packages/core/canyonos_core/controller/orchestrator.py"
+      - "packages/core/canyonos_core/controller/replica_contract.json"
       - "packages/operator/**"
       - "scripts/canyonos-dev.ts"
       - "scripts/kind/**"
@@ -56,11 +61,8 @@ env:
 
 jobs:
   e2e:
-    # A pull request runs this only while it has the `e2e` label.
-    if: >-
-      github.event_name != 'pull_request' || (
-        contains(github.event.pull_request.labels.*.name, 'e2e') &&
-        (github.event.action != 'labeled' || github.event.label.name == 'e2e'))
+    # A pull request runs this only when the `e2e` label is added.
+    if: github.event_name != 'pull_request' || github.event.label.name == 'e2e'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:

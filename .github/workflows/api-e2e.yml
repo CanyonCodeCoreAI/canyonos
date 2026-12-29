@@ -9,7 +9,7 @@ on:
     # The workflow group tests run Global Controllers from the core image.
     paths: ['packages/api/**', 'packages/core/**', '.github/workflows/api-e2e.yml']
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
+    types: [labeled]
     paths: ['packages/api/**', 'packages/core/**', '.github/workflows/api-e2e.yml']
 
 concurrency:
@@ -22,11 +22,8 @@ permissions:
 
 jobs:
   e2e:
-    # A pull request runs this only while it has the `e2e` label.
-    if: >-
-      github.event_name != 'pull_request' || (
-        contains(github.event.pull_request.labels.*.name, 'e2e') &&
-        (github.event.action != 'labeled' || github.event.label.name == 'e2e'))
+    # A pull request runs this only when the `e2e` label is added.
+    if: github.event_name != 'pull_request' || github.event.label.name == 'e2e'
     runs-on: ubuntu-latest
 
     services:

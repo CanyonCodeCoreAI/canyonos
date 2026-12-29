@@ -5,9 +5,7 @@ name: CanyonOS images
 
 on:
   pull_request:
-    # Every input the image build reads, not just the API source. The deps stage installs from the
-    # root manifest, the lockfile, and each workspace manifest, and `.dockerignore` decides what the
-    # build context even contains, so a change to any of them can change the image.
+    # What decides how the images build. A change to source alone builds them on main.
     paths:
       - 'packages/api/Dockerfile'
       - 'packages/web/Dockerfile'
@@ -15,13 +13,11 @@ on:
       - '.dockerignore'
       - 'package.json'
       - 'bun.lock'
+      - 'packages/api/package.json'
       - 'packages/web/package.json'
       - 'packages/ui/package.json'
       - 'packages/sdk/package.json'
       - 'packages/tsconfig/**'
-      - 'packages/api/**'
-      - 'packages/web/**'
-      - 'packages/ui/**'
       - '.docker/canyonos-smoke.compose.yml'
       - 'scripts/canyonos-smoke.ts'
       - '.github/workflows/canyonos-image.yml'

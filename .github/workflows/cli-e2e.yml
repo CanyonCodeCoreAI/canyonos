@@ -5,7 +5,7 @@ name: CLI E2E Tests
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
+    types: [labeled]
     paths:
       - 'packages/cli/**'
       - 'packages/core/**'
@@ -64,11 +64,8 @@ permissions:
 
 jobs:
   e2e:
-    # A pull request runs this only while it has the `e2e` label.
-    if: >-
-      github.event_name != 'pull_request' || (
-        contains(github.event.pull_request.labels.*.name, 'e2e') &&
-        (github.event.action != 'labeled' || github.event.label.name == 'e2e'))
+    # A pull request runs this only when the `e2e` label is added.
+    if: github.event_name != 'pull_request' || github.event.label.name == 'e2e'
     runs-on: ubuntu-latest
     # The core and API image builds and a dozen real deploys, five of them the API
     # lifecycle cases', on top of the rest of the suite.
@@ -146,10 +143,7 @@ jobs:
     # The onefile binary `install.sh` installs reads its packaged files through Nuitka's
     # own resource reader, which the console script never does: build it and run it on
     # the cases that reach the stack's compose files, as the release does.
-    if: >-
-      !inputs.tests && (github.event_name != 'pull_request' || (
-        contains(github.event.pull_request.labels.*.name, 'e2e') &&
-        (github.event.action != 'labeled' || github.event.label.name == 'e2e')))
+    if: ${{ !inputs.tests && (github.event_name != 'pull_request' || github.event.label.name == 'e2e') }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
 

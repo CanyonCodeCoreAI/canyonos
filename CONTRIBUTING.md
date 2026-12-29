@@ -55,9 +55,11 @@ A pull request can merge once all of these pass:
 - **Review**: at least one approving review from a maintainer.
 - **CI**: the checks in step 3, as `CI / test`, `CLI on …` and, for the operator,
   `Operator / test`.
-- **Build**: the container images still build (`CanyonOS images`, `Core image`).
-- **E2E**: the deploy suites run on a pull request only while it has the `e2e` label,
-  and need model and AWS keys, so they skip on a pull request from a fork. Run them locally (see [Testing](docs/contributing/TESTING.md)); a
+- **Build**: the container images still build (`CanyonOS images`, `Core image`,
+  `Operator image`). A change to API, dashboard or operator source alone builds them on `main`.
+- **E2E**: the deploy suites run on a pull request only when the `e2e` label is added, not
+  on later pushes: remove it and add it again to rerun them. They need model and AWS keys,
+  so they skip on a pull request from a fork. Run them locally (see [Testing](docs/contributing/TESTING.md)); a
   maintainer runs them before merging.
 - **Code scanning**: no new CodeQL or Semgrep alerts at the blocking severity.
 

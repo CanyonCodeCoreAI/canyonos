@@ -5,7 +5,7 @@ name: E2E
 
 # Deploys the workflows under tests/e2e/workflows with the CLI and images from this
 # checkout, runs tests/e2e/cases against each one, and runs tests/e2e/scenarios.
-# A pull request with the `e2e` label and a push to main run every workflow not marked
+# Adding the `e2e` label to a pull request and a push to main run every workflow not marked
 # release_only on venv, and on Docker only two of them and what venv doesn't run
 # (tests/e2e/docker_only.txt). Each night all of them run on Docker, and the agents on
 # every supported Python. Before a release, run it by hand with `release` to add the
@@ -14,7 +14,7 @@ name: E2E
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
+    types: [labeled]
     paths:
       - 'packages/cli/**'
       - 'packages/core/**'
@@ -79,13 +79,12 @@ env:
 jobs:
   workflows:
     # Fork and Dependabot PRs get no secrets, and without the model keys the runs
-    # cannot be real. A pull request runs only while it has the `e2e` label.
+    # cannot be real. A pull request runs only when the `e2e` label is added.
     if: >-
       github.actor != 'dependabot[bot]' &&
       (github.event_name != 'pull_request' || (
         github.event.pull_request.head.repo.full_name == github.repository &&
-        contains(github.event.pull_request.labels.*.name, 'e2e') &&
-        (github.event.action != 'labeled' || github.event.label.name == 'e2e')))
+        github.event.label.name == 'e2e'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
