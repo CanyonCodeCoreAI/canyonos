@@ -943,11 +943,12 @@ def _run_command(settings_at_start):
         parser.print_help()
         return
 
-    # `upgrade` is the notice's own advice, so repeating it there says nothing.
-    if args.command != "upgrade":
-        notify_if_outdated()
-
     try:
+        if env.configuration_error is not None:
+            raise CommandError(env.configuration_error, "invalid_input")
+        # `upgrade` is the notice's own advice, so repeating it there says nothing.
+        if args.command != "upgrade":
+            notify_if_outdated()
         environment = environments.environment_for(args)
         if environment is None:
             _enter_workflow_group(args)

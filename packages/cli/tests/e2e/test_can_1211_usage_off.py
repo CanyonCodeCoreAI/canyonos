@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Commands run with `CANYONOS_USAGE_URL=off` on a home where usage reporting is on."""
+"""Commands run on a home where usage reporting is on, but with no usage API to send
+to: `CANYONOS_USAGE_URL=off`, or a `CANYONOS_*` variable the CLI refuses."""
 
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ from .harness import CliCase
 
 NO_USAGE_API = {"CANYONOS_USAGE_URL": "off"}
 DELIVERY_TIMEOUT = 20.0
+NO_DELIVERY_WAIT = 3.0
 
 
 class UsageApi:
@@ -109,3 +111,19 @@ def test_the_next_ordinary_command_sends_only_its_own_event(
         time.sleep(0.1)
     assert _queued_commands(cli_case) == [], "the queued events were never sent"
     assert [event["command"] for event in usage_api.events] == ["new-app"]
+
+
+def test_a_refused_variable_sends_no_waiting_event(
+    cli_case: CliCase, usage_api: UsageApi
+):
+    _failing_validate(cli_case, {"CANYONOS_USAGE_URL": usage_api.url})
+    assert _queued_commands(cli_case) == ["validate"]
+
+    refused = {"CANYONOS_ENV": "bogus", "CANYONOS_USAGE_URL": usage_api.url}
+    _failing_validate(cli_case, refused)
+
+    deadline = time.monotonic() + NO_DELIVERY_WAIT
+    while not usage_api.events and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert usage_api.events == []
+    assert _queued_commands(cli_case) == ["validate"]

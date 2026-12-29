@@ -21,7 +21,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 
 import pexpect
@@ -265,24 +265,35 @@ STARTER_MENU = "Select a workflow to get started"
 # What the prompts say they run, cut before the 80-column terminal wraps them.
 DEPLOY_STEP = "deploy the workflow"
 CLEAN_STEP = "stop the workflow"
+DEPLOY_SPINNER = "Deploying agents"
 CTRL_C = "\x03"
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
 def _quickstart(
-    case: CliCase, typed: Mapping[str, str] | None = None
+    case: CliCase,
+    typed: Mapping[str, str] | None = None,
+    while_deploying: Callable[[pexpect.spawn], object] | None = None,
 ) -> tuple[str, int | None]:
     """Run `canyonos quickstart` in a terminal, where it picks Hello World, and press
     enter at every prompt but those whose text holds a key of `typed`: send its value
-    there. Returns what it showed, without colors, and its exit status."""
+    there. Calls `while_deploying` with the terminal once the deploy's spinner shows.
+    Returns what it showed, without colors, and its exit status."""
     child = case.spawn_cli(["quickstart"], timeout=DEPLOY_TIMEOUT).child
+    awaited = [PROMPT, STARTER_MENU, pexpect.EOF]
+    if while_deploying:
+        awaited.append(DEPLOY_SPINNER)
     shown = []
     while True:
-        index = child.expect([PROMPT, STARTER_MENU, pexpect.EOF])
+        index = child.expect(awaited)
         text = " ".join(ANSI.sub("", child.before).split())
         shown.append(text)
         if index == 2:
             break
+        if index == 3:
+            awaited.pop()
+            while_deploying(child)
+            continue
         answers = (typed or {}).items()
         child.send(next((keys for step, keys in answers if step in text), "\r"))
     child.close()
@@ -329,6 +340,47 @@ def test_what_quickstart_leaves_running_is_cleaned_from_the_folder_it_ran_in(
     run_ok(can_deploy, ["clean"], timeout=CLEAN_TIMEOUT)
 
     assert _listed(can_deploy)["running"] is False
+
+
+def test_quickstart_interrupted_while_deploying_does_not_say_it_deployed(
+    can_deploy: CliCase,
+):
+    shown, status = _quickstart(
+        can_deploy, while_deploying=lambda child: child.send(CTRL_C)
+    )
+
+    assert status == 1, shown
+    assert "The deploy is still running." in shown, shown
+    assert "`canyonos status` shows when it is up" in shown, shown
+    assert "Workflow deployed successfully." not in shown, shown
+    assert "Workflow Group Health" not in shown, shown
+    assert _listed(can_deploy)["running"] is True
+
+
+def test_quickstart_interrupted_as_the_deploy_fails_says_why_it_failed(
+    starter: tuple[CliCase, Path],
+):
+    case, folder = starter
+    agent = folder / STARTER / "agents" / "hello_agent.py"
+    agent.write_text(f"{agent.read_text()}\nraise RuntimeError('broken agent')\n")
+
+    def interrupt_once_failed(child: pexpect.spawn) -> None:
+        """Hold quickstart still until its deploy failed, so Ctrl-C comes before it
+        reads that."""
+        child.kill(signal.SIGSTOP)
+        deadline = time.monotonic() + DEPLOY_TIMEOUT
+        while _listed(case)["running"]:
+            assert time.monotonic() < deadline, "the broken deploy did not fail"
+            time.sleep(POLL_INTERVAL)
+        child.send(CTRL_C)
+        child.kill(signal.SIGCONT)
+
+    shown, status = _quickstart(case, while_deploying=interrupt_once_failed)
+
+    assert status == 1, shown
+    assert "Deploy failed." in shown, shown
+    assert "broken agent" in shown, shown
+    assert "The deploy is still running." not in shown, shown
 
 
 def test_quickstart_stopped_before_the_deploy_starts_and_stores_nothing(

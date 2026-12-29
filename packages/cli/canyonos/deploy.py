@@ -394,7 +394,7 @@ def _print_controller_log(state, stop):
         ui.write(line)
 
 
-def _report_failure(state, status, verbose):
+def report_failure(state, status, verbose):
     if not verbose:
         ui.fail("Deploy failed.")
         ui.blank()
@@ -430,7 +430,7 @@ def _watch_deploy(state, serve, verbose, key, printed=0):
         if status and status["phase"] == "up":
             return _deploy_summary(state, status["endpoint"], serve, key)
         if status and status["phase"] == "failed":
-            _report_failure(state, status, verbose)
+            report_failure(state, status, verbose)
         raise RuntimeError(
             "Deploy stopped before the workflow became ready; rerun with "
             "`canyonos deploy -v` for full logs."

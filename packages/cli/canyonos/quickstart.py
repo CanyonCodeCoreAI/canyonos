@@ -26,7 +26,7 @@ from canyonos.constants import (
 )
 from canyonos.api import ApiError, await_request, deploy_status, is_running
 from canyonos.status import run_status
-from canyonos.deploy import run_deploy
+from canyonos.deploy import report_failure, run_deploy
 from canyonos.init import load_state
 from canyonos.new_app import PYTHON_TEMPLATE_SUFFIX
 from canyonos.os_support import write_private_file
@@ -283,6 +283,14 @@ def _deploy(folder):
         return False
 
     ui.blank()
+    state = load_state()
+    status = deploy_status(state) or {}
+    if status.get("phase") == "failed":
+        report_failure(state, status, verbose=False)
+    if status.get("phase") != "up":
+        ui.warn("The deploy is still running.")
+        ui.hint("  -> `canyonos status` shows when it is up")
+        return False
     ui.ok("Workflow deployed successfully.")
 
     return _health_check()
@@ -307,7 +315,7 @@ def _health_check():
     return False
 
 
-def _deploy_is_up():
+def _deploy_is_running():
     """Whether a deploy is running right now. Asked on the way out of an
     interrupted run, so it can say what it left behind."""
     try:
@@ -498,7 +506,7 @@ def run_quickstart():
         ui.blank()
         ui.blank()
         ui.say("Stopped.")
-        if _deploy_is_up():
+        if _deploy_is_running():
             ui.hint("  -> the workflow is still running; `canyonos clean` removes it")
         return False
 

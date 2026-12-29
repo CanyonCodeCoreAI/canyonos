@@ -3,7 +3,7 @@
 
 """Where every dev-only knob is resolved: `CANYONOS_ENV` picks the mode, and each
 artifact variable takes unset or `prod` (the release), `local` (this checkout) or a
-literal, the last two raising in production. `packages/cli/.env` opts in; shell wins."""
+literal, the last two refused in production. `packages/cli/.env` opts in; shell wins."""
 
 from __future__ import annotations
 
@@ -56,17 +56,27 @@ LOCAL_WEB_IMAGE = "canyonos-web:dev"
 # The CLI's own `.env`, never the cwd's, which belongs to the workflow.
 load_dotenv(ENV_PATH, override=False)
 
+configuration_error: str | None = None
+
+
+def _refuse(message):
+    """Keep the first refused variable's `message` as `configuration_error`, which
+    `cli.py` fails the command with."""
+    global configuration_error
+    configuration_error = configuration_error or message
+
 
 def _resolve_environment(value):
-    """The environment `value` selects. Unset or empty means production."""
+    """The environment `value` selects. Unset, empty or refused means production."""
     name = (value or "").strip()
     if not name:
         return PRODUCTION
     if name not in ENVIRONMENTS:
-        raise RuntimeError(
+        _refuse(
             f"{ENV_VAR}={name} is not a CanyonOS environment. "
             f"Use one of {', '.join(ENVIRONMENTS)}, or leave it unset for {PRODUCTION}."
         )
+        return PRODUCTION
     return name
 
 
@@ -77,16 +87,18 @@ is_production = environment == PRODUCTION
 
 
 def _resolve_artifact(environment, value, variable, prod_value, local_value):
-    """Shared keyword handling for one artifact variable. Pure, no I/O."""
+    """Shared keyword handling for one artifact variable. A refused one means
+    `prod_value`."""
     setting = (value or "").strip()
     if not setting or setting == PROD:
         return prod_value
     if environment == PRODUCTION:
-        raise RuntimeError(
+        _refuse(
             f"{variable}={setting} is a development override and must not be set in "
             f"{PRODUCTION}. Unset it (or set it to `{PROD}`), or run with "
             f"{ENV_VAR}={DEVELOPMENT}."
         )
+        return prod_value
     if setting == LOCAL:
         return local_value
     return setting
@@ -149,4 +161,8 @@ def _resolve_usage_url(environment, value):
     return None
 
 
-usage_url = _resolve_usage_url(environment, os.environ.get(USAGE_URL_VAR))
+usage_url = (
+    _resolve_usage_url(environment, os.environ.get(USAGE_URL_VAR))
+    if configuration_error is None
+    else None
+)

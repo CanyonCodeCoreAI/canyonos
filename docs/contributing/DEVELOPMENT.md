@@ -72,7 +72,8 @@ development.
 ### Environment variables
 
 Only `packages/cli/canyonos/env.py` reads them, once, and the rest of the CLI imports
-the result. `CANYONOS_ENV` sets the environment, and any other value stops the CLI:
+the result. `CANYONOS_ENV` sets the environment, and any other value fails every command
+with `invalid_input`:
 
 | `CANYONOS_ENV`               | Meaning                                                  |
 | ---------------------------- | -------------------------------------------------------- |
@@ -90,8 +91,8 @@ works:
 | `CANYONOS_WEB_IMAGE`    | `ghcr.io/canyoncodecoreai/canyonos-web:<version>`  | `canyonos-web:dev`                               | That image          |
 | `CANYONOS_SKILL_SOURCE` | The GitHub tag `v<version>`                        | `<workspace root>/skills/converting-to-canyonos` | A folder or git ref |
 
-In `production`, any value but unset or `prod` stops the CLI, so a released CLI never
-uses a development artifact.
+In `production`, any value but unset or `prod` fails every command the same way, so a
+released CLI never uses a development artifact.
 
 Usage reports go to the production usage API only from a released CLI. In development
 none are recorded unless `CANYONOS_USAGE_URL` names one; `bun run cli:usage:dev` runs the
