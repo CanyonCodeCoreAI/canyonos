@@ -653,8 +653,8 @@ class LocalController(object):
 
     def _start_llm_gateway(self, redis_host, redis_port):
         """Start the LLM gateway as a subprocess on 127.0.0.1:GATEWAY_PORT, which the
-        container's env points every Bedrock/Anthropic SDK call at, and every other HTTP(S)
-        call at its proxy. Raises if it fails to start."""
+        container's env points every Bedrock call at, and every other HTTP(S) call at its
+        proxy. Raises if it fails to start."""
         import http.client
         import socket
         import subprocess

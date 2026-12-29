@@ -40,9 +40,9 @@ python -m canyonos_core.llm_gateway    # standalone default: 127.0.0.1:8080
 ```
 
 The module also starts its proxy on `127.0.0.1:8082`. Inside an agent container, the
-Local Controller runs it on `127.0.0.1:8081`, injects the Bedrock environment
-variables, and points `HTTPS_PROXY` at the proxy, which sends every OpenAI-format and
-Anthropic call there automatically.
+Local Controller runs it on `127.0.0.1:8081`. The container's environment points
+`AWS_ENDPOINT_URL_BEDROCK_RUNTIME` at the gateway and `HTTPS_PROXY` at the proxy, which
+sends every OpenAI-format and Anthropic call to the gateway.
 
 ## Point your SDKs at it
 
@@ -111,7 +111,7 @@ Telemetry is written to Redis under `future:<future_id>` keys, keyed off an
 
 ### How it works
 
-1. **Auto-injection:** `controller/gateway_headers.py` (installed by the Local Controller) injects the `X-Canyonos-Future-ID` header from thread-local context for all three providers -- a boto3 event hook for Bedrock, and an `httpx.Client.send` patch that tags OpenAI-format and Anthropic calls, which the container's proxy sends to the gateway.
+1. **Auto-injection:** `controller/gateway_headers.py` (installed by the Local Controller) injects the `X-Canyonos-Future-ID` header from a context variable for all three providers -- a boto3 event hook for Bedrock, and an `httpx.Client.send` patch that tags OpenAI-format and Anthropic calls, which the container's proxy sends to the gateway.
 2. **Usage extraction:** `hooks.py`'s `_extract_usage` parses the response `usage` field with the schema matching that provider/op/model (table above) -- this part works for all three providers whenever the header is present.
 3. **Redis write:** All metrics written to `future:<future_id>` hash.
 

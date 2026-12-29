@@ -187,11 +187,16 @@ CanyonOS API (packages/api), on Docker, through the Docker Engine API:
 
 ```
  agent code (openai / anthropic / boto3 SDK)
-   │  base URL pinned by docker -e  ─▶ http://127.0.0.1:8081/{openai/v1|anthropic|bedrock}
-   │  header X-Canyonos-Future-ID   ◀─ thread-local current future (httpx patch / boto3 hook)
+   │  header X-Canyonos-Future-ID   ◀─ context variable: current future (httpx patch / boto3 hook)
+   │
+   ├─ OpenAI-format, Anthropic
+   │    HTTPS_PROXY ─▶ proxy 127.0.0.1:8082 ─▶ http://127.0.0.1:8081/{openai|anthropic} ─┐
+   └─ Bedrock                                                                            │
+        AWS_ENDPOINT_URL_BEDROCK_RUNTIME ────▶ http://127.0.0.1:8081/bedrock ────────────┤
+   ┌─────────────────────────────────────────────────────────────────────────────────────┘
    ▼
  llm_gateway  core.proxy_request
-   └─ provider.forward ───────────▶ api.openai.com / api.anthropic.com / bedrock-runtime
+   └─ provider.forward ───────────▶ the host the agent addressed / bedrock-runtime
          │ response (or stream)
          ▼
    hooks.on_response
