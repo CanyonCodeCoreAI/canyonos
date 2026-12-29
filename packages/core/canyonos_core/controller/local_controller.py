@@ -655,9 +655,9 @@ class LocalController(object):
         """Start the LLM gateway as a subprocess on 127.0.0.1:GATEWAY_PORT, which the
         container's env points every Bedrock/Anthropic SDK call at, and every other HTTP(S)
         call at its proxy. Raises if it fails to start."""
+        import http.client
         import socket
         import subprocess
-        import urllib.request
 
         # Fail if the gateway's ports are taken, such as by an orphaned gateway.
         for port in (GATEWAY_PORT, PROXY_PORT):
@@ -713,13 +713,19 @@ class LocalController(object):
                     "agent LLM calls are routed through it unconditionally and would "
                     "otherwise fail silently."
                 )
+            connection = http.client.HTTPConnection(
+                "127.0.0.1", GATEWAY_PORT, timeout=0.5
+            )
             try:
-                with urllib.request.urlopen(
-                    f"http://127.0.0.1:{GATEWAY_PORT}/healthz", timeout=0.5
-                ):
-                    break
-            except OSError as e:
+                connection.request("GET", "/healthz")
+                with connection.getresponse() as response:
+                    if response.status == 200:
+                        break
+                    last_error = f"HTTP {response.status}"
+            except (OSError, http.client.HTTPException) as e:
                 last_error = e
+            finally:
+                connection.close()
             time.sleep(0.2)
         else:
             gateway_process.kill()

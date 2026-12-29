@@ -56,12 +56,12 @@ LLM_HOST = "api.openai.com"
 LLM_REPLY = "pong from the model"
 USAGE = {"prompt_tokens": 3, "completion_tokens": 5, "total_tokens": 8}
 
-# The agent the workflow calls: it makes the call `name` describes and returns, as
-# JSON, its outcome and the proxy its process is told to use.
+# The agent the workflow calls: it makes the call `name` describes with a plain urlopen,
+# so with the opener its whole process shares, and returns, as JSON, its outcome and the
+# proxy its process is told to use.
 AGENT = '''
 import json
 import os
-import ssl
 import urllib.request
 
 
@@ -85,9 +85,7 @@ class HelloAgent(object):
             headers = {"Content-Type": "application/json", "Authorization": "Bearer sk-check"}
         try:
             request = urllib.request.Request(name, data=data, headers=headers)
-            # A context of its own, read now: urlopen's default one is built once per process.
-            context = ssl.create_default_context()
-            with urllib.request.urlopen(request, timeout=60, context=context) as response:
+            with urllib.request.urlopen(request, timeout=60) as response:
                 outcome["status"] = response.status
                 outcome["body"] = response.read().decode()
         except Exception as error:
