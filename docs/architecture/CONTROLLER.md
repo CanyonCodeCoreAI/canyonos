@@ -954,7 +954,7 @@ All paths are under `packages/core/canyonos_core/`.
 | `job_worker.py`, `kubernetes/commands.py` | On Kubernetes, the CanyonOS API's `core` container: its job queue, and the Kubernetes-only commands it runs |
 | `controller/global_controller.py`         | `GlobalController`: config publishing, poll loop, cleanup, teardown      |
 | `controller/orchestrator.py`              | The `Orchestrator` Protocol, and `orchestrator_for`                      |
-| `controller/canyon_orchestrator.py`       | `CanyonOrchestrator`                                                     |
+| `controller/canyon_orchestrator.py`       | `CanyonOrchestrator`, with this machine's Redis container; `VenvOrchestrator` |
 | `kubernetes/orchestrator.py`, `run_gc.py` | `KubernetesOrchestrator`, and the Global Controller as a pod             |
 | `controller/local_controller.py`          | `LocalController`: startup, routing, execution, forwarding, drain        |
 | `controller/local_controller_frontend.py` | The gRPC server: admission, deduplication                                |

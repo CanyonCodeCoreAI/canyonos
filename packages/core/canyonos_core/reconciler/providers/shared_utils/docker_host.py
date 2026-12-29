@@ -12,7 +12,7 @@ def container_running(controller, container, host, user):
     """Used by `is_running`: True if `container` is running on `host`. An unreachable
     host or a failed inspect counts as not running and logs a warning."""
     try:
-        result = controller._run_cmd(
+        result = controller.run_cmd(
             ["docker", "inspect", "-f", "{{.State.Running}}", container], host, user
         )
     except RuntimeError as e:

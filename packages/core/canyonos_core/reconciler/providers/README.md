@@ -32,7 +32,7 @@ Every provider module implements:
 
 | Function | Purpose | Called | Must |
 | --- | --- | --- | --- |
-| `preflight()` | Stops a deploy this machine can't run before anything is launched | Once, by `canyonos deploy` before the controller starts | Raise if this machine can't deploy with this provider. No `_controller` is bound |
+| `preflight()` | Stops a deploy this machine can't run before anything is launched | Once, by `canyonos deploy` before the controller starts | Raise if this machine can't deploy with this provider. No `controller` is bound |
 | `machine_platform()` | Builds images for the platform the machines run | Once per deploy, by `canyonos deploy` | Return the Docker platform, e.g. `linux/amd64`, or `None` for this machine's own |
 | `machine_capacity(machine_spec)` | Lets placement put several replicas on one machine | Before starting a machine | Return the machine's `cpu` (vCPUs) and `memory` (MiB), or `None` for no limit |
 | `start_machine(machine_spec, launch_id)` | Gets the machine saved before the slow startup, so a launch that dies partway can still be found and freed | At deploy, for each machine the section declares | Start a machine of that spec, without waiting, and return a dict that is saved to its machine record right away. Make it findable by `launch_id` (EC2 sends it as the `ClientToken`) |
@@ -68,8 +68,8 @@ container is given as `CANYONOS_AGENT_HOST` and `CANYONOS_AGENT_PORT`. The routi
 lists it, and the replica's status, metrics and agent id keys in Redis are named after it. A
 record counts as finished once it has `address`.
 
-`providers.bind` sets each module's `_controller`. A provider reads the deploy config from
-`_controller.config` and runs commands on a host with `_controller._run_cmd(cmd, host, user)`.
+`providers.bind` sets each module's `controller`. A provider reads the deploy config from
+`controller.config` and runs commands on a host with `controller.run_cmd(cmd, host, user)`.
 
 Every provider also has a schema module (`_schema.py`; ec2-pool's is `_schema_pool.py`
 and ec2-assign's `_schema_assign.py`, as they share the `EC2/` package), which the manifest schema checks

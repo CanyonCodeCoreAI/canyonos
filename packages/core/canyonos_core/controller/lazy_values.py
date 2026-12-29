@@ -14,6 +14,7 @@ import functools
 import importlib.abc
 import importlib.machinery
 import importlib.util
+import inspect
 import logging
 import operator
 import os
@@ -418,7 +419,10 @@ def call(func, /, *args, **kwargs):
     if _counts_frames(func):
         kwargs["stacklevel"] = kwargs.get("stacklevel", 1) + 1
     if id(func) in _NAMED_AFTER_CALLER or isinstance(func, enum.EnumMeta):
-        caller_globals = sys._getframe(1).f_globals
+        frame = inspect.currentframe()
+        assert frame is not None and frame.f_back is not None
+        caller_globals = frame.f_back.f_globals
+        del frame
         return types.FunctionType(_call_in_module.__code__, caller_globals)(
             func, args, kwargs
         )
@@ -786,8 +790,7 @@ def _module_names(tree):
 
 def rewrite(tree):
     """Rewrite a parsed module in place (see _Rewriter) and return it."""
-    tree.body = _Rewriter(_module_names(tree))._visit_list(tree.body)
-    return ast.fix_missing_locations(tree)
+    return ast.fix_missing_locations(_Rewriter(_module_names(tree)).visit(tree))
 
 
 def compile_source(source, path, module_name=None):

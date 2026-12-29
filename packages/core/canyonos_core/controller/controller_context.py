@@ -129,9 +129,6 @@ class ControllerContext(object):
 
         self.poll_interval = self.config.get("poll_interval", 5)
         self._set_agent_specs(self.config.get("agents", []))
-        self.redis_containers = {}  # host -> container_name
-        # Hosts whose Redis this process started, not reused; a failed startup removes these.
-        self.launched_redis = set()
         self.redis_ports = {}  # host -> published redis port
         self.machine_redis = {}  # host -> RedisClient
         providers.bind(self)
@@ -239,11 +236,11 @@ class ControllerContext(object):
             # Two threads may drop the same client at once.
             self.machine_redis.pop(host, None)
 
-    def _run_cmd(self, cmd, host, user=None):
+    def run_cmd(self, cmd, host, user=None):
         """Run a command locally, or on a remote host over SSH."""
         return run_on_machine(self.config, cmd, host, user)
 
-    def _push_file(self, local_path, host, user=None):
+    def push_file(self, local_path, host, user=None):
         """Copy a file into a new owner-only directory on a remote host; return its path."""
         # mktemp -d creates the dir exclusively, so no other user can pre-plant the path.
         remote_cmd = (
@@ -253,7 +250,7 @@ class ControllerContext(object):
         try:
             with open(local_path, "rb") as f:
                 result = subprocess.run(
-                    self._ssh_args(host, user) + [remote_cmd],
+                    self.ssh_args(host, user) + [remote_cmd],
                     stdin=f,
                     capture_output=True,
                     text=True,
@@ -279,5 +276,5 @@ class ControllerContext(object):
             )
         return stdout
 
-    def _ssh_args(self, host, user=None):
+    def ssh_args(self, host, user=None):
         return ssh_args(self.config, host, user)

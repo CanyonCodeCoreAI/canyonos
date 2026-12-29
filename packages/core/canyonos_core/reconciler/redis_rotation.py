@@ -189,7 +189,7 @@ class RedisPasswordRotation(object):
         and start it again with the current one."""
         for host, user in self._machines().items():
             name = metrics_container_name(host)
-            removed = self.controller._run_cmd(["docker", "rm", "-f", name], host, user)
+            removed = self.controller.run_cmd(["docker", "rm", "-f", name], host, user)
             # Kept, it would hold the old password once that stops working.
             if removed.returncode != 0 and "No such container" not in (
                 removed.stderr or ""

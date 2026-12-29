@@ -52,7 +52,7 @@ dev = [
 extend = "../../pyproject.toml"
 
 [tool.ruff.lint]
-extend-select = ["TID251", "C901"]
+extend-select = ["TID251", "C901", "SLF001"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 25

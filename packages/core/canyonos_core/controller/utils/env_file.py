@@ -77,7 +77,7 @@ def env_file_args(controller, env_file_path, host, user, is_local):
         yield ["--env-file", env_file_path]
         return
 
-    remote_path = controller._push_file(env_file_path, host, user=user)
+    remote_path = controller.push_file(env_file_path, host, user=user)
     try:
         yield ["--env-file", remote_path]
     finally:
@@ -105,7 +105,7 @@ def _remove_remote_copy(controller, remote_path, host, user):
     """Delete a remote copy. Best effort -- never masks the caller's error."""
     try:
         remote_dir = os.path.dirname(remote_path)
-        result = controller._run_cmd(["rm", "-rf", remote_dir], host, user=user)
+        result = controller.run_cmd(["rm", "-rf", remote_dir], host, user=user)
         if getattr(result, "returncode", 0) != 0:
             logger.warning("Failed to delete env file copy %s on %s", remote_path, host)
     except Exception as e:  # noqa: BLE001

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """EC2 backend for the ec2-pool and ec2-assign providers. `providers.bind` sets
-`_controller`, which the helpers here use for config and SSH, before any helper runs."""
+`controller`, which the helpers here use for config and SSH, before any helper runs."""
 
 import functools
 import hashlib
@@ -39,7 +39,7 @@ METADATA_TIMEOUT_SECONDS = 2
 METADATA_RETRY_SECONDS = 60
 # Section keys that default to the deploying machine's own network.
 NETWORK_KEYS = ("region", "subnet_id", "security_group_ids")
-_controller: Any = None
+controller: Any = None
 _own_machine = None
 _own_machine_failed_at = None
 _own_machine_lock = threading.Lock()
@@ -63,14 +63,14 @@ def _generate_default_key(key_path):
 
 def _ssh_key_path():
     return os.path.expanduser(
-        _controller.config.get("ssh_private_key_path") or DEFAULT_SSH_KEY_PATH
+        controller.config.get("ssh_private_key_path") or DEFAULT_SSH_KEY_PATH
     )
 
 
 def _ensure_ssh_key():
     """Return the path to the SSH private key, creating the default key if it doesn't
     exist yet. Raises if a configured key is missing, unreadable, or open to other users."""
-    configured_path = _controller.config.get("ssh_private_key_path")
+    configured_path = controller.config.get("ssh_private_key_path")
     key_path = _ssh_key_path()
     if not os.path.isfile(key_path):
         if configured_path:
@@ -183,7 +183,7 @@ def _deploying_machine():
 def _section_name():
     """The config section this workflow group's EC2 settings are in: `ec2-assign:` for
     ec2-assign, else `ec2-pool:`."""
-    provider = str(_controller.config.get("provider", ""))
+    provider = str(controller.config.get("provider", ""))
     return ASSIGN_PROVIDER if provider.casefold() == ASSIGN_PROVIDER else POOL_PROVIDER
 
 
@@ -192,7 +192,7 @@ def _ec2_config():
     `security_group_ids` it leaves out taken from the deploying machine's own. Raises
     an error naming the config file if any of them is still unknown."""
     section = _section_name()
-    cfg = dict(_controller.config.get(section) or {})
+    cfg = dict(controller.config.get(section) or {})
     missing = [key for key in NETWORK_KEYS if not cfg.get(key)]
     if missing:
         own_machine = _deploying_machine()
@@ -217,7 +217,7 @@ def _key_pair(key_path):
         text=True,
         check=True,
     ).stdout.encode()
-    workflow_group_id = _controller.config.get("workflow_group_id") or "default"
+    workflow_group_id = controller.config.get("workflow_group_id") or "default"
     fingerprint = hashlib.sha256(public_key).hexdigest()[:8]
     return f"{AGENT_KEY_PAIR_PREFIX}{workflow_group_id}-{fingerprint}", public_key
 
@@ -427,10 +427,10 @@ def wait_for_machine(machine):
         raise RuntimeError(f"EC2 machine {machine_id} never got a public IP address.")
     # The control plane reaches the machine over the private IP; the public IP is only recorded.
     private_host = described["PrivateIpAddress"]
-    user = _controller.config.get(_section_name(), {}).get("ssh_user", DEFAULT_SSH_USER)
+    user = controller.config.get(_section_name(), {}).get("ssh_user", DEFAULT_SSH_USER)
     deadline = time.monotonic() + 120
     while True:
-        result = _controller._run_cmd(["true"], private_host, user=user)
+        result = controller.run_cmd(["true"], private_host, user=user)
         if result.returncode == 0:
             break
         if time.monotonic() >= deadline:

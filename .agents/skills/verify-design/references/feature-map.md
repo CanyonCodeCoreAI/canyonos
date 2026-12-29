@@ -11,7 +11,10 @@ Settings are written with a colon, such as `max_reruns:`, and aren't checked.
 - **Does:** builds an image per agent, starts the workflow group, and shows its progress.
 - **Reach it:** `canyonos deploy <folder>`, or `PUT /v1/workflow-groups/{workflow_group_id}`.
 - **Owner:** `packages/core/canyonos_core/cli.py` runs the deploy, and
-  `packages/api/src/modules/workflow-groups/workflow-groups.apply.ts` starts it.
+  `packages/api/src/modules/workflow-groups/workflow-groups.apply.ts` starts it. On Docker
+  and EC2, `CanyonOrchestrator` in
+  `packages/core/canyonos_core/controller/canyon_orchestrator.py` starts this machine's
+  Redis container.
 - **Reuse:** `run_sync` to upload, `DeployProgress` for progress. A new progress line is a
   constant in `packages/core/canyonos_core/deploy_progress.py` that the code logs.
 - **Change together:** `packages/core/canyonos_core/kubernetes/commands.py`, which builds in
@@ -293,7 +296,8 @@ Settings are written with a colon, such as `max_reruns:`, and aren't checked.
 - **Does:** drains and removes a workflow group's replicas, machines and containers.
 - **Reach it:** `canyonos stop`, `canyonos clean`.
 - **Owner:** `packages/cli/canyonos/stop.py` and `packages/cli/canyonos/clean.py`; core's part
-  is `_remove_all_replicas`.
+  is `remove_all_replicas` and `stop_support_services` in
+  `packages/core/canyonos_core/controller/canyon_orchestrator.py`.
 - **Reuse:** `stop_workflow_group` for one workflow group. A new container, volume or network
   carries the workflow group's label, so a stop finds it.
 - **Change together:** the `stop` and `clean` of every module in

@@ -45,9 +45,15 @@ TCP_PROBE_TIMEOUT_SECONDS = 2
 _running = True
 
 
-def _handle_shutdown(signum, frame):
+def stop():
+    """End `Reconciler.run` in this process after the pass it is in: for a signal, or
+    when venv, which runs it as a thread, stops."""
     global _running
     _running = False
+
+
+def _handle_shutdown(signum, frame):
+    stop()
 
 
 class Reconciler(object):
@@ -290,7 +296,7 @@ class Reconciler(object):
         self._stale_since.pop(replica.get("address"), None)
         if reason == "unhealthy":
             dump_container_log(
-                replica, reason, partial(runtime().log_tail, self.context._run_cmd)
+                replica, reason, partial(runtime().log_tail, self.context.run_cmd)
             )
             self._record_failure(replica, replica_id)
         self._seen_healthy.discard(replica_id)

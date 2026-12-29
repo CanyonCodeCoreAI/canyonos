@@ -16,7 +16,7 @@ def transfer_image(controller, image, host, user):
     result = subprocess.run(
         "set -o pipefail; "
         f"docker save {shlex.quote(image)} | zstd -T0 | "
-        f"{shlex.join(controller._ssh_args(host, user))} "
+        f"{shlex.join(controller.ssh_args(host, user))} "
         "'set -o pipefail; zstd -d | sudo docker load'",
         shell=True,
         capture_output=True,

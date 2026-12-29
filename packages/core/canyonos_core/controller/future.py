@@ -418,6 +418,16 @@ class Future(object):
             logger.info("Connected to local controller at %s", address)
         return cls._stub
 
+    @classmethod
+    def reset_after_fork(cls):
+        # A channel or Redis lock copied mid-use from the parent can deadlock the child.
+        cls._stub = None
+        cls.redis = RedisClient(
+            host=default_redis_host(),
+            port=default_redis_port(),
+            patient=True,
+        )
+
     def __init__(self, parent, agent_name, method, args=None, returns=None):
         """`returns`: the method's declared return type, such as "dict", which
         `resolved` turns the result back into."""
@@ -744,14 +754,4 @@ class Future(object):
         return self.result is not None
 
 
-def _reset_after_fork():
-    # A channel or Redis lock copied mid-use from the parent can deadlock the child.
-    Future._stub = None
-    Future.redis = RedisClient(
-        host=default_redis_host(),
-        port=default_redis_port(),
-        patient=True,
-    )
-
-
-os.register_at_fork(after_in_child=_reset_after_fork)
+os.register_at_fork(after_in_child=Future.reset_after_fork)

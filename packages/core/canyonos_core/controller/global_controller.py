@@ -9,7 +9,6 @@ import json
 import logging
 import os
 import re
-import sys
 import threading
 import time
 from dataclasses import asdict
@@ -18,13 +17,10 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import cached_property
 
 import grpc
-import redis
 import yaml
-from redis.exceptions import AuthenticationError
 from canyonos_core.controller.controller_context import (
     ControllerContext,
     _is_local_host,
-    _redis_connect_host,
     list_replicas,
 )
 from canyonos_core.auth import API_KEY_HASH_KEY, api_key_hash_from_env
@@ -40,7 +36,6 @@ from canyonos_core.endpoint import (
 )
 from canyonos_shared.endpoint import IDENTITY_KEY
 from canyonos_shared.failure_codes import REQUEST_FINISHED, REQUEST_TIMED_OUT
-from canyonos_shared.redis_address import default_redis_port
 from canyonos_shared.routing import ROUTING_UP_KEY
 from canyonos_core.scaling import contract
 from canyonos_core.controller.utils import (
@@ -56,27 +51,16 @@ from canyonos_core.controller.utils.container_log import dump_container_log
 from canyonos_core.deploy_progress import (
     LAUNCH_FAILED,
     READINESS_FAILED,
-    REDIS_READY,
-    REMOVING_STALE,
     REPLICA_READY,
     WAITING_FOR_REPLICAS,
     WORKFLOW_UP,
-)
-from canyonos_core.controller.utils.container_names import (
-    DOCKER_PROJECT_ENV,
-    docker_group,
-    docker_group_label_args,
-    metrics_container_name,
-    redis_container_name,
 )
 from canyonos_core.llm_gateway import llms, pricing
 from canyonos_core.llm_gateway.budget import MAX_COST_PER_REQUEST_KEY, ON_MAX_COST_KEY
 from canyonos_core.llm_gateway.routing import ROUTER_URLS_KEY
 from canyonos_core.reconciler import state
 from canyonos_core.reconciler.replicas import (
-    DRAIN_TIMEOUT_SECONDS,
     machine_metrics_key,
-    private_ip_for_other_machines,
     start_local_metrics_collector,
 )
 from canyonos_core.controller.utils.config_specs import write_config_specs
@@ -86,32 +70,17 @@ from canyonos_core.workspace_upload import (
     workflow_versions,
 )
 from canyonos_shared.config_env import expand_env_value
-from canyonos_core.controller.utils import internal_ca
 from canyonos_core.controller.utils.process_supervisor import ProcessSupervisor
-from canyonos_shared.port_utils import is_port_conflict
 from canyonos_shared.values import is_number
-from canyonos_core.controller.utils.redis_utils import _wait_for_redis
-from canyonos_core.reconciler.providers.shared_utils.resource_limits import (
-    resource_limit_args,
-)
-from canyonos_core.controller.utils import redis_users
-from canyonos_core.controller.utils.redis_container import (
-    REDIS_IMAGE,
-    redis_run_args,
-    redis_server_command,
-    remove_redis_volume,
-)
 from canyonos_core.controller.utils import request_end
 from canyonos_core.controller.utils.redis_client import (
     LOADING_AGENT_FIELD,
     REQUEST_ENDED_FIELD,
-    RedisClient,
-    connection_options,
     holds_functions,
     load_functions,
     write_unless_locked,
 )
-from canyonos_core.controller.utils import postgres_writer, redis_upgrade
+from canyonos_core.controller.utils import postgres_writer
 from canyonos_core.controller.utils.redis_memory import RedisMemoryGuard
 from canyonos_core.controller.utils.grpc_options import call_with_retry, open_channel
 from canyonos_core.controller.utils.request_cleanup import cleanup_requests
@@ -145,14 +114,7 @@ LOST_ADDRESS_SECONDS = 600
 
 logger = logging.getLogger(__name__)
 
-STOP_TIMEOUT_SECONDS = DRAIN_TIMEOUT_SECONDS + 60
-
 GLOBAL_CONTROLLER_LOG_SOURCE = "Global Controller"
-
-# How a Redis this Global Controller would adopt answers its probe (`_probe_redis`).
-REDIS_ANSWERS = "answers"
-REDIS_REFUSES_PASSWORD = "refuses the password"
-REDIS_SILENT = "silent"
 
 # A replica not healthy by then fails the deploy; covers the slowest cold start.
 CONTROLLER_READY_TIMEOUT_SECONDS = 360
@@ -303,8 +265,7 @@ class GlobalController(ControllerContext):
                 )
                 logging.getLogger().addHandler(self._process_logs)
             self.orchestrator.register_background_processes(self.process_supervisor)
-            # A reconciler heartbeat older than this is from an earlier run.
-            self._reconciler_since = time.time()
+            self.note_reconciler_started()
             self.process_supervisor.start_all()
             self._collector_destinations = self._otel_destinations(
                 self.config.get("otel", {}), self.config.get("workflow_group_id")
@@ -338,23 +299,6 @@ class GlobalController(ControllerContext):
     def orchestrator(self) -> Orchestrator:
         """Who runs this workflow group's replicas (controller/orchestrator.py), picked on first use."""
         return orchestrator_for(self)
-
-    def _remove_stale_containers(self):
-        """Remove this machine's Redis and metrics containers left stopped by previous runs."""
-        logger.info(REMOVING_STALE)
-        for container_name in (
-            redis_container_name("localhost"),
-            metrics_container_name("localhost"),
-        ):
-            inspect = self._run_cmd(
-                ["docker", "inspect", "-f", "{{.State.Running}}", container_name],
-                "localhost",
-            )
-            if inspect.returncode == 0 and inspect.stdout.strip() == "true":
-                continue  # already running -- reused, not stale
-            self._run_cmd(["docker", "rm", "-f", "-v", container_name], "localhost")
-
-        logger.info("Stale container removal complete.")
 
     def _otel_destinations(self, otel_cfg, workflow_group_id):
         """Where the collector forwards telemetry: otel.destinations plus the
@@ -680,336 +624,18 @@ class GlobalController(ControllerContext):
                 len(targets),
             )
 
-    def _redis_container_running(self, container_name, host):
-        """Whether a Redis container by this name exists and is running."""
-        inspect = self._run_cmd(
-            ["docker", "inspect", "-f", "{{.State.Running}}", container_name],
-            host,
-        )
-        return inspect.returncode == 0 and inspect.stdout.strip() == "true"
+    def note_reconciler_started(self):
+        """Record that the reconciler was just started, or restarted: a heartbeat older
+        than this is from an earlier run."""
+        self._reconciler_since = time.time()
 
-    def _redis_container_serves_port(self, container_name, host, redis_port):
-        """Whether the Redis container is serving this port."""
-        result = self._run_cmd(
-            ["docker", "port", container_name, f"{redis_port}/tcp"], host
-        )
-        return result.returncode == 0
+    def seconds_since_reconciler_reported(self):
+        """How long ago the reconciler last started a pass, or was started when it has not
+        started one since."""
+        beat = float(self.redis.get(state.HEARTBEAT_KEY) or 0)
+        return time.time() - max(beat, self._reconciler_since)
 
-    def _probe_redis(self, host, connect_host, redis_port):
-        """How a Redis already running on this machine answers the workflow group's password
-        within 5 seconds: `REDIS_ANSWERS`, `REDIS_REFUSES_PASSWORD`, or `REDIS_SILENT`
-        when it never answers."""
-        try:
-            probe = RedisClient(host=connect_host, port=redis_port)
-            _wait_for_redis(probe, host, redis_port, timeout=5, interval=1)
-        except TimeoutError as e:
-            if isinstance(e.__cause__, AuthenticationError):
-                return REDIS_REFUSES_PASSWORD
-            return REDIS_SILENT
-        return REDIS_ANSWERS
-
-    def _launch_redis_containers(self):
-        """Launch this machine's Redis container, reusing one that's already healthy.
-        A machine in the pool gets its Redis when the reconciler starts it. A Redis from
-        an older CanyonOS is replaced and its keys moved, or put back on failure."""
-        old = self._take_down_old_redis()
-        try:
-            self._launch_redis_container()
-        except SystemExit:
-            if old:
-                self._stop_redis_containers(launched_only=True)
-                self._put_back_old_redis(*old[:2])
-            raise
-        if old:
-            self._move_old_redis_keys(*old)
-
-    def _take_down_old_redis(self):
-        """When an older CanyonOS started this machine's Redis, read its keys, then stop
-        it and keep it under another name until its keys are in the new Redis.
-        Returns (container name, kept name, keys), or None for any other Redis."""
-        host = "localhost"
-        container_name = redis_container_name(host)
-
-        def run(cmd):
-            return self._run_cmd(cmd, host)
-
-        if not self._redis_container_running(container_name, host):
-            return None
-        old = redis_upgrade.old_redis(container_name, run)
-        if old is None:
-            return None
-        workflow_group = os.environ.get(DOCKER_PROJECT_ENV, "<workflow group>")
-        cannot_move = (
-            f"Redis container {container_name} was started by an older CanyonOS, and "
-            "CanyonOS could not move its data to a new Redis: {}. It still runs as "
-            f"before. `canyonos stop {workflow_group}` removes it, and its data is "
-            "lost."
-        )
-        logger.warning(
-            "Redis container %s was started by an older CanyonOS. Moving its data "
-            "to a new Redis.",
-            container_name,
-        )
-        try:
-            source = redis_upgrade.client(old, _redis_connect_host(host))
-            keys = redis_upgrade.read_keys(source)
-        except Exception as e:
-            logger.critical(cannot_move.format(e))
-            sys.exit(1)
-        kept_name = f"{container_name}-before-upgrade"
-        # Stopped, it frees its name and port for the new Redis and writes nothing more.
-        for cmd in (
-            ["docker", "stop", "-t", "60", container_name],
-            ["docker", "rename", container_name, kept_name],
-        ):
-            result = run(cmd)
-            if result.returncode != 0:
-                run(["docker", "start", container_name])
-                logger.critical(cannot_move.format(result.stderr.strip()))
-                sys.exit(1)
-        return container_name, kept_name, keys
-
-    def _put_back_old_redis(self, container_name, kept_name):
-        """Start again the Redis _take_down_old_redis stopped, under its own name."""
-        for cmd in (
-            ["docker", "rename", kept_name, container_name],
-            ["docker", "start", container_name],
-        ):
-            result = self._run_cmd(cmd, "localhost")
-            if result.returncode != 0:
-                logger.critical(
-                    "Could not start again Redis container %s, which an older "
-                    "CanyonOS started; its data is in the stopped container %s: %s",
-                    container_name,
-                    kept_name,
-                    result.stderr.strip(),
-                )
-                return
-        logger.critical(
-            "Redis container %s was started by an older CanyonOS. It runs again as "
-            "before, with its data.",
-            container_name,
-        )
-
-    def _move_old_redis_keys(self, container_name, kept_name, keys):
-        """Write the keys of the old Redis to the new one, then remove the old one. On a
-        failure, remove the new Redis and put the old one back."""
-        host = "localhost"
-        target = redis.Redis(
-            host=_redis_connect_host(host),
-            port=self.redis_ports[host],
-            **connection_options(),
-        )
-        try:
-            redis_upgrade.write_keys(target, keys)
-        except Exception as e:
-            logger.critical(
-                "Could not move the data of Redis container %s, which an older "
-                "CanyonOS started, to the new Redis: %s",
-                container_name,
-                e,
-            )
-            self._stop_redis_containers()
-            self._put_back_old_redis(container_name, kept_name)
-            sys.exit(1)
-        logger.info(
-            "Moved %d keys from the Redis an older CanyonOS started to the new Redis.",
-            len(keys),
-        )
-        # The old collector signs in with the old Redis password.
-        self._run_cmd(["docker", "rm", "-f", metrics_container_name(host)], host)
-        result = self._run_cmd(["docker", "rm", "-v", kept_name], host)
-        if result.returncode != 0:
-            logger.warning(
-                "Could not remove the old Redis container %s: %s. Remove it with "
-                "`docker rm -v %s`.",
-                kept_name,
-                result.stderr.strip(),
-                kept_name,
-            )
-
-    def _launch_redis_container(self):
-        """Launch this machine's Redis container, reusing one that's already healthy."""
-        host = "localhost"
-        redis_port = self.config.get("redis", {}).get("port", default_redis_port())
-        container_name = redis_container_name(host)
-        connect_host = _redis_connect_host(host)
-        # Agents on other machines keep each request's budget here.
-        private_ip = private_ip_for_other_machines(self)
-
-        running = self._redis_container_running(container_name, host)
-        # Else an unrelated Redis on that port could answer the ping and be adopted.
-        if running and not self._redis_container_serves_port(
-            container_name, host, redis_port
-        ):
-            logger.critical(
-                "Redis container %s on %s is not serving port %d. Remove it "
-                "with `docker rm -f %s`, or change `redis.port` in "
-                "workflow_group.yaml.",
-                container_name,
-                host,
-                redis_port,
-                container_name,
-            )
-            sys.exit(1)
-
-        if running:
-            answer = self._probe_redis(host, connect_host, redis_port)
-            if answer == REDIS_REFUSES_PASSWORD:
-                workflow_group = os.environ.get(DOCKER_PROJECT_ENV, "<workflow group>")
-                logger.critical(
-                    "Redis container %s on %s holds another password than this "
-                    "workflow group's. Run `canyonos stop %s` to remove the old Redis, then "
-                    "deploy again.",
-                    container_name,
-                    host,
-                    workflow_group,
-                )
-                sys.exit(1)
-            if answer == REDIS_SILENT:
-                logger.critical(
-                    "Redis container %s on %s is running but not answering on "
-                    "port %d. Remove it with `docker rm -f %s` and redeploy.",
-                    container_name,
-                    host,
-                    redis_port,
-                    container_name,
-                )
-                sys.exit(1)
-            ports = self._run_cmd(
-                ["docker", "port", container_name, f"{redis_port}/tcp"], host
-            )
-            if private_ip and f"{private_ip}:{redis_port}" not in ports.stdout:
-                workflow_group = os.environ.get(DOCKER_PROJECT_ENV, "<workflow group>")
-                logger.critical(
-                    "Redis container %s on %s is not published on %s, so agents on "
-                    "other machines can't reach their requests' budgets. Run "
-                    "`canyonos stop %s` to remove the old Redis, then deploy again.",
-                    container_name,
-                    host,
-                    private_ip,
-                    workflow_group,
-                )
-                sys.exit(1)
-            logger.info(
-                "Reusing existing Redis container %s on %s", container_name, host
-            )
-        else:
-            # Same port inside, for agents reaching it by container name.
-            cmd = [
-                "docker",
-                "run",
-                "-d",
-                *docker_group_label_args(),
-                "--name",
-                container_name,
-                "--network",
-                docker_group(),
-                *resource_limit_args(),
-                "-p",
-                f"127.0.0.1:{redis_port}:{redis_port}",
-                *(
-                    ["-p", f"{private_ip}:{redis_port}:{redis_port}"]
-                    if private_ip
-                    else []
-                ),
-            ]
-            try:
-                cmd += redis_run_args(host, lambda c: self._run_cmd(c, host))
-                with (
-                    internal_ca.certificate_env_file_args(
-                        [
-                            container_name,
-                            connect_host,
-                            *([private_ip] if private_ip else []),
-                        ]
-                    ) as certificate_args,
-                    redis_users.acl_env_file_args() as user_args,
-                ):
-                    result = self._run_cmd(
-                        [
-                            *cmd,
-                            *certificate_args,
-                            *user_args,
-                            REDIS_IMAGE,
-                            *redis_server_command(
-                                redis_port, tls=internal_ca.available()
-                            ),
-                        ],
-                        host,
-                    )
-            except FileNotFoundError:
-                logger.critical(
-                    "Docker is not installed or not in PATH. Cannot launch Redis."
-                )
-                self._stop_redis_containers()
-                sys.exit(1)
-            except Exception as e:
-                logger.critical("Failed to launch Redis on %s: %s", host, e)
-                self._stop_redis_containers()
-                sys.exit(1)
-
-            if result.returncode != 0:
-                if is_port_conflict(result.stderr):
-                    self._run_cmd(["docker", "rm", "-f", "-v", container_name], host)
-                    if "port" in (self.config.get("redis") or {}):
-                        advice = (
-                            "Free it, or change `redis.port` in workflow_group.yaml "
-                            "or delete it so CanyonOS picks a free port."
-                        )
-                    else:
-                        # The CLI picked a free port; something else took it since.
-                        advice = "Deploy again, and CanyonOS picks another."
-                    logger.critical(
-                        "Redis port %d on %s is already in use. %s",
-                        redis_port,
-                        host,
-                        advice,
-                    )
-                else:
-                    logger.critical(
-                        "Failed to launch Redis on %s: %s",
-                        host,
-                        result.stderr.strip(),
-                    )
-                self._stop_redis_containers()
-                sys.exit(1)
-
-            logger.info(
-                "Launched Redis container %s on %s:%d",
-                container_name,
-                host,
-                redis_port,
-            )
-            self.launched_redis.add(host)
-        self._adopt_local_redis(container_name, redis_port)
-
-    def _adopt_local_redis(self, container_name, redis_port):
-        """Make this machine's Redis, `container_name` on `redis_port`, this controller's
-        and its primary client once it answers; exits the process if it never does. Used
-        for the Redis container and, on venv, the Redis process."""
-        host = "localhost"
-        connect_host = _redis_connect_host(host)
-        # Launched or reused, such as by a restarted Global Controller, a stop removes it.
-        self.redis_containers[host] = container_name
-        self.redis_ports[host] = redis_port
-
-        redis_client = RedisClient(host=connect_host, port=redis_port)
-        try:
-            _wait_for_redis(redis_client, host, redis_port)
-        except TimeoutError as e:
-            logger.critical("%s", e)
-            sys.exit(1)
-        self.machine_redis[host] = redis_client
-        self.redis = redis_client
-
-        logger.info(
-            REDIS_READY,
-            len(self.machine_redis),
-            len(self.redis_containers),
-        )
-
-    def _launch_metrics_collectors(self):
+    def launch_metrics_collectors(self):
         """Start this machine's metrics collector as a container from this Global
         Controller's image, reusing a running one; a failed launch is only logged. The
         reconciler starts each other machine's."""
@@ -1017,61 +643,16 @@ class GlobalController(ControllerContext):
         if container_name:
             self._metrics_collectors["localhost"] = container_name
 
-    def _stop_metrics_collectors(self):
+    def stop_metrics_collectors(self):
         """Stop and remove the machine metrics collector container."""
         for host, container_name in self._metrics_collectors.items():
             try:
-                self._run_cmd(["docker", "rm", "-f", container_name], host)
+                self.run_cmd(["docker", "rm", "-f", container_name], host)
             except Exception as e:  # noqa: BLE001
                 logger.warning("Failed to stop metrics collector on %s: %s", host, e)
         self._metrics_collectors.clear()
 
-    def _stop_redis_containers(self, launched_only=False):
-        """Stop and remove all Redis containers owned by this controller, and their data.
-        With `launched_only`, for a startup that failed: only those this process
-        started, and their data volumes stay."""
-        failures = []
-        for host, container_name in list(self.redis_containers.items()):
-            if launched_only and host not in self.launched_redis:
-                continue
-            errors = []
-            # -v: the image's VOLUME /data leaves an anonymous volume no Redis reuses.
-            for action, flags in (("stop", []), ("rm", ["-v"])):
-                try:
-                    result = self._run_cmd(
-                        ["docker", action, *flags, container_name], host
-                    )
-                    if (
-                        result.returncode != 0
-                        and "no such container" not in (result.stderr or "").lower()
-                    ):
-                        errors.append(
-                            f"docker {action} exited with code {result.returncode}: {(result.stderr or '').strip()}"
-                        )
-                except Exception as e:  # noqa: BLE001
-                    errors.append(f"docker {action}: {e}")
-            if not errors and not launched_only:
-                # Its data goes with it: the next deploy starts from an empty Redis.
-                try:
-                    failure = remove_redis_volume(
-                        host, lambda c, host=host: self._run_cmd(c, host)
-                    )
-                except Exception as e:
-                    failure = f"docker volume rm: {e}"
-                if failure:
-                    errors.append(failure)
-            if errors:
-                detail = f"Redis {container_name} on {host}: " + "; ".join(errors)
-                failures.append(detail)
-                logger.warning("Failed to fully stop %s", detail)
-            else:
-                self.redis_containers.pop(host, None)
-                self.launched_redis.discard(host)
-                self.machine_redis.pop(host, None)
-                logger.info("Stopped Redis %s on %s", container_name, host)
-        return failures
-
-    def _wait_for_healthy(
+    def wait_for_healthy(
         self, timeout=CONTROLLER_READY_TIMEOUT_SECONDS, interval=0.5, agents=None
     ):
         """Block until all controllers report healthy in Redis and the reconciler counts
@@ -1403,7 +984,7 @@ class GlobalController(ControllerContext):
         with ThreadPoolExecutor(max_workers=len(hosts)) as executor:
             list(executor.map(send, hosts))
 
-    def _poll_machine_metrics(self):
+    def poll_machine_metrics(self):
         """Read the metrics hash each machine's collector writes to its own Redis,
         for this machine and every other one the reconciler started."""
         hosts = ["localhost"]
@@ -1609,7 +1190,7 @@ class GlobalController(ControllerContext):
                 ),
             )
 
-    def _set_replicas(self, agent_name, count):
+    def set_replicas(self, agent_name, count):
         """Change one agent's replica count without touching the others; the entry point for scaling."""
         if agent_name not in self.agent_specs_by_name:
             logger.warning("Cannot scale unknown agent %s", agent_name)
@@ -1625,16 +1206,16 @@ class GlobalController(ControllerContext):
             desired = state.get_desired(self.redis, name, None)
             if name in stopped:
                 if desired != 0:
-                    self._set_replicas(name, 0)
+                    self.set_replicas(name, 0)
             # Only a stop takes a count to 0: starting counts and min_replicas are at least 1.
             elif desired == 0:
-                self._set_replicas(name, agent_spec["replicas"])
+                self.set_replicas(name, agent_spec["replicas"])
 
     def _apply_scaling(self):
         """Apply the scaling policy's replica changes to each agent's desired count."""
         for agent_name, delta in scaling.scale(self):
             current = state.get_desired(self.redis, agent_name)
-            self._set_replicas(agent_name, current + delta)
+            self.set_replicas(agent_name, current + delta)
 
     def _apply_configured_replicas(self):
         """Reset every agent's replica count to its starting count, at startup and on reload,
@@ -1653,7 +1234,7 @@ class GlobalController(ControllerContext):
             counts[agent_spec["name"]] = agent_spec["replicas"]
         self.orchestrator.apply_configured_replicas(counts)
 
-    def _request_reconcile(self, agent_name):
+    def request_reconcile(self, agent_name):
         """Wake the reconciler, without letting a Redis failure break the caller."""
         try:
             state.request_reconcile(self.redis, agent_name)
@@ -1988,38 +1569,6 @@ class GlobalController(ControllerContext):
         """Full cleanup — stop all containers and Redis, called on exit."""
         logger.info("Cleaning up all resources...")
         return self.stop()
-
-    def _remove_all_replicas(self, timeout=STOP_TIMEOUT_SECONDS, interval=0.2):
-        """Have the reconciler remove every replica and then terminate every machine, then
-        forget the endpoint's address. True once none are left."""
-        state.set_stopping(self.redis)
-        state.request_reconcile(self.redis)
-        deadline = time.monotonic() + timeout
-
-        while True:
-            try:
-                # Unfinished launches too; machines go only once every replica has.
-                remaining = self.redis.scan_keys(
-                    "agent_instance:*"
-                ) + self.redis.scan_keys("machine_record:*")
-            except Exception as e:
-                logger.warning("Failed to read records while stopping: %s", e)
-                return False
-            if not remaining:
-                self.redis.delete(ADDRESS_KEY, WEBHOOKS_KEY)
-                logger.info("All agent replicas and machines removed.")
-                return True
-            if time.monotonic() >= deadline:
-                logger.warning(
-                    "Records still in Redis after %ds: %s; the next startup's "
-                    "reconcile removes whichever replicas are unhealthy or unfinished, "
-                    "and the next stop terminates the machines.",
-                    timeout,
-                    ", ".join(sorted(remaining)),
-                )
-                return False
-            time.sleep(interval)
-            state.set_stopping(self.redis)
 
     def stop(self):
         """Gracefully shut down the daemon and all agent processes.

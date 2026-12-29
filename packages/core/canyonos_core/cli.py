@@ -81,7 +81,7 @@ def _mark_images_ready(controller):
     """Let the reconciler launch replicas, once this deploy's images are built, and
     wake it to do so."""
     state.set_images_ready(controller.redis)
-    controller._request_reconcile(state.WAKE_ALL)
+    controller.request_reconcile(state.WAKE_ALL)
 
 
 def _restart_on_failure(controller):
@@ -89,7 +89,7 @@ def _restart_on_failure(controller):
     called once the deploy is live."""
     # Docker names a container's host after its ID.
     container = socket.gethostname()
-    result = controller._run_cmd(
+    result = controller.run_cmd(
         ["docker", "update", "--restart", "on-failure", container], "localhost"
     )
     if result.returncode != 0:
@@ -186,7 +186,7 @@ def _cmd_deploy(args):
                 _run_build(workspace)(build_processes)
             added = controller.reload_config()
             if rebuild and added:
-                controller._wait_for_healthy(agents=added)
+                controller.wait_for_healthy(agents=added)
             logger.info(RELOADED)
         except subprocess.CalledProcessError:
             logger.error(RELOAD_FAILED, BUILD_FAILED)
@@ -215,7 +215,7 @@ def _cmd_deploy(args):
 
     logger.info(DEPLOYING, workspace)
     try:
-        controller._wait_for_healthy()
+        controller.wait_for_healthy()
     except RuntimeError as e:
         logger.critical("%s", e)
         controller.cleanup()

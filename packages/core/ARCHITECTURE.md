@@ -61,7 +61,7 @@ CanyonOS API (packages/api), on Docker, through the Docker Engine API:
                                        agents:active  ───────────────▶ refresh specs
           set_replicas ─────────────▶ agent:<n>:desired_replicas ───▶ get_desired
           stop() ───────────────────▶ reconciler:stopping (TTL) ────▶ desired = 0
-          _request_reconcile ─LPUSH─▶ reconciler:wake ─────BRPOP────▶ reconcile()
+          request_reconcile ──LPUSH─▶ reconciler:wake ─────BRPOP────▶ reconcile()
                                                                          │
                                                   ┌──────────────────────┘
                                                   ▼
@@ -96,7 +96,7 @@ CanyonOS API (packages/api), on Docker, through the Docker Engine API:
   │     ├─ SCAN future:*   ──▶ send_telemetry ─▶ Postgres otel_spans, otel_logs
   │     └─ HGETALL controller:<ep>:metrics    ─▶ Postgres otel_metrics (kind=agent)
   │
-  ├─ _poll_machine_metrics
+  ├─ poll_machine_metrics
   │     └─ HGETALL machine:<host>:metrics     ─▶ Postgres otel_metrics (kind=machine)
   │
   └─ _trigger_cleanup                       (its own thread, woken after each tick)

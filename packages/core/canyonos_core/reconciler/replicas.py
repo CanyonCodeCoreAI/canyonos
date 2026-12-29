@@ -225,7 +225,7 @@ def finish_launch(
         except TimeoutError:
             # Show the log now: removing a failed launch can take its machine and log with it.
             dump_container_log(
-                replica, "unreachable", partial(log_tail, controller._run_cmd)
+                replica, "unreachable", partial(log_tail, controller.run_cmd)
             )
             raise
     logger.info("Replica ready: %s -> %s", container, replica["published_address"])
@@ -263,7 +263,7 @@ def start_redis(controller, host, user):
             _wait_for_redis(machine_redis, host, redis_port)
         except TimeoutError as error:
             if redis_upgrade.old_redis(
-                name, lambda cmd: controller._run_cmd(cmd, host, user)
+                name, lambda cmd: controller.run_cmd(cmd, host, user)
             ):
                 raise RuntimeError(
                     f"Redis container {name} on {host} was started by an older "
@@ -281,8 +281,8 @@ def start_redis(controller, host, user):
             ) from error
         return
     # No -f: a Redis the inspect only failed to see running is never removed; its data stays.
-    controller._run_cmd(["docker", "rm", "-v", name], host, user)
-    run_args = redis_run_args(host, lambda cmd: controller._run_cmd(cmd, host, user))
+    controller.run_cmd(["docker", "rm", "-v", name], host, user)
+    run_args = redis_run_args(host, lambda cmd: controller.run_cmd(cmd, host, user))
     remote = _remote(controller, host, user)
     with (
         internal_ca.certificate_env_file_args(
@@ -290,7 +290,7 @@ def start_redis(controller, host, user):
         ) as certificate_args,
         redis_users.acl_env_file_args(remote) as user_args,
     ):
-        result = controller._run_cmd(
+        result = controller.run_cmd(
             [
                 "docker",
                 "run",
@@ -391,7 +391,7 @@ def start_metrics_collector(controller, host, user, image, redis_port, wants_gpu
         if container_running(controller, name, host, user):
             logger.debug("Metrics collector already running on %s; reusing.", host)
             return name
-        controller._run_cmd(["docker", "rm", "-f", name], host, user)
+        controller.run_cmd(["docker", "rm", "-f", name], host, user)
         cmd = [
             "docker",
             "run",
@@ -435,7 +435,7 @@ def start_metrics_collector(controller, host, user, image, redis_port, wants_gpu
                 "-m",
                 "canyonos_core.machine_metrics_poller",
             ]
-            result = controller._run_cmd(cmd, host, user)
+            result = controller.run_cmd(cmd, host, user)
         if result.returncode != 0:
             logger.warning(
                 "Failed to start metrics collector on %s: %s",

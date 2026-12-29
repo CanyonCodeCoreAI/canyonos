@@ -30,7 +30,7 @@ def create_app(cfg: Config | None = None) -> Flask:
     registry = build_registry(cfg)
 
     hooks = Hooks(cfg)
-    routing.start_refresh(hooks._redis)
+    routing.start_refresh(hooks.redis)
 
     @app.route("/healthz", methods=["GET"])
     def healthz():

@@ -85,7 +85,7 @@ def _refuse_other_workflow_groups_container(controller, container, host, user):
     """Raise if a running container with this name is another workflow group's, as when
     group `my` with agent `app-worker` and `my-app` with `worker` both name a replica
     `canyonos-my-app-worker-0`. A container with no group label is replaced."""
-    labels = controller._run_cmd(
+    labels = controller.run_cmd(
         [
             "docker",
             "inspect",
@@ -142,7 +142,7 @@ def launch(
     # A remote machine has no workflow group network, so reach its Redis via the host.
     redis_host = redis_container_name(host) if is_local else HOST_GATEWAY
 
-    inspect = controller._run_cmd(
+    inspect = controller.run_cmd(
         ["docker", "inspect", "-f", "{{.State.Running}}", container], host, user
     )
     if inspect.returncode == 0 and inspect.stdout.strip() == "true":
@@ -152,7 +152,7 @@ def launch(
             "treating it as orphaned and recreating.",
             container,
         )
-        controller._run_cmd(["docker", "rm", "-f", "-v", container], host, user)
+        controller.run_cmd(["docker", "rm", "-f", "-v", container], host, user)
 
     redis_port, machine_redis = prepare_replica_redis(controller, host, user)
     publish = publishes_port(machine)
@@ -215,13 +215,13 @@ def launch(
             _image_args(controller, agent_spec, image, host, user) as image_args,
         ):
             cmd.extend([*certificate_args, *login_args, *image_args])
-            result = controller._run_cmd(cmd, host, user)
+            result = controller.run_cmd(cmd, host, user)
 
         if result.returncode == 0:
             break
         if is_port_conflict(result.stderr):
             # A failed bind leaves a `Created` container of this name behind.
-            controller._run_cmd(["docker", "rm", "-f", "-v", container], host, user)
+            controller.run_cmd(["docker", "rm", "-f", "-v", container], host, user)
             host_port += 1
             continue
         if "contains whitespaces" in result.stderr:
@@ -296,7 +296,7 @@ def remove_container(controller, record):
     container = record.get("container_name")
     if not container:
         return
-    result = controller._run_cmd(
+    result = controller.run_cmd(
         ["docker", "rm", "-f", "-v", container],
         record["private_host"],
         record.get("user"),

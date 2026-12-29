@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """Every Redis container CanyonOS starts on Docker and EC2, this machine's
-(global_controller.py) and each other machine's (reconciler/replicas.py): its `docker
+(canyon_orchestrator.py) and each other machine's (reconciler/replicas.py): its `docker
 run` flags and the command it runs."""
 
 from canyonos_core.controller.utils import internal_tls

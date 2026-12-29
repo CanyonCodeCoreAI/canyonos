@@ -70,8 +70,8 @@ def denied_response(reason: str) -> GatewayResponse:
 def _replay_for(hooks):
     """The Replay on the hooks' Redis, made on first use; None without Redis."""
     global _replay
-    if _replay is None and hooks._redis is not None:
-        _replay = Replay(hooks._redis)
+    if _replay is None and hooks.redis is not None:
+        _replay = Replay(hooks.redis)
     return _replay
 
 
@@ -200,7 +200,7 @@ def proxy_request(hooks, provider: Provider, subpath, flask_request):
     )
     hooks.on_request(ctx)
     denied = paused or route(
-        agent_name, hooks._extract_model_id(ctx), body, ctx.price_prefix
+        agent_name, hooks.extract_model_id(ctx), body, ctx.price_prefix
     )
     if denied:
         pr = denied_response(denied)

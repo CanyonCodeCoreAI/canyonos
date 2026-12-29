@@ -74,7 +74,7 @@ def get(name) -> ReconcilerProvider:
     unknown name."""
     canonical = _resolve(name)
     provider: Any = importlib.import_module(f"{_PACKAGES[canonical][0]}._provider")
-    provider._controller = _controller
+    provider.controller = _controller
     return provider
 
 

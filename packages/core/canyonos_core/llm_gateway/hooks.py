@@ -147,12 +147,12 @@ class Hooks:
 
     def __init__(self, config=None):
         self.config = config
-        self._redis = None
+        self.redis = None
         self.budget = None
 
         if config:
             try:
-                self._redis = redis.Redis(
+                self.redis = redis.Redis(
                     host=config.redis_host,
                     port=config.redis_port,
                     decode_responses=True,
@@ -214,7 +214,7 @@ class Hooks:
         future_id = ctx.headers.get(FUTURE_ID_HEADER)
         request_id = ctx.headers.get(REQUEST_ID_HEADER)
         call_id = ctx.headers.get(RESERVATION_HEADER)
-        model_id = self._extract_model_id(ctx)
+        model_id = self.extract_model_id(ctx)
         served_by = self._served_by(resp)
         if served_by and ctx.price_prefix == pricing.LLM_HOSTS[pricing.OPENROUTER_HOST]:
             # Priced at what the provider OpenRouter sent the call to charges.
@@ -241,7 +241,7 @@ class Hooks:
             )
             LEDGER.count(workflow, ledger.NO_FUTURE_ID)
             LEDGER.count(workflow, ledger.NO_FUTURE_ID_COST, cost)
-        if not self._redis:
+        if not self.redis:
             log.warning(
                 "Redis is not connected, so the tokens of this %s call to %s are not recorded",
                 ctx.provider.name,
@@ -326,7 +326,7 @@ class Hooks:
 
         def write():
             written = write_unless_locked(
-                self._redis, request_id, *commands, once_key=once_key
+                self.redis, request_id, *commands, once_key=once_key
             )
             if written is None:
                 if cost is not None:
@@ -385,7 +385,7 @@ class Hooks:
                 later=True,
             )
 
-    def _extract_model_id(self, ctx: Ctx) -> str:
+    def extract_model_id(self, ctx: Ctx) -> str:
         """The model the call's body or path names, else "unknown"."""
         return ctx.model or ctx.provider.model_from_path(ctx.subpath) or "unknown"
 
