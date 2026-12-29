@@ -958,10 +958,25 @@ def _health_urls(host_ports: dict[str, int], services: tuple[str, ...]) -> list[
     return urls
 
 
-def _verify(host_ports: dict[str, int], services: tuple[str, ...]) -> None:
+def _process_running(pid: int) -> bool:
+    """Whether process `pid` runs. One this command started is reaped once it ends."""
+    with suppress(ChildProcessError):
+        os.waitpid(pid, os.WNOHANG)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def _verify(
+    host_ports: dict[str, int], services: tuple[str, ...], pid: int | None = None
+) -> None:
+    """Wait for `services` to be up. PhaseFailure after 30 seconds, or as soon as
+    process `pid`, which runs them, is gone."""
     urls = _health_urls(host_ports, services)
     deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
+    while time.monotonic() < deadline and (pid is None or _process_running(pid)):
         if all(_endpoint_healthy(url) for url in urls):
             return
         time.sleep(1)

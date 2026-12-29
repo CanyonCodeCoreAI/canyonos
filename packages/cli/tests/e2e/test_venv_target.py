@@ -15,6 +15,7 @@ import signal
 import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -266,6 +267,25 @@ def test_a_deploy_from_this_checkout_needs_bun(cli_case: CliCase, stop_api):
     assert "with bun, which this machine lacks." in _said(result), _said(result)
     assert not _controller_env_path(cli_case).exists()
     assert not (records / "bun.jsonl").exists()
+
+
+def test_a_deploy_fails_at_once_when_the_api_exits(cli_case: CliCase):
+    environment, _ = _venv_group(cli_case)
+    (cli_case.root / "bin" / "bun").write_text(
+        "#!/bin/sh\necho 'Cannot find module elysia'\nexit 1\n"
+    )
+
+    result = cli_case.run_cli(
+        ["deploy", "alpha", "--yes", "--detach"], env=environment, timeout=90
+    )
+    ended = time.time()
+
+    assert result.returncode != 0, _said(result)
+    log = cli_case.home / ".canyonos" / "venv" / "api.log"
+    assert "This machine's CanyonOS API did not start: see" in _said(result)
+    assert log.read_text() == "Cannot find module elysia\n"
+    # The CLI gives an API that keeps running 30 seconds to answer.
+    assert ended - log.stat().st_mtime < 15, _said(result)
 
 
 def test_a_deploy_without_database_url_keeps_the_records_in_pglite(

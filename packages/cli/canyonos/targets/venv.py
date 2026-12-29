@@ -42,6 +42,7 @@ from canyonos.stack import (
     REDIS_ENCRYPTION_KEY_ENV,
     PhaseFailure,
     _endpoint_healthy,
+    _process_running,
     _stack_secrets,
     _verify,
     deploy_key,
@@ -141,8 +142,8 @@ def _ensure_api():
     process runs and answers, else that of a new one it starts."""
     with contextlib.suppress(OSError, ValueError):
         running = json.loads(API_JSON.read_text(encoding="utf-8"))
-        os.kill(running["pid"], 0)
-        if _endpoint_healthy(f"http://127.0.0.1:{running['port']}/v1/healthz"):
+        health_url = f"http://127.0.0.1:{running['port']}/v1/healthz"
+        if _process_running(running["pid"]) and _endpoint_healthy(health_url):
             return running["port"]
     make_private_dir(VENV_DIR)
     otelcol_dir = tools.path(tools.OTELCOL).parent
@@ -183,7 +184,7 @@ def _ensure_api():
     )
     API_JSON.write_text(json.dumps({"pid": pid, "port": port}), encoding="utf-8")
     try:
-        _verify({"api": port}, ("api",))
+        _verify({"api": port}, ("api",), pid)
     except PhaseFailure:
         raise CommandError(
             f"This machine's CanyonOS API did not start: see {VENV_DIR / 'api.log'}"
@@ -404,11 +405,7 @@ def _stop_api():
     pid = json.loads(API_JSON.read_text(encoding="utf-8"))["pid"]
     with contextlib.suppress(ProcessLookupError):
         os.kill(pid, signal.SIGTERM)
-        while True:
-            # Reaps it when this command started it.
-            with contextlib.suppress(ChildProcessError):
-                os.waitpid(pid, os.WNOHANG)
-            os.kill(pid, 0)
+        while _process_running(pid):
             time.sleep(0.1)
     API_JSON.unlink()
 
