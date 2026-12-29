@@ -3,9 +3,9 @@
 
 """Fail when core writes a metric nothing stores, sends a user to the wrong config file,
 names a provider outside the providers package, has a function nothing uses, sends a call
-that can wait forever, times a wait with a clock that can jump, writes a failed call's
-record by hand, or decides on its own whether a lost call runs again. Run by
-`bun run check`."""
+that can wait forever, times a wait with a clock that can jump, decides that a replica
+is lost anywhere but in request_end.py, writes a failed call's record by hand, or decides
+on its own whether a lost call runs again. Run by `bun run check`."""
 
 import ast
 import re
@@ -25,6 +25,17 @@ TRACES = CORE / "controller/utils/otel_writer.py"
 CALLS = CORE / "controller/proto/local_controller.proto"
 REQUEST_END = CORE / "controller/utils/request_end.py"
 FAILURE_BUILDER = "failure_record"
+# What a lost replica is judged by.
+LOST_CALL_RULES = {
+    "HEARTBEAT_MISSED_LIMIT",
+    "GONE_AFTER_HEARTBEATS",
+    "GoneFromRouting",
+    "why_lost",
+    "heartbeats",
+    "ROUTING_REPLICAS_KEY",
+}
+# Writes the routing table.
+ROUTING = CORE / "reconciler/routing.py"
 LIMITS = CORE / "controller/governance.py"
 RERUN_COUNTS = {"reruns", "max_reruns"}
 # The one that decides whether a call runs again, and two that ask if reruns are on.
@@ -232,6 +243,46 @@ def check_clock(trees):
                         )
 
 
+def check_lost_calls(trees):
+    known = {
+        getattr(node, "name", None) or getattr(node, "id", None)
+        for node in ast.walk(trees[REQUEST_END])
+    }
+    for name in sorted(LOST_CALL_RULES - known):
+        fail(REQUEST_END, 1, f"{name} is gone: update LOST_CALL_RULES in this check")
+    for path, tree in trees.items():
+        if path == REQUEST_END:
+            continue
+        allowed = {"ROUTING_REPLICAS_KEY"} if path == ROUTING else set()
+        # Each rule this module can use by a name of its own: imported, or set at the top.
+        named = {
+            target.id: target.id
+            for node in tree.body
+            if isinstance(node, ast.Assign)
+            for target in node.targets
+            if isinstance(target, ast.Name)
+        } | {
+            alias.asname or alias.name: alias.name
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom)
+            for alias in node.names
+        }
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute):
+                used = node.attr
+            elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+                used = named.get(node.id)
+            else:
+                continue
+            if used in LOST_CALL_RULES - allowed:
+                fail(
+                    path,
+                    node.lineno,
+                    f"{used} is for deciding that a replica is lost: leave that to "
+                    f"LostCalls in {REQUEST_END.name}",
+                )
+
+
 def check_failure_records(trees):
     built = {
         id(node)
@@ -311,6 +362,7 @@ check_provider_names(core)
 check_unused(core)
 check_timeouts(core)
 check_clock(core)
+check_lost_calls(core)
 check_failure_records(core)
 check_reruns(core)
 

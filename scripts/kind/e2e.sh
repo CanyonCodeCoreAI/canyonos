@@ -516,7 +516,7 @@ recovery() {
   log "A call fails within a minute when the replica running it crashes, is deleted, or drains"
   # The project's poll interval (the operator's default): each replica's heartbeat.
   poll_seconds=5
-  # LocalController's HEARTBEAT_MISSED_LIMIT: missed heartbeats before its calls fail.
+  # request_end.py's HEARTBEAT_MISSED_LIMIT: missed heartbeats before its calls fail.
   heartbeat_missed_limit=6
   # The operator's preStop pause: a poll interval and a second (agentPreStop).
   prestop_seconds=$((poll_seconds + 1))

@@ -158,7 +158,6 @@ from canyonos_shared.redis_address import (
 )
 from canyonos_shared.routing import (
     ROUTING_ADDRESSES_KEY,
-    ROUTING_REPLICAS_KEY,
     ROUTING_STATEFUL_KEY,
 )
 from canyonos_shared.values import as_text
@@ -212,7 +211,6 @@ def _phys_footprint(pid):
 FORWARD_TIMEOUT_SECONDS = 2
 REPLICA_DOWN_SECONDS = 30
 FORWARD_RETRIES = 8
-HEARTBEAT_MISSED_LIMIT = request_end.HEARTBEAT_MISSED_LIMIT
 # A heartbeat loop that has not finished a pass for this long fails the liveness check.
 HEARTBEAT_STUCK_SECONDS = 60
 # Threads that fail calls for the heartbeat loop (lost replicas, a drain's leftovers).
@@ -413,10 +411,8 @@ class LocalController(object):
         self._taken_started_at = {}
         # The start time of the process last seen at each address, to tell a restart.
         self._started_at_seen = {}
-        # Addresses of forwards whose replica left routing_table:replicas, as of the last tick.
-        self._gone = set()
-        # Which forwards' replicas left routing_table:replicas for good.
-        self._gone_from_routing = request_end.GoneFromRouting()
+        # Finds the forwards whose replica was lost, each tick.
+        self._lost_calls = request_end.LostCalls()
         self._remote_channels = {}  # address -> grpc.Channel
         self._remote_stubs = {}  # address -> LocalControllerStub
         self._remote_stubs_lock = threading.Lock()
@@ -515,8 +511,6 @@ class LocalController(object):
         )
         # When the heartbeat loop last finished a pass, for the liveness check.
         self._loop_passed_at = time.monotonic()
-        # Since when this replica has reached Redis without a break; None while it cannot.
-        self._redis_reachable_since = None
         self._metrics_thread = threading.Thread(target=self._metrics_loop, daemon=True)
         self._status_lock = threading.Lock()
         # Off without CANYONOS_HEALTH_PORT; up first so slow loads read as starting.
@@ -881,8 +875,6 @@ class LocalController(object):
                 self.redis.hset_multiple(
                     self._metrics_key, {**metrics, "started_at": self._started_at}
                 )
-                if self._redis_reachable_since is None:
-                    self._redis_reachable_since = time.time()
                 with self._status_lock:
                     if self._status == "healthy":
                         self.redis.set(self._status_key, "healthy")
@@ -900,8 +892,8 @@ class LocalController(object):
                         )
                     )
             except Exception as e:  # noqa: BLE001
-                if isinstance(e, (redis.ConnectionError, redis.TimeoutError)):
-                    self._redis_reachable_since = None
+                if isinstance(e, _PASSING_REDIS_ERRORS):
+                    self._lost_calls.redis_unreachable()
                 logger.warning("Metrics loop encountered an error: %s", e)
             self._loop_passed_at = time.monotonic()
             # Outside the try, so an unreachable Redis cannot keep a stopping replica alive.
@@ -1500,7 +1492,7 @@ class LocalController(object):
         """Tell the replica at `address`, in the background, that `future_id`, a call
         it waits on, failed with `message`. Its own record of the call is on its
         machine, so only the failure is sent. A replica that left for good gets none."""
-        if address in self._gone:
+        if address in self._lost_calls.gone:
             logger.info(
                 "Not telling %s that future %s failed: the replica is gone.",
                 address,
@@ -1653,7 +1645,7 @@ class LocalController(object):
     def _note_root_taken(self, future_id, request_id):
         """Record on a root call's record in the main Redis that this replica took it,
         with the start time of this process, so the Global Controller fails the call
-        if this replica is lost before it finishes (request_end.why_lost)."""
+        if this replica is lost before it finishes (request_end.LostCalls)."""
         self._quietly(
             lambda: write_unless_locked(
                 self.main_redis.client,
@@ -2493,7 +2485,10 @@ class LocalController(object):
             self._count_unsent(-1)
             return
         data["retries"] = retries
-        if error.code() == grpc.StatusCode.UNAVAILABLE or address in self._gone:
+        if (
+            error.code() == grpc.StatusCode.UNAVAILABLE
+            or address in self._lost_calls.gone
+        ):
             # If a timed-out target queued it, its duplicate check drops the resend.
             data.pop("route_to")
         logger.warning(
@@ -2611,52 +2606,25 @@ class LocalController(object):
                 )
 
     def _fail_calls_to_lost_replicas(self):
-        """Fail every call a replica took and can no longer finish (request_end.why_lost)."""
-        # Not routing_table:addresses, which drops a draining replica whose calls still finish.
-        published = self.redis.hgetall(ROUTING_REPLICAS_KEY)
-        if not published:
-            # Empty means unpublished (writers list every agent): fail nothing.
-            self._gone = set()
-            self._gone_from_routing.reset()
-            return
-        known = {
-            address
-            for addresses in published.values()
-            for address in json.loads(addresses)
+        """Fail every call a replica took and can no longer finish (request_end.LostCalls)."""
+        forwarded = {
+            future_id: (address, self._taken_started_at.get(future_id))
+            for future_id, address in list(self._forwarded.items())
         }
-        forwarded = list(self._forwarded.items())
         with self._remote_stubs_lock:
             connected = set(self._remote_stubs)
-        heartbeats = request_end.heartbeats(
-            self.redis.client, {address for _, address in forwarded} | connected
+        lost = self._lost_calls.find(
+            self.redis, [self.redis], forwarded, self._metrics_interval, connected
         )
-        for address, (started_at, _) in heartbeats.items():
+        for address, started_at in self._lost_calls.started_at.items():
             self._note_started_at(address, started_at)
-        # A replica on another machine has no heartbeat here; the table alone judges it.
-        missing = {address for _, address in forwarded if address not in known}
-        self._gone = self._gone_from_routing.update(
-            missing,
-            {address: heartbeats.get(address, (None, None))[1] for address in missing},
-            {address: self._redis_reachable_since for address in missing},
-            self._metrics_interval,
-        )
-        stale_before = time.time() - HEARTBEAT_MISSED_LIMIT * self._metrics_interval
-        reachable_since = self._redis_reachable_since or time.time()
-        for future_id, address in forwarded:
-            if future_id not in self._taken_started_at:
-                # Not taken yet: _on_forwarded routes it again.
-                continue
-            started_at, observed_at = heartbeats.get(address, (None, None))
-            if observed_at is not None:
-                # Time Redis was down doesn't count: no replica could report then.
-                observed_at = max(observed_at, reachable_since)
-            why = request_end.why_lost(
-                address in self._gone,
-                self._taken_started_at.get(future_id),
-                (started_at, observed_at),
-                stale_before,
-            )
-            if why is None:
+        for future_id, why in lost.items():
+            address, _ = forwarded[future_id]
+            if (
+                future_id not in self._taken_started_at
+                or self._forwarded.get(future_id) != address
+            ):
+                # Not taken yet, or sent on since: _on_forwarded routes it again.
                 continue
             call = self.redis.hgetall(f"future:{future_id}")
             if self._rerun_lost_call(future_id, call, why, address):
@@ -2705,7 +2673,7 @@ class LocalController(object):
             or not request_id
         ):
             return False
-        if not self._replica_up(agent_name, address, future_id):
+        if not self._replica_up(agent_name, address):
             # The next pass tries again, until the request's time limit ends it.
             logger.info(
                 "No replica of %s is up to run %s again; trying next pass.",
@@ -2763,26 +2731,15 @@ class LocalController(object):
         self.request_queue.put(json.dumps(data))
         return True
 
-    def _replica_up(self, agent_name, lost_address, future_id):
-        """Whether a replica of `agent_name` can take call `future_id` again: one other
-        than `lost_address`, the replica that was lost, or a new process at that same
-        address, as when a container restarts in place."""
+    def _replica_up(self, agent_name, lost_address):
+        """Whether a replica of `agent_name` can take a call again: one other than
+        `lost_address`, the replica that was lost, or a new process at that same address,
+        as when a container restarts in place."""
         self._load_routing()
         addresses = self._routing.get(agent_name) or []
         if any(address != lost_address for address in addresses):
             return True
-        if lost_address not in addresses:
-            return False
-        started_at, observed_at = request_end.heartbeats(
-            self.redis.client, {lost_address}
-        ).get(lost_address, (None, None))
-        stale_before = time.time() - HEARTBEAT_MISSED_LIMIT * self._metrics_interval
-        return (
-            started_at is not None
-            and started_at != self._taken_started_at.get(future_id)
-            and observed_at is not None
-            and observed_at >= stale_before
-        )
+        return lost_address in addresses and self._lost_calls.restarted(lost_address)
 
     def _note_started_at(self, address, started_at):
         """Record the start time of the process at `address`, retiring the channel to

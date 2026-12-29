@@ -9,15 +9,17 @@ times. The person's answer reaches it, and the request finishes. A call the earl
 run made that still runs on its own replica is followed there, not run a second time.
 A model call the earlier run made is answered from its kept response, so the model is
 called once. When HelloAgent's replica restarts during a call Workflow waits on,
-Workflow's Local Controller sends that call again. Once the reruns are used up, a
-restart fails the request as it would without the setting. A stateful agent's lost call
-fails at once and never runs again, whether it is a request's root call or a call of an
-agent that itself runs again."""
+Workflow's Local Controller sends that call again. A Redis outage longer than a lost
+replica's missed heartbeats loses no replica: the calls running through it finish, each
+after one run. Once the reruns are used up, a restart fails the request as it would
+without the setting. A stateful agent's lost call fails at once and never runs again,
+whether it is a request's root call or a call of an agent that itself runs again."""
 
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 import json
+import time
 
 import pytest
 import redis
@@ -34,6 +36,7 @@ from ..harness import (
     docker_group,
     docker_name,
     finished,
+    http,
     poll,
     qualified,
     stage,
@@ -56,6 +59,14 @@ ASK_MARKER = "asking the person"
 # How long the slow call of a replica that restarts runs: long enough to restart the
 # replica while it does, and short enough to run twice.
 CHILD_SECONDS = 20
+# How long Redis is stopped: more than the 6 heartbeats, one every 5 seconds, that a
+# replica may miss before its calls count as lost.
+OUTAGE_SECONDS = 45
+# How long HelloAgent.slow runs through the outage: it still runs for several heartbeats
+# once Redis is back.
+OUTAGE_CALL_SECONDS = OUTAGE_SECONDS + 45
+# What Workflow logs once per run, with its query after it, before it waits on that call.
+OUTAGE_MARKER = "waiting through the outage for"
 # The text of Workflow's model call; the fake OpenRouter answers it with MODEL_ANSWER.
 MODEL_PROMPT = "REPLAY: say something to keep."
 MODEL_ANSWER = "kept model answer"
@@ -95,6 +106,10 @@ class Workflow:
         if query.startswith("child-"):
             # Waited on at once: Workflow's replica waits while HelloAgent's restarts.
             return {{"slow": str(HelloAgent().slow(name=query, seconds={CHILD_SECONDS}))}}
+        if query.startswith("outage-"):
+            logger.info("{OUTAGE_MARKER} %s", query)
+            slow = HelloAgent().slow(name=query, seconds={OUTAGE_CALL_SECONDS})
+            return {{"slow": str(slow)}}
         if query.startswith("stateful-"):
             # The call fails when StatefulAgent's replica restarts, then Workflow asks.
             try:
@@ -288,6 +303,12 @@ def _runs(store, future_id, marker):
         json.loads(fields["e"])["Body"].startswith(marker)
         for _, fields in store.xrange(f"future:{future_id}:logs")
     )
+
+
+def _status_is_read(recorder, endpoint, request_id):
+    url = f"{endpoint.url}/status/{request_id}"
+    call = http(recorder, "GET", url, headers=endpoint.headers, check=False)
+    return call.code == 200
 
 
 def _claimed_by_a_rerun(record):
@@ -552,6 +573,44 @@ def test_a_child_call_whose_replica_restarts_runs_again(recorder, rerun_deploy):
         "status": "done",
         "result": {"slow": f"Hello, {name}! I'm the slow HelloAgent!"},
     }, status
+
+
+def test_a_redis_outage_neither_fails_nor_reruns_a_running_call(recorder, rerun_deploy):
+    store, endpoint = rerun_deploy.store, rerun_deploy.endpoint
+    hello = qualified(workflow_dir(rerun_deploy.directory), "HelloAgent")
+    name = "outage-one-run"
+    # The replicas that run both calls, by the line each logs once per run.
+    replicas = {
+        f"{OUTAGE_MARKER} {name}": _container(recorder, rerun_deploy, "Workflow"),
+        f"{SLOW_MARKER} {name}": _container(recorder, rerun_deploy, "HelloAgent"),
+    }
+    request_id = submit(recorder, endpoint, name)
+    _slow_call(store, request_id, hello)
+
+    redis_container = f"{rerun_deploy.group}-redis-localhost"
+    docker(recorder, ["stop", redis_container])
+    try:
+        time.sleep(OUTAGE_SECONDS)
+    finally:
+        docker(recorder, ["start", redis_container])
+    poll(
+        lambda: _status_is_read(recorder, endpoint, request_id),
+        timeout=60,
+        interval=1,
+        what="the API to read the request's status",
+    )
+
+    status = finished(
+        recorder, endpoint, request_id, timeout=OUTAGE_CALL_SECONDS + RERUN_TIMEOUT
+    )
+    assert status == {
+        "request_id": request_id,
+        "status": "done",
+        "result": {"slow": f"Hello, {name}! I'm the slow HelloAgent!"},
+    }, status
+    for line, container in replicas.items():
+        logs = docker(recorder, ["logs", container]).output
+        assert logs.count(line) == 1, logs[-2000:]
 
 
 def test_a_restart_past_max_reruns_fails_the_request(recorder, rerun_deploy):

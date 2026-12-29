@@ -2,40 +2,28 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """The Global Controller's check of each open request's root call: when its replica can
-no longer finish it (request_end.why_lost), the request ends with REPLICA_REMOVED_ERROR,
+no longer finish it (request_end.LostCalls), the request ends with REPLICA_REMOVED_ERROR,
 or the call runs again on another replica when it may (request_end.may_run_again)."""
 
 import json
 import logging
 import random
 import secrets
-import time
 
 from canyonos_core.controller import governance
 from canyonos_core.controller.utils import request_end
 from canyonos_core.controller.utils.redis_client import write_unless_locked
 from canyonos_shared.failure_codes import REPLICA_REMOVED_ERROR
-from canyonos_shared.routing import (
-    ROUTING_ADDRESSES_KEY,
-    ROUTING_REPLICAS_KEY,
-    is_stateful,
-)
+from canyonos_shared.routing import ROUTING_ADDRESSES_KEY, is_stateful
 
 logger = logging.getLogger(__name__)
 
 
 class LostRootCalls:
-    """Ends each open request whose root call's replica was lost. Keeps, across
-    passes, which replicas are out of routing_table:replicas and since when each Redis
-    was reachable."""
+    """Ends each open request whose root call's replica was lost."""
 
     def __init__(self):
-        self._gone_from_routing = request_end.GoneFromRouting()
-        # By Redis (id of its RedisClient): since when it answered, on time.time().
-        self._reachable_since = {}
-
-    def _since(self, client, now):
-        return self._reachable_since.setdefault(id(client), now)
+        self._lost_calls = request_end.LostCalls()
 
     def rerun(self, main, request_id, root_id, lost_address, send):
         """Send root call `root_id`, lost at `lost_address`, to another replica with
@@ -141,66 +129,24 @@ class LostRootCalls:
         return True
 
     def check(self, main, clients, interval, end_request, taken, send=None):
-        """End each request in `taken` (check_open_requests) whose root call's replica
-        was lost, with `end_request`, or rerun it with `send`. `clients` hold the
-        replicas' heartbeats, sent every `interval` seconds."""
-        now = time.time()
-        try:
-            if taken is None:
-                raise RuntimeError("the main Redis did not answer")
-            published = main.hgetall(ROUTING_REPLICAS_KEY)
-        except Exception as e:
-            self._reachable_since.pop(id(main), None)
-            logger.warning("Could not read the open requests' root calls: %s", e)
+        """End each request in `taken` (check_open_requests; None when `main` did not
+        answer it) whose root call's replica was lost, with `end_request`, or rerun it
+        with `send`. `clients` hold the replicas' heartbeats, sent every `interval`
+        seconds."""
+        if taken is None:
+            self._lost_calls.redis_unreachable()
             return
-        main_since = self._since(main, now)
-        if not published:
-            # Empty means unpublished (writers list every agent): fail nothing.
-            self._gone_from_routing.reset()
-            return
-        if not taken:
-            self._gone_from_routing.update(set(), {}, {}, interval)
-            return
-        known = {
-            address
-            for addresses in published.values()
-            for address in json.loads(addresses)
-        }
-        addresses = {call[4] for call in taken}
-        # Each address's newest heartbeat, and since when the Redis it is in answered.
-        heartbeats = {}
-        reachable_since = {address: main_since for address in addresses}
-        for client in {id(client): client for client in clients}.values():
-            try:
-                found = request_end.heartbeats(client.client, addresses)
-            except Exception as e:
-                self._reachable_since.pop(id(client), None)
-                logger.warning("Could not read replica heartbeats: %s", e)
-                continue
-            since = self._since(client, now)
-            for address, heartbeat in found.items():
-                if address not in heartbeats or heartbeat[1] > heartbeats[address][1]:
-                    heartbeats[address] = heartbeat
-                    reachable_since[address] = since
-        missing = {address for address in addresses if address not in known}
-        gone = self._gone_from_routing.update(
-            missing,
-            {address: heartbeats.get(address, (None, None))[1] for address in missing},
-            {address: reachable_since[address] for address in missing},
+        lost = self._lost_calls.find(
+            main,
+            clients,
+            {
+                root_id: (address, taken_started_at)
+                for _, root_id, _, _, address, taken_started_at in taken
+            },
             interval,
         )
-        stale_before = now - request_end.HEARTBEAT_MISSED_LIMIT * interval
-        for request_id, root_id, agent, method, address, taken_started_at in taken:
-            started_at, observed_at = heartbeats.get(address, (None, None))
-            if observed_at is not None:
-                # Time its Redis was down doesn't count: no replica could report then.
-                observed_at = max(observed_at, reachable_since[address])
-            why = request_end.why_lost(
-                address in gone,
-                taken_started_at,
-                (started_at, observed_at),
-                stale_before,
-            )
+        for request_id, root_id, agent, method, address, _ in taken:
+            why = lost.get(root_id)
             if why is None:
                 continue
             if send is not None and self.rerun(

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """How a call ends before it finishes, the same way wherever it is checked: a failed call
-is recorded with `failure_record`, a lost one (`why_lost`) runs again (`may_run_again`) or
+is recorded with `failure_record`, a lost one (`LostCalls`) runs again (`may_run_again`) or
 fails with REPLICA_REMOVED_ERROR and `stopped_message`, and an ended request's waiting
 questions are closed (`take_waiting_questions`)."""
 
@@ -10,6 +10,7 @@ import json
 import logging
 import time
 
+from canyonos_shared.routing import ROUTING_REPLICAS_KEY
 from canyonos_shared.values import as_text
 
 logger = logging.getLogger(__name__)
@@ -76,10 +77,6 @@ class GoneFromRouting:
         # address: (first missing, monotonic; its reachable_since and observed_at then)
         self._missing_since = {}
 
-    def reset(self):
-        """Forget every replica, as when nothing has published the table."""
-        self._missing_since = {}
-
     def update(self, missing, observed_at, reachable_since, interval):
         """Which addresses in `missing` from routing_table:replicas are gone, given each
         one's last heartbeat in `observed_at` and since when its Redis was reachable in
@@ -104,9 +101,7 @@ class GoneFromRouting:
         self._missing_since = tracked
         wait = GONE_AFTER_HEARTBEATS * interval
         return {
-            address
-            for address, (since, reachable, _) in tracked.items()
-            if reachable is not None and now - since >= wait
+            address for address, (since, _, _) in tracked.items() if now - since >= wait
         }
 
 
@@ -115,8 +110,6 @@ def heartbeats(client, addresses):
     client, as (started_at, observed_at); an address with none there, such as a replica
     on another machine, is left out."""
     addresses = sorted(addresses)
-    if not addresses:
-        return {}
     pipe = client.pipeline(transaction=False)
     for address in addresses:
         pipe.hmget(f"controller:{address}:metrics", "started_at", "observed_at")
@@ -126,6 +119,103 @@ def heartbeats(client, addresses):
             continue
         found[address] = (as_text(started_at), float(observed_at))
     return found
+
+
+class LostCalls:
+    """Finds the calls whose replica can no longer finish them, by the same rules for the
+    calls a Local Controller forwarded and the root calls the Global Controller checks.
+    Keeps, across passes, which replicas left routing_table:replicas and since when each
+    Redis has answered on every pass."""
+
+    def __init__(self):
+        # The calls' replicas that left the routing table for good, as of the last pass.
+        self.gone = set()
+        # The start time in each replica's heartbeat, by address, as of the last pass.
+        self.started_at = {}
+        # What the last pass judged replicas by: their heartbeats, and when one is stale.
+        self._heartbeats = {}
+        self._stale_before = 0
+        self._gone_from_routing = GoneFromRouting()
+        # By Redis (id of its RedisClient): since when it answered, on time.time().
+        self._reachable_since = {}
+
+    def redis_unreachable(self):
+        """Count every Redis as reachable only from the next `find` on, after a pass that
+        Redis failed: replicas could not report then either."""
+        self._reachable_since = {}
+
+    def find(self, main, clients, calls, interval, connected=()):
+        """Which of `calls` lost their replica, by call ID, each with why (why_lost).
+        `calls` has each call's replica address and the start time of the process that
+        took it, None when that is unknown or none has yet. The routing table is in
+        `main`, a RedisClient; the heartbeats, sent every `interval` seconds, are in
+        `clients`, and those of the replicas at `connected` are read too. A replica with
+        no heartbeat there is judged by the routing table alone. Raises when `main` does
+        not answer."""
+        reachable_before, self._reachable_since = self._reachable_since, {}
+        published = main.hgetall(ROUTING_REPLICAS_KEY)
+        now = time.time()
+        if not published:
+            # Empty means unpublished (writers list every agent): fail nothing.
+            calls, connected = {}, ()
+        known = {
+            address
+            for addresses in published.values()
+            for address in json.loads(addresses)
+        }
+        addresses = {address for address, _ in calls.values()}
+        watched = addresses.union(connected)
+        reachable = {id(main): reachable_before.get(id(main), now)}
+        # Each address's newest heartbeat, and since when the Redis it is in answered.
+        newest = {}
+        reachable_since = dict.fromkeys(addresses, reachable[id(main)])
+        for client in clients if watched else ():
+            try:
+                found = heartbeats(client.client, watched)
+            except Exception as e:
+                if client is main:
+                    raise
+                logger.warning("Could not read replica heartbeats: %s", e)
+                continue
+            since = reachable[id(client)] = reachable_before.get(id(client), now)
+            for address, heartbeat in found.items():
+                if address not in newest or heartbeat[1] > newest[address][1]:
+                    newest[address] = heartbeat
+                    reachable_since[address] = since
+        self._reachable_since = reachable
+        self.started_at = {
+            address: started_at for address, (started_at, _) in newest.items()
+        }
+        self.gone = self._gone_from_routing.update(
+            addresses - known,
+            {address: observed_at for address, (_, observed_at) in newest.items()},
+            reachable_since,
+            interval,
+        )
+        # Time its Redis was down doesn't count: no replica could report then.
+        self._heartbeats = {
+            address: (started_at, max(observed_at, reachable_since[address]))
+            for address, (started_at, observed_at) in newest.items()
+        }
+        self._stale_before = now - HEARTBEAT_MISSED_LIMIT * interval
+        lost = {
+            call_id: self._why_lost(address, taken_started_at)
+            for call_id, (address, taken_started_at) in calls.items()
+        }
+        return {call_id: why for call_id, why in lost.items() if why is not None}
+
+    def _why_lost(self, address, taken_started_at):
+        return why_lost(
+            address in self.gone,
+            taken_started_at,
+            self._heartbeats.get(address, (None, None)),
+            self._stale_before,
+        )
+
+    def restarted(self, address):
+        """Whether the replica at `address`, which the last pass found lost for a call,
+        only restarted: its new process is up and can take the call again."""
+        return self._why_lost(address, None) is None
 
 
 def take_waiting_questions(main, request_id):

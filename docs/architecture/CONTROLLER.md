@@ -275,10 +275,10 @@ moves to another node. Agents wait it out, then reconnect. The settings are in
   is out. The failure goes to a caller on another replica over gRPC even if Redis never
   takes it. A Redis error in the bookkeeping after a call (metrics, final numbers) is
   logged and never stops the caller from getting the outcome.
-- **Heartbeats after an outage.** No replica can report while Redis is down. A replica
-  judges another's heartbeat only from when it reached Redis again. The reconciler counts
-  a heartbeat as stale once it has stayed stale for 3 poll intervals by its own clock.
-  See [Health and liveness](RECONCILER.md#health-and-liveness).
+- **Heartbeats after an outage.** No replica can report while Redis is down or full. A
+  replica judges another's heartbeat only from when it reached Redis again. The
+  reconciler counts a heartbeat as stale once it has stayed stale for 3 poll intervals by
+  its own clock. See [Health and liveness](RECONCILER.md#health-and-liveness).
 
 ## Redis memory
 
@@ -775,10 +775,10 @@ the most a question may wait. A workflow sets these in the `limits:` of its
   open request's root call (`controller/lost_root_calls.py`). It ends the request with
   `ReplicaRemovedError` when that replica left `routing_table:replicas` for good,
   restarted, or missed 6 heartbeats while its Redis was reachable. These are the same
-  rules as for a forwarded call (`controller/utils/request_end.py`). The error reads
-  `<agent>.<method> stopped before it finished: <why>.` As for a timeout, the failure
-  goes straight into the main Redis with `request_ended`, and the request's waiting
-  questions fail.
+  rules as for a forwarded call (`LostCalls` in `controller/utils/request_end.py`). The
+  error reads `<agent>.<method> stopped before it finished: <why>.` As for a timeout,
+  the failure goes straight into the main Redis with `request_ended`, and the request's
+  waiting questions fail.
 - When the workflow sets `max_reruns`, a lost call runs again instead, until it has run
   `max_reruns` more times. See [Running a call again](#running-a-call-again).
 - A call that waits on another call's result (a Future argument, or a Future a root
@@ -826,7 +826,7 @@ of failing it.
     call as `taken_by` and `taken_started_at` (`_note_taken`). The Local Controller
     follows the call there as it does a call it forwarded, and adds itself to the
     call's consumers. While that replica is up, the call is not run again. When its
-    check finds that replica lost (`request_end.why_lost`), the call runs again when it
+    check finds that replica lost (`request_end.LostCalls`), the call runs again when it
     may, or fails. A call no replica took yet is sent.
 - **Count of runs.** The send carries the call's `reruns`, and the replica that takes
   it records them. So a drain that times out on any machine knows whether the call may
