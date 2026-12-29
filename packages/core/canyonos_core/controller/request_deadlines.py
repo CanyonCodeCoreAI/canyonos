@@ -174,7 +174,7 @@ def check_open_requests(main, clients, end_request):
         if not root_id or agent is None:
             gone.append(request_id)
             continue
-        if str(failed) == "1" or result is not None:
+        if request_end.call_ended(result, failed):
             gone.append(request_id)
             continue
         clock = {as_text(k): as_text(v) for k, v in replies[3 * index + 2].items()}

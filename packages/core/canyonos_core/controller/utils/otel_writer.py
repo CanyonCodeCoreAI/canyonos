@@ -15,6 +15,7 @@ from canyonos_core.controller.utils import (
     otel_collector,
     postgres_writer,
     replica_output,
+    request_end,
 )
 from canyonos_core.controller.utils.log_entry import (
     ENTRY_FIELD,
@@ -154,7 +155,9 @@ def _span_row(raw, hourly_costs, workflow_group_id):
         "gen_ai.usage.output_tokens": output_token_count,
         "token_count": token_count,
         "error_count": int(raw.get("error_count") or 0),
-        "status_code": "ERROR" if int(raw.get("failed") or 0) else "UNSET",
+        "status_code": "ERROR"
+        if request_end.call_failed(raw.get("failed"))
+        else "UNSET",
         "server_cost": server_cost,
         "token_cost": token_cost,
         "gen_ai.usage.cost": server_cost + token_cost,

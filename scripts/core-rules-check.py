@@ -3,10 +3,11 @@
 
 """Fail when core writes a metric nothing stores, sends a user to the wrong config file,
 names a provider outside the providers package, has a function nothing uses, sends a call
-that can wait forever, times a wait with a clock that can jump, decides that a replica
-is lost anywhere but in request_end.py, writes a failed call's record by hand, decides on
-its own whether a lost call runs again, or parses a workflow's file or tests that a path is
-inside a folder without the shared helper. Run by `bun run check`."""
+that can wait forever, times a wait with a clock that can jump, reads a call's `failed`
+field by hand, decides that a replica is lost anywhere but in request_end.py, writes a
+failed call's record by hand, decides on its own whether a lost call runs again, or parses
+a workflow's file or tests that a path is inside a folder without the shared helper. Run by
+`bun run check`."""
 
 import ast
 import re
@@ -31,6 +32,11 @@ HELPERS = {"ast.parse": "parse_file", "commonpath": "is_inside"}
 # Parses the bytes the import system has already read.
 PARSES_READ_BYTES = (CORE / "controller/lazy_values.py", "compile_source")
 REQUEST_END = CORE / "controller/utils/request_end.py"
+# Reads a message that just arrived, not a call's record.
+ARRIVED = (
+    CORE / "controller/local_controller_frontend.py",
+    "int(bool(data.get('failed', 0)))",
+)
 FAILURE_BUILDER = "failure_record"
 # What a lost replica is judged by.
 LOST_CALL_RULES = {
@@ -250,6 +256,31 @@ def check_clock(trees):
                         )
 
 
+def check_failed_reads(trees):
+    for path, tree in trees.items():
+        shared = {
+            id(node)
+            for function in functions(tree)
+            if (path, function.name) == (REQUEST_END, "call_failed")
+            for node in ast.walk(function)
+        }
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.Compare, ast.Call)) or id(node) in shared:
+                continue
+            code = ast.unparse(node)
+            if isinstance(node, ast.Compare):
+                by_hand = "'1'" in code
+            else:
+                by_hand = ast.unparse(node.func) == "int"
+            if by_hand and re.search(r"\bfailed\b", code) and (path, code) != ARRIVED:
+                fail(
+                    path,
+                    node.lineno,
+                    f"`{code}` reads a call's failed field by hand: use call_failed or "
+                    f"call_ended from {REQUEST_END.name}",
+                )
+
+
 def check_workflow_files(trees):
     for path, tree in trees.items():
         if path == WORKFLOW_FILES:
@@ -401,6 +432,7 @@ check_provider_names(core)
 check_unused(core)
 check_timeouts(core)
 check_clock(core)
+check_failed_reads(core)
 check_workflow_files(core | parsed(SHARED))
 check_lost_calls(core)
 check_failure_records(core)

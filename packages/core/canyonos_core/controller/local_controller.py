@@ -1645,7 +1645,7 @@ class LocalController(object):
         root = self.main_redis.hgetall(
             f"future:{self.main_redis.get(f'request:{request_id}:future')}"
         )
-        if root.get("result") or str(root.get("failed")) == "1":
+        if request_end.call_ended(root.get("result"), root.get("failed")):
             self._fail_waiting_questions(request_id)
 
     def _note_root_taken(self, future_id, request_id):
@@ -1694,7 +1694,7 @@ class LocalController(object):
         request_id = data.get("request_id")
         key = f"future:{future_id}"
         record = self.redis.hgetall(key)
-        if record.get("result") is not None or str(record.get("failed")) == "1":
+        if request_end.call_ended(record.get("result"), record.get("failed")):
             # Finished meanwhile: its caller reads the outcome.
             return True
         address = record.get(request_end.TAKEN_BY_FIELD)
@@ -2541,7 +2541,7 @@ class LocalController(object):
             {
                 "future_id": future_id,
                 "request_id": request_id or "",
-                "failed": int(bool(failed)),
+                "failed": failed,
                 "error": str(error_message or ""),
             }
         )

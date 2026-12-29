@@ -33,6 +33,7 @@ try:
     from canyonos_core.controller.utils.request_end import (
         TAKEN_BY_FIELD,
         TAKEN_STARTED_AT_FIELD,
+        call_failed,
     )
 except ImportError:
     from redis_client import (
@@ -43,7 +44,7 @@ except ImportError:
         impatient,
         write_unless_locked,
     )
-    from canyonos_request_end import TAKEN_BY_FIELD, TAKEN_STARTED_AT_FIELD
+    from canyonos_request_end import TAKEN_BY_FIELD, TAKEN_STARTED_AT_FIELD, call_failed
 
 if TYPE_CHECKING:
     from canyonos_core.controller.governance import Refusal
@@ -61,7 +62,7 @@ def _already_holds(redis, future_id, result, failed):
     result, or a failure for a failure."""
     record = redis.hgetall(f"future:{future_id}") or {}
     if failed:
-        return str(record.get("failed")) == "1"
+        return call_failed(record.get("failed"))
     return result is not None and record.get("result") == result
 
 

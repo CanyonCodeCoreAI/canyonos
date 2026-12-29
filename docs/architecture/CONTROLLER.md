@@ -962,7 +962,7 @@ All paths are under `packages/core/canyonos_core/`.
 | `controller/future.py`                    | `Future` and its results                                                 |
 | `controller/request_deadlines.py`         | The Global Controller's check of each open request's [time limits](#time-limits) |
 | `controller/lost_root_calls.py`           | The Global Controller's check of the replica that took each open request's root call |
-| `controller/utils/request_end.py`         | The shared rules for a lost call and for closing a request's questions   |
+| `controller/utils/request_end.py`         | The shared rules for whether a call has ended, for a lost call and for closing a request's questions |
 | `controller/utils/human_input.py`         | `ask_human` and `review`, the agent side of [a question](#answering-a-question) |
 | `endpoint/__init__.py`                    | The `endpoint:` Redis keys and the route record's builder                |
 | `controller/lazy_values.py`               | The rewrite that lets agent code skip `.value()`                         |

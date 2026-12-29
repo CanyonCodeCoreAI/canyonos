@@ -1,10 +1,11 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""How a call ends before it finishes, the same way wherever it is checked: a failed call
-is recorded with `failure_record`, a lost one (`LostCalls`) runs again (`may_run_again`) or
-fails with REPLICA_REMOVED_ERROR and `stopped_message`, and an ended request's waiting
-questions are closed (`take_waiting_questions`)."""
+"""Whether a call has ended (`call_ended`), and how one ends before it finishes, the same
+way wherever it is checked: a failed call is recorded with `failure_record`, a lost one
+(`LostCalls`) runs again (`may_run_again`) or fails with REPLICA_REMOVED_ERROR and
+`stopped_message`, and an ended request's waiting questions are closed
+(`take_waiting_questions`)."""
 
 import json
 import logging
@@ -26,6 +27,17 @@ QUESTION_NOT_ANSWERED = "Request finished before the question was answered"
 # A root call's taker: the replica's address and its process's start time.
 TAKEN_BY_FIELD = "taken_by"
 TAKEN_STARTED_AT_FIELD = "taken_started_at"
+
+
+def call_failed(failed):
+    """Whether a call failed, given the `failed` field of its record in Redis."""
+    return str(failed) == "1"
+
+
+def call_ended(result, failed):
+    """Whether a call has ended, given the `result` and `failed` fields of its record in
+    Redis. An empty result counts, since a call has none until it succeeds."""
+    return result is not None or call_failed(failed)
 
 
 def failure_record(error, error_name, finished_at=None):

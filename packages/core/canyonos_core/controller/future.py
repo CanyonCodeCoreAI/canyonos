@@ -197,7 +197,7 @@ def wait_for_result(
                 # With a deadline, each read is tried once; the loop waits an outage out.
                 with impatient() if deadline is not None else nullcontext():
                     error = redis_client.hget(key, "error")
-                    failed = str(redis_client.hget(key, "failed")) == "1"
+                    failed = request_end.call_failed(redis_client.hget(key, "failed"))
                     if failed and not error:
                         # The error may land just after the failed flag.
                         error = redis_client.hget(key, "error")
@@ -508,7 +508,7 @@ class Future(object):
         outcome once finished; send it again when still open
         (LocalController._follow_running_call), or when it failed only for a lost replica
         and may run again (request_end.may_run_again)."""
-        failed = str(record.get("failed")) == "1"
+        failed = request_end.call_failed(record.get("failed"))
         lost = failed and record.get("error_name") in LOST_REPLICA_ERRORS
         if record.get("result") is not None or (failed and not lost):
             logger.info(
@@ -711,8 +711,7 @@ class Future(object):
                 self.request_id,
                 ("HSET", f"future:{self.parent}", f"waited:{self.id}", self.waited_at),
             )
-        failed = self.redis.hget(self._key(), "failed")
-        if str(failed) == "1":
+        if request_end.call_failed(self.redis.hget(self._key(), "failed")):
             raise AgentCallError(
                 self.redis.hget(self._key(), "error") or "Unknown error"
             )
