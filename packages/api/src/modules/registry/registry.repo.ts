@@ -94,8 +94,7 @@ const workflow_taken = (workflow_id: string) =>
   conflict(
     'registry.workflow_taken',
     `Workflow ${workflow_id} is in another workflow group: the key that opens that workflow ` +
-      'group, or the deploy key, moves it',
-    { retryable: false }
+      'group, or the deploy key, moves it'
   );
 
 export const registry_repo = {

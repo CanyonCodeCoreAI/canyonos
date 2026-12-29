@@ -30,13 +30,11 @@ export interface AppErrorExtra {
 
 export interface AppErrorOptions {
   cause?: unknown;
-  retryable?: boolean;
   meta?: Record<string, unknown>;
   extra?: AppErrorExtra;
 }
 
 export class AppError extends Error {
-  readonly retryable: boolean;
   readonly meta?: Record<string, unknown>;
   readonly extra?: AppErrorExtra;
   constructor(
@@ -47,7 +45,6 @@ export class AppError extends Error {
   ) {
     super(message, { cause: options?.cause });
     this.name = 'AppError';
-    this.retryable = options?.retryable ?? true;
     this.meta = options?.meta;
     this.extra = options?.extra;
   }
@@ -97,19 +94,6 @@ export function early_refusal(
   name_scheme(set);
   return { ...error.toResponse(), request_id: current_request()?.request_id };
 }
-
-export const wrapError = (
-  error: unknown,
-  defaultCode = 'internal_error',
-  defaultMessage = 'Unexpected error'
-): AppError => {
-  if (error instanceof AppError) return error;
-  const message = error instanceof Error ? error.message : defaultMessage;
-  return internalError(defaultCode, message);
-};
-
-export const isNonRetryableError = (error: unknown): error is AppError =>
-  error instanceof AppError && !error.retryable;
 
 /** The AppError an error a library throws answers as, or null when it does not know it. */
 export type ErrorTranslation = (error: unknown) => AppError | null;

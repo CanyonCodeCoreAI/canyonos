@@ -138,7 +138,6 @@ export async function ingest_trace_export(
   } catch (error) {
     throw badRequest('telemetry.invalid_payload', 'The OTLP trace export could not be decoded.', {
       cause: error,
-      retryable: false,
     });
   }
 
@@ -228,7 +227,6 @@ export async function ingest_metric_export(
   } catch (error) {
     throw badRequest('telemetry.invalid_payload', 'The OTLP metric export could not be decoded.', {
       cause: error,
-      retryable: false,
     });
   }
 
@@ -332,7 +330,6 @@ export async function ingest_logs_export(
   } catch (error) {
     throw badRequest('telemetry.invalid_payload', 'The OTLP logs export could not be decoded.', {
       cause: error,
-      retryable: false,
     });
   }
 

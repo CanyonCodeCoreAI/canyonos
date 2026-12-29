@@ -197,10 +197,13 @@ async function refuse_when_redis_is_full(redis: RedisClient, call: WorkflowCall)
   );
 }
 
-/** A size in megabytes as a person reads it, rounded up to a tenth, as core's
- * governance.size_text: a size just over a limit does not read as the limit. */
-const size_text = (size_bytes: number): string =>
-  `${(Math.ceil((size_bytes * 10) / (1024 * 1024)) / 10).toFixed(1).replace(/\.0$/, '')} MB`;
+/** A size as a person reads it, to a tenth of its unit, as core's governance.size_text. With a
+ * limit `rounded` by Math.floor, a size over it always reads larger. */
+const size_text = (size_bytes: number, rounded = Math.ceil): string => {
+  if (size_bytes < 1024) return `${size_bytes} B`;
+  const [unit, unit_bytes] = size_bytes < 1024 ** 2 ? ['KB', 1024] : ['MB', 1024 ** 2];
+  return `${rounded((size_bytes * 10) / unit_bytes) / 10} ${unit}`;
+};
 
 /** Gives each of the request's keys the expiry core's write_unless_locked gives the keys it
  * writes, so none lives forever. Sent together, so the client pipelines them in one round trip. */
@@ -226,7 +229,7 @@ async function refuse_input(
   const workflow = call.agent.split('.')[0]!;
   const reason =
     `The input is ${size_text(size_bytes)}. ` +
-    `Workflow ${workflow} accepts at most ${size_text(limit_bytes)}.`;
+    `Workflow ${workflow} accepts at most ${size_text(limit_bytes, Math.floor)}.`;
   const now = epoch_ns();
   await hset(redis, future_key(future_id), {
     id: future_id,
@@ -511,8 +514,7 @@ export async function answer_question(
       'requests.not_waiting',
       question_id === undefined
         ? `Request ${request_id} is not waiting for input`
-        : `Question ${question_id} of request ${request_id} is not waiting for an answer`,
-      { retryable: false }
+        : `Question ${question_id} of request ${request_id} is not waiting for an answer`
     );
   }
   let taken: TakenQuestion = first;

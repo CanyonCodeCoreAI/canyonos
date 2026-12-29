@@ -495,6 +495,29 @@ describe('Redis memory stays bounded', () => {
     const small = await submit(workflow_id, { query: 'hi' });
     expect(small).toMatch(/^[0-9a-f]{32}$/);
   });
+
+  test.each([
+    [10_486, 20 * 1024, '20 KB', '10.2 KB'],
+    [10_486, 10_487, '10.3 KB', '10.2 KB'],
+    [105, 150, '150 B', '105 B'],
+    [1_625_293, 1_625_294, '1.6 MB', '1.5 MB'],
+  ])(
+    'a limit of %i bytes refuses an input of %i with sizes that differ',
+    async (limit_bytes, size_bytes, size, limit) => {
+      const { workflow_id } = await running_workflow();
+      await with_test_redis((redis) => redis.hset(MAX_INPUT_BYTES_KEY, 'app', String(limit_bytes)));
+      const input_of = (query: string) => JSON.stringify({ query, _context: {} });
+      const query = 'x'.repeat(size_bytes - input_of('').length);
+
+      const response = await post_json(`/${workflow_id}`, { query }, keyed);
+
+      expect(response.status).toBe(413);
+      expect(await response.json()).toMatchObject({
+        error: `The input is ${size}. Workflow app accepts at most ${limit}.`,
+        error_name: 'InputTooLarge',
+      });
+    }
+  );
 });
 
 describe('POST .../requests/<request_id>/answers', () => {

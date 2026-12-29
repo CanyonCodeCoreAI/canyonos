@@ -205,7 +205,6 @@ function throw_upload_refusal(reply: CoreReply): void {
   if (!refusal.success) return;
   const { error, code, findings, warnings } = refusal.data;
   throw badRequest(`workflow_groups.${code}`, error, {
-    retryable: false,
     extra: code === 'workflow_invalid' ? { findings, warnings } : undefined,
   });
 }

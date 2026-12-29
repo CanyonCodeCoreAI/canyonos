@@ -5,9 +5,10 @@
 running time, even when its call still waits in line on the replica, but time spent
 waiting on a person does not count; a question stops waiting after the workflow's max
 question time, and with none set, after its max waiting time; an input over the max
-input size is refused and recorded without the input; every key a request writes expires
-on its own; and a request's outcome leaves Redis an hour after cleanup. A max question
-time that is no positive number, or over the max waiting time, is refused.
+input size is refused, with both sizes, and recorded without the input; every key a
+request writes expires on its own; and a request's outcome leaves Redis an hour after
+cleanup. A max question time that is no positive number, or over the max waiting time,
+is refused.
 
 The short running and question times come from the workflow's own policy.yaml
 (`limits:`), the setting a workflow uses in production, so no environment override is
@@ -49,8 +50,10 @@ SLOW_SECONDS = 30
 MAX_QUESTION_SECONDS = 30
 # A max waiting time under the hour a question waits by default.
 MAX_WAITING_SECONDS = 45
-# The default max input size, which this workflow does not change.
+# The default max input size, which this workflow's own policy.yaml does not change.
 MAX_INPUT_BYTES = 20 * 1024 * 1024
+# A max input size of 10,486 bytes, which reads as 10.2 KB.
+SMALL_MAX_INPUT_MB = 0.01
 # A day: the most any key a request writes lives (redis_client.REQUEST_KEY_TTL_SECONDS).
 KEY_TTL_SECONDS = 24 * 3600
 # An hour: how long a request's outcome stays in Redis after cleanup.
@@ -377,13 +380,9 @@ def test_a_bad_max_question_time_is_refused(recorder, limits_deploy, limits, exp
         assert f"limits.max_question_seconds {expected}" in error, refused.stdout
 
 
-def test_an_input_over_the_max_input_size_is_refused_and_recorded(
-    recorder, limits_deploy
-):
-    store = limits_deploy.store
-    endpoint = limits_deploy.endpoint
-    query = "x" * (MAX_INPUT_BYTES + 1024)
-    call = http(
+def _send(recorder, endpoint, query):
+    """POST `query` to the workflow as its first argument, unchecked."""
+    return http(
         recorder,
         "POST",
         f"{endpoint.url}/{endpoint.route}",
@@ -392,6 +391,14 @@ def test_an_input_over_the_max_input_size_is_refused_and_recorded(
         timeout=120,
         check=False,
     )
+
+
+def test_an_input_over_the_max_input_size_is_refused_and_recorded(
+    recorder, limits_deploy
+):
+    store = limits_deploy.store
+    endpoint = limits_deploy.endpoint
+    call = _send(recorder, endpoint, "x" * (MAX_INPUT_BYTES + 1024))
     assert call.code == 413, call.output[-500:]
     refusal = call.json()
     request_id = refusal["request_id"]
@@ -415,3 +422,22 @@ def test_an_input_over_the_max_input_size_is_refused_and_recorded(
     # A small input still runs.
     small = submit(recorder, endpoint, "small")
     assert finished(recorder, endpoint, small, timeout=120)["status"] == "done"
+
+
+def test_a_small_max_input_size_reads_apart_from_the_input(recorder, limits_deploy):
+    """The CanyonOS API refuses the first input. The second is under the limit as the API
+    writes it, with each number as `1e-7`, and over it as the Local Controller does, with
+    `1e-07`, so the Local Controller refuses it."""
+    endpoint = limits_deploy.endpoint
+    accepts = f"Workflow {endpoint.agent.split('.')[0]} accepts at most 10.2 KB."
+    limits = {"max_input_mb": SMALL_MAX_INPUT_MB}
+    with _synced_with(recorder, limits_deploy, limits) as synced:
+        assert synced.json()["ok"] is True, synced.stdout
+        by_api = _send(recorder, endpoint, "x" * 20 * 1024)
+        by_replica = _send(recorder, endpoint, [1e-7] * 2000)
+    assert by_api.code == 413, by_api.output
+    assert by_api.json()["error"] == f"The input is 20.1 KB. {accepts}", by_api.output
+    assert by_replica.code == 403, by_replica.output
+    assert by_replica.json()["error"] == (
+        f"InputTooLarge: The input is 11.8 KB. {accepts}"
+    ), by_replica.output

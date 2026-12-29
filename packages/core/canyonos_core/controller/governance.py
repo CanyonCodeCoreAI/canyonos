@@ -7,6 +7,7 @@ and the `governance:config` edited through the CanyonOS API."""
 
 import json
 import logging
+import math
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -124,12 +125,13 @@ def max_reruns(redis, agent_name):
     return workflow_limit(redis, MAX_RERUNS_KEY, agent_name.split(".", 1)[0], 0)
 
 
-def size_text(size_bytes):
-    """A size in megabytes as a person reads it, rounded up to a tenth: `20 MB`,
-    `20.1 MB`."""
-    tenths = -(-size_bytes * 10 // (1024 * 1024))
-    megabytes = f"{tenths / 10:.1f}".rstrip("0").rstrip(".")
-    return f"{megabytes} MB"
+def size_text(size_bytes, rounded=math.ceil):
+    """A size as a person reads it, to a tenth of its unit: `20.1 MB`, `10.2 KB`,
+    `105 B`. With a limit `rounded` by math.floor, a size over it always reads larger."""
+    if size_bytes < 1024:
+        return f"{size_bytes} B"
+    unit, unit_bytes = ("KB", 1024) if size_bytes < 1024**2 else ("MB", 1024**2)
+    return f"{rounded(size_bytes * 10 / unit_bytes) / 10:g} {unit}"
 
 
 def duration_text(seconds):
@@ -158,7 +160,7 @@ def input_refusal(redis, agent, args):
     return Refusal(
         INPUT_TOO_LARGE,
         f"The input is {size_text(size_bytes)}. Workflow {workflow} accepts at most "
-        f"{size_text(limit)}.",
+        f"{size_text(limit, math.floor)}.",
     )
 
 
