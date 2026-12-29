@@ -898,11 +898,12 @@ def main():
             GATEWAY_PYTHON,
             "-c",
             "import json, os, redis; from canyonos_core.llm_gateway import pricing; "
+            "from canyonos_shared.redis_keys import LLM_PRICES_KEY; "
             "from redis_client import connection_options; "
             "r = redis.Redis(host=os.environ['CANYONOS_REDIS_HOST'], "
             "port=int(os.environ['CANYONOS_REDIS_PORT']), decode_responses=True, "
             "**connection_options()); "
-            "published = json.loads(r.get(pricing.LLM_PRICES_KEY) or '{}'); "
+            "published = json.loads(r.get(LLM_PRICES_KEY) or '{}'); "
             "prefixes = set(pricing.LLM_HOSTS.values()); "
             "key = next(k for k in published if k.split('/', 1)[0] in prefixes); "
             "pricing.load_published_prices(r); "

@@ -11,9 +11,9 @@ from typing import Optional
 
 from canyonos_shared.values import is_number
 
-log = logging.getLogger("llm_gateway")
+from canyonos_shared.redis_keys import LLMS_CONFIG_KEY
 
-LLMS_CONFIG_KEY = "llms:config"
+log = logging.getLogger("llm_gateway")
 
 GEO_PREFIXES = ("us-gov.", "us.", "eu.", "apac.", "jp.", "au.", "ca.", "global.")
 ARN_RESOURCE_MARKERS = ("foundation-model/", "inference-profile/")

@@ -3,11 +3,11 @@
 
 """Fail when core writes a metric nothing stores, sends a user to the wrong config file,
 names a provider outside the providers package, has a function nothing uses, sends a call
-that can wait forever, times a wait with a clock that can jump, reads a call's `failed`
-field by hand, decides that a replica is lost anywhere but in request_end.py, writes a
-failed call's record by hand, decides on its own whether a lost call runs again, or parses
-a workflow's file or tests that a path is inside a folder without the shared helper. Run by
-`bun run check`."""
+that can wait forever, times a wait with a clock that can jump, types a Redis key in two
+files, reads a call's `failed` field by hand, decides that a replica is lost anywhere but in
+request_end.py, writes a failed call's record by hand, decides on its own whether a lost
+call runs again, or parses a workflow's file or tests that a path is inside a folder without
+the shared helper. Run by `bun run check`."""
 
 import ast
 import re
@@ -60,6 +60,8 @@ RERUN_DECISIONS = {
 METRIC = re.compile(r"canyonos\.(agent|machine|redis)\.[a-z_.]+")
 # These name the replica a record came from.
 ATTRIBUTES = {"canyonos.agent.name", "canyonos.agent.port"}
+# Words of two letters or more, and `{}` for each value, joined by colons.
+REDIS_KEY = re.compile(r"[a-z_]{2,}(:([a-z_]{2,}|\{\}))+")
 # Where a function's name counts as a use of it.
 CODE = "*.py *.ts *.tsx *.go *.sh *.yml *.yaml *.toml *.json *Dockerfile*".split()
 # Python, its import system, ast visitors, http.server and mitmproxy call these by name.
@@ -256,6 +258,24 @@ def check_clock(trees):
                         )
 
 
+def check_redis_keys(trees):
+    lines_by_key = {}
+    for path, tree in trees.items():
+        for node, text in strings(tree):
+            if REDIS_KEY.fullmatch(text):
+                lines_by_key.setdefault(text, {}).setdefault(path, node.lineno)
+    for key, lines in lines_by_key.items():
+        (path, line), *others = lines.items()
+        if others:
+            places = ", ".join(f"{other}:{at}" for other, at in others)
+            fail(
+                path,
+                line,
+                f"the Redis key {key} is typed in {places} too: name it once, in "
+                "canyonos_shared/redis_keys.py, and import it",
+            )
+
+
 def check_failed_reads(trees):
     for path, tree in trees.items():
         shared = {
@@ -432,6 +452,7 @@ check_provider_names(core)
 check_unused(core)
 check_timeouts(core)
 check_clock(core)
+check_redis_keys(core | parsed(SHARED))
 check_failed_reads(core)
 check_workflow_files(core | parsed(SHARED))
 check_lost_calls(core)

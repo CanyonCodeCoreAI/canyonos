@@ -16,7 +16,16 @@ from canyonos_core.controller.utils.redis_client import (
     REQUEST_KEY_TTL_SECONDS,
     request_clock_key,
 )
-from canyonos_core.llm_gateway.budget import REQUEST_KEYS as BUDGET_KEYS
+from canyonos_core.llm_gateway import budget
+from canyonos_shared.redis_keys import (
+    affinity_key,
+    future_key,
+    future_keys,
+    request_context_key,
+    request_futures_key,
+    request_root_key,
+    request_waiting_key,
+)
 from canyonos_shared.values import as_text
 
 logger = logging.getLogger(__name__)
@@ -52,27 +61,17 @@ def _is_live(question, now_ms):
 def request_keys(client, request_id):
     """Every key of `request_id` in one machine's Redis, as cleanup deletes them."""
     future_ids = [
-        as_text(fid) for fid in client.smembers(f"request:{request_id}:futures")
+        as_text(fid) for fid in client.smembers(request_futures_key(request_id))
     ]
     return [
-        f"request:{request_id}:futures",
-        f"request:{request_id}:future",
-        f"request:{request_id}:context",
-        f"request:{request_id}:waiting",
+        request_futures_key(request_id),
+        request_root_key(request_id),
+        request_context_key(request_id),
+        request_waiting_key(request_id),
         request_clock_key(request_id),
-        *(f"request:{request_id}:{part}" for part in BUDGET_KEYS),
-        f"affinity:{request_id}",
-        *(
-            key
-            for fid in future_ids
-            for key in (
-                f"future:{fid}",
-                f"future:{fid}:children",
-                f"future:{fid}:consumers",
-                f"future:{fid}:model",
-                f"future:{fid}:logs",
-            )
-        ),
+        *budget.request_keys(request_id),
+        affinity_key(request_id),
+        *(key for future_id in future_ids for key in future_keys(future_id)),
     ]
 
 
@@ -144,15 +143,15 @@ def check_open_requests(main, clients, end_request):
     requests = [(as_text(member), int(score)) for member, score in opened]
     pipe = main.client.pipeline(transaction=False)
     for request_id, _ in requests:
-        pipe.get(f"request:{request_id}:future")
-        pipe.lrange(f"request:{request_id}:waiting", 0, -1)
+        pipe.get(request_root_key(request_id))
+        pipe.lrange(request_waiting_key(request_id), 0, -1)
         pipe.hgetall(request_clock_key(request_id))
     replies = pipe.execute()
     pipe = main.client.pipeline(transaction=False)
     for index in range(len(requests)):
         root_id = as_text(replies[3 * index])
         pipe.hmget(
-            f"future:{root_id or ''}",
+            future_key(root_id or ""),
             "failed",
             "result",
             "service",

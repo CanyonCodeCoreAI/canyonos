@@ -8,7 +8,19 @@ import logging
 
 import redis
 
-from canyonos_core.llm_gateway.budget import REQUEST_KEYS as BUDGET_KEYS
+from canyonos_core.llm_gateway import budget
+from canyonos_shared.redis_keys import (
+    affinity_key,
+    future_key,
+    future_keys,
+    request_context_key,
+    request_futures_key,
+    request_locked_key,
+    request_result_key,
+    request_root_key,
+    request_waiting_key,
+    telemetry_delivered_key,
+)
 
 try:
     from canyonos_core.controller.utils.redis_client import (
@@ -28,7 +40,8 @@ RESULT_TTL_SECONDS = 3600
 RESULT_MAX_BYTES = 1024 * 1024
 # The root future's fields its request keeps in request:<request_id>:result.
 OUTCOME_FIELDS = ("result", "failed", "error", "error_message", "agent")
-# Cleans up one request atomically, as cleanup_requests says; KEYS from _script_keys.
+# Cleans up one request atomically, as cleanup_requests says; KEYS from _script_keys,
+# and ROOT_KEY and FUTURE_KEYS filled in below with a Lua variable as the ID.
 _CLEANUP_SCRIPT = """
 if redis.call('EXISTS', KEYS[7]) == 0 or redis.call('PTTL', KEYS[1]) >= 0 then
     return false
@@ -37,7 +50,7 @@ redis.call('SET', KEYS[2], 1, 'EX', ARGV[1])
 local root_id = redis.call('GET', KEYS[6])
 if root_id then
     local fields = {unpack(ARGV, 5)}
-    local values = redis.call('HMGET', 'future:' .. root_id, unpack(fields))
+    local values = redis.call('HMGET', ROOT_KEY, unpack(fields))
     local outcome = {}
     for i, field in ipairs(fields) do
         if values[i] then
@@ -59,14 +72,18 @@ end
 redis.call('ZREM', KEYS[4], ARGV[4])
 local future_ids = redis.call('SMEMBERS', KEYS[5])
 for _, future_id in ipairs(future_ids) do
-    local key = 'future:' .. future_id
-    redis.call(
-        'DEL', key, key .. ':children', key .. ':consumers', key .. ':logs', key .. ':model'
-    )
+    redis.call('DEL', FUTURE_KEYS)
 end
 redis.call('DEL', KEYS[1], unpack(KEYS, 5))
 return #future_ids
 """
+for _name, _keys in (
+    ("ROOT_KEY", [future_key("' .. root_id .. '")]),
+    ("FUTURE_KEYS", future_keys("' .. future_id .. '")),
+):
+    _CLEANUP_SCRIPT = _CLEANUP_SCRIPT.replace(
+        _name, ", ".join(f"'{key}'" for key in _keys)
+    )
 # Registered once; each call runs it on the pipeline it is given.
 _cleanup = redis.Redis().register_script(_CLEANUP_SCRIPT)
 
@@ -75,17 +92,17 @@ def _script_keys(request_id):
     """The cleanup script's KEYS for `request_id`, in its order."""
     return [
         f"request:{request_id}:cleanup_lock",
-        f"request:{request_id}:locked",
-        f"request:{request_id}:result",
+        request_locked_key(request_id),
+        request_result_key(request_id),
         OPEN_REQUESTS_KEY,
-        f"request:{request_id}:futures",
-        f"request:{request_id}:future",
-        f"telemetry:delivered:{request_id}",
-        f"request:{request_id}:context",
-        f"request:{request_id}:waiting",
-        f"affinity:{request_id}",
+        request_futures_key(request_id),
+        request_root_key(request_id),
+        telemetry_delivered_key(request_id),
+        request_context_key(request_id),
+        request_waiting_key(request_id),
+        affinity_key(request_id),
         request_clock_key(request_id),
-        *(f"request:{request_id}:{part}" for part in BUDGET_KEYS),
+        *budget.request_keys(request_id),
     ]
 
 

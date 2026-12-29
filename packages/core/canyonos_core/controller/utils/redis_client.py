@@ -17,6 +17,7 @@ from redis.backoff import ExponentialWithJitterBackoff, NoBackoff
 from redis.credentials import CredentialProvider
 from redis.retry import Retry
 
+from canyonos_shared.redis_keys import request_locked_key
 from canyonos_shared.redis_users import PASSWORD_ENV, PASSWORD_FILE_ENV, USERNAME_ENV
 from canyonos_shared.values import as_text
 
@@ -518,7 +519,7 @@ def write_unless_locked(
         if rest and isinstance(rest[0], dict):
             rest = list(chain.from_iterable(rest[0].items()))
         args += [len(rest) + 2, name, key, *rest]
-    lock = f"request:{request_id}:locked"
+    lock = request_locked_key(request_id)
     once = [once_key] if once_key else []
     if unless_ended:
         reply = call_function(

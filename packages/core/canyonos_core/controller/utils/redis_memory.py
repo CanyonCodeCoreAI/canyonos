@@ -11,6 +11,14 @@ import time
 import redis
 
 from canyonos_core.controller.utils import redis_users
+from canyonos_shared.redis_keys import (
+    future_key,
+    future_logs_key,
+    future_model_key,
+    request_result_key,
+    request_waiting_key,
+    telemetry_delivered_key,
+)
 from canyonos_shared.values import as_text
 
 logger = logging.getLogger(__name__)
@@ -71,10 +79,6 @@ return math.max(size, 1)
 _drop_field = redis.Redis().register_script(_DROP_FIELD_SCRIPT)
 _publish_fields = redis.Redis().register_script(_PUBLISH_SCRIPT)
 _drop_model_responses = redis.Redis().register_script(_DROP_MODEL_RESPONSES_SCRIPT)
-
-
-def _waiting_key(request_id):
-    return f"request:{request_id}:waiting"
 
 
 class RedisMemoryGuard:
@@ -284,12 +288,12 @@ class RedisMemoryGuard:
 
     def _drop_results(self):
         """Step 1: each cleaned-up request's result. Yields (count, bytes) per batch."""
-        for keys in self._scan("request:*:result"):
+        for keys in self._scan(request_result_key("*")):
             pipe = self._client.pipeline(transaction=False)
             for key in keys:
                 request_id = key.split(":")[1]
                 _drop_field(
-                    keys=[key, _waiting_key(request_id)],
+                    keys=[key, request_waiting_key(request_id)],
                     args=["result", ""],
                     client=pipe,
                 )
@@ -300,7 +304,7 @@ class RedisMemoryGuard:
         """Batches of (future key, request id) of finished calls whose `field` holds at
         least `min_bytes` (with `counted`, as a number) and whose span is stored in the
         CanyonOS API's database (stored_futures) or whose request is delivered."""
-        for keys in self._scan("future:*"):
+        for keys in self._scan(future_key("*")):
             # A call's hash, not its `:children` or `:consumers`.
             keys = [key for key in keys if key.count(":") == 1]
             pipe = self._client.pipeline(transaction=False)
@@ -322,7 +326,7 @@ class RedisMemoryGuard:
             stored = self.stored_futures() if self.stored_futures else set()
             pipe = self._client.pipeline(transaction=False)
             for _, request_id in candidates:
-                pipe.exists(f"telemetry:delivered:{request_id}")
+                pipe.exists(telemetry_delivered_key(request_id))
             delivered = pipe.execute()
             yield [
                 (key, request_id)
@@ -338,7 +342,7 @@ class RedisMemoryGuard:
             pipe = self._client.pipeline(transaction=False)
             for key, request_id in calls:
                 _drop_field(
-                    keys=[key, _waiting_key(request_id)],
+                    keys=[key, request_waiting_key(request_id)],
                     args=["args", "finished_at"],
                     client=pipe,
                 )
@@ -362,8 +366,8 @@ class RedisMemoryGuard:
         """Trim call `key`'s log stream to its newest LOG_LINES_PER_CALL entries and
         update its `logs_bytes` and `logs_dropped`, unless its request waits on a person
         or the call changes meanwhile. Returns (lines, bytes) dropped."""
-        waiting_key = _waiting_key(request_id)
-        stream = f"{key}:logs"
+        waiting_key = request_waiting_key(request_id)
+        stream = future_logs_key(key.split(":")[1])
         with self._client.pipeline(transaction=True) as pipe:
             try:
                 pipe.watch(key, stream, waiting_key)
@@ -390,7 +394,7 @@ class RedisMemoryGuard:
         """Step 4: the model responses calls keep for a run after their replica is lost
         (llm_gateway/replay.py), unless their request waits on a person. Yields (count,
         bytes) per batch."""
-        for keys in self._scan("future:*:model"):
+        for keys in self._scan(future_model_key("*")):
             pipe = self._client.pipeline(transaction=False)
             for key in keys:
                 pipe.hget(key, "request_id")
@@ -398,7 +402,7 @@ class RedisMemoryGuard:
             pipe = self._client.pipeline(transaction=False)
             for key, request_id in zip(keys, request_ids):
                 _drop_model_responses(
-                    keys=[key, _waiting_key(request_id or "")], client=pipe
+                    keys=[key, request_waiting_key(request_id or "")], client=pipe
                 )
             sizes = [int(size or 0) for size in pipe.execute()]
             yield sum(1 for size in sizes if size), sum(sizes)

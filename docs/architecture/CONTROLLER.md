@@ -883,7 +883,8 @@ written, and `CANYONOS_LAZY_VALUES=0` in an agent's environment turns it off for
 
 The keys another component or a contributor needs. The Reconciler's are in
 [Redis schema](RECONCILER.md#redis-schema). The `future:` fields are in
-`controller/FUTURE_SCHEMA.md`.
+`controller/FUTURE_SCHEMA.md`. A key that two or more core files use is named in
+`canyonos_shared/redis_keys.py`.
 
 | Key                                                               | What it holds                                                   | Lifetime                                           |
 | ----------------------------------------------------------------- | --------------------------------------------------------------- | -------------------------------------------------- |

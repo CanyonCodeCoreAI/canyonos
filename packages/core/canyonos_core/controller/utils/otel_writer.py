@@ -21,10 +21,16 @@ from canyonos_core.controller.utils.log_entry import (
     ENTRY_FIELD,
     LOGS_BYTES_FIELD,
     build_log_entry,
-    log_stream_key,
     sequence,
 )
 from canyonos_core.llm_gateway import pricing
+from canyonos_shared.redis_keys import (
+    future_key,
+    future_logs_key,
+    replica_hourly_cost_key,
+    request_futures_key,
+    telemetry_delivered_key,
+)
 from canyonos_shared.values import as_text
 
 
@@ -191,7 +197,7 @@ def _stream_entries(redis_client, rows, log_cursors=None):
     pipe = redis_client.client.pipeline(transaction=False)
     for future_id in future_ids:
         after = log_cursors.get(future_id) if log_cursors is not None else None
-        pipe.xrange(log_stream_key(future_id), f"({after}" if after else "-", "+")
+        pipe.xrange(future_logs_key(future_id), f"({after}" if after else "-", "+")
     entries_by_future, read_to = {}, {}
     for future_id, stream in zip(future_ids, pipe.execute()):
         entries = []
@@ -392,7 +398,7 @@ def _pull_telemetry(redis_client, finished=None):
     what is still in Redis."""
     rows = []
     present = set()
-    for key in redis_client.scan_keys("future:*"):
+    for key in redis_client.scan_keys(future_key("*")):
         if key.count(":") != 1:
             # Not a call's record: its `:children`, `:consumers`, `:logs` or `:model`.
             continue
@@ -416,7 +422,7 @@ def _read_futures(redis_client, future_ids):
     """Rows for exactly these futures, from one Redis (missing ones skipped), in one
     round trip."""
     future_ids = list(future_ids)
-    hashes = redis_client.hashes(f"future:{future_id}" for future_id in future_ids)
+    hashes = redis_client.hashes(future_key(future_id) for future_id in future_ids)
     rows = []
     for future_id, data in zip(future_ids, hashes):
         if data:
@@ -433,7 +439,7 @@ def _hourly_costs(redis_client, replica_ids):
         return {}
     try:
         costs = redis_client.mget(
-            [f"agent:{replica_id}:hourly_cost" for replica_id in replica_ids]
+            [replica_hourly_cost_key(replica_id) for replica_id in replica_ids]
         )
     except Exception as e:
         _log_cost_failure("Server cost", e)
@@ -518,7 +524,7 @@ def deliver_completed_requests(
 
     def futures_of(requests):
         requests = list(requests)
-        names = [f"request:{request_id}:futures" for request_id in requests]
+        names = [request_futures_key(request_id) for request_id in requests]
         expected = {request_id: set() for request_id in requests}
         futures_by_machine = _on_each_machine(
             redis_clients, lambda client: client.sets(names)
@@ -531,7 +537,7 @@ def deliver_completed_requests(
     # Marked earlier: delivered already, so only whether its futures are gone matters.
     ordered_request_ids = list(request_ids)
     markers = [
-        f"telemetry:delivered:{request_id}" for request_id in ordered_request_ids
+        telemetry_delivered_key(request_id) for request_id in ordered_request_ids
     ]
     marked = set()
     for values in _on_each_machine(redis_clients, lambda client: client.mget(markers)):
@@ -602,7 +608,7 @@ def deliver_completed_requests(
         pipe = redis_client.client.pipeline(transaction=False)
         for request_id in delivered:
             pipe.set(
-                f"telemetry:delivered:{request_id}",
+                telemetry_delivered_key(request_id),
                 "1",
                 ex=DELIVERED_MARKER_TTL_SECONDS,
             )

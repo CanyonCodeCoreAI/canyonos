@@ -11,8 +11,21 @@ import os
 import secrets
 from contextlib import contextmanager
 
+from canyonos_core.controller.governance import (
+    CONFIG_KEY as GOVERNANCE_CONFIG_KEY,
+    POLICY_RULES_KEY,
+    SPEND_KEY as GOVERNANCE_SPEND_KEY,
+)
 from canyonos_core.controller.utils.env_file import values_env_file_args
 from canyonos_core.controller.utils.redis_client import PASSWORD_ENV, USERNAME_ENV
+from canyonos_shared.endpoint import IDENTITY_KEY
+from canyonos_shared.redis_keys import (
+    LLMS_CONFIG_KEY,
+    LLM_PRICES_KEY,
+    ON_MAX_COST_KEY,
+    PROMPTS_CONFIG_KEY,
+    ROUTER_URLS_KEY,
+)
 from canyonos_shared.redis_users import (
     AGENT,
     CONTROLLER,
@@ -43,16 +56,16 @@ AGENT_WRITE_KEYS = (
 AGENT_READ_KEYS = (
     "routing_table:*",
     "controller:*:draining",
-    "controller:identity",
-    "policy:rules",
-    "governance:config",
-    "governance:spend",
-    "budget:on_max_cost",
+    IDENTITY_KEY,
+    POLICY_RULES_KEY,
+    GOVERNANCE_CONFIG_KEY,
+    GOVERNANCE_SPEND_KEY,
+    ON_MAX_COST_KEY,
     "limits:*",
-    "llms:config",
-    "llm_prices:models",
-    "prompts:config",
-    "router:urls",
+    LLMS_CONFIG_KEY,
+    LLM_PRICES_KEY,
+    PROMPTS_CONFIG_KEY,
+    ROUTER_URLS_KEY,
 )
 # Agents run only redis_client.FUNCTION_LIBRARY's functions, no script of their own.
 _AGENT_COMMANDS = (*_COMMANDS, "-@scripting", "+fcall", "+fcall_ro")

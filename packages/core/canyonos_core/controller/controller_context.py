@@ -11,6 +11,7 @@ import shlex
 import subprocess
 
 from canyonos_shared.config_env import load_dotenv, read_dotenv, resolve_env_file
+from canyonos_shared.redis_keys import agent_replicas_key, replica_record_key
 from canyonos_core.controller.utils.config_specs import read_config_specs
 from canyonos_core.controller.utils.redis_client import RedisClient, hide_password
 from canyonos_core.reconciler import providers
@@ -101,10 +102,10 @@ def list_replicas(redis_client, agent_name=None, include_launching=False):
     """Replica records straight from Redis; with `include_launching`, a launch that has
     not finished too."""
     if agent_name:
-        replica_ids = sorted(redis_client.smembers(f"agent:{agent_name}:instances"))
-        keys = [f"agent_instance:{replica_id}" for replica_id in replica_ids]
+        replica_ids = sorted(redis_client.smembers(agent_replicas_key(agent_name)))
+        keys = [replica_record_key(replica_id) for replica_id in replica_ids]
     else:
-        keys = sorted(redis_client.scan_keys("agent_instance:*"))
+        keys = sorted(redis_client.scan_keys(replica_record_key("*")))
 
     # An unfinished launch's record has no address: only the final write adds it.
     field = "replica_id" if include_launching else "address"

@@ -51,6 +51,12 @@ from canyonos_shared.failure_codes import (
     REPLICA_REMOVED_ERROR,
     SEND_FAILED,
 )
+from canyonos_shared.redis_keys import (
+    COMPLETED_REQUESTS_KEY,
+    future_key,
+    request_futures_key,
+    request_locked_key,
+)
 from canyonos_shared.redis_address import default_redis_host, default_redis_port
 from canyonos_shared.routing import is_stateful
 
@@ -180,7 +186,7 @@ def wait_for_result(
     """Wait for a future's result in Redis and return it. Raises AgentCallError once it
     failed or cleanup locked `request_id` with no result, and TimeoutError after `timeout`
     seconds; with `running_time`, time spent waiting on a person does not count."""
-    key = f"future:{future_id}"
+    key = future_key(future_id)
     # Registered before the first read, so a value written in between still wakes it.
     arrived = threading.Event()
     with _result_waiters_lock:
@@ -208,7 +214,7 @@ def wait_for_result(
                         not error
                         and not failed
                         and result is None
-                        and redis_client.client.exists(f"request:{request_id}:locked")
+                        and redis_client.client.exists(request_locked_key(request_id))
                     )
                 if error or failed:
                     raise AgentCallError(error or "Unknown error")
@@ -577,8 +583,8 @@ class Future(object):
             claimed = write_unless_locked(
                 self.redis.client,
                 self.request_id,
-                ("SADD", f"request:{self.request_id}:futures", future_id),
-                ("HSETNX", f"future:{future_id}", "id", future_id),
+                ("SADD", request_futures_key(self.request_id), future_id),
+                ("HSETNX", future_key(future_id), "id", future_id),
             )
             if claimed is None:
                 raise AgentCallError(
@@ -588,7 +594,7 @@ class Future(object):
             if int(claimed) == 1:
                 return future_id, None
             if run:
-                record = self.redis.hgetall(f"future:{future_id}")
+                record = self.redis.hgetall(future_key(future_id))
                 # The ID comes from the arguments: the same agent and method mean the same call.
                 if (record.get("service"), record.get("method")) == (
                     self.agent_name,
@@ -611,7 +617,7 @@ class Future(object):
         claimed = write_unless_locked(
             self.redis.client,
             self.request_id,
-            ("HSETNX", f"future:{future_id}", f"run:{run}", 1),
+            ("HSETNX", future_key(future_id), f"run:{run}", 1),
         )
         if claimed is None:
             raise AgentCallError(
@@ -628,7 +634,7 @@ class Future(object):
         if fields is not None:
             commands = [("HSET", self._key(), {**fields, "created_at": time.time_ns()})]
             if self.request_id:
-                commands.append(("SADD", f"request:{self.request_id}:futures", self.id))
+                commands.append(("SADD", request_futures_key(self.request_id), self.id))
             if (
                 write_unless_locked(self.redis.client, self.request_id, *commands)
                 is None
@@ -675,7 +681,7 @@ class Future(object):
                 write_unless_locked(
                     self.redis.client,
                     self.request_id,
-                    ("HSET", f"future:{self.id}", failure),
+                    ("HSET", future_key(self.id), failure),
                     # The future is new, so this is its only log.
                     *log_commands(
                         self.id, build_failure_entry(message, error_name=SEND_FAILED)
@@ -683,7 +689,7 @@ class Future(object):
                 )
                 # A root call that was never sent still needs its request cleaned up.
                 if self.request_id and not self.parent:
-                    self.redis.sadd("request:completed", self.request_id)
+                    self.redis.sadd(COMPLETED_REQUESTS_KEY, self.request_id)
             except Exception as record_error:  # noqa: BLE001
                 logger.error(
                     "Failed to record submission failure for future %s: %s",
@@ -699,7 +705,7 @@ class Future(object):
             self.refusal = reply.get("refused")
 
     def _key(self):
-        return f"future:{self.id}"
+        return future_key(self.id)
 
     def value(self, timeout=None, running_time=False):
         """Block until the result is in or `timeout` passes (see wait_for_result). The
@@ -709,7 +715,7 @@ class Future(object):
             write_unless_locked(
                 self.redis.client,
                 self.request_id,
-                ("HSET", f"future:{self.parent}", f"waited:{self.id}", self.waited_at),
+                ("HSET", future_key(self.parent), f"waited:{self.id}", self.waited_at),
             )
         if request_end.call_failed(self.redis.hget(self._key(), "failed")):
             raise AgentCallError(

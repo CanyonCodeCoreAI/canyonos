@@ -22,6 +22,7 @@ try:
 except ImportError:
     import canyonos_governance as governance
 from canyonos_shared.endpoint import IDENTITY_KEY
+from canyonos_shared.redis_keys import ROUTER_URLS_KEY
 
 log = logging.getLogger("llm_gateway")
 
@@ -37,8 +38,6 @@ BYTES_PER_TOKEN = 4
 # None until the first successful load, so no model is switched before the rules are known.
 rules: Optional[governance.Rules] = None
 
-# Each workflow's `router:` and workflow group, as JSON by workflow name.
-ROUTER_URLS_KEY = "router:urls"
 # Each workflow's router by workflow name; a workflow without one sends its calls as is.
 router_urls: dict = {}
 

@@ -9,10 +9,11 @@ import os
 import re
 from urllib.parse import urlsplit
 
+from canyonos_shared.redis_keys import LLM_PRICES_KEY
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_PRICES_PATH = os.path.join(os.path.dirname(__file__), "llm_prices.json")
-LLM_PRICES_KEY = "llm_prices:models"
 # Each Azure OpenAI resource has its own host ending in this, so Azure is listed by it.
 AZURE_OPENAI_HOSTS = ".openai.azure.com"
 # The one host whose calls take a `provider` field, naming who may serve the model.

@@ -9,13 +9,13 @@ import json
 import logging
 from typing import TYPE_CHECKING
 
+from canyonos_shared.redis_keys import PROMPTS_CONFIG_KEY
+
 if TYPE_CHECKING:
     # Type only: the providers import this module through hooks and budget.
     from canyonos_core.llm_gateway.providers.base import Provider
 
 log = logging.getLogger("llm_gateway")
-
-PROMPTS_CONFIG_KEY = "prompts:config"
 
 _current_by_name: dict = {}
 

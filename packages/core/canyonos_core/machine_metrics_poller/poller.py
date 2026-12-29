@@ -21,6 +21,7 @@ except ImportError:
 
 import psutil
 
+from canyonos_shared.redis_keys import machine_metrics_key
 from canyonos_shared.redis_address import default_redis_host, default_redis_port
 
 logger = logging.getLogger("machine_metrics")
@@ -197,7 +198,7 @@ def _metrics_key_from_env():
     if metrics_key:
         return metrics_key
     host = os.environ.get("CANYONOS_AGENT_HOST", "localhost")
-    return f"machine:{host}:metrics"
+    return machine_metrics_key(host)
 
 
 def main():

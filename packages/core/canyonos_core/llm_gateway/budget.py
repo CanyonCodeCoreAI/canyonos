@@ -14,6 +14,11 @@ from urllib.parse import urlsplit
 import redis
 
 from canyonos_core.llm_gateway import pricing, routing
+from canyonos_shared.redis_keys import (
+    ON_MAX_COST_KEY,
+    request_cost_key,
+    request_locked_key,
+)
 
 try:
     from canyonos_core.controller.utils.redis_client import (
@@ -26,22 +31,38 @@ except ImportError:
 
 # Each workflow's default max cost of a request, in USD, by workflow name.
 MAX_COST_PER_REQUEST_KEY = "budget:max_cost_per_request"
-# Each workflow's action when a request reaches its max cost, as JSON by workflow name.
-ON_MAX_COST_KEY = "budget:on_max_cost"
 # The model to send the call on instead, because its request reached its max cost.
 MAX_COST_MODEL_HEADER = "x-canyonos-max-cost-model"
 # Id of the call's reservation in its request's budget, freed when the call ends.
 RESERVATION_HEADER = "x-canyonos-reservation"
-# The parts of a request's budget, each at request:<id>:<part>, which expire with its futures.
-REQUEST_KEYS = ("max_cost", "cost", "reserved", "switched_to", "spend_approved")
 # The output tokens a call's worst case counts when nothing else bounds them.
 MAX_OUTPUT_TOKENS = 100_000
 # How long an unsettled call's reservation holds the budget; above the 600 s read timeout.
 RESERVATION_SECONDS = 900
 # One empty file `<request_id>.<call_id>` per reservation the gateway holds.
 OPEN_RESERVATIONS_DIR = "/tmp/canyonos-gateway/reservations"
-# The keys redis_client's reserve_budget function reads, in its keys order.
-_RESERVE_KEYS = ("max_cost", "cost", "reserved", "switched_to", "locked")
+
+
+def request_keys(request_id):
+    """Every key of a request's budget, which expire with its futures."""
+    return [
+        f"request:{request_id}:max_cost",
+        request_cost_key(request_id),
+        f"request:{request_id}:reserved",
+        f"request:{request_id}:switched_to",
+        f"request:{request_id}:spend_approved",
+    ]
+
+
+def _reserve_keys(request_id):
+    """The keys redis_client's reserve_budget function reads, in its keys order."""
+    return [
+        f"request:{request_id}:max_cost",
+        request_cost_key(request_id),
+        f"request:{request_id}:reserved",
+        f"request:{request_id}:switched_to",
+        request_locked_key(request_id),
+    ]
 
 
 class Check(NamedTuple):
@@ -97,11 +118,10 @@ class Budget:
             if priced
             else 0.0
         )
-        keys = [f"request:{request_id}:{part}" for part in _RESERVE_KEYS]
         reply = call_function(
             self.redis,
             "reserve_budget",
-            keys,
+            _reserve_keys(request_id),
             [worst_case, call_id, RESERVATION_SECONDS],
         )
         # [] when the call fits, [model] when the request switched, [None, max_cost, cost] when it doesn't fit.
@@ -117,11 +137,10 @@ class Budget:
         """Raise the request's max cost to what it has spent and reserved, plus
         `worst_case` and `raise_by`, unless it is already higher, and reserve `worst_case`
         under `call_id`."""
-        keys = [f"request:{request_id}:{part}" for part in _RESERVE_KEYS]
         call_function(
             self.redis,
             "reserve_budget",
-            keys,
+            _reserve_keys(request_id),
             [worst_case, call_id, RESERVATION_SECONDS, raise_by],
         )
 
@@ -161,7 +180,7 @@ class Budget:
         return write_unless_locked(
             self.redis,
             request_id,
-            ("INCRBYFLOAT", f"request:{request_id}:cost", cost),
+            ("INCRBYFLOAT", request_cost_key(request_id), cost),
             ("HDEL", f"request:{request_id}:reserved", call_id),
             once_key=once_key,
         )

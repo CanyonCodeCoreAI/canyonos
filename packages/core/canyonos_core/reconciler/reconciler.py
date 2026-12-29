@@ -33,6 +33,11 @@ from canyonos_core.reconciler.redis_rotation import RedisPasswordRotation
 from canyonos_core.reconciler.replica_provisioner import ReplicaProvisioner
 from canyonos_core.reconciler.replicas import DRAIN_TIMEOUT_SECONDS
 from canyonos_core.reconciler.routing import publish_up_agents
+from canyonos_shared.redis_keys import (
+    controller_metrics_key,
+    controller_status_key,
+    replica_record_key,
+)
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -363,7 +368,7 @@ class Reconciler(object):
             # A machine goes only once every replica on it, unfinished launches too, is gone.
             occupied = {
                 self.context.redis.hget(key, "machine")
-                for key in self.context.redis.scan_keys("agent_instance:*")
+                for key in self.context.redis.scan_keys(replica_record_key("*"))
             }
             self.machine_provisioner.terminate(launch_ids, keep=occupied)
         except Exception as e:  # noqa: BLE001
@@ -436,7 +441,7 @@ class Reconciler(object):
         heartbeat is old until its replica writes the next one."""
         machine_redis = self.context.machine_redis_for_replica(replica)
         # The agent writes this key from its own env, under its address.
-        key = f"controller:{replica['address']}:metrics"
+        key = controller_metrics_key(replica["address"])
         try:
             metrics = machine_redis.hgetall(key)
         except Exception as e:
@@ -488,7 +493,7 @@ class Reconciler(object):
         """Whether the replica's heartbeat says it is draining, whoever started the drain:
         this reconciler, or the replica itself on SIGTERM. False if it can't be read."""
         machine_redis = self.context.machine_redis_for_replica(replica)
-        key = f"controller:{replica['address']}:metrics"
+        key = controller_metrics_key(replica["address"])
         try:
             return machine_redis.hget(key, "canyonos.agent.draining") == "1"
         except Exception as e:  # noqa: BLE001
@@ -499,7 +504,7 @@ class Reconciler(object):
         """The status the replica reports, or None if it can't be read."""
         machine_redis = self.context.machine_redis_for_replica(replica)
         try:
-            return machine_redis.get(f"controller:{replica['address']}:status")
+            return machine_redis.get(controller_status_key(replica["address"]))
         except Exception as e:
             logger.warning("Failed to read the status of %s: %s", replica["address"], e)
             return None

@@ -33,8 +33,9 @@ from pathlib import Path
 import pytest
 import redis
 import yaml
-from canyonos_core.llm_gateway.budget import MAX_COST_PER_REQUEST_KEY, ON_MAX_COST_KEY
+from canyonos_core.llm_gateway.budget import MAX_COST_PER_REQUEST_KEY
 from canyonos_core.llm_gateway.routing import REFRESH_SECONDS as GATEWAY_REFRESH
+from canyonos_shared.redis_keys import ON_MAX_COST_KEY
 
 from ..conftest import secrets_of
 from ..harness import (

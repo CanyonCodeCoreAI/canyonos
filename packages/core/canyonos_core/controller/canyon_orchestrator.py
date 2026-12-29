@@ -42,6 +42,11 @@ from canyonos_core.reconciler.providers.shared_utils.resource_limits import (
     resource_limit_args,
 )
 from canyonos_shared.port_utils import is_port_conflict
+from canyonos_shared.redis_keys import (
+    machine_metrics_key,
+    machine_record_key,
+    replica_record_key,
+)
 from canyonos_shared.redis_address import default_redis_port
 
 logger = logging.getLogger(__name__)
@@ -178,8 +183,8 @@ class CanyonOrchestrator:
             try:
                 # Unfinished launches too; machines go only once every replica has.
                 remaining = self.gc.redis.scan_keys(
-                    "agent_instance:*"
-                ) + self.gc.redis.scan_keys("machine_record:*")
+                    replica_record_key("*")
+                ) + self.gc.redis.scan_keys(machine_record_key("*"))
             except Exception as e:
                 logger.warning("Failed to read records while stopping: %s", e)
                 return False
@@ -605,7 +610,7 @@ class VenvOrchestrator(CanyonOrchestrator):
         self._adopt_local_redis(redis_container_name("localhost"), port)
         collector = MachineMetricsPoller(
             self.gc.redis,
-            replicas.machine_metrics_key("localhost"),
+            machine_metrics_key("localhost"),
             self.gc.config.get("poll_interval", 5),
         )
         threading.Thread(target=collector.run, daemon=True).start()

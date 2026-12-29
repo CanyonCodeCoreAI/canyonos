@@ -11,6 +11,7 @@ import json
 import logging
 import time
 
+from canyonos_shared.redis_keys import controller_metrics_key, request_waiting_key
 from canyonos_shared.routing import ROUTING_REPLICAS_KEY
 from canyonos_shared.values import as_text
 
@@ -124,7 +125,7 @@ def heartbeats(client, addresses):
     addresses = sorted(addresses)
     pipe = client.pipeline(transaction=False)
     for address in addresses:
-        pipe.hmget(f"controller:{address}:metrics", "started_at", "observed_at")
+        pipe.hmget(controller_metrics_key(address), "started_at", "observed_at")
     found = {}
     for address, (started_at, observed_at) in zip(addresses, pipe.execute()):
         if started_at is None or observed_at is None:
@@ -234,7 +235,7 @@ def take_waiting_questions(main, request_id):
     """Take every question `request_id` still waits on off its list in `main`, the main
     Redis, and yield each as (future_id, address of the replica that asked it, or None).
     Each pop is sent once, so a lost reply never takes a question twice."""
-    while (raw := main.rpop(f"request:{request_id}:waiting")) is not None:
+    while (raw := main.rpop(request_waiting_key(request_id))) is not None:
         try:
             entry = json.loads(raw)
         except (TypeError, ValueError):

@@ -55,11 +55,9 @@ from canyonos_core.deploy_progress import (
     WORKFLOW_UP,
 )
 from canyonos_core.llm_gateway import llms, pricing
-from canyonos_core.llm_gateway.budget import MAX_COST_PER_REQUEST_KEY, ON_MAX_COST_KEY
-from canyonos_core.llm_gateway.routing import ROUTER_URLS_KEY
+from canyonos_core.llm_gateway.budget import MAX_COST_PER_REQUEST_KEY
 from canyonos_core.reconciler import state
 from canyonos_core.reconciler.replicas import (
-    machine_metrics_key,
     start_local_metrics_collector,
 )
 from canyonos_core.controller.utils.config_specs import write_config_specs
@@ -70,6 +68,24 @@ from canyonos_core.workspace_upload import (
 )
 from canyonos_shared.config_env import expand_env_value
 from canyonos_core.controller.utils.process_supervisor import ProcessSupervisor
+from canyonos_shared.redis_keys import (
+    COMPLETED_REQUESTS_KEY,
+    LLMS_CONFIG_KEY,
+    LLM_PRICES_KEY,
+    ON_MAX_COST_KEY,
+    PROMPTS_CONFIG_KEY,
+    ROUTER_URLS_KEY,
+    SCALING_CONFIG_KEY,
+    controller_metrics_key,
+    controller_status_key,
+    future_consumers_key,
+    future_key,
+    future_logs_key,
+    machine_metrics_key,
+    machine_record_key,
+    request_futures_key,
+    telemetry_delivered_key,
+)
 from canyonos_shared.values import is_number
 from canyonos_core.controller.utils import request_end
 from canyonos_core.controller.utils.redis_client import (
@@ -212,7 +228,6 @@ def _merge_llm_entry(entries, name, entry, qualify, path, workflow_agents):
 class GlobalController(ControllerContext):
     """Daemon that publishes a workflow group's config and polls its replicas' health and metrics."""
 
-    POLICY_RULES_KEY = "policy:rules"
     # Redis keys of the config files last published, so a removed file's key is cleared.
     CONFIG_FILES_KEY = "config:files"
 
@@ -501,8 +516,10 @@ class GlobalController(ControllerContext):
         except ValueError as exc:
             raise RuntimeError(str(exc)) from exc
         payloads = {
-            "scaling:config": json.dumps({"workflows": scaling_policies}, default=str),
-            "llms:config": json.dumps(llm_entries, default=str),
+            SCALING_CONFIG_KEY: json.dumps(
+                {"workflows": scaling_policies}, default=str
+            ),
+            LLMS_CONFIG_KEY: json.dumps(llm_entries, default=str),
             ROUTER_URLS_KEY: json.dumps(router_urls),
         }
         live_prompts = None
@@ -522,8 +539,8 @@ class GlobalController(ControllerContext):
         rules_json = json.dumps(rules)
         prices_json = json.dumps(self.llm_prices)
         for redis_client in targets:
-            redis_client.set(self.POLICY_RULES_KEY, rules_json)
-            redis_client.set(pricing.LLM_PRICES_KEY, prices_json)
+            redis_client.set(governance.POLICY_RULES_KEY, rules_json)
+            redis_client.set(LLM_PRICES_KEY, prices_json)
             # A file removed since the last publish must not leave its old config behind.
             for stale in set(redis_client.smembers(self.CONFIG_FILES_KEY)) - set(
                 payloads
@@ -546,7 +563,7 @@ class GlobalController(ControllerContext):
         # Only an empty prompts:config: once the API has published, its prompts are kept.
         if live_prompts is not None:
             self.redis.set(
-                "prompts:config", json.dumps({"prompts": live_prompts}), nx=True
+                PROMPTS_CONFIG_KEY, json.dumps({"prompts": live_prompts}), nx=True
             )
         if governance_seed is not None:
             self._seed_governance(governance_seed)
@@ -701,7 +718,7 @@ class GlobalController(ControllerContext):
                 machine_redis_clients[id(machine_redis)] = machine_redis
                 # Unique per replica; local ones all share localhost and port 50051.
                 address = replica["address"]
-                status = machine_redis.get(f"controller:{address}:status")
+                status = machine_redis.get(controller_status_key(address))
                 if status == "healthy":
                     loading[replica["replica_id"]] = None
                     healthy[name] = healthy.get(name, 0) + 1
@@ -715,7 +732,7 @@ class GlobalController(ControllerContext):
                         # A toy replica loads its agents one by one, under a name of its own.
                         loading[replica["replica_id"]] = (
                             machine_redis.hget(
-                                f"controller:{address}:metrics", LOADING_AGENT_FIELD
+                                controller_metrics_key(address), LOADING_AGENT_FIELD
                             )
                             or name
                         )
@@ -864,7 +881,7 @@ class GlobalController(ControllerContext):
     def _sync_api_edits(self):
         """Copy CanyonOS API edits to prompts:config, max cost per request and
         on_max_cost from this Redis to the other machines' Redis."""
-        payload = self.redis.get("prompts:config")
+        payload = self.redis.get(PROMPTS_CONFIG_KEY)
         budgets = {
             key: self.redis.hgetall(key)
             for key in (MAX_COST_PER_REQUEST_KEY, ON_MAX_COST_KEY)
@@ -874,7 +891,7 @@ class GlobalController(ControllerContext):
             if redis_client is self.redis:
                 continue
             if payload is not None:
-                redis_client.set("prompts:config", payload)
+                redis_client.set(PROMPTS_CONFIG_KEY, payload)
             for key, values in budgets.items():
                 # One transaction, so no reader sees the hash between delete and refill.
                 pipe = redis_client.client.pipeline()
@@ -975,7 +992,7 @@ class GlobalController(ControllerContext):
         for this machine and every other one the reconciler started."""
         hosts = ["localhost"]
         try:
-            for key in self.redis.scan_keys("machine_record:*"):
+            for key in self.redis.scan_keys(machine_record_key("*")):
                 host = self.redis.hget(key, "private_host")
                 if host and not _is_local_host(host) and host not in hosts:
                     hosts.append(host)
@@ -1024,8 +1041,8 @@ class GlobalController(ControllerContext):
             return
 
         address = replica["address"]
-        status_key = f"controller:{address}:status"
-        metrics_key = f"controller:{address}:metrics"
+        status_key = controller_status_key(address)
+        metrics_key = controller_metrics_key(address)
 
         metrics = None
         try:
@@ -1371,7 +1388,7 @@ class GlobalController(ControllerContext):
         }
         try:
             written = write_unless_locked(
-                self.redis.client, request_id, ("HSET", f"future:{root_id}", failure)
+                self.redis.client, request_id, ("HSET", future_key(root_id), failure)
             )
         except Exception as e:
             logger.warning("Could not end request %s: %s", request_id, e)
@@ -1379,7 +1396,7 @@ class GlobalController(ControllerContext):
         if written is None:
             # Cleanup locked the request: it already finished.
             return False
-        self.redis.sadd("request:completed", request_id)
+        self.redis.sadd(COMPLETED_REQUESTS_KEY, request_id)
         for future_id, address in request_end.take_waiting_questions(
             self.redis, request_id
         ):
@@ -1387,7 +1404,7 @@ class GlobalController(ControllerContext):
             addresses = (
                 [address]
                 if address
-                else self.redis.smembers(f"future:{future_id}:consumers")
+                else self.redis.smembers(future_consumers_key(future_id))
             )
             for consumer in addresses:
                 if consumer in self._lost_addresses:
@@ -1470,23 +1487,23 @@ class GlobalController(ControllerContext):
                 )
                 for client in redis_clients:
                     for request_id in cleaned:
-                        client.set(f"telemetry:delivered:{request_id}", "1")
+                        client.set(telemetry_delivered_key(request_id), "1")
             return cleaned
         trimmed = self.__dict__.setdefault("_trimmed_requests", set())
         trimmed &= undelivered
         for request_id in overdue - trimmed:
             for client in redis_clients:
-                future_ids = list(client.smembers(f"request:{request_id}:futures"))
+                future_ids = list(client.smembers(request_futures_key(request_id)))
                 pipe = client.client.pipeline(transaction=False)
                 for fid in future_ids:
-                    pipe.hexists(f"future:{fid}", "finished_at")
+                    pipe.hexists(future_key(fid), "finished_at")
                 finished = pipe.execute()
                 pipe = client.client.pipeline(transaction=False)
                 # A call still running keeps its input and its live log buffer.
                 for fid, done in zip(future_ids, finished):
                     if done:
-                        pipe.hdel(f"future:{fid}", "args", "logs", "logs_bytes")
-                        pipe.delete(f"future:{fid}:logs")
+                        pipe.hdel(future_key(fid), "args", "logs", "logs_bytes")
+                        pipe.delete(future_logs_key(fid))
                 pipe.execute()
             trimmed.add(request_id)
             logger.warning(
@@ -1506,7 +1523,7 @@ class GlobalController(ControllerContext):
         completed_by_client = {}
         all_completed = set()
         for client in redis_clients:
-            completed = client.smembers("request:completed")
+            completed = client.smembers(COMPLETED_REQUESTS_KEY)
             if completed:
                 completed_by_client[client] = completed
                 all_completed.update(completed)
@@ -1524,7 +1541,7 @@ class GlobalController(ControllerContext):
         for client, completed in completed_by_client.items():
             to_remove = completed & gone
             if to_remove:
-                client.srem("request:completed", *to_remove)
+                client.srem(COMPLETED_REQUESTS_KEY, *to_remove)
         if gone:
             logger.info("Drained %d cleaned-up request(s)", len(gone))
         delivered |= self._clean_undelivered(

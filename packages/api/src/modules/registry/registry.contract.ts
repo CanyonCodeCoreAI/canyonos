@@ -9,17 +9,18 @@ import { parse_json } from '@core/json';
 // the API reads or writes, in one place. The Python side owns them:
 // packages/core/shared/canyonos_shared/endpoint.py (IDENTITY_KEY),
 // packages/core/canyonos_core/endpoint/__init__.py (ADDRESS_KEY, WEBHOOKS_KEY),
-// llm_gateway/budget.py (MAX_COST_PER_REQUEST_KEY, ON_MAX_COST_KEY),
+// llm_gateway/budget.py (MAX_COST_PER_REQUEST_KEY),
+// canyonos_shared/redis_keys.py (ON_MAX_COST_KEY, <file>:config but governance's,
+// agent:<name>:instances, agent_instance:<id>),
 // reconciler/state.py (LAUNCH_ERRORS_KEY, MACHINE_ERRORS_KEY, STOPPED_AGENTS_KEY, desired_key),
 // controller/utils/config_specs.py (agents:active, agent:<name>:spec),
-// controller/controller_context.py (list_replicas: agent:<name>:instances, agent_instance:<id>),
 // controller/utils/redis_client.py (replica_failures:<name>),
 // scaling/contract.py (agent:<name>:samples),
 // canyonos_shared/routing.py (ROUTING_UP_KEY, ROUTING_REPLICAS_KEY),
 // controller/governance.py (governance:config, governance:spend),
 // controller/local_controller.py (REQUEST_EVENTS_CHANNEL) and
-// llm_gateway/prompts.py, llm_gateway/llms.py (prompts:*, llms:config).
-// `bun run copied-values:check` checks the ones in canyonos_shared against them.
+// controller/global_controller.py (prompts:yaml).
+// `bun run copied-values:check` checks the constants in canyonos_shared against them.
 
 export const CONTROLLER_IDENTITY_KEY = 'controller:identity';
 /** The sha256 of the workflow group's API key, "" for none, as its Global Controller publishes

@@ -49,6 +49,12 @@ from canyonos_core.reconciler.providers.shared_utils.llm_gateway_env import (
 from canyonos_core.reconciler.providers.shared_utils.resource_limits import (
     resource_limit_args,
 )
+from canyonos_shared.redis_keys import (
+    controller_draining_key,
+    controller_metrics_key,
+    controller_status_key,
+    machine_metrics_key,
+)
 from canyonos_shared.redis_address import (
     DEFAULT_REDIS_PORT,
     REDIS_HOST_ENV,
@@ -354,11 +360,6 @@ def start_redis_process(redis_port):
     )
 
 
-def machine_metrics_key(host):
-    """The Redis hash a machine's metrics collector writes to, in that machine's Redis."""
-    return f"machine:{host}:metrics"
-
-
 def start_local_metrics_collector(controller):
     """Start this machine's metrics collector from the Global Controller's own image,
     reusing one already running, and return its container name, or None if it could not
@@ -489,9 +490,9 @@ def _clear_stale_status(machine_redis, host, address, container):
     """Delete the status, heartbeat and drain keys the container about to start will own."""
     try:
         machine_redis.delete(
-            f"controller:{address}:status",
-            f"controller:{address}:metrics",
-            f"controller:{address}:draining",
+            controller_status_key(address),
+            controller_metrics_key(address),
+            controller_draining_key(address),
         )
     except Exception as e:
         raise RuntimeError(

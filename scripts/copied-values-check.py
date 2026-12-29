@@ -15,8 +15,8 @@ a dict's keys stand for it beside one.
 How a name is found in each kind of file:
 
 - Python: a module-level `NAME = value`. The value may use the module's own earlier
-  names, in f-strings too, products such as `24 * 3600`, `|` between two sets, and
-  frozenset(), set(), tuple() or list().
+  names and those it imports from core or canyonos_shared, in f-strings too, products
+  such as `24 * 3600`, `|` between two sets, and frozenset(), set(), tuple() or list().
 - TypeScript: `const NAME = value;`, exported or not, with a number, a product of
   numbers, a string, or an array of them.
 - Go: `NAME = value` (a const, alone or in a block), with a number, a product of
@@ -99,6 +99,17 @@ PAIRS = [
      f"{API}/registry/registry.contract.ts", "ROUTING_REPLICAS_KEY"),
     (f"{SHARED}/routing.py", "ROUTING_ADDRESSES_KEY",
      f"{API}/runtime/runtime.contract.ts", "ROUTING_ADDRESSES_KEY"),
+    (f"{SHARED}/redis_keys.py", "COMPLETED_REQUESTS_KEY",
+     f"{API}/runtime/runtime.contract.ts", "COMPLETED_REQUESTS_KEY"),
+    *(
+        (f"{SHARED}/redis_keys.py", name, f"{API}/registry/registry.contract.ts", name)
+        for name in (
+            "LLMS_CONFIG_KEY",
+            "ON_MAX_COST_KEY",
+            "PROMPTS_CONFIG_KEY",
+            "SCALING_CONFIG_KEY",
+        )
+    ),
     (f"{CORE}/endpoint/__init__.py", "FINISHING_KEY",
      f"{API}/runtime/runtime.contract.ts", "FINISHING_KEY"),
     (f"{CORE}/controller/utils/otel_writer.py", "OUTPUT_SOURCE",
@@ -218,6 +229,7 @@ class Missing(Exception):
 # ---- Python ------------------------------------------------------------------------
 
 _COLLECTIONS = {"frozenset": frozenset, "set": set, "tuple": tuple, "list": list}
+_PACKAGES = {"canyonos_core": CORE, "canyonos_shared": SHARED}
 
 
 def _python_value(node, names):
@@ -260,8 +272,8 @@ def _python_value(node, names):
     raise ValueError(ast.unparse(node))
 
 
-def python_values(text):
-    names = {}
+def python_values(text, imported=()):
+    names = dict(imported)
     for statement in ast.parse(text).body:
         if isinstance(statement, ast.Assign):
             targets, value = statement.targets, statement.value
@@ -278,8 +290,24 @@ def python_values(text):
     return names
 
 
+def _imported_values(text):
+    """The values a module imports by name from core or canyonos_shared."""
+    names = {}
+    for statement in ast.parse(text).body:
+        if not isinstance(statement, ast.ImportFrom) or not statement.module:
+            continue
+        package, *parts = statement.module.split(".")
+        file = ROOT.joinpath(_PACKAGES.get(package, ""), *parts).with_suffix(".py")
+        if package in _PACKAGES and file.is_file():
+            values = python_values(file.read_text(encoding="utf-8"))
+            for alias in statement.names:
+                if alias.name in values:
+                    names[alias.asname or alias.name] = values[alias.name]
+    return names
+
+
 def python_value(text, name):
-    names = python_values(text)
+    names = python_values(text, _imported_values(text))
     if name not in names:
         raise Missing
     return names[name]

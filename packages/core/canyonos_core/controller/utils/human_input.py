@@ -26,6 +26,7 @@ except ImportError:
     from future import AgentCallError, Future
 from canyonos_shared.endpoint import PERSON_AGENT_NAME
 from canyonos_shared.failure_codes import REVIEW_REJECTED, REVIEW_TIMED_OUT
+from canyonos_shared.redis_keys import future_key
 
 logger = logging.getLogger(__name__)
 
@@ -253,7 +254,7 @@ def review(agent, method, arguments, reviewers, timeout_seconds):
             break
         except AgentCallError as e:
             raise ReviewRefused(
-                asked.redis.hget(f"future:{asked.id}", "error_name"), str(e)
+                asked.redis.hget(future_key(asked.id), "error_name"), str(e)
             ) from None
         except (KeyError, TypeError, ValueError) as e:
             logger.warning(

@@ -14,6 +14,8 @@ import logging
 import threading
 import time
 
+from canyonos_shared.redis_keys import future_model_key
+
 try:
     from canyonos_core.controller import governance
 except ImportError:
@@ -36,11 +38,6 @@ REQUEST_ID_FIELD = "request_id"
 BYTES_FIELD = "bytes"
 # Headers not kept: the replayed body is sent whole, and the server sets these again.
 _DROPPED_HEADERS = {"content-length", "transfer-encoding", "connection"}
-
-
-def responses_key(future_id):
-    """The hash that holds the model responses call `future_id` keeps."""
-    return f"future:{future_id}:model"
 
 
 class Replay:
@@ -92,7 +89,7 @@ class Replay:
     def kept(self, future_id, field):
         """The response kept in `field` as (status, headers, body), or None."""
         try:
-            raw = self._redis.hget(responses_key(future_id), field)
+            raw = self._redis.hget(future_model_key(future_id), field)
         except Exception as e:
             log.warning("Could not read a kept model response: %s", e)
             return None
@@ -123,7 +120,7 @@ class Replay:
                 "body": base64.b64encode(body).decode("ascii"),
             }
         )
-        key = responses_key(future_id)
+        key = future_model_key(future_id)
         try:
             limit = self._limit(
                 governance.MAX_INPUT_BYTES_KEY,

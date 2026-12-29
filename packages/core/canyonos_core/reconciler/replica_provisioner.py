@@ -40,6 +40,14 @@ from canyonos_shared.port_utils import (
     claimed_ports,
     is_port_free,
 )
+from canyonos_shared.redis_keys import (
+    agent_replicas_key,
+    controller_draining_key,
+    controller_metrics_key,
+    controller_status_key,
+    replica_hourly_cost_key,
+    replica_record_key,
+)
 
 PORT_CLAIM_LOCK_SECONDS = 10
 # How long a removed replica's hourly cost stays, for pricing the spans of calls it ran.
@@ -86,7 +94,7 @@ class ReplicaProvisioner(object):
             if only is not None and agent_name not in only:
                 continue
             counted = 0
-            for key in self.redis.scan_keys(f"agent_instance:{agent_name}-*"):
+            for key in self.redis.scan_keys(replica_record_key(f"{agent_name}-*")):
                 replica = self.redis.hgetall(key)
                 # The pattern also matches an agent whose name goes on after a "-".
                 if replica.get("agent_name") != agent_name:
@@ -125,7 +133,7 @@ class ReplicaProvisioner(object):
             wanted += [agent_spec] * (int(agent_spec.get("replicas", 1)) - counted)
 
         used = {}
-        for key in self.redis.scan_keys("agent_instance:*"):
+        for key in self.redis.scan_keys(replica_record_key("*")):
             record = self.redis.hgetall(key)
             if record.get("machine"):
                 cpu, memory, count = used.get(record["machine"], (0.0, 0, 0))
@@ -152,7 +160,7 @@ class ReplicaProvisioner(object):
                 "memory": int(resources.get("memory") or DEFAULT_MEMORY_MB),
             }
             # Skipped, not launched over a live replica; the next pass draws a new ID.
-            if self.redis.hgetall(f"agent_instance:{new_replica['replica_id']}"):
+            if self.redis.hgetall(replica_record_key(new_replica["replica_id"])):
                 logger.error(
                     "Very Unlucky, 8 hex char collision on %s, try again!",
                     new_replica["replica_id"],
@@ -166,7 +174,7 @@ class ReplicaProvisioner(object):
             if not machine["up"]:
                 continue
             self.redis.hset_multiple(
-                f"agent_instance:{new_replica['replica_id']}",
+                replica_record_key(new_replica["replica_id"]),
                 {
                     "agent_name": agent_spec["name"],
                     "provider": agent_spec["provider"],
@@ -250,7 +258,7 @@ class ReplicaProvisioner(object):
             image_sent.result()
         agent_name = new_replica["agent_spec"]["name"]
         replica_id = new_replica["replica_id"]
-        key = f"agent_instance:{replica_id}"
+        key = replica_record_key(replica_id)
         replica_runtime = runtime()
         if replica_runtime.publishes_port(machine):
             host_port, *gateway_ports = self._claim_host_ports(
@@ -312,19 +320,19 @@ class ReplicaProvisioner(object):
             mapping["user"] = str(replica["user"])
 
         self.controller.machine_redis_for_replica(replica).set(
-            f"agent:{replica_id}:hourly_cost", hourly_cost
+            replica_hourly_cost_key(replica_id), hourly_cost
         )
         # Last: address marks the launch finished, so a failed write above leaves it unfinished.
-        self.redis.hset_multiple(f"agent_instance:{replica_id}", mapping)
+        self.redis.hset_multiple(replica_record_key(replica_id), mapping)
 
     def _add_replica_to_agent(self, agent_name, replica_id):
-        self.redis.sadd(f"agent:{agent_name}:instances", replica_id)
+        self.redis.sadd(agent_replicas_key(agent_name), replica_id)
 
     def remove_replica(self, replica_id, drain=True):
         """Remove a replica's container and record, republish routing, return True.
         With drain, first stop its new requests and return False until it reports
         idle or DRAIN_TIMEOUT_SECONDS pass. Its machine is kept."""
-        key = f"agent_instance:{replica_id}"
+        key = replica_record_key(replica_id)
         replica = self.redis.hgetall(key)
         if not replica:
             return True
@@ -346,7 +354,7 @@ class ReplicaProvisioner(object):
         agent's count, so a replacement starts; `draining_itself` says it exits on its
         own once its drain ends, so it is removed only then."""
         marks = {"draining_at": str(time.time()), "draining_itself": "1"}
-        self.redis.hset_multiple(f"agent_instance:{replica['replica_id']}", marks)
+        self.redis.hset_multiple(replica_record_key(replica["replica_id"]), marks)
         replica.update(marks)
         self._publish_routing()
 
@@ -368,7 +376,7 @@ class ReplicaProvisioner(object):
             self.redis.hset(key, "draining_at", draining_at)
         # The removal time, written every pass so a failed write is retried.
         self.controller.machine_redis_for_replica(replica).set(
-            f"controller:{replica['address']}:draining",
+            controller_draining_key(replica["address"]),
             str(float(draining_at) + DRAIN_TIMEOUT_SECONDS),
         )
         return (
@@ -380,7 +388,7 @@ class ReplicaProvisioner(object):
         """Whether the replica has seen its drain flag and has nothing queued, running,
         still bound to it, or still to send on."""
         metrics = self.controller.machine_redis_for_replica(replica).hgetall(
-            f"controller:{replica['address']}:metrics"
+            controller_metrics_key(replica["address"])
         )
         return (
             metrics.get("canyonos.agent.draining") == "1"
@@ -402,12 +410,12 @@ class ReplicaProvisioner(object):
                 or self.redis
             )
             machine_redis.delete(
-                f"controller:{address}:status",
-                f"controller:{address}:metrics",
-                f"controller:{address}:draining",
+                controller_status_key(address),
+                controller_metrics_key(address),
+                controller_draining_key(address),
             )
             machine_redis.expire(
-                f"agent:{replica['replica_id']}:hourly_cost", REPLICA_COST_TTL_SECONDS
+                replica_hourly_cost_key(replica["replica_id"]), REPLICA_COST_TTL_SECONDS
             )
         except Exception as e:  # noqa: BLE001
             logger.warning(
@@ -416,23 +424,23 @@ class ReplicaProvisioner(object):
 
     def _delete_replica_record(self, replica_id, replica):
         self.redis.delete(
-            f"agent_instance:{replica_id}", contract.replica_key(replica_id)
+            replica_record_key(replica_id), contract.replica_key(replica_id)
         )
-        self.redis.srem(f"agent:{replica['agent_name']}:instances", replica_id)
+        self.redis.srem(agent_replicas_key(replica["agent_name"]), replica_id)
 
     def remove_unfinished(self):
         """Remove every launch that never finished: its container, if it started one, then
         its record; its machine is kept until stop. A record whose removal fails is kept for
         the next call, and the failure is saved as its agent's launch error. Call only while
         nothing is launching, since a launch in progress looks the same."""
-        for key in self.redis.scan_keys("agent_instance:*"):
+        for key in self.redis.scan_keys(replica_record_key("*")):
             record = self.redis.hgetall(key)
             if not record or record.get("address"):
                 continue
             try:
                 runtime().remove_container(self.controller, record)
             except Exception as e:
-                replica_id = key.removeprefix("agent_instance:")
+                replica_id = key.removeprefix(replica_record_key(""))
                 agent_name = replica_id.rsplit("-", 1)[0]
                 error = (
                     f"the unfinished launch {replica_id} could not be removed, so no "
@@ -457,10 +465,10 @@ class ReplicaProvisioner(object):
         without them at once, so no caller keeps sending to them. Returns the ids of the
         replicas dropped."""
         removed = []
-        for key in self.redis.scan_keys("agent_instance:*"):
+        for key in self.redis.scan_keys(replica_record_key("*")):
             replica = self.redis.hgetall(key)
             if replica.get("machine") in launch_ids:
-                replica_id = key.removeprefix("agent_instance:")
+                replica_id = key.removeprefix(replica_record_key(""))
                 self._delete_replica_record(replica_id, replica)
                 removed.append(replica_id)
         self.controller.remove_unused_redis_clients(list_replicas(self.redis))
@@ -482,7 +490,7 @@ class ReplicaProvisioner(object):
             # Raw scan: port claims from this pass must count as used too.
             records = (
                 self.redis.hgetall(record_key)
-                for record_key in self.redis.scan_keys("agent_instance:*")
+                for record_key in self.redis.scan_keys(replica_record_key("*"))
             )
             used = {
                 int(replica[field])

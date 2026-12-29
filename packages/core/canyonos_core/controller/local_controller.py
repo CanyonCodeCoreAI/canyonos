@@ -150,6 +150,21 @@ from canyonos_shared.failure_codes import (
     SEND_FAILED,
     UNKNOWN_METHOD,
 )
+from canyonos_shared.redis_keys import (
+    COMPLETED_REQUESTS_KEY,
+    affinity_key,
+    controller_draining_key,
+    controller_metrics_key,
+    controller_status_key,
+    future_consumers_key,
+    future_key,
+    future_model_key,
+    request_context_key,
+    request_futures_key,
+    request_locked_key,
+    request_root_key,
+    request_waiting_key,
+)
 from canyonos_shared.redis_address import (
     REDIS_HOST_ENV,
     REDIS_PORT_ENV,
@@ -430,7 +445,7 @@ class LocalController(object):
         self.request_queue = self.servicer.request_queue
 
         self._load_routing()
-        self._status_key = f"controller:{self.agent_host}:{self.public_port}:status"
+        self._status_key = controller_status_key(self._my_address)
 
         self._gateway_restarts = 0
         self._gateway_started_at = time.monotonic()
@@ -472,10 +487,10 @@ class LocalController(object):
             )
             logging.getLogger().addHandler(self._log_handler)
 
-        self._metrics_key = f"controller:{self.agent_host}:{self.public_port}:metrics"
+        self._metrics_key = controller_metrics_key(self._my_address)
         self.servicer.metrics_key = self._metrics_key
         # Written by the reconciler when it starts draining this replica.
-        self._draining_key = f"controller:{self.agent_host}:{self.public_port}:draining"
+        self._draining_key = controller_draining_key(self._my_address)
         self._draining = False
         # Set by drain_until (on SIGTERM): the removal time, used as the reconciler's key is.
         self._shutdown_at = None
@@ -918,7 +933,7 @@ class LocalController(object):
         if not open_requests:
             return
         locks = self.redis.client.mget(
-            [f"request:{request_id}:locked" for request_id in open_requests]
+            [request_locked_key(request_id) for request_id in open_requests]
         )
         self.servicer.open_requests.difference_update(
             request_id
@@ -1023,7 +1038,7 @@ class LocalController(object):
             return context
         request_id = data.get("request_id")
         context_json = (
-            self.redis.get(f"request:{request_id}:context") if request_id else None
+            self.redis.get(request_context_key(request_id)) if request_id else None
         )
         return json.loads(context_json) if context_json else {}
 
@@ -1182,7 +1197,7 @@ class LocalController(object):
             write_unless_locked(
                 self.redis.client,
                 data.get("request_id"),
-                ("HDEL", f"future:{future_id}", "args"),
+                ("HDEL", future_key(future_id), "args"),
             )
         refusal = too_large or governance.refuse_call(
             self._rules,
@@ -1236,8 +1251,7 @@ class LocalController(object):
         is_stateful = agent_name in self._stateful
 
         if is_stateful and request_id:
-            affinity_key = f"affinity:{request_id}"
-            existing = self.redis.hget(affinity_key, agent_name)
+            existing = self.redis.hget(affinity_key(request_id), agent_name)
             if existing:
                 logger.debug(
                     "Affinity hit: %s -> %s (request %s)",
@@ -1250,7 +1264,7 @@ class LocalController(object):
             write_unless_locked(
                 self.redis.client,
                 request_id,
-                ("HSET", affinity_key, agent_name, chosen),
+                ("HSET", affinity_key(request_id), agent_name, chosen),
             )
             logger.info(
                 "Affinity set: %s -> %s (request %s)", agent_name, chosen, request_id
@@ -1293,7 +1307,7 @@ class LocalController(object):
         """write_unless_locked to this machine's Redis for a call, unless it is the root
         call of a request the Global Controller ended, which its record in the main Redis
         says. Then returns REQUEST_ENDED_REPLY."""
-        key = f"future:{future_id}"
+        key = future_key(future_id)
         if (
             is_root
             and self.main_redis is not self.redis
@@ -1335,7 +1349,7 @@ class LocalController(object):
 
         def record_failure():
             """Store the failure, and return the message it was stored with."""
-            record = self.redis.hgetall(f"future:{future_id}")
+            record = self.redis.hgetall(future_key(future_id))
             stored_message = message
             if prefixed:
                 stored_message = (
@@ -1365,10 +1379,10 @@ class LocalController(object):
                 request_id,
                 not record.get("parent"),
                 *logs,
-                ("HSET", f"future:{future_id}", failure),
+                ("HSET", future_key(future_id), failure),
             )
             if written == REQUEST_ENDED_REPLY:
-                ended = self.main_redis.hget(f"future:{future_id}", "error")
+                ended = self.main_redis.hget(future_key(future_id), "error")
                 return ended or stored_message, True, record
             return stored_message, written is not None, record
 
@@ -1390,7 +1404,9 @@ class LocalController(object):
             # A root call refused before it started still needs its request cleaned up.
             if record.get("request_id") and not record.get("parent"):
                 self._retry_redis(
-                    lambda: self.redis.sadd("request:completed", record["request_id"]),
+                    lambda: self.redis.sadd(
+                        COMPLETED_REQUESTS_KEY, record["request_id"]
+                    ),
                     f"the end of future {future_id}",
                 )
 
@@ -1550,7 +1566,7 @@ class LocalController(object):
             "address": self._my_address,
         }
         # The agent running the call the question came from, on this replica.
-        asker = parent and self.redis.hget(f"future:{parent}", "service")
+        asker = parent and self.redis.hget(future_key(parent), "service")
         if asker:
             waiting["agent"] = asker
         if args.get("timeout_seconds") is not None:
@@ -1563,7 +1579,7 @@ class LocalController(object):
         already listed it again."""
         entries = []
         for raw in self.main_redis.client.lrange(
-            f"request:{request_id}:waiting", 0, -1
+            request_waiting_key(request_id), 0, -1
         ):
             raw = as_text(raw)
             try:
@@ -1615,14 +1631,14 @@ class LocalController(object):
             write_unless_locked(
                 self.redis.client,
                 request_id,
-                ("HSET", f"future:{future_id}", record),
-                ("SADD", f"request:{request_id}:futures", future_id),
-                ("SADD", f"future:{future_id}:consumers", consumer),
+                ("HSET", future_key(future_id), record),
+                ("SADD", request_futures_key(request_id), future_id),
+                ("SADD", future_consumers_key(future_id), consumer),
             )
             is None
         ):
             return
-        waiting_key = f"request:{request_id}:waiting"
+        waiting_key = request_waiting_key(request_id)
         # One write, so no answer lands between removing the old entry and listing this one.
         if (
             write_unless_locked(
@@ -1643,7 +1659,7 @@ class LocalController(object):
             self.main_redis.client.publish(REQUEST_EVENTS_CHANNEL, json.dumps(event))
         # The request may have finished meanwhile; checking after listing closes the race.
         root = self.main_redis.hgetall(
-            f"future:{self.main_redis.get(f'request:{request_id}:future')}"
+            future_key(self.main_redis.get(request_root_key(request_id)))
         )
         if request_end.call_ended(root.get("result"), root.get("failed")):
             self._fail_waiting_questions(request_id)
@@ -1658,7 +1674,7 @@ class LocalController(object):
                 request_id,
                 (
                     "HSET",
-                    f"future:{future_id}",
+                    future_key(future_id),
                     {
                         request_end.TAKEN_BY_FIELD: self._my_address,
                         request_end.TAKEN_STARTED_AT_FIELD: self._started_at,
@@ -1681,7 +1697,7 @@ class LocalController(object):
             return
         self._quietly(
             lambda: write_unless_locked(
-                self.redis.client, request_id, ("HSET", f"future:{future_id}", fields)
+                self.redis.client, request_id, ("HSET", future_key(future_id), fields)
             ),
             f"record that this replica took future {future_id}",
         )
@@ -1692,7 +1708,7 @@ class LocalController(object):
         sent; True when it finished meanwhile or is now followed."""
         future_id = data.get("future_id")
         request_id = data.get("request_id")
-        key = f"future:{future_id}"
+        key = future_key(future_id)
         record = self.redis.hgetall(key)
         if request_end.call_ended(record.get("result"), record.get("failed")):
             # Finished meanwhile: its caller reads the outcome.
@@ -1704,7 +1720,7 @@ class LocalController(object):
             write_unless_locked(
                 self.redis.client,
                 request_id,
-                ("SADD", f"{key}:consumers", self._my_address),
+                ("SADD", future_consumers_key(future_id), self._my_address),
             )
             is None
         ):
@@ -1734,14 +1750,14 @@ class LocalController(object):
         if self.main_redis is not self.redis:
 
             def copy():
-                record = self.redis.hgetall(f"future:{future_id}")
+                record = self.redis.hgetall(future_key(future_id))
                 if record:
                     write_unless_locked(
                         self.main_redis.client,
                         request_id,
-                        ("SADD", f"request:{request_id}:futures", future_id),
-                        ("HSET", f"future:{future_id}", record),
-                        unless_ended=f"future:{future_id}",
+                        ("SADD", request_futures_key(request_id), future_id),
+                        ("HSET", future_key(future_id), record),
+                        unless_ended=future_key(future_id),
                     )
 
             self._quietly(
@@ -1775,7 +1791,7 @@ class LocalController(object):
             write_unless_locked(
                 self.redis.client,
                 request_id,
-                ("SET", f"request:{request_id}:context", json.dumps(context)),
+                ("SET", request_context_key(request_id), json.dumps(context)),
             )
 
         affinities = baggage.get("affinities", {})
@@ -1783,7 +1799,7 @@ class LocalController(object):
             write_unless_locked(
                 self.redis.client,
                 request_id,
-                ("HSET", f"affinity:{request_id}", affinities),
+                ("HSET", affinity_key(request_id), affinities),
             )
 
         if not agent_name or not function or not future_id:
@@ -1820,7 +1836,7 @@ class LocalController(object):
                 write_unless_locked(
                     self.redis.client,
                     request_id,
-                    ("HSET", f"affinity:{request_id}", agent_name, address),
+                    ("HSET", affinity_key(request_id), agent_name, address),
                 )
         else:
             address = self._resolve_address(agent_name, request_id)
@@ -1846,7 +1862,7 @@ class LocalController(object):
         # Only the first hop's Redis holds the producer's record; later hops trust this check.
         if not route_to:
             for key, arg_future_id in future_args.items():
-                if self.redis.hget(f"future:{arg_future_id}", "request_id") != (
+                if self.redis.hget(future_key(arg_future_id), "request_id") != (
                     request_id or ""
                 ):
                     self._mark_future_failed(
@@ -1904,11 +1920,11 @@ class LocalController(object):
             self._drain()
         else:
             for key, value in future_args.items():
-                future_key = f"future:{value}"
+                arg_key = future_key(value)
                 write_unless_locked(
                     self.redis.client,
                     request_id,
-                    ("SADD", f"{future_key}:consumers", address),
+                    ("SADD", future_consumers_key(value), address),
                 )
                 logger.info(
                     "Registered %s as consumer of future %s (arg '%s')",
@@ -1917,7 +1933,7 @@ class LocalController(object):
                     key,
                 )
 
-                existing_result = self.redis.hget(future_key, "result")
+                existing_result = self.redis.hget(arg_key, "result")
                 if existing_result is not None:
                     logger.info(
                         "Future %s already resolved, pushing value %s to %s",
@@ -1931,7 +1947,7 @@ class LocalController(object):
 
             outbound_baggage = {"context": context} if context else {}
             if request_id:
-                all_affs = self.redis.hgetall(f"affinity:{request_id}")
+                all_affs = self.redis.hgetall(affinity_key(request_id))
                 if all_affs:
                     outbound_baggage["affinities"] = all_affs
 
@@ -2019,7 +2035,7 @@ class LocalController(object):
                 )
             except TimeoutError:
                 # Another machine's Redis has no record of a producer that ran elsewhere.
-                producer = self.redis.hgetall(f"future:{future_id}")
+                producer = self.redis.hgetall(future_key(future_id))
                 source = (
                     f" from {producer['service']}.{producer['method']}"
                     if producer
@@ -2071,9 +2087,9 @@ class LocalController(object):
             initial_fields["uses"] = json.dumps(
                 [_at_path(args, ref["path"]) for ref in future_args]
             )
-        commands = [("HSET", f"future:{future_id}", initial_fields)]
+        commands = [("HSET", future_key(future_id), initial_fields)]
         if request_id:
-            commands.append(("SADD", f"request:{request_id}:futures", future_id))
+            commands.append(("SADD", request_futures_key(request_id), future_id))
         try:
             written = self._retry_redis(
                 lambda: self._write_unless_ended(
@@ -2212,10 +2228,10 @@ class LocalController(object):
                         request_id,
                         is_root,
                         # Kept model responses only serve a later run of the call.
-                        ("DEL", f"future:{future_id}:model"),
+                        ("DEL", future_model_key(future_id)),
                         (
                             "HSET",
-                            f"future:{future_id}",
+                            future_key(future_id),
                             "result",
                             serialized,
                             "failed",
@@ -2309,7 +2325,7 @@ class LocalController(object):
                         future_id,
                         request_id,
                         is_root,
-                        ("HSET", f"future:{future_id}", final),
+                        ("HSET", future_key(future_id), final),
                     ),
                     f"store the final numbers of future {future_id}",
                 )
@@ -2383,7 +2399,7 @@ class LocalController(object):
                     )
                 else:
                     error_message = self._quietly(
-                        lambda: self.redis.hget(f"future:{future_id}", "error"),
+                        lambda: self.redis.hget(future_key(future_id), "error"),
                         f"read the error of future {future_id}",
                     )
                     self._send_result_callback(
@@ -2397,7 +2413,7 @@ class LocalController(object):
             if is_root:
                 self._quietly(
                     lambda: self._retry_redis(
-                        lambda: self.redis.sadd("request:completed", request_id),
+                        lambda: self.redis.sadd(COMPLETED_REQUESTS_KEY, request_id),
                         f"the end of request {request_id}",
                     ),
                     f"store the end of request {request_id}",
@@ -2532,7 +2548,7 @@ class LocalController(object):
         # Without the record, the caller still gets the outcome.
         snapshot = (
             self._quietly(
-                lambda: self.redis.hgetall(f"future:{future_id}"),
+                lambda: self.redis.hgetall(future_key(future_id)),
                 f"read future {future_id}",
             )
             or {}
@@ -2567,7 +2583,7 @@ class LocalController(object):
             logger.error("Failed to send result callback to %s: %s", origin, e)
             # Otherwise marking it failed sends to the same unreachable consumer again.
             self._quietly(
-                lambda: self.redis.srem(f"future:{future_id}:consumers", origin),
+                lambda: self.redis.srem(future_consumers_key(future_id), origin),
                 f"remove a consumer of future {future_id}",
             )
             error_name = snapshot.get("error_name")
@@ -2632,7 +2648,7 @@ class LocalController(object):
             ):
                 # Not taken yet, or sent on since: _on_forwarded routes it again.
                 continue
-            call = self.redis.hgetall(f"future:{future_id}")
+            call = self.redis.hgetall(future_key(future_id))
             if self._rerun_lost_call(future_id, call, why, address):
                 continue
             # Out of the forwards now, so the next pass does not fail it again.
@@ -2643,7 +2659,7 @@ class LocalController(object):
 
     def _fail_lost_call(self, future_id, why):
         """Fail the call `future_id` a lost replica took, saying `why`."""
-        call = self.redis.hgetall(f"future:{future_id}")
+        call = self.redis.hgetall(future_key(future_id))
         self._mark_future_failed(
             future_id,
             call.get("request_id"),
@@ -2691,10 +2707,10 @@ class LocalController(object):
             write_unless_locked(
                 self.redis.client,
                 request_id,
-                ("HINCRBY", f"future:{future_id}", "reruns", 1),
+                ("HINCRBY", future_key(future_id), "reruns", 1),
                 (
                     "HDEL",
-                    f"future:{future_id}",
+                    future_key(future_id),
                     request_end.TAKEN_BY_FIELD,
                     request_end.TAKEN_STARTED_AT_FIELD,
                 ),
@@ -2783,7 +2799,7 @@ class LocalController(object):
         self._taken_started_at.pop(future_id, None)
         if not relay:
             return
-        for address in self.redis.smembers(f"future:{future_id}:consumers"):
+        for address in self.redis.smembers(future_consumers_key(future_id)):
             if address and address != self._my_address:
                 self._send_result_callback(
                     address,
@@ -2849,7 +2865,7 @@ class LocalController(object):
             return False
         try:
             max_reruns = governance.max_reruns(self.redis.client, agent_name)
-            reruns = int(self.redis.hget(f"future:{future_id}", "reruns") or 0)
+            reruns = int(self.redis.hget(future_key(future_id), "reruns") or 0)
         except Exception as e:
             logger.warning("Could not tell whether %s may run again: %s", future_id, e)
             return False

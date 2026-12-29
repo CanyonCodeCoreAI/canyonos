@@ -24,6 +24,7 @@ from canyonos_core.llm_gateway.budget import (
     release,
 )
 from canyonos_core.llm_gateway.ledger import LEDGER, workflow_of, written_key
+from canyonos_shared.redis_keys import future_key, request_cost_key
 
 if TYPE_CHECKING:
     # Type only: the providers import this module.
@@ -254,7 +255,7 @@ class Hooks:
                 self._settle(workflow, request_id, call_id, cost)
             # The request's cost goes with the settle when the call reserved budget.
             request_cost = (
-                [("INCRBYFLOAT", f"request:{request_id}:cost", cost)]
+                [("INCRBYFLOAT", request_cost_key(request_id), cost)]
                 if request_id and usage and not call_id
                 else []
             )
@@ -274,7 +275,7 @@ class Hooks:
                         }
                     )
                 # A future can make several LLM calls, so each call adds to its totals.
-                key = f"future:{future_id}"
+                key = future_key(future_id)
                 fields = {
                     "gen_ai.request.model": model_id,
                     "price_prefix": ctx.price_prefix or "",

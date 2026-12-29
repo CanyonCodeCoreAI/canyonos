@@ -10,6 +10,8 @@ import logging
 import time
 import traceback
 
+from canyonos_shared.redis_keys import future_key, future_logs_key, request_locked_key
+
 try:
     from canyonos_core.controller.utils.redis_client import (
         REQUEST_KEY_TTL_SECONDS,
@@ -122,11 +124,6 @@ def build_log_entry(record, replica_id=None, agent_name=None, address=None):
     )
 
 
-def log_stream_key(future_id):
-    """The Redis stream that holds a call's log entries."""
-    return f"future:{future_id}:logs"
-
-
 def sequence(entry, index):
     """An entry's sequence number in a future's `logs` field list: the one it was given,
     or its place in the list."""
@@ -152,8 +149,8 @@ def log_commands(future_id, entry):
     without the cap; a call's failure is written with them in the same step."""
     text = entry_text(entry)
     return [
-        ("XADD", log_stream_key(future_id), "*", ENTRY_FIELD, text),
-        ("HINCRBY", f"future:{future_id}", LOGS_BYTES_FIELD, len(text)),
+        ("XADD", future_logs_key(future_id), "*", ENTRY_FIELD, text),
+        ("HINCRBY", future_key(future_id), LOGS_BYTES_FIELD, len(text)),
     ]
 
 
@@ -165,9 +162,9 @@ def append_log_entry(redis_client, request_id, future_id, entry):
         redis_client.client,
         "append_log",
         [
-            f"request:{request_id}:locked",
-            log_stream_key(future_id),
-            f"future:{future_id}",
+            request_locked_key(request_id),
+            future_logs_key(future_id),
+            future_key(future_id),
         ],
         [
             REQUEST_KEY_TTL_SECONDS,

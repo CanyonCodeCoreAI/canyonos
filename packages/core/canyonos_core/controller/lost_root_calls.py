@@ -14,6 +14,7 @@ from canyonos_core.controller import governance
 from canyonos_core.controller.utils import request_end
 from canyonos_core.controller.utils.redis_client import write_unless_locked
 from canyonos_shared.failure_codes import REPLICA_REMOVED_ERROR
+from canyonos_shared.redis_keys import future_key, request_context_key
 from canyonos_shared.routing import ROUTING_ADDRESSES_KEY, is_stateful
 
 logger = logging.getLogger(__name__)
@@ -30,7 +31,7 @@ class LostRootCalls:
         `send(address, payload)` when it may run again (request_end.may_run_again).
         False when it may not, so the request ends; True when sent or when no replica
         is up yet."""
-        key = f"future:{root_id}"
+        key = future_key(root_id)
         record = main.hgetall(key)
         agent_name = record.get("service") or ""
         max_reruns = governance.max_reruns(main.client, agent_name)
@@ -67,7 +68,7 @@ class LostRootCalls:
         ):
             # Cleanup locked it: the request already finished.
             return True
-        context = main.get(f"request:{request_id}:context")
+        context = main.get(request_context_key(request_id))
         payload = {
             "future_id": root_id,
             "request_id": request_id,

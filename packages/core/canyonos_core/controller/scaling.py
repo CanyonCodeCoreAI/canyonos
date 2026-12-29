@@ -8,12 +8,10 @@ import logging
 
 from canyonos_core.reconciler import state
 from canyonos_core.scaling import contract
+from canyonos_shared.redis_keys import SCALING_CONFIG_KEY
 from canyonos_shared.values import is_number
 
 logger = logging.getLogger(__name__)
-
-# config/scaling.yaml as published by the GC; the CanyonOS API edits it in place.
-CONFIG_KEY = "scaling:config"
 
 METRICS = ("queue_length_total", "requests_per_minute_per_replica")
 # Nothing is measured at zero replicas, so zero could never scale back up.
@@ -23,11 +21,11 @@ MIN_REPLICAS_FLOOR = 1
 def read_policies(redis_client):
     """Each workflow's scaling policy, from its scaling.yaml, by workflow name; empty when
     the document is missing or holds none."""
-    raw = redis_client.get(CONFIG_KEY) or "{}"
+    raw = redis_client.get(SCALING_CONFIG_KEY) or "{}"
     try:
         document = json.loads(raw)
     except ValueError as e:
-        logger.warning("Ignoring %s: not valid JSON (%s)", CONFIG_KEY, e)
+        logger.warning("Ignoring %s: not valid JSON (%s)", SCALING_CONFIG_KEY, e)
         return {}
     workflows = document.get("workflows") if isinstance(document, dict) else None
     return workflows if isinstance(workflows, dict) else {}

@@ -21,6 +21,8 @@ import local_controller_pb2_grpc
 from canyonos_shared.redis_address import default_redis_host, default_redis_port
 from canyonos_shared.values import as_text
 
+from canyonos_shared.redis_keys import future_key, request_futures_key
+
 try:
     from canyonos_core.controller.utils.redis_client import (
         REQUEST_ENDED_REPLY,
@@ -60,7 +62,7 @@ DEDUP_TIMEOUT_SECONDS = 1
 def _already_holds(redis, future_id, result, failed):
     """True when this Redis already has the outcome a WriteResult brings: the same
     result, or a failure for a failure."""
-    record = redis.hgetall(f"future:{future_id}") or {}
+    record = redis.hgetall(future_key(future_id)) or {}
     if failed:
         return call_failed(record.get("failed"))
     return result is not None and record.get("result") == result
@@ -241,7 +243,7 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
                         request_id,
                         (
                             "HSET",
-                            f"future:{future_id}",
+                            future_key(future_id),
                             {
                                 TAKEN_BY_FIELD: self.my_address,
                                 TAKEN_STARTED_AT_FIELD: self.started_at or "",
@@ -259,7 +261,7 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
                 taken_by, taken_started_at = (
                     as_text(value)
                     for value in client.hmget(
-                        f"future:{future_id}", TAKEN_BY_FIELD, TAKEN_STARTED_AT_FIELD
+                        future_key(future_id), TAKEN_BY_FIELD, TAKEN_STARTED_AT_FIELD
                     )
                 )
                 if taken_by == self.my_address and taken_started_at == (
@@ -329,7 +331,7 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
                 request_id = data.get("request_id")
                 # Listed under its request, so this machine's cleanup deletes this copy too.
                 listed = (
-                    [("SADD", f"request:{request_id}:futures", future_id)]
+                    [("SADD", request_futures_key(request_id), future_id)]
                     if request_id
                     else []
                 )
@@ -338,8 +340,8 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
                     self.redis.client,
                     request_id,
                     *listed,
-                    ("HSET", f"future:{future_id}", data),
-                    unless_ended=f"future:{future_id}",
+                    ("HSET", future_key(future_id), data),
+                    unless_ended=future_key(future_id),
                 )
                 if written == REQUEST_ENDED_REPLY:
                     logger.info(

@@ -85,7 +85,8 @@ half-started replica is removed on the next pass, never left running and forgott
 | `controller:{address}:status`                       | the replica's Local Controller                                | Global Controller, Reconciler (`up` only)     |
 | `controller:{address}:draining`                     | Reconciler, the removal time                                  | the replica's Local Controller                |
 
-The full list of Reconciler keys is in `reconciler/state.py` and `canyonos_shared/routing.py`.
+The full list of Reconciler keys is in `reconciler/state.py`, `canyonos_shared/routing.py`
+and `canyonos_shared/redis_keys.py`.
 
 Desired state and records live on the primary Redis. `controller:*` and `routing_table:*`
 live on each machine's own Redis. The records, and the env each replica starts with,

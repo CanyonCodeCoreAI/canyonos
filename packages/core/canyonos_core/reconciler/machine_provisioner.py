@@ -18,6 +18,7 @@ from canyonos_core.controller.utils.container_names import COLLECTOR_IMAGE
 from canyonos_core.controller.orchestrator import runtime
 from canyonos_core.reconciler import providers, replicas, state
 from canyonos_core.reconciler.parallel import run_in_parallel
+from canyonos_shared.redis_keys import machine_record_key, replica_record_key
 from canyonos_shared.redis_address import DEFAULT_REDIS_PORT
 
 logger = logging.getLogger(__name__)
@@ -56,7 +57,8 @@ class MachineProvisioner(object):
         declared machine spec. A machine-per-replica provider declares one per replica
         of each agent, with its `agent_name`."""
         records = [
-            self.redis.hgetall(key) for key in self.redis.scan_keys("machine_record:*")
+            self.redis.hgetall(key)
+            for key in self.redis.scan_keys(machine_record_key("*"))
         ]
         for provider_name in dict.fromkeys(
             agent_spec["provider"] for agent_spec in agent_specs
@@ -130,7 +132,7 @@ class MachineProvisioner(object):
         for provider, machine_spec, fields, machine_type in missing:
             launch_id = uuid.uuid4().hex
             self.redis.hset_multiple(
-                f"machine_record:{launch_id}",
+                machine_record_key(launch_id),
                 {**fields, "launch_id": launch_id, "launched_at": str(time.time())},
             )
             self._starting.add(launch_id)
@@ -151,7 +153,7 @@ class MachineProvisioner(object):
         """Start one machine and its Redis and metrics collector, saving what the
         provider returns to its record. A failed start's error is kept by machine type
         until all of that type are up; find_dead replaces one left without a host."""
-        key = f"machine_record:{launch_id}"
+        key = machine_record_key(launch_id)
         try:
             machine = provider.start_machine(machine_spec, launch_id)
             self.redis.hset_multiple(
@@ -168,7 +170,7 @@ class MachineProvisioner(object):
             )
             records = [
                 self.redis.hgetall(record_key)
-                for record_key in self.redis.scan_keys("machine_record:*")
+                for record_key in self.redis.scan_keys(machine_record_key("*"))
             ]
             # Only once every machine of this type is up, so another one's error stays.
             if all(
@@ -194,7 +196,7 @@ class MachineProvisioner(object):
         # Copied first, so a start ending while the records are read isn't taken as failed.
         starting = set(self._starting)
         machines = []
-        for key in self.redis.scan_keys("machine_record:*"):
+        for key in self.redis.scan_keys(machine_record_key("*")):
             record = self.redis.hgetall(key)
             up = bool(record.get("private_host"))
             # One that never came up waits for find_dead to replace it.
@@ -254,7 +256,7 @@ class MachineProvisioner(object):
         newest. Empty until every kept machine is up."""
         occupied = {
             self.redis.hget(key, "machine")
-            for key in self.redis.scan_keys("agent_instance:*")
+            for key in self.redis.scan_keys(replica_record_key("*"))
         }
         kept = set()
         for *_, count, started in self._declared(agent_specs):
@@ -269,8 +271,8 @@ class MachineProvisioner(object):
                 return []
             kept.update(record["launch_id"] for record in started[:count])
         surplus = []
-        for key in self.redis.scan_keys("machine_record:*"):
-            launch_id = key.removeprefix("machine_record:")
+        for key in self.redis.scan_keys(machine_record_key("*")):
+            launch_id = key.removeprefix(machine_record_key(""))
             if launch_id not in kept:
                 logger.info("Machine %s is no longer in the config; draining it", key)
                 surplus.append(launch_id)
@@ -284,7 +286,7 @@ class MachineProvisioner(object):
         starting = set(self._starting)
         dead = []
         checks = {}
-        for key in self.redis.scan_keys("machine_record:*"):
+        for key in self.redis.scan_keys(machine_record_key("*")):
             machine = self.redis.hgetall(key)
             if machine["launch_id"] in starting:
                 continue
@@ -348,7 +350,7 @@ class MachineProvisioner(object):
         # Its start would write the record back after the delete.
         starting = set(self._starting)
         machines = {}
-        for key in self.redis.scan_keys("machine_record:*"):
+        for key in self.redis.scan_keys(machine_record_key("*")):
             machine = self.redis.hgetall(key)
             launch_id = machine.get("launch_id")
             if (
@@ -365,7 +367,8 @@ class MachineProvisioner(object):
         key, machine = machines.popitem()
         self._terminate_at_once(machines)
         self._terminate_at_once(
-            {key: machine}, last=set(self.redis.scan_keys("machine_record:*")) == {key}
+            {key: machine},
+            last=set(self.redis.scan_keys(machine_record_key("*"))) == {key},
         )
 
     def _terminate_at_once(self, machines, last=False):
