@@ -12,7 +12,6 @@ import re
 import threading
 import time
 from dataclasses import asdict
-from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from functools import cached_property
 
@@ -787,27 +786,14 @@ class GlobalController(ControllerContext):
                 want,
                 waited,
             )
-        # A replica with no record at all failed to launch; an unfinished record may still be launching.
-        recorded = Counter(
-            self.redis.hgetall(key).get("agent_name")
-            for key in self.redis.scan_keys("agent_instance:*")
-        )
-        failing = {replica["agent_name"] for replica, _ in pending}
-        failed = {
-            name: (have, want)
-            for name, (have, want) in short.items()
-            if name in failing or recorded[name] < want
-        }
-        if not failed:
-            return
 
         # The cause exists only inside the container, which teardown removes.
         for replica, status in terminal or pending:
-            if replica["agent_name"] in failed:
+            if replica["agent_name"] in short:
                 dump_container_log(replica, status, self.orchestrator.replica_log_tail)
 
         summary = ", ".join(
-            f"{name} {have}/{want}" for name, (have, want) in failed.items()
+            f"{name} {have}/{want}" for name, (have, want) in short.items()
         )
         machine_errors = self.redis.hgetall(state.MACHINE_ERRORS_KEY)
         raise RuntimeError(

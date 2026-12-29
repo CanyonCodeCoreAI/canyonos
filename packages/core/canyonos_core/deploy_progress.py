@@ -64,8 +64,12 @@ RELOADING = "Received %s, reloading config..."
 RELOADED = "Config reloaded."
 RELOAD_FAILED = "Reload failed: %s"
 
-# uv's own explanation inside a buildx step, e.g. `#22 0.419 error: No solution found`.
-_STEP_DETAIL = re.compile(r"#(\d+) [\d.]+\s+((?:error|cause|hint): .*)")
+# uv's explanation of a failed install, `error: No solution found ...` and its `cause:`
+# and `hint:` lines, and the `error:` line the install command prints for a package
+# that needs another version of a package CanyonOS forces.
+_UV_DETAIL = re.compile(r"(?:error|cause|hint): .*")
+# The same inside a buildx step, e.g. `#22 0.419 error: No solution found`.
+_STEP_DETAIL = re.compile(rf"#(\d+) [\d.]+\s+({_UV_DETAIL.pattern})")
 # Any output line of a buildx step, e.g. `#22 0.419 Resolved 5 packages in 1.2s`.
 _STEP_OUTPUT = re.compile(r"#(\d+) [\d.]+ ?(.*)")
 # The output lines of a step kept to explain its failure; a package build's own
@@ -154,6 +158,7 @@ class PhaseTracker:
         self.agent_errors = []
         self._quoted_agent = None
         self._quoted_error = None
+        self._quoted_details = []
         self._quoted_exception = None
         self._quoted_start_error = None
 
@@ -262,23 +267,33 @@ class PhaseTracker:
     def _open_quote(self, agent_name):
         self._quoted_agent = agent_name
         self._quoted_error = None
+        self._quoted_details = []
         self._quoted_exception = None
         self._quoted_start_error = None
 
     def _quote(self, payload):
+        """Note what one line of a quoted container log says went wrong: an agent's start
+        error, a logged error, uv's lines from a toy bundle's install at start, or an
+        exception."""
         if payload.startswith(AGENT_START_ERROR):
             self._quoted_start_error = payload[len(AGENT_START_ERROR) :]
         elif payload.startswith("ERROR:") and self._quoted_error is None:
             self._quoted_error = _log_message(payload) or payload
+        elif _UV_DETAIL.fullmatch(payload):
+            self._quoted_details.append(payload)
         elif _EXCEPTION_LINE.fullmatch(payload):
             self._quoted_exception = payload
 
     def _close_quote(self):
         error = self._quoted_start_error
-        if error is None and (self._quoted_error or self._quoted_exception):
-            error = (
-                f"{self._quoted_agent}: {self._quoted_error or self._quoted_exception}"
+        if error is None:
+            quoted = (
+                self._quoted_error
+                or "\n".join(self._quoted_details)
+                or self._quoted_exception
             )
+            if quoted:
+                error = f"{self._quoted_agent}: {quoted}"
         if error and (self._quoted_agent, error) not in self.agent_errors:
             self.agent_errors.append((self._quoted_agent, error))
 
@@ -298,9 +313,9 @@ class PhaseTracker:
 
     def explain_failure(self, trigger, after):
         """Why the deploy failed, for the Root Cause line: a build step by uv's lines,
-        after a sentence on a package it could not build from source, a replica that
-        never came up by its container's error, a traceback by its last line in
-        `after`, and any other line by itself, without its log prefix."""
+        after a sentence on a package it could not build from source, an agent that never
+        came up by each distinct error in its replicas' container logs, a traceback by its
+        last line in `after`, and any other line by itself, without its log prefix."""
         if BUILD_FAILED in trigger:
             return self.explain_build_failure()
         # Any line of a step can fail the deploy, a package build's traceback too,
@@ -321,7 +336,10 @@ class PhaseTracker:
             if explained or details:
                 return "\n".join([explained, *details] if explained else details)
         if READINESS_FAILED in trigger or LAUNCH_FAILED in trigger:
-            errors = [error for agent, error in self.agent_errors if agent in trigger]
+            verdict_words = (_log_message(trigger) or trigger).split()
+            errors = [
+                error for agent, error in self.agent_errors if agent in verdict_words
+            ]
             if errors:
                 return "\n".join(errors)
         if _TRACEBACK in trigger:
@@ -329,16 +347,6 @@ class PhaseTracker:
                 if _EXCEPTION_LINE.fullmatch(line.rstrip()):
                     return line.rstrip()
         return (_log_message(trigger) or trigger).strip()
-
-    def agents_ready_message(self):
-        """(message, all_ready)."""
-        ready = len(self.replicas_ready)
-        if ready < self.replicas_total:
-            return (
-                f"Workflow up, but only {ready}/{self.replicas_total} agents reported healthy",
-                False,
-            )
-        return "Workflow ready", True
 
 
 def _explain_package_build(lines):
@@ -449,14 +457,8 @@ class DeployProgress:
         if spinner and (not self.reloading or self.tracker.replicas_total):
             self.message = spinner
         if _match(WORKFLOW_UP, message):
-            summary, all_ready = self.tracker.agents_ready_message()
-            if all_ready:
-                self.phase, self.message = "up", None
-                self.steps.append(summary)
-            else:
-                self.phase = "failed"
-                self.error = f"Deploy is incomplete: {summary.lower()}."
-                self.error_code = "deploy_incomplete"
+            self.phase, self.message = "up", None
+            self.steps.append("Workflow ready")
 
     def _answer_reload(self, reload):
         self.reload = reload

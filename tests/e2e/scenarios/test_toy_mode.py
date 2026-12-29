@@ -3,7 +3,9 @@
 
 """portfolio deployed with `deploy_mode: toy`: one replica runs every agent of the
 workflow, and the test query still passes, with each call
-reaching its agent and each LLM call telling the gateway which agent made it."""
+reaching its agent and each LLM call telling the gateway which agent made it. A toy
+bundle installs its packages when its replica starts, and a deploy whose install fails
+names the install's own error as its Root Cause."""
 
 import re
 
@@ -26,6 +28,7 @@ from ..harness import (
     spans_of,
     stage,
     stop_workflow_group,
+    workflow_root,
 )
 from ..workflows import load_check, load_workflow
 
@@ -39,6 +42,12 @@ CALLS = (
     "AdvisorAgent.summarize",
 )
 LLM_CALLS = ("IntentAgent.parse", "AdvisorAgent.summarize")
+# grpcio-status 1.71 needs a protobuf below the floor CanyonOS forces.
+CONFLICT = "grpcio-status==1.71.0"
+CONFLICT_ERROR = (
+    "error: grpcio-status needs protobuf>=5.26.1,<6.0.dev0, "
+    "but CanyonOS installs protobuf>=6.31.1,<7."
+)
 
 
 @pytest.fixture
@@ -105,3 +114,35 @@ def test_one_replica_runs_every_agent(recorder, toy):
         )
         # The gateway finds the prompt by the agent header, so this proves it arrived.
         assert attributes.get("prompt_version"), (name, attributes)
+
+
+def test_a_failed_package_install_is_the_root_cause(recorder, images, staged):
+    """helloworld in toy mode with a package that conflicts with the protobuf CanyonOS
+    forces. Its replica's install fails at start, and the Root Cause is the install's
+    `error:` line, named after the bundle, from the replica's log. On venv, which
+    installs during the deploy, it is that line alone."""
+    directory = staged("helloworld")
+    settings = directory / "workflow_group.yaml"
+    settings.write_text(f"{settings.read_text()}\ndeploy_mode: toy\n")
+    folder = workflow_dir(directory)
+    config = workflow_root(folder) / "config" / "workflow_config.yaml"
+    text = config.read_text()
+    entrypoint = "    entrypoint: agents/hello_agent.py\n"
+    assert entrypoint in text, text
+    config.write_text(
+        text.replace(entrypoint, f"{entrypoint}    requirements: [{CONFLICT}]\n")
+    )
+    try:
+        call = canyonos(
+            recorder,
+            ["deploy", str(folder)],
+            cwd=directory,
+            timeout=DEPLOY_TIMEOUT,
+            check=False,
+        )
+        assert call.code != 0, call.output
+        bundle = "" if recorder.target == "venv" else f"{qualified(folder, 'toy')}: "
+        expected = f"✗ Root Cause: {bundle}{CONFLICT_ERROR}"
+        assert expected in call.output.splitlines(), call.output
+    finally:
+        stop_workflow_group(recorder, directory, clean=True)

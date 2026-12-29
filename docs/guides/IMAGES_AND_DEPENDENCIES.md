@@ -60,6 +60,9 @@ A wrong PyPI name, a missing distribution or a package with no build for the ima
 Python on Linux fails the image build inside `canyonos deploy`. `canyonos validate
 --packages` finds them before the build; see
 [What `canyonos validate` checks](#what-canyonos-validate-checks).
+On `target: docker` or `target: venv`, `deploy_mode: toy` builds no image: the same
+install runs when the workflow's replica starts, or on venv during the deploy, and
+its failure fails the deploy too. Either way the `✗ Root Cause:` line names uv's error.
 
 ## What the copy includes
 

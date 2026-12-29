@@ -126,7 +126,9 @@ A replica is alive while it keeps writing a heartbeat.
   covers a Redis outage: no replica can report then, so every heartbeat is old until
   its replica writes the next one.
 - **Startup grace.** A replica that has not written a heartbeat yet is forgiven for
-  `max(30, 3 * poll_interval)` seconds from `created_at`.
+  `max(30, 3 * poll_interval)` seconds from `created_at`. One whose container exits
+  sooner is still replaced on the next pass, which logs the last lines of its container's
+  log first, as for an `unhealthy` one.
 - **A Redis read error is not unhealthy.** An outage says nothing about the replica.
 
 A dead replica is removed at once, with no drain, and a replacement starts in the same

@@ -18,6 +18,7 @@ from canyonos_core.controller.controller_context import (
 )
 from canyonos_core.controller.orchestrator import runtime
 from canyonos_core.controller.utils import replica_identity
+from canyonos_core.controller.utils.container_log import dump_container_log
 from canyonos_core.controller.utils.container_names import (
     CONTAINER_PORT,
     ForeignContainerError,
@@ -106,6 +107,11 @@ class ReplicaProvisioner(object):
                     "Replacing %s: its container %s is not running",
                     replica_id,
                     replica["container_name"],
+                )
+                dump_container_log(
+                    replica,
+                    "not running",
+                    partial(runtime().log_tail, self.controller.run_cmd),
                 )
                 try:
                     runtime().remove_container(self.controller, replica)
