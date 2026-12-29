@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """A stand-in for the outside APIs E2E workflows call that have no fake of their own:
-OpenAI, whose calls every staged workflow's LLM gateway sends here as
-OPENAI_UPSTREAM_URL, and Yahoo Finance, whose prices portfolio's PriceAgent reads here
-at PRICE_HISTORY_URL. It answers each request with the response saved for it under
+OpenAI, whose calls every staged workflow's LLM gateway sends here through
+LLM_UPSTREAM_OVERRIDES, and Yahoo Finance, whose prices portfolio's PriceAgent reads
+here at PRICE_HISTORY_URL. It answers each request with the response saved for it under
 `recordings/`, so a run never reaches either API, costs nothing, and checks the same
 numbers every time: the same request always gets the same saved response. A request
 with no saved response fails with a message that says to re-record; nothing falls back

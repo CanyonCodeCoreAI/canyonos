@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Forwards OpenAI-format gateway requests to the provider the agent addressed."""
+"""Forwards calls in OpenAI's API format, which OpenAI, OpenRouter, Azure OpenAI and
+many other hosts serve, to the host the agent addressed."""
 
 from __future__ import annotations
 
@@ -9,12 +10,9 @@ import json
 from urllib.parse import urlsplit
 
 from canyonos_core.llm_gateway.hooks import UPSTREAM_HEADER, TokenUsage
-from canyonos_core.llm_gateway.pricing import OPENAI_HOST, OPENROUTER_HOST
 from canyonos_core.llm_gateway.providers.base import (
     HttpProvider,
-    UpstreamRequest,
     _parse_llm_stream_line,
-    client_headers,
     usage_of,
 )
 
@@ -22,27 +20,10 @@ from canyonos_core.llm_gateway.providers.base import (
 NO_STREAM_OPTIONS_HOSTS = {"api.mistral.ai"}
 
 
-class OpenAIProvider(HttpProvider):
-    """Forwards OpenAI-format calls to the provider the agent addressed."""
+class OpenAIFormatProvider(HttpProvider):
+    """Forwards OpenAI-format calls, whichever host the agent addressed."""
 
     name = "openai"
-
-    def target(self, req, subpath, body):
-        """Build the request to the host the agent addressed, with the agent's own
-        credentials. A call addressed to OpenAI or OpenRouter goes to its stand-in when
-        one is set; stand-ins are used mainly for testing."""
-        upstream = req.headers[UPSTREAM_HEADER]
-        stand_ins = {
-            OPENAI_HOST: self.cfg.openai_upstream_url,
-            OPENROUTER_HOST: self.cfg.openrouter_upstream_url,
-        }
-        upstream = stand_ins.get(urlsplit(upstream).hostname) or upstream
-        return UpstreamRequest(
-            method=req.method,
-            url=f"{upstream}/{subpath}",
-            headers=client_headers(req, drop=[UPSTREAM_HEADER]),
-            params=req.args.to_dict(flat=True),
-        )
 
     def forward(self, req, subpath, body, added_headers):
         """Send the request upstream, asking streamed completions for the token usage
@@ -78,9 +59,9 @@ class OpenAIProvider(HttpProvider):
         return usage_of(resp, _openai_usage)
 
     def merge_stream_usage(self, payload, usage):
-        """Copy the token counts from a streamed OpenAI event into the running usage for
-        the response. The Responses API carries them on the `response.completed` event's
-        `response` object rather than at the top level."""
+        """Copy the token counts from a streamed OpenAI-format event into the running
+        usage for the response. The Responses API carries them on the
+        `response.completed` event's `response` object rather than at the top level."""
         response = payload.get("response") or {}
         event_usage = payload.get("usage") or response.get("usage")
         if event_usage:

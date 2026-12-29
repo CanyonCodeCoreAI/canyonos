@@ -1,8 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""A stand-in for OpenRouter. An LLM gateway whose OPENROUTER_UPSTREAM_URL names it sends
-its OpenRouter calls here, so a test or a demo needs no OpenRouter key and pays nothing.
+"""A stand-in for OpenRouter. An LLM gateway whose LLM_UPSTREAM_OVERRIDES maps
+openrouter.ai to it sends its OpenRouter calls here, so a test or a demo needs no
+OpenRouter key and pays nothing.
 
 It serves each model from a few made-up providers, each with a price and a speed, and
 picks one the way OpenRouter does from the call's `provider` field: the first of `order`

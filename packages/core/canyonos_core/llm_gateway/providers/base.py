@@ -10,11 +10,12 @@ import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
+from urllib.parse import urlsplit
 
 import requests
 from requests.adapters import HTTPAdapter
 
-from canyonos_core.llm_gateway.hooks import TokenUsage, json_body
+from canyonos_core.llm_gateway.hooks import UPSTREAM_HEADER, TokenUsage, json_body
 
 log = logging.getLogger(__name__)
 
@@ -174,12 +175,21 @@ def _parse_llm_stream_line(line: bytes) -> Optional[dict]:
 
 
 class HttpProvider(Provider):
-    """A provider that is a straight HTTP reverse proxy."""
+    """A straight HTTP reverse proxy to the host the agent addressed."""
 
-    @abstractmethod
-    def target(self, req, subpath: str, body: bytes) -> UpstreamRequest:
-        """Return the upstream request; each HTTP provider sets its own URL and auth."""
-        raise NotImplementedError
+    def target(self, req, subpath: str) -> UpstreamRequest:
+        """The agent's request, with its own credentials, to the host it addressed, or
+        to that host's stand-in when LLM_UPSTREAM_OVERRIDES maps one."""
+        upstream = req.headers[UPSTREAM_HEADER]
+        upstream = self.cfg.upstream_overrides.get(
+            urlsplit(upstream).hostname, upstream
+        )
+        return UpstreamRequest(
+            method=req.method,
+            url=f"{upstream}/{subpath}",
+            headers=client_headers(req, drop=[UPSTREAM_HEADER]),
+            params=req.args.to_dict(flat=True),
+        )
 
     @abstractmethod
     def merge_stream_usage(self, payload: dict, usage: Dict[str, Any]) -> None:
@@ -190,7 +200,7 @@ class HttpProvider(Provider):
         """Send the request upstream, with `added_headers` over the agent's own of the
         same name, and return the response; server-sent-event replies are streamed back
         as they arrive."""
-        up = self.target(req, subpath, body)
+        up = self.target(req, subpath)
         up.headers = {
             name: value
             for name, value in up.headers.items()

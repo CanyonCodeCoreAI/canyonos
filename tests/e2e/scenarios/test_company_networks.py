@@ -387,7 +387,7 @@ def test_an_llm_call_reaches_its_model_through_the_company_network(
     proxy_url = f"http://127.0.0.1:{proxy.server_address[1]}"
     try:
         # Empty: the call goes to LLM_HOST, not to the harness's OpenAI stand-in.
-        env = {"CANYONOS_UPSTREAM_PROXY": proxy_url, "OPENAI_UPSTREAM_URL": ""}
+        env = {"CANYONOS_UPSTREAM_PROXY": proxy_url, "LLM_UPSTREAM_OVERRIDES": ""}
         call = company_workflow(env, ca_file=ca_file)
         outcome = call(f"https://{LLM_HOST}/v1/chat/completions")
         assert "body" in outcome, outcome

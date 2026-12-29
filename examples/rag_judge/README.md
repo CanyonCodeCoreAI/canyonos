@@ -70,7 +70,7 @@ It needs a CanyonOS build that chooses OpenRouter providers (the
 
    ```
    OPENROUTER_API_KEY=not-needed
-   OPENROUTER_UPSTREAM_URL=http://host.docker.internal:8900
+   LLM_UPSTREAM_OVERRIDES=openrouter.ai=http://host.docker.internal:8900
    ```
 
    and at the provider router, in `rag_judge/rag_judge/config/workflow_config.yaml`,
@@ -119,7 +119,7 @@ providers perform as listed. What they do on a given day needs a run with a key.
 
 ## Run it against OpenRouter
 
-Leave `OPENROUTER_UPSTREAM_URL` out of `.env` and put in a real
+Leave `LLM_UPSTREAM_OVERRIDES` out of `.env` and put in a real
 `OPENROUTER_API_KEY`. The judge then runs for real, with every call on the fastest
 provider. The provider choice stays off in practice: it reads each provider's
 speed from OpenRouter's endpoint list, and OpenRouter left those fields empty for

@@ -13,9 +13,11 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
 
-def write_certificates(directory: Path, host: str, name: str) -> None:
+def write_certificates(
+    directory: Path, host: str, name: str, *other_hosts: str
+) -> None:
     """Write `ca.pem`, a certificate authority, and `<name>.pem` and `<name>-key.pem`, a
-    certificate it signs for `host` and its key, to `directory`."""
+    certificate it signs for `host` and `other_hosts` and its key, to `directory`."""
     now = datetime.datetime.now(datetime.timezone.utc)
     valid = (now - datetime.timedelta(minutes=5), now + datetime.timedelta(days=1))
     ca_key = ec.generate_private_key(ec.SECP256R1())
@@ -59,7 +61,10 @@ def write_certificates(directory: Path, host: str, name: str) -> None:
         .not_valid_before(valid[0])
         .not_valid_after(valid[1])
         .add_extension(
-            x509.SubjectAlternativeName([x509.DNSName(host)]), critical=False
+            x509.SubjectAlternativeName(
+                [x509.DNSName(each) for each in (host, *other_hosts)]
+            ),
+            critical=False,
         )
         .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
         .add_extension(

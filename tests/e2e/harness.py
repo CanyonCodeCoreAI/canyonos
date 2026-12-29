@@ -684,9 +684,9 @@ def stage(recorder: Recorder, workflow, parent: Path, secrets: dict[str, str]) -
     source from this repo sits in; then its committed port as `.canyon`; then its
     overlay files; then its `workflow_group.yaml`, if any, moved up into the workflow group
     folder; then the workflow's `env` and `secrets`, the fake Bedrock's address as
-    `BEDROCK_UPSTREAM_URL`, the fake OpenRouter's as `OPENROUTER_UPSTREAM_URL`, the
-    replay stand-in's OpenAI as `OPENAI_UPSTREAM_URL` and its saved Yahoo Finance prices
-    as `PRICE_HISTORY_URL`, and PROXY_PROBE, added to the workflow folder's `.env`. The
+    `BEDROCK_UPSTREAM_URL`, the fake OpenRouter's and the replay stand-in's OpenAI as
+    `LLM_UPSTREAM_OVERRIDES`, the replay stand-in's saved Yahoo Finance prices as
+    `PRICE_HISTORY_URL`, and PROXY_PROBE, added to the workflow folder's `.env`. The
     workflow group folder's `workflow_group.yaml` gets the run's `target`; on venv also a
     one-second `poll_interval` and no fixed Redis port, and the fakes answer at
     127.0.0.1."""
@@ -719,8 +719,8 @@ def stage(recorder: Recorder, workflow, parent: Path, secrets: dict[str, str]) -
         (staged / "workflow_group.yaml").rename(workspace / "workflow_group.yaml")
     fakes = {
         "BEDROCK_UPSTREAM_URL": fake_bedrock.url(),
-        "OPENROUTER_UPSTREAM_URL": fake_openrouter.url(),
-        "OPENAI_UPSTREAM_URL": f"{replay.url()}/openai",
+        "LLM_UPSTREAM_OVERRIDES": f"openrouter.ai={fake_openrouter.url()},"
+        f"api.openai.com={replay.url()}/openai",
         "PRICE_HISTORY_URL": f"{replay.url()}/yahoo-finance/history",
     }
     group_file = workspace / "workflow_group.yaml"
@@ -734,8 +734,8 @@ def stage(recorder: Recorder, workflow, parent: Path, secrets: dict[str, str]) -
     group_file.write_text(yaml.safe_dump({**settings, "target": recorder.target}))
     if recorder.target == "venv":
         fakes = {
-            name: url.replace("host.docker.internal", "127.0.0.1")
-            for name, url in fakes.items()
+            name: value.replace("host.docker.internal", "127.0.0.1")
+            for name, value in fakes.items()
         }
     _write_env(staged / ".env", {**workflow.env, **secrets, **fakes, **PROXY_PROBE})
     return workspace

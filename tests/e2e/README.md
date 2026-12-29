@@ -73,13 +73,17 @@ once more: if it then passes, it gets a flaky warning and does not fail the run.
 Bedrock and OpenRouter calls go to their fakes, and `replay.py` answers OpenAI and
 Yahoo Finance calls with real responses saved once under `recordings/`:
 
-- OpenAI: every staged workflow's `.env` sets `OPENAI_UPSTREAM_URL`, so its LLM gateway
-  sends each call addressed to `api.openai.com` to `replay.py`, which finds the saved
+- OpenAI: every staged workflow's `.env` sets `LLM_UPSTREAM_OVERRIDES`, which maps
+  `openrouter.ai` to its fake and `api.openai.com` to `replay.py`. So the LLM gateway
+  sends each call addressed to OpenAI to `replay.py`, which finds the saved
   response by a hash of the call's method, path and JSON body. The gateway still prices
   and records the call as OpenAI's. TradingAgents' `OPENAI_API_KEY` is a placeholder.
 - Yahoo Finance: portfolio's PriceAgent, in the port next to its `workflow.yaml`, reads
   a ticker's daily closes from `replay.py` at `PRICE_HISTORY_URL`, as the example's
   PriceAgent would get them from `yfinance`, instead of fetching them live.
+
+`scenarios/test_model_access.py` also checks that the LLM gateway sends calls to a
+stand-in only for the hosts `LLM_UPSTREAM_OVERRIDES` maps.
 
 The same request always gets the same saved response. A request with none fails the
 call with a message naming the missing recording and saying to re-record; nothing

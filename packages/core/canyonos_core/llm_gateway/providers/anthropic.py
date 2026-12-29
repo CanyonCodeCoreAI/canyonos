@@ -5,12 +5,9 @@
 
 from __future__ import annotations
 
-from canyonos_core.llm_gateway.hooks import UPSTREAM_HEADER
 from canyonos_core.llm_gateway.providers.base import (
     HttpProvider,
-    UpstreamRequest,
     anthropic_usage,
-    client_headers,
     usage_of,
 )
 
@@ -19,15 +16,6 @@ class AnthropicProvider(HttpProvider):
     """Forwards Anthropic Messages API calls to the host the agent addressed."""
 
     name = "anthropic"
-
-    def target(self, req, subpath, body):
-        """Build the request to the host the agent addressed, with the agent's own credentials."""
-        return UpstreamRequest(
-            method=req.method,
-            url=f"{req.headers[UPSTREAM_HEADER]}/{subpath}",
-            headers=client_headers(req, drop=[UPSTREAM_HEADER]),
-            params=req.args.to_dict(flat=True),
-        )
 
     def set_system(self, params, subpath, text):
         """The Messages API takes the system prompt as its top-level `system`."""

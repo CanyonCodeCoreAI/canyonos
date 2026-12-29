@@ -4,7 +4,8 @@
 """CanyonOS model access through the LLM gateway: an OpenAI SDK call to the host of
 CANYONOS_MODEL_URL is caught by the proxy, recorded and priced, and carries the
 workflow attribution headers, which no other host gets; without the variable, the call
-passes by as before. The checkout's gateway runs in a container of the agent base
+passes by as before. LLM_UPSTREAM_OVERRIDES sends calls to a stand-in for the hosts it
+maps and no other. The checkout's gateway runs in a container of the agent base
 image, beside a Redis, and model_access_check.py makes the calls from inside it."""
 
 import uuid
@@ -16,6 +17,8 @@ from ..certificates import write_certificates
 from ..harness import REPO_ROOT, docker
 
 MODEL_HOST = "models.canyonos.test"
+# Resolves to the passthrough's stand-in in the check's container.
+OPENROUTER_HOST = "openrouter.ai"
 CHECK = Path(__file__).parent.parent / "model_access_check.py"
 CORE = REPO_ROOT / "packages" / "core" / "canyonos_core"
 SHARED = REPO_ROOT / "packages" / "core" / "shared" / "canyonos_shared"
@@ -39,7 +42,7 @@ CLIENT_PACKAGES = ["openai==3.65.0", "redis==8.1.0"]
 def test_model_access_calls_are_caught_and_attributed(recorder, tmp_path):
     certs = tmp_path / "certs"
     certs.mkdir()
-    write_certificates(certs, MODEL_HOST, "model")
+    write_certificates(certs, MODEL_HOST, "model", OPENROUTER_HOST)
     name = f"canyonos-model-access-{uuid.uuid4().hex[:8]}"
     redis = f"{name}-redis"
     docker(recorder, ["network", "create", name])
@@ -57,6 +60,8 @@ def test_model_access_calls_are_caught_and_attributed(recorder, tmp_path):
                 name,
                 "--add-host",
                 f"{MODEL_HOST}:127.0.0.1",
+                "--add-host",
+                f"{OPENROUTER_HOST}:127.0.0.1",
                 "-e",
                 f"MODEL_HOST={MODEL_HOST}",
                 "-e",

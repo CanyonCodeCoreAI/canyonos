@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from typing import Optional
+from urllib.parse import urlsplit
 
 from canyonos_shared.redis_address import default_redis_host, default_redis_port
 
@@ -29,10 +30,8 @@ class Config:
     redis_port: int
     # `host:port` of the main machine's Redis, which holds each request's budget; None uses this one.
     budget_redis: Optional[str]
-    # Where calls addressed to OpenAI go instead, such as a test's stand-in; empty for OpenAI itself.
-    openai_upstream_url: str
-    # Where calls addressed to OpenRouter go instead, such as a test's fake; empty for OpenRouter itself.
-    openrouter_upstream_url: str
+    # Host -> the URL calls addressed to it go to instead, such as a test's stand-in.
+    upstream_overrides: dict[str, str]
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -55,8 +54,23 @@ class Config:
             redis_host=default_redis_host(),
             redis_port=default_redis_port(),
             budget_redis=os.getenv("CANYONOS_BUDGET_REDIS"),
-            openai_upstream_url=os.getenv("OPENAI_UPSTREAM_URL", "").rstrip("/"),
-            openrouter_upstream_url=os.getenv("OPENROUTER_UPSTREAM_URL", "").rstrip(
-                "/"
+            upstream_overrides=_upstream_overrides(
+                os.getenv("LLM_UPSTREAM_OVERRIDES", "")
             ),
         )
+
+
+def _upstream_overrides(setting: str) -> dict[str, str]:
+    """The stand-in URL of each host LLM_UPSTREAM_OVERRIDES maps, from its
+    comma-separated `host=url` pairs. A malformed pair stops the gateway from starting."""
+    overrides = {}
+    for pair in filter(None, map(str.strip, setting.split(","))):
+        host, _, url = (part.strip() for part in pair.partition("="))
+        host = host.lower()
+        if urlsplit(f"//{host}").hostname != host or not urlsplit(url).hostname:
+            raise ValueError(
+                f"LLM_UPSTREAM_OVERRIDES: '{pair}' is not host=url, "
+                "such as openrouter.ai=http://127.0.0.1:9001"
+            )
+        overrides[host] = url.rstrip("/")
+    return overrides

@@ -20,7 +20,7 @@ All under `packages/core/canyonos_core/llm_gateway/`:
 | `__main__.py`, `config.py`      | Entry point, and settings from the environment                    |
 | `app.py`                        | The Flask app: `GET /healthz` and `/<provider>/<path>`            |
 | `core.py`                       | `proxy_request`, the per-call path                                |
-| `providers/`                    | One forwarder per provider: OpenAI, Anthropic, Bedrock            |
+| `providers/`                    | One forwarder per API: OpenAI-format, Anthropic, Bedrock          |
 | `routing.py`                    | The 5-second config refresh, workflow ids included, and the allow-list and cap decision |
 | `llms.py`                       | Loads `llms:config`                                               |
 | `pricing.py`, `llm_prices.json` | `LLM_HOSTS`, `CANYONOS_MODEL_URL`'s host, prices and call cost    |
@@ -204,7 +204,7 @@ A stream that runs longer than 15 minutes stops holding its reservation early. I
 
 ## Changing it
 
-- The end-to-end workflows with model calls, and the governance scenario, cover the gateway. The model access scenario runs the gateway alone in an agent base image, against stand-ins for the CanyonOS model gateway and OpenRouter. See [Testing](../contributing/TESTING.md#end-to-end-tests).
+- The end-to-end workflows with model calls, and the governance scenario, cover the gateway. The model access scenario runs the gateway alone in an agent base image, against stand-ins for the CanyonOS model gateway, OpenRouter and Anthropic. See [Testing](../contributing/TESTING.md#end-to-end-tests).
 - A new dependency goes into `agent_base/Dockerfile`, not the agent's requirements.
 - A new provider needs an entry in the provider registry, its paths in `hooks.LLM_PATHS`, its hosts in `LLM_HOSTS`, and a usage parser in `hooks.py`.
 - `llm_gateway/README.md` covers running the gateway on its own. Its environment settings are in `config.py`.

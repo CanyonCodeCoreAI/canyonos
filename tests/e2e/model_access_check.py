@@ -4,14 +4,18 @@
 """Checks CanyonOS model access through a real LLM gateway and its proxy, in a
 container of the agent base image.
 
-Runs a stand-in for the CanyonOS model passthrough over HTTPS at MODEL_HOST and one for
-OpenRouter, starts the gateway as the Local Controller does, and calls both with the
-OpenAI SDK through the proxy, setting the headers the agent's process would. With
+Runs a stand-in for the CanyonOS model passthrough over HTTPS at MODEL_HOST, where
+openrouter.ai resolves too, and one each for OpenRouter and Anthropic, starts the
+gateway as the Local Controller does, and calls them through the proxy, setting the
+headers the agent's process would. With
 CANYONOS_MODEL_URL set, the passthrough call is caught, its tokens are recorded and
 priced under `baseten` by the prices the Global Controller publishes, even after the
 gateway started, and it carries the workflow attribution headers, which neither
 a call to the same host outside the URL's path nor the OpenRouter call gets. With it
-unset, the passthrough call goes out still encrypted, as before.
+unset, the passthrough call goes out still encrypted, as before. With
+LLM_UPSTREAM_OVERRIDES set, a call to a host it maps goes to that host's stand-in, in
+either API format, and any other goes where it was addressed, as every call does with
+it unset.
 
 Usage (inside the container): python model_access_check.py
 """
@@ -38,6 +42,12 @@ MODEL_ID = "moonshotai/Kimi-K3"
 MODEL_KEY = "sk-canyon-check"
 OPENROUTER_PORT = 18090
 OPENROUTER_URL = "https://openrouter.ai/api/v1"
+ANTHROPIC_PORT = 18091
+ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
+OVERRIDES = (
+    f"openrouter.ai=http://127.0.0.1:{OPENROUTER_PORT},"
+    f"api.anthropic.com=http://127.0.0.1:{ANTHROPIC_PORT}"
+)
 AGENT = "model_access.ModelAgent"
 FUNCTION = "ask"
 WORKFLOW_GROUP_ID = str(uuid.uuid4())
@@ -122,10 +132,10 @@ def check(name, ok, detail=""):
         sys.exit(1)
 
 
-def start_gateway(model_url):
-    """Start the gateway and its proxy as the Local Controller does, with
-    CANYONOS_MODEL_URL set to `model_url` or unset, and wait for it. Its empty
-    CANYONOS_REDIS_PORT means Redis's default port."""
+def start_gateway(settings):
+    """Start the gateway and its proxy as the Local Controller does, with `settings` in
+    its environment, and wait for it. Its empty CANYONOS_REDIS_PORT means Redis's
+    default port."""
     env = {
         k: v for k, v in BASE_ENV.items() if k not in ("HTTPS_PROXY", "SSL_CERT_FILE")
     }
@@ -138,13 +148,11 @@ def start_gateway(model_url):
             "CANYONOS_REDIS_PORT": "",
             "CANYONOS_AGENT_NAME": AGENT,
             "CANYONOS_AGENTS": json.dumps({AGENT: "agents/model_agent.py"}),
-            "OPENROUTER_UPSTREAM_URL": f"http://127.0.0.1:{OPENROUTER_PORT}",
             "REQUESTS_CA_BUNDLE": PROXY_BUNDLE,
             "CANYONOS_APP_SSL_CERT_FILE": f"{CERTS}/ca.pem",
+            **settings,
         }
     )
-    if model_url:
-        env["CANYONOS_MODEL_URL"] = model_url
     with open(GATEWAY_LOG, "a") as log:
         gateway = subprocess.Popen(
             [GATEWAY_PYTHON, "-m", "canyonos_core.llm_gateway"],
@@ -189,6 +197,16 @@ def ask(base_url, future_id, request_id, agent=AGENT):
     )
 
 
+def ask_anthropic():
+    """One Anthropic-format call through the proxy, as `ask` left it configured."""
+    request = urllib.request.Request(
+        ANTHROPIC_URL,
+        json.dumps({"model": "claude-check", "messages": []}).encode(),
+        {"Content-Type": "application/json", "x-api-key": MODEL_KEY},
+    )
+    urllib.request.build_opener().open(request, timeout=30).read()
+
+
 def tokens(future_id):
     """The input and output tokens the gateway recorded on a future, or None."""
     for _ in range(10):
@@ -202,7 +220,7 @@ def tokens(future_id):
 
 
 def main():
-    model_calls, openrouter_calls = [], []
+    model_calls, openrouter_calls, anthropic_calls = [], [], []
     model_server = ThreadingHTTPServer(("0.0.0.0", 443), recorder(model_calls))
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.load_cert_chain(f"{CERTS}/model.pem", f"{CERTS}/model-key.pem")
@@ -211,6 +229,7 @@ def main():
     serve(
         ThreadingHTTPServer(("127.0.0.1", OPENROUTER_PORT), recorder(openrouter_calls))
     )
+    serve(ThreadingHTTPServer(("127.0.0.1", ANTHROPIC_PORT), recorder(anthropic_calls)))
     REDIS.hset(
         "controller:identity",
         mapping={
@@ -219,7 +238,9 @@ def main():
         },
     )
 
-    gateway = start_gateway(MODEL_URL)
+    gateway = start_gateway(
+        {"CANYONOS_MODEL_URL": MODEL_URL, "LLM_UPSTREAM_OVERRIDES": OVERRIDES}
+    )
     try:
         # On Kubernetes a replica can start before the Global Controller publishes
         # the prices, so they arrive after the gateway started.
@@ -312,12 +333,16 @@ def main():
             headers,
         )
 
+        before = len(model_calls)
         future_id = uuid.uuid4().hex
         ask(OPENROUTER_URL, future_id, uuid.uuid4().hex)
         check(
-            "a call to another LLM host still goes through the gateway",
-            len(openrouter_calls) == 1 and tokens(future_id) == (3, 5),
-            (openrouter_calls, tokens(future_id)),
+            "a call to another LLM host goes through the gateway to the stand-in "
+            "LLM_UPSTREAM_OVERRIDES maps the host to",
+            [path for path, _, _ in openrouter_calls] == ["/api/v1/chat/completions"]
+            and len(model_calls) == before
+            and tokens(future_id) == (3, 5),
+            (openrouter_calls, model_calls[before:], tokens(future_id)),
         )
         headers = openrouter_calls[-1][1]
         check(
@@ -326,10 +351,16 @@ def main():
             and "x-canyonos-workflow" not in headers,
             headers,
         )
+        ask_anthropic()
+        check(
+            "an Anthropic-format call goes to its host's stand-in the same way",
+            [path for path, _, _ in anthropic_calls] == ["/v1/messages"],
+            anthropic_calls,
+        )
     finally:
         stop_gateway(gateway)
 
-    gateway = start_gateway(None)
+    gateway = start_gateway({})
     try:
         before = len(model_calls)
         future_id = uuid.uuid4().hex
@@ -351,6 +382,18 @@ def main():
             "x-canyonos-workflow-group" not in headers
             and "x-canyonos-workflow" not in headers,
             headers,
+        )
+
+        before = len(model_calls)
+        future_id = uuid.uuid4().hex
+        ask(OPENROUTER_URL, future_id, uuid.uuid4().hex)
+        check(
+            "without LLM_UPSTREAM_OVERRIDES the call goes through the gateway to the "
+            "host the agent addressed",
+            [call[0] for call in model_calls[before:]] == ["/api/v1/chat/completions"]
+            and len(openrouter_calls) == 1
+            and tokens(future_id) == (3, 5),
+            (model_calls[before:], openrouter_calls, tokens(future_id)),
         )
     finally:
         stop_gateway(gateway)
