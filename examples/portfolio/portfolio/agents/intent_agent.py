@@ -30,10 +30,13 @@
 import os
 import re
 import json
+import logging
 
 from openai import OpenAI
 
 DEFAULT_LOOKBACK_DAYS = 365
+
+logger = logging.getLogger(__name__)
 
 
 class IntentAgent(object):
@@ -67,6 +70,11 @@ class IntentAgent(object):
             raise ValueError(
                 f"IntentAgent: no valid holdings found in request: {query!r}"
             )
+        logger.info(
+            "Parsed tickers %s over %d days",
+            ", ".join(result["holdings"]),
+            result["lookback_days"],
+        )
         return result
 
     def _build_prompt(self, query: str) -> str:
