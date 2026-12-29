@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 # What venv doesn't run, by node ID or workflow folder. tests/e2e/venv.sh leaves these
-# out, and on a pull request and on main they are the only scenarios Docker runs.
+# out, and on a pull request and in the merge queue they are the only scenarios Docker runs.
 
 # Checks Docker or Kubernetes, or Redis users and password rotation, which venv's Redis lacks.
 tests/e2e/cases/test_1_cli.py::test_containers_up

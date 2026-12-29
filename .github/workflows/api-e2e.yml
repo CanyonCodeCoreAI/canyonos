@@ -4,26 +4,46 @@
 name: API E2E Tests
 
 on:
-  push:
-    branches: [main, master]
-    # The workflow group tests run Global Controllers from the core image.
-    paths: ['packages/api/**', 'packages/core/**', '.github/workflows/api-e2e.yml']
   pull_request:
-    types: [labeled]
-    paths: ['packages/api/**', 'packages/core/**', '.github/workflows/api-e2e.yml']
+    types: [opened, synchronize, reopened, labeled]
+  merge_group:
 
 concurrency:
-  # Adding a label other than `e2e` gets a group of its own, so it cancels nothing.
-  group: ${{ github.workflow }}-${{ (github.event.action == 'labeled' && github.event.label.name != 'e2e') && github.run_id || github.event.pull_request.number || github.ref }}
+  # A push, or adding a label other than `e2e`, gets a group of its own, so it cancels nothing.
+  group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.label.name != 'e2e') && github.run_id || github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
+  # Checks whether a merge group, or a pull request given the `e2e` label, changes the paths.
+  changes:
+    if: github.event_name == 'merge_group' || github.event.label.name == 'e2e'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - id: diff
+        env:
+          BASE: ${{ github.event.merge_group.base_sha || 'HEAD^1' }}
+        # The workflow group tests run Global Controllers from the core image.
+        run: |
+          [[ $BASE == HEAD^1 ]] || git fetch -q --depth=1 origin "$BASE"
+          git diff --quiet "$BASE" HEAD -- \
+            'packages/api/**' \
+            'packages/core/**' \
+            '.github/workflows/api-e2e.yml' \
+            || echo changed=true >> "$GITHUB_OUTPUT"
+
   e2e:
     # A pull request runs this only when the `e2e` label is added.
-    if: github.event_name != 'pull_request' || github.event.label.name == 'e2e'
+    needs: changes
+    if: needs.changes.outputs.changed == 'true'
     runs-on: ubuntu-latest
 
     services:
@@ -96,3 +116,12 @@ jobs:
           name: api-e2e-results
           path: packages/api/test-results/
           retention-days: 7
+
+  # The check the ruleset requires; skipped counts as passing, so it runs only to fail.
+  result:
+    name: api-e2e result
+    needs: [changes, e2e]
+    if: always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+    runs-on: ubuntu-latest
+    steps:
+      - run: exit 1

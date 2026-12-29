@@ -78,7 +78,7 @@ scripts/kind/e2e.sh workflows  # one suite: recovery, api or workflows
 ```
 
 `e2e.sh` tests the whole path, on the cluster from [Kubernetes on
-kind](DEVELOPMENT.md#kubernetes-on-kind). CI runs it (`Kubernetes E2E`) on `main`
+kind](DEVELOPMENT.md#kubernetes-on-kind). CI runs it (`Kubernetes E2E`) in the merge queue
 for changes to Core, the CLI, the API, the operator (the chart included), `scripts/kind` or
 `scripts/canyonos-dev.ts`, and on a pull request that changes Kubernetes code when the `e2e`
 label is added. It builds the images with

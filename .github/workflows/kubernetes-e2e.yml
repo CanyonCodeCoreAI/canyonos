@@ -7,46 +7,23 @@
 # it throughout) and the three suites of scripts/kind/e2e.sh (the chart with the
 # builder, the CanyonOS API and the dashboard, a deploy with the real CLI through that
 # API by a user who may only edit one namespace, requests, the dashboard, a Redis
-# password rotation, stop and clean). On main it runs for the same packages as the Docker
-# E2E (e2e.yml), since a change anywhere in them can break the deploy, plus the operator
-# and the kind scripts. On a pull request it runs when the `e2e` label is added, only for
-# the Kubernetes code, the operator, the Dockerfiles and the kind scripts.
+# password rotation, stop and clean). In the merge queue it runs for the same packages as
+# the Docker E2E (e2e.yml), since a change anywhere in them can break the deploy, plus the
+# operator and the kind scripts. On a pull request it runs when the `e2e` label is added,
+# only for the Kubernetes code, the operator, the Dockerfiles and the kind scripts.
 
 name: Kubernetes E2E
 
 on:
   pull_request:
-    types: [labeled]
-    paths:
-      - "packages/**/*kube*"
-      - "packages/**/kubernetes/**"
-      - "packages/*/Dockerfile"
-      - "packages/cli/canyonos/forwards.py"
-      - "packages/cli/canyonos/targets/__init__.py"
-      - "packages/core/canyonos_core/controller/orchestrator.py"
-      - "packages/core/canyonos_core/controller/replica_contract.json"
-      - "packages/operator/**"
-      - "scripts/canyonos-dev.ts"
-      - "scripts/kind/**"
-      - "tests/e2e/replica_contract.py"
-      - ".github/workflows/kubernetes-e2e.yml"
-  push:
-    branches: [main]
-    paths:
-      - "packages/cli/**"
-      - "packages/core/**"
-      - "packages/api/**"
-      - "packages/operator/**"
-      - "scripts/canyonos-dev.ts"
-      - "scripts/kind/**"
-      - "tests/e2e/replica_contract.py"
-      - ".github/workflows/kubernetes-e2e.yml"
+    types: [opened, synchronize, reopened, labeled]
+  merge_group:
   workflow_dispatch:
 
 
 concurrency:
-  # Adding a label other than `e2e` gets a group of its own, so it cancels nothing.
-  group: ${{ github.workflow }}-${{ (github.event.action == 'labeled' && github.event.label.name != 'e2e') && github.run_id || github.event.pull_request.number || github.ref }}
+  # A push, or adding a label other than `e2e`, gets a group of its own, so it cancels nothing.
+  group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.label.name != 'e2e') && github.run_id || github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 
@@ -60,9 +37,49 @@ env:
 
 
 jobs:
+  # Checks whether a merge group, or a pull request given the `e2e` label, changes the paths.
+  changes:
+    if: github.event_name == 'merge_group' || github.event.label.name == 'e2e'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - id: diff
+        env:
+          BASE: ${{ github.event.merge_group.base_sha || 'HEAD^1' }}
+        run: |
+          paths=(
+            'packages/operator/**'
+            'scripts/canyonos-dev.ts'
+            'scripts/kind/**'
+            'tests/e2e/replica_contract.py'
+            '.github/workflows/kubernetes-e2e.yml'
+          )
+          if [[ $BASE == HEAD^1 ]]; then
+            paths+=(
+              'packages/**/*kube*'
+              'packages/**/kubernetes/**'
+              'packages/*/Dockerfile'
+              'packages/cli/canyonos/forwards.py'
+              'packages/cli/canyonos/targets/__init__.py'
+              'packages/core/canyonos_core/controller/orchestrator.py'
+              'packages/core/canyonos_core/controller/replica_contract.json'
+            )
+          else
+            git fetch -q --depth=1 origin "$BASE"
+            paths+=('packages/cli/**' 'packages/core/**' 'packages/api/**')
+          fi
+          git --glob-pathspecs diff --quiet "$BASE" HEAD -- "${paths[@]}" \
+            || echo changed=true >> "$GITHUB_OUTPUT"
+
   e2e:
     # A pull request runs this only when the `e2e` label is added.
-    if: github.event_name != 'pull_request' || github.event.label.name == 'e2e'
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.changed == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -168,3 +185,12 @@ jobs:
           kubectl -n canyonos-e2e describe pods -l canyonos.canyoncode.ai/build || true
           kubectl -n canyonos-e2e logs -l canyonos.canyoncode.ai/build --all-containers --prefix --tail=100 || true
           kubectl get events -A --sort-by=.lastTimestamp | tail -50
+
+  # The check the ruleset requires; skipped counts as passing, so it runs only to fail.
+  result:
+    name: kubernetes-e2e result
+    needs: [changes, e2e]
+    if: always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+    runs-on: ubuntu-latest
+    steps:
+      - run: exit 1

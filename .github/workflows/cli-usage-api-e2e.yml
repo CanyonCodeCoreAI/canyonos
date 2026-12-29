@@ -4,43 +4,51 @@
 name: CLI Usage API E2E Tests
 
 on:
-  push:
-    branches: [main, master]
-    paths:
-      - 'packages/cli-usage-api/**'
-      - 'packages/cli/**'
-      - 'packages/tsconfig/**'
-      - 'tests/cli_usage/**'
-      - '.github/workflows/cli-usage-api-e2e.yml'
-      - 'package.json'
-      - 'bun.lock'
-      - 'pyproject.toml'
-      - 'uv.lock'
   pull_request:
-    types: [labeled]
-    paths:
-      - 'packages/cli-usage-api/**'
-      - 'packages/cli/**'
-      - 'packages/tsconfig/**'
-      - 'tests/cli_usage/**'
-      - '.github/workflows/cli-usage-api-e2e.yml'
-      - 'package.json'
-      - 'bun.lock'
-      - 'pyproject.toml'
-      - 'uv.lock'
+    types: [opened, synchronize, reopened, labeled]
+  merge_group:
 
 concurrency:
-  # Adding a label other than `e2e` gets a group of its own, so it cancels nothing.
-  group: ${{ github.workflow }}-${{ (github.event.action == 'labeled' && github.event.label.name != 'e2e') && github.run_id || github.event.pull_request.number || github.ref }}
+  # A push, or adding a label other than `e2e`, gets a group of its own, so it cancels nothing.
+  group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.label.name != 'e2e') && github.run_id || github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
+  # Checks whether a merge group, or a pull request given the `e2e` label, changes the paths.
+  changes:
+    if: github.event_name == 'merge_group' || github.event.label.name == 'e2e'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - id: diff
+        env:
+          BASE: ${{ github.event.merge_group.base_sha || 'HEAD^1' }}
+        run: |
+          [[ $BASE == HEAD^1 ]] || git fetch -q --depth=1 origin "$BASE"
+          git diff --quiet "$BASE" HEAD -- \
+            'packages/cli-usage-api/**' \
+            'packages/cli/**' \
+            'packages/tsconfig/**' \
+            'tests/cli_usage/**' \
+            '.github/workflows/cli-usage-api-e2e.yml' \
+            'package.json' \
+            'bun.lock' \
+            'pyproject.toml' \
+            'uv.lock' \
+            || echo changed=true >> "$GITHUB_OUTPUT"
+
   e2e:
     # A pull request runs this only when the `e2e` label is added.
-    if: github.event_name != 'pull_request' || github.event.label.name == 'e2e'
+    needs: changes
+    if: needs.changes.outputs.changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -78,3 +86,12 @@ jobs:
 
       - name: Build the Lambda bundle
         run: bun run --cwd packages/cli-usage-api build
+
+  # The check the ruleset requires; skipped counts as passing, so it runs only to fail.
+  result:
+    name: cli-usage-api-e2e result
+    needs: [changes, e2e]
+    if: always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+    runs-on: ubuntu-latest
+    steps:
+      - run: exit 1

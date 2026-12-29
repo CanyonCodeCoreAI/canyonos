@@ -3,7 +3,8 @@
 
 # examples/pr_review as it is: four agents, a Bedrock review and the governance
 # rules in config/governance.yaml. scenarios/test_governance.py drives those rules
-# on main and on a pull request with the `e2e` label; the cases run on it before a release.
+# in the merge queue and on a pull request when the `e2e` label is added; the cases run on
+# it before a release.
 source: examples/pr_review/pr_review
 query:
   title: Add retry

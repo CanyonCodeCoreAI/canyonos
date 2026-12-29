@@ -5,7 +5,7 @@ name: E2E
 
 # Deploys the workflows under tests/e2e/workflows with the CLI and images from this
 # checkout, runs tests/e2e/cases against each one, and runs tests/e2e/scenarios.
-# Adding the `e2e` label to a pull request and a push to main run every workflow not marked
+# Adding the `e2e` label to a pull request and the merge queue run every workflow not marked
 # release_only on venv, and on Docker only two of them and what venv doesn't run
 # (tests/e2e/docker_only.txt). Each night all of them run on Docker, and the agents on
 # every supported Python. Before a release, run it by hand with `release` to add the
@@ -14,45 +14,8 @@ name: E2E
 
 on:
   pull_request:
-    types: [labeled]
-    paths:
-      - 'packages/cli/**'
-      - 'packages/core/**'
-      - 'packages/api/**'
-      - 'packages/web/**'
-      - 'packages/ui/**'
-      - 'packages/tsconfig/**'
-      - 'packages/cli-usage-api/package.json'
-      # The API and dashboard images install its package.json.
-      - 'packages/sdk/package.json'
-      - 'examples/**'
-      - 'scripts/**'
-      - 'tests/e2e/**'
-      - 'pyproject.toml'
-      - 'uv.lock'
-      - 'package.json'
-      - 'bun.lock'
-      - '.github/workflows/e2e.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'packages/cli/**'
-      - 'packages/core/**'
-      - 'packages/api/**'
-      - 'packages/web/**'
-      - 'packages/ui/**'
-      - 'packages/tsconfig/**'
-      - 'packages/cli-usage-api/package.json'
-      # The API and dashboard images install its package.json.
-      - 'packages/sdk/package.json'
-      - 'examples/**'
-      - 'scripts/**'
-      - 'tests/e2e/**'
-      - 'pyproject.toml'
-      - 'uv.lock'
-      - 'package.json'
-      - 'bun.lock'
-      - '.github/workflows/e2e.yml'
+    types: [opened, synchronize, reopened, labeled]
+  merge_group:
   workflow_dispatch:
     inputs:
       workflows:
@@ -63,28 +26,66 @@ on:
   schedule:
     - cron: "0 7 * * *"
 
-# A new push cancels the run it replaces; a run by hand, the nightly run, or adding a
-# label other than `e2e`, has a group of its own, so it cancels nothing.
+# Adding the `e2e` label again cancels the run it replaces; a push, a run by hand, the nightly
+# run, or adding another label, has a group of its own, so it cancels nothing.
 concurrency:
-  group: ${{ github.workflow }}-${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event.action == 'labeled' && github.event.label.name != 'e2e')) && github.run_id || github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.event.label.name != 'e2e')) && github.run_id || github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 env:
-  # On a pull request and on main, Docker runs only the scenarios venv doesn't.
-  DOCKER_ONLY: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+  # On a pull request and in the merge queue, Docker runs only the scenarios venv doesn't.
+  DOCKER_ONLY: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
 
 jobs:
+  # Checks whether a merge group, or a pull request given the `e2e` label, changes the paths.
+  changes:
+    if: github.event_name == 'merge_group' || github.event.label.name == 'e2e'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - id: diff
+        env:
+          BASE: ${{ github.event.merge_group.base_sha || 'HEAD^1' }}
+        # The API and dashboard images install packages/sdk/package.json.
+        run: |
+          [[ $BASE == HEAD^1 ]] || git fetch -q --depth=1 origin "$BASE"
+          git diff --quiet "$BASE" HEAD -- \
+            'packages/cli/**' \
+            'packages/core/**' \
+            'packages/api/**' \
+            'packages/web/**' \
+            'packages/ui/**' \
+            'packages/tsconfig/**' \
+            'packages/cli-usage-api/package.json' \
+            'packages/sdk/package.json' \
+            'examples/**' \
+            'scripts/**' \
+            'tests/e2e/**' \
+            'pyproject.toml' \
+            'uv.lock' \
+            'package.json' \
+            'bun.lock' \
+            '.github/workflows/e2e.yml' \
+            || echo changed=true >> "$GITHUB_OUTPUT"
+
   workflows:
     # Fork and Dependabot PRs get no secrets, and without the model keys the runs
     # cannot be real. A pull request runs only when the `e2e` label is added.
+    needs: changes
     if: >-
-      github.actor != 'dependabot[bot]' &&
-      (github.event_name != 'pull_request' || (
-        github.event.pull_request.head.repo.full_name == github.repository &&
-        github.event.label.name == 'e2e'))
+      !cancelled() && github.actor != 'dependabot[bot]' &&
+      (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' ||
+        needs.changes.outputs.changed == 'true') &&
+      (github.event_name != 'pull_request' ||
+        github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -122,6 +123,8 @@ jobs:
 
   workflow:
     needs: workflows
+    # A skipped `changes` job would skip this by default, so it checks `workflows` itself.
+    if: ${{ !cancelled() && needs.workflows.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
@@ -196,7 +199,7 @@ jobs:
     name: ${{ matrix.suite }} on venv
     needs: workflows
     # A run by hand with workflow names runs only those workflows; the nightly run is Docker's.
-    if: github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || contains(fromJson('["", "pr", "release"]'), inputs.workflows))
+    if: ${{ !cancelled() && needs.workflows.result == 'success' && github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || contains(fromJson('["", "pr", "release"]'), inputs.workflows)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -251,7 +254,7 @@ jobs:
 
   python:
     name: Agents on Python ${{ matrix.python }}
-    # Nightly, and by hand with `pr`, `release` or nothing; pull requests and main cover the default Python through `workflow`.
+    # Nightly, and by hand with `pr`, `release` or nothing; pull requests and the merge queue cover the default Python through `workflow`.
     if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && contains(fromJson('["", "pr", "release"]'), inputs.workflows))
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -328,7 +331,7 @@ jobs:
     # A run by hand with workflow names runs only those workflows; `pr`, `release` or
     # nothing runs the scenarios too.
     needs: workflows
-    if: github.event_name != 'workflow_dispatch' || contains(fromJson('["", "pr", "release"]'), inputs.workflows)
+    if: ${{ !cancelled() && needs.workflows.result == 'success' && (github.event_name != 'workflow_dispatch' || contains(fromJson('["", "pr", "release"]'), inputs.workflows)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
@@ -451,3 +454,12 @@ jobs:
           python3 tests/e2e/report.py artifacts report.md --title "$TITLE" \
             --expect $WORKFLOWS $SCENARIOS
           head -c 1000000 report.md >> "$GITHUB_STEP_SUMMARY"
+
+  # The check the ruleset requires; skipped counts as passing, so it runs only to fail.
+  result:
+    name: e2e result
+    needs: [changes, workflows, workflow, venv, python, scenarios, report]
+    if: always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+    runs-on: ubuntu-latest
+    steps:
+      - run: exit 1
