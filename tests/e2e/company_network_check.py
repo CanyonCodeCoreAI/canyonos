@@ -330,7 +330,12 @@ def toy_install():
 
 def main():
     global REDIS
-    REDIS = redis.Redis(host=os.environ["REDIS_HOST"], port=6379, decode_responses=True)
+    REDIS = redis.Redis(
+        host=os.environ["REDIS_HOST"],
+        port=6379,
+        decode_responses=True,
+        client_name="e2e-test",
+    )
     # The gateway writes through the canyonos Redis functions, which the Global
     # Controller loads in a deploy. Here no controller runs, so the check loads them.
     sys.path.insert(0, "/gateway")

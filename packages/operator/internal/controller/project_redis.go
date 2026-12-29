@@ -292,7 +292,7 @@ func (p *ProjectRedis) optionsWith(
 	ctx context.Context, project *canyonosv1alpha1.CanyonProject, user string, login *corev1.Secret,
 ) (*redis.Options, *corev1.Secret, error) {
 	host, port := builders.RedisHostPort(project)
-	options := &redis.Options{Addr: fmt.Sprintf("%s:%d", host, port)}
+	options := &redis.Options{Addr: fmt.Sprintf("%s:%d", host, port), ClientName: "canyonos-operator"}
 	redisSpec := project.Spec.Redis
 	if redisSpec.Mode == redisExternal && redisSpec.TLS {
 		options.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, ServerName: redisSpec.Host}

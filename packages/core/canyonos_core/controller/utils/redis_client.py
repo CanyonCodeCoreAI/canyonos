@@ -6,10 +6,12 @@
 import json
 import os
 import socket
+import sys
 import threading
 import time
 from contextlib import contextmanager
 from itertools import chain
+from pathlib import Path
 from typing import Any
 
 import redis
@@ -450,6 +452,10 @@ def connection_options(environ=None, patient=False) -> dict[str, Any]:
         internal_tls.export_files()
     env = os.environ if environ is None else environ
     options = timeout_options(patient)
+    main = sys.modules["__main__"].__spec__
+    program = main.name.removesuffix(".__main__") if main else Path(sys.argv[0]).stem
+    agent = env.get("CANYONOS_AGENT_NAME")
+    options["client_name"] = f"{program}:{agent}" if agent else program
     username = env.get(USERNAME_ENV) or None
     if env.get(PASSWORD_FILE_ENV):
         options["credential_provider"] = _PasswordFile(env[PASSWORD_FILE_ENV], username)

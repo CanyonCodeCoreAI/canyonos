@@ -1,0 +1,3 @@
+[
+  {"key": "request:completed", "writers": ["canyonos_core.cli", "local_controller:*"], "reason": "A queue: replicas add each finished request, and the Global Controller removes it once its futures are cleaned up."}
+]

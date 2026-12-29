@@ -87,6 +87,7 @@ export async function with_test_redis<T>(
   });
   try {
     await redis.connect();
+    await redis.send('CLIENT', ['SETNAME', 'e2e-test']);
     return await operation(redis);
   } finally {
     redis.close();

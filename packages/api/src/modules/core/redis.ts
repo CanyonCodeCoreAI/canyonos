@@ -167,6 +167,7 @@ export async function with_redis_target<T>(
 
   try {
     await connect(redis, target);
+    redis.send('CLIENT', ['SETNAME', 'canyonos-api']).catch(() => undefined);
     return await operation(redis);
   } finally {
     redis.close();

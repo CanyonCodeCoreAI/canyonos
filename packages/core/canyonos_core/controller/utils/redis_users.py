@@ -99,6 +99,7 @@ PERMISSIONS = {
         "+ping",
         "+hello",
         "+client|setinfo",
+        "+client|setname",
     ),
 }
 

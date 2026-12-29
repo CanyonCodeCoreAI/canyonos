@@ -81,6 +81,7 @@ from ..harness import (
     workflow_name,
 )
 from ..fleet import redis_reply
+from ..redis_writers import redis_cli
 from ..workflows import load_workflow
 
 pytestmark = pytest.mark.steps
@@ -102,16 +103,6 @@ SYNC_TIMEOUT = 300
 # How long the API may take to answer again once its database runs again.
 DATABASE_BACK_TIMEOUT = 60
 TRACE_TIMEOUT = 60
-# Where a Redis container keeps the certificate it was given (redis_container.SERVER_TLS_DIR).
-REDIS_CLI_TLS = [
-    "--tls",
-    "--cacert",
-    "/tmp/canyonos-tls/ca.crt",
-    "--cert",
-    "/tmp/canyonos-tls/tls.crt",
-    "--key",
-    "/tmp/canyonos-tls/tls.key",
-]
 
 
 @dataclass
@@ -789,17 +780,8 @@ def test_redeploy_without_fixed_ports_moves_past_the_other_workflow_group(
             call = docker(
                 recorder,
                 [
-                    "exec",
-                    "-e",
-                    f"REDISCLI_AUTH={password}",
-                    container,
-                    "redis-cli",
-                    "--user",
-                    "controller",
                     # Redis's own certificate is signed by the workflow group's CA too.
-                    *REDIS_CLI_TLS,
-                    "-p",
-                    str(own_redis),
+                    *redis_cli(container, own_redis, True, "controller", password),
                     "exists",
                     "machine:localhost:metrics",
                 ],

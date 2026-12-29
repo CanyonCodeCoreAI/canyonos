@@ -22,6 +22,7 @@ const host = Bun.env.CANYONOS_REDIS_HOST ?? '127.0.0.1';
 const port = Bun.env.CANYONOS_REDIS_PORT ?? '6379';
 const redis = new RedisClient(`redis://${host}:${port}`);
 try {
+  await redis.send('CLIENT', ['SETNAME', 'e2e-test']);
   await redis.hset('controller:identity', 'workflow_group_id', SELF_HOSTED_WORKFLOW_GROUP_ID);
   await redis.hset(
     'controller:identity',

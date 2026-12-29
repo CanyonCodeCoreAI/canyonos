@@ -65,7 +65,9 @@ class Redis:
             + ["--dir", str(self.folder), "--save", ""],
             stdout=subprocess.DEVNULL,
         )
-        self.client = redis.Redis(host="127.0.0.1", port=port, decode_responses=True)
+        self.client = redis.Redis(
+            host="127.0.0.1", port=port, decode_responses=True, client_name="e2e-test"
+        )
 
         def answers():
             try:

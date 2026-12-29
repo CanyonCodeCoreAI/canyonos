@@ -1038,6 +1038,7 @@ def workflow_group_redis(
         username=None if recorder.target == "venv" else user,
         password=redis_password(recorder, workspace, user),
         decode_responses=True,
+        client_name="e2e-test",
         **tls,
     )
 

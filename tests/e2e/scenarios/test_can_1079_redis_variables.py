@@ -83,7 +83,9 @@ def test_redis(tmp_path):
         cwd=tmp_path,
         stdout=subprocess.DEVNULL,
     )
-    client = redis.Redis(host="127.0.0.1", port=port, decode_responses=True)
+    client = redis.Redis(
+        host="127.0.0.1", port=port, decode_responses=True, client_name="e2e-test"
+    )
     try:
         deadline = time.monotonic() + START_TIMEOUT
         while True:

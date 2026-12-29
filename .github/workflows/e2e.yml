@@ -170,6 +170,13 @@ jobs:
           tags: canyonos-api:ci
           cache-from: type=gha,scope=canyonos-api
 
+      - name: Record Redis writers
+        env:
+          ARTIFACTS: ${{ runner.temp }}/e2e/${{ matrix.workflow }}
+        run: |
+          mkdir -p "$ARTIFACTS"
+          python3 tests/e2e/redis_writers.py record "$ARTIFACTS" > "$ARTIFACTS/redis-writers.log" 2>&1 &
+
       - name: Run the cases for ${{ matrix.workflow }}
         env:
           CANYONOS_CORE_IMAGE: canyonos-core:ci
@@ -185,6 +192,10 @@ jobs:
             --workflow="$WORKFLOW" --artifacts-dir="$ARTIFACTS" \
             --junitxml="$ARTIFACTS/junit.xml" -o junit_family=xunit2 \
             -p no:cacheprovider -v
+
+      - name: Stop recording Redis writers
+        if: always()
+        run: pkill -f "redis_writers.py record" || true
 
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -376,6 +387,15 @@ jobs:
           tags: canyonos-api:ci
           cache-from: type=gha,scope=canyonos-api
 
+      # One recording for the job's scenarios, kept with the first one's results.
+      - name: Record Redis writers
+        env:
+          SCENARIOS: ${{ matrix.scenarios }}
+        run: |
+          ARTIFACTS="$RUNNER_TEMP/e2e/scenarios-${SCENARIOS%% *}"
+          mkdir -p "$ARTIFACTS"
+          python3 tests/e2e/redis_writers.py record "$ARTIFACTS" > "$ARTIFACTS/redis-writers.log" 2>&1 &
+
       - name: Run ${{ matrix.scenarios }}
         env:
           CANYONOS_CORE_IMAGE: canyonos-core:ci
@@ -418,6 +438,10 @@ jobs:
           done
           exit "$failed"
 
+      - name: Stop recording Redis writers
+        if: always()
+        run: pkill -f "redis_writers.py record" || true
+
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -428,6 +452,9 @@ jobs:
   report:
     # Every workflow the matrix listed, and the scenarios when they ran, must have
     # results: one cut short before uploading any is reported as failed.
+    permissions:
+      contents: read
+      checks: write
     needs: [workflows, workflow, scenarios]
     if: always() && (needs.workflow.result != 'skipped' || needs.scenarios.result != 'skipped')
     runs-on: ubuntu-latest
@@ -454,6 +481,12 @@ jobs:
           python3 tests/e2e/report.py artifacts report.md --title "$TITLE" \
             --expect $WORKFLOWS $SCENARIOS
           head -c 1000000 report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Report Redis shared writers
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 tests/e2e/redis_writers.py report artifacts || true
 
   # The check the ruleset requires; skipped counts as passing, so it runs only to fail.
   result:

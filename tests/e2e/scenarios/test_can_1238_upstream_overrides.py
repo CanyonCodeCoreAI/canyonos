@@ -109,7 +109,7 @@ def redis_port():
 
     def answers():
         try:
-            return redis.Redis(port=port).ping()
+            return redis.Redis(port=port, client_name="e2e-test").ping()
         except redis.RedisError:
             return False
 

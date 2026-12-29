@@ -224,7 +224,9 @@ def _redis_server(port: int, addresses: list[str], folder: Path):
             stderr=log,
         ) as process,
     ):
-        client = redis.Redis(host=addresses[0], port=port, decode_responses=True)
+        client = redis.Redis(
+            host=addresses[0], port=port, decode_responses=True, client_name="e2e-test"
+        )
 
         def answers():
             assert process.poll() is None, (folder / "output.log").read_text()

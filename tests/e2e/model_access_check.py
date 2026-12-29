@@ -71,7 +71,12 @@ BASE_ENV = dict(os.environ)
 # The gateway's config refresh (routing.REFRESH_SECONDS), with a margin.
 PRICES_PICKED_UP_SECONDS = 7
 
-REDIS = redis.Redis(host=os.environ["REDIS_HOST"], port=6379, decode_responses=True)
+REDIS = redis.Redis(
+    host=os.environ["REDIS_HOST"],
+    port=6379,
+    decode_responses=True,
+    client_name="e2e-test",
+)
 # No Global Controller runs here to load the Redis functions the gateway writes through.
 sys.path.insert(0, "/gateway")
 from redis_client import load_functions
