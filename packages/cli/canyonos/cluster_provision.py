@@ -21,6 +21,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from canyonos import env, tools, ui
+from canyonos.errors import CommandError
 from canyonos.kubectl import kubectl
 from canyonos.os_support import make_private_dir, write_private_file
 from canyonos.provision import CREATED_BY, PROVISION_ID_TAG, Cancelled, pick
@@ -287,19 +288,24 @@ def empty_cluster(cluster):
     """Delete the namespaces CanyonOS workflows and its API run in, so their
     disks and load balancers are removed by the cluster before it is deleted. Returns
     False when the cluster couldn't be reached to do so."""
-    found = kubectl(
-        ["--context", cluster.context, "get", "canyonprojects", "--all-namespaces",
-         "-o", "jsonpath={.items[*].metadata.namespace}"],
-        check=False,
-        timeout=60,
-    )  # fmt: skip
-    if found.returncode:
-        reachable = kubectl(
-            ["--context", cluster.context, "get", "namespaces", "-o", "name"],
+    try:
+        found = kubectl(
+            ["--context", cluster.context, "get", "canyonprojects", "--all-namespaces",
+             "-o", "jsonpath={.items[*].metadata.namespace}"],
             check=False,
             timeout=60,
-        )
-        return reachable.returncode == 0
+        )  # fmt: skip
+        if found.returncode:
+            reachable = kubectl(
+                ["--context", cluster.context, "get", "namespaces", "-o", "name"],
+                check=False,
+                timeout=60,
+            )
+            return reachable.returncode == 0
+    except CommandError as error:
+        if error.error_code != "unreachable":
+            raise
+        return False
     # canyonos-dashboard: the API's namespace up to 0.2.4, which an upgrade keeps.
     namespaces = sorted(set(found.stdout.split()) | {"canyonos", "canyonos-dashboard"})
     kubectl(

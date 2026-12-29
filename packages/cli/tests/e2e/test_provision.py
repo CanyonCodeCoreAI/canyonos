@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """`canyonos provision` through the installed command. On a terminal, through its menus
-up to the AWS sign-in every AWS provisioner starts with, where it is cancelled. Without
+up to the AWS sign-in every AWS provisioner starts with, where it is cancelled, or on
+through a ROSA teardown, with stand-ins for AWS, Red Hat, kubectl and Terraform. Without
 one, as the desktop app runs it: an action and --yes (or --json) ask nothing, and AWS is
 an endpoint that answers nothing. Either way no case can create anything in an AWS
 account."""
@@ -14,12 +15,17 @@ import os
 import re
 import socket
 import subprocess
+import threading
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pexpect
 import pytest
 
-from .harness import CliCase
+from canyonos.tools import TERRAFORM, write_program
+
+from .harness import CliCase, short_waits
 
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 ACTION_MENU = "What do you want to do?"
@@ -28,6 +34,7 @@ CREDENTIALS_MENU = "Which AWS credentials should provisioning use?"
 ESC = "\x1b"
 PROVISION, TEAR_DOWN = "1", "2"
 EC2, ROSA, LOCAL = "1", "2", "3"
+ACCOUNT = "123456789012"
 
 
 def _path_with_kubectl(folder: Path) -> str:
@@ -106,9 +113,10 @@ def test_tearing_down_rosa_with_no_cluster_provisioned_says_so(cli_case: CliCase
     assert status == 0, shown
 
 
-def test_rosa_teardown_dry_run_deletes_nothing(cli_case: CliCase, tmp_path: Path):
-    """It lists what goes with the chosen cluster, without signing in to AWS."""
-    folder = cli_case.home / ".canyonos" / "clusters" / "demo"
+def _record_rosa_cluster(case: CliCase) -> Path:
+    """Record the ROSA cluster demo as provisioned from this machine. Returns the
+    folder that holds the record."""
+    folder = case.home / ".canyonos" / "clusters" / "demo"
     folder.mkdir(parents=True)
     (folder / "cluster.json").write_text(
         json.dumps(
@@ -116,11 +124,17 @@ def test_rosa_teardown_dry_run_deletes_nothing(cli_case: CliCase, tmp_path: Path
                 "name": "demo",
                 "platform": "rosa",
                 "region": "us-east-1",
-                "account": "123456789012",
+                "account": ACCOUNT,
                 "context": "canyonos-demo",
             }
         )
     )
+    return folder
+
+
+def test_rosa_teardown_dry_run_deletes_nothing(cli_case: CliCase):
+    """It lists what goes with the chosen cluster, without signing in to AWS."""
+    folder = _record_rosa_cluster(cli_case)
     child = cli_case.spawn_cli(["provision", "--dry-run"], timeout=30).child
     child.expect_exact(ACTION_MENU)
     child.send(TEAR_DOWN)
@@ -133,9 +147,142 @@ def test_rosa_teardown_dry_run_deletes_nothing(cli_case: CliCase, tmp_path: Path
     child.close()
 
     assert child.exitstatus == 0, shown
-    assert "Would remove cluster demo in account 123456789012, us-east-1" in shown
+    assert f"Would remove cluster demo in account {ACCOUNT}, us-east-1" in shown
     assert "Would remove kubectl context canyonos-demo" in shown
     assert CREDENTIALS_MENU not in shown and folder.is_dir(), shown
+
+
+class _Accounts(BaseHTTPRequestHandler):
+    """AWS and Red Hat, which accept any credentials."""
+
+    def do_GET(self):
+        self._answer("{}")
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        if self.path == "/red-hat":
+            self._answer(json.dumps({"access_token": "e2e"}))
+        else:
+            self._answer(
+                "<GetCallerIdentityResponse><GetCallerIdentityResult>"
+                f"<Arn>arn:aws:iam::{ACCOUNT}:user/e2e</Arn><Account>{ACCOUNT}</Account>"
+                "</GetCallerIdentityResult></GetCallerIdentityResponse>"
+            )
+
+    def _answer(self, text: str):
+        body = text.encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_args):
+        pass
+
+
+@pytest.fixture
+def accounts_url() -> Iterator[str]:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Accounts)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}"
+    server.shutdown()
+    server.server_close()
+
+
+def _tear_down_rosa(
+    case: CliCase, accounts_url: str, kubectl_cases: str
+) -> tuple[str, int | None, str]:
+    """Tear down the recorded ROSA cluster from the menus, with a stand-in kubectl that
+    follows `kubectl_cases`, the cases of a shell `case` on its arguments. Returns what
+    the command showed, its exit status and the kubectl and terraform calls it made."""
+    bin_dir = case.root / "bin"
+    bin_dir.mkdir()
+    calls = case.root / "calls.log"
+    kubectl = bin_dir / "kubectl"
+    kubectl.write_text(
+        f'#!/bin/sh\necho "kubectl $*" >> {calls}\n'
+        f'case "$*" in\n{kubectl_cases}\nesac\n'
+    )
+    kubectl.chmod(0o755)
+    write_program(
+        case.home
+        / ".canyonos/tools"
+        / f"{TERRAFORM.name}-{TERRAFORM.version}"
+        / TERRAFORM.name,
+        f'#!/bin/sh\necho "terraform $*" >> {calls}\n'
+        'if [ "$1" = output ]; then echo "{}"; fi\n'.encode(),
+    )
+    shim = short_waits(case, "kubectl")
+    with (Path(shim["PYTHONPATH"]) / "sitecustomize.py").open("a") as file:
+        file.write(
+            "from canyonos import rosa_provision\n"
+            f"rosa_provision.SSO_URL = {accounts_url + '/red-hat'!r}\n"
+            f"rosa_provision.OCM_URL = {accounts_url!r}\n"
+        )
+    child = case.spawn_cli(
+        ["provision"],
+        timeout=60,
+        env={
+            **_no_aws(),
+            **shim,
+            "AWS_ENDPOINT_URL": accounts_url,
+            "RHCS_TOKEN": "e2e",
+            "PATH": f"{bin_dir}{os.pathsep}{case.env['PATH']}",
+        },
+    ).child
+    child.expect_exact(ACTION_MENU)
+    child.send(TEAR_DOWN)
+    child.expect(PROVISIONER_MENU)
+    child.send(ROSA)
+    child.expect_exact("Which cluster should be torn down?")
+    child.send("1")
+    child.expect_exact(CREDENTIALS_MENU)
+    child.send("1")
+    child.expect_exact("Delete it?")
+    child.send("1")
+    child.expect(pexpect.EOF)
+    shown = " ".join(ANSI.sub("", child.before).split())
+    child.close()
+    return shown, child.exitstatus, calls.read_text()
+
+
+@pytest.mark.parametrize(
+    "kubectl_cases",
+    [
+        '*"get canyonprojects"*) exec sleep 600 ;;',
+        '*"get canyonprojects"*) exit 1 ;;\n*"get namespaces"*) exec sleep 600 ;;',
+    ],
+    ids=["get-canyonprojects", "get-namespaces"],
+)
+def test_rosa_teardown_deletes_a_cluster_whose_api_hangs(
+    cli_case: CliCase, accounts_url: str, kubectl_cases: str
+):
+    folder = _record_rosa_cluster(cli_case)
+
+    shown, status, calls = _tear_down_rosa(cli_case, accounts_url, kubectl_cases)
+
+    assert status == 0, shown
+    assert "Couldn't reach the cluster to remove its workflows first" in shown, shown
+    assert "Deleted the cluster demo" in shown, shown
+    assert "terraform destroy -auto-approve" in calls, calls
+    assert "delete namespace" not in calls, calls
+    assert not folder.exists(), shown
+
+
+def test_rosa_teardown_stops_when_deleting_the_workflows_hangs(
+    cli_case: CliCase, accounts_url: str
+):
+    folder = _record_rosa_cluster(cli_case)
+
+    shown, status, calls = _tear_down_rosa(
+        cli_case, accounts_url, '*"delete namespace"*) exec sleep 600 ;;'
+    )
+
+    assert status == 1, shown
+    assert "Teardown failed: kubectl delete namespace" in shown, shown
+    assert "timed out after 660s" in shown, shown
+    assert "terraform destroy" not in calls, calls
+    assert folder.is_dir(), shown
 
 
 def test_provision_without_a_terminal_fails(cli_case: CliCase):
