@@ -20,6 +20,8 @@ tests/e2e/cases/test_9_redis_memory.py
 tests/e2e/cases/test_9_redis_pause.py
 tests/e2e/cases/test_9_redis_rotation.py
 tests/e2e/cases/test_9_teardown.py
+tests/e2e/scenarios/test_app_ca_bundle.py::test_a_ca_bundle_the_container_lacks_is_named_in_its_log
+tests/e2e/scenarios/test_app_ca_bundle_acceptance.py
 tests/e2e/scenarios/test_cli.py::test_validate_runs_in_the_core_image_without_core_installed
 tests/e2e/scenarios/test_cli.py::test_validate_packages_finds_a_package_without_wheels
 tests/e2e/scenarios/test_concurrency.py

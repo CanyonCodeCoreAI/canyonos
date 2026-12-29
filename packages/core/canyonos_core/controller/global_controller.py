@@ -113,7 +113,7 @@ from canyonos_core.controller.utils.redis_client import (
 )
 from canyonos_core.controller.utils import postgres_writer, redis_upgrade
 from canyonos_core.controller.utils.redis_memory import RedisMemoryGuard
-from canyonos_core.controller.utils.grpc_options import open_channel
+from canyonos_core.controller.utils.grpc_options import call_with_retry, open_channel
 from canyonos_core.controller.utils.request_cleanup import cleanup_requests
 from canyonos_core.controller.utils.slow_starts import SlowStarts
 from canyonos_core.schema import (
@@ -134,7 +134,7 @@ import local_controller_pb2_grpc
 logging.basicConfig(level=logging.INFO)
 # How long a finished request waits for its telemetry before cleanup goes on without it.
 TELEMETRY_WAIT_SECONDS = 600
-# How long to wait for a replica to take the failure of a question whose request ended.
+# How long each try to tell a replica that its question's request ended may take.
 END_REQUEST_TIMEOUT_SECONDS = 10
 # How many of those failures are sent at once, off the cleanup loop.
 QUESTION_NOTE_WORKERS = 8
@@ -1799,11 +1799,8 @@ class GlobalController(ControllerContext):
             if now - since > LOST_ADDRESS_SECONDS:
                 self._lost_addresses.pop(address, None)
         failure = {
-            "failed": 1,
-            "error": message,
-            "error_name": error_name,
+            **request_end.failure_record(message, error_name),
             REQUEST_ENDED_FIELD: 1,
-            "finished_at": time.time_ns(),
         }
         try:
             written = write_unless_locked(
@@ -1840,16 +1837,19 @@ class GlobalController(ControllerContext):
             {
                 "future_id": future_id,
                 "request_id": request_id,
-                "failed": 1,
-                "error": request_end.QUESTION_NOT_ANSWERED,
-                "error_name": REQUEST_FINISHED,
-                "finished_at": time.time_ns(),
+                **request_end.failure_record(
+                    request_end.QUESTION_NOT_ANSWERED, REQUEST_FINISHED
+                ),
             }
         )
         try:
-            self._get_lc_stub(address).WriteResult(
-                local_controller_pb2.JsonResponse(response=note),
-                timeout=END_REQUEST_TIMEOUT_SECONDS,
+            stub = self._get_lc_stub(address)
+            call_with_retry(
+                lambda: stub.WriteResult(
+                    local_controller_pb2.JsonResponse(response=note),
+                    timeout=END_REQUEST_TIMEOUT_SECONDS,
+                ),
+                address,
             )
         except Exception as e:
             logger.warning(

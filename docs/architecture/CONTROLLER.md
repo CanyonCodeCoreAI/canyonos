@@ -763,12 +763,14 @@ the most a question may wait. A workflow sets these in the `limits:` of its
   `RequestTimedOut` and an error such as `Request ran over 1 hour` or
   `Request waited for an answer for over 7 days`. The root call's hash gets
   `request_ended`, so a result that arrives later does not replace the failure. A
-  replica writes a root call's outcome with the `write_unless_ended` Redis function,
-  which checks `request_ended` and writes in one step. The request goes into
+  replica writes a root call's start and outcome with the `write_unless_ended` Redis
+  function, which checks `request_ended` and writes in one step. A root call whose
+  request ended while it waited in line does not run. The request goes into
   `request:completed`.
 - Then the Global Controller takes the request's waiting questions off the main Redis.
   It sends each asking replica a failed `WriteResult` (`RequestFinished`, "Request
   finished before the question was answered"), so each agent that asked stops waiting.
+  A send to a replica that is unreachable (`UNAVAILABLE`) is retried, 8 tries in all.
 - At each cleanup pass, the Global Controller also checks the replica that took each
   open request's root call (`controller/lost_root_calls.py`). It ends the request with
   `ReplicaRemovedError` when that replica left `routing_table:replicas` for good,

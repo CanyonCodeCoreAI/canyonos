@@ -7,17 +7,12 @@ workflow attribution headers, which no other host gets; without the variable, th
 passes by as before. The checkout's gateway runs in a container of the agent base
 image, beside a Redis, and model_access_check.py makes the calls from inside it."""
 
-import datetime
 import uuid
 from pathlib import Path
 
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.x509.oid import NameOID
-
 from canyonos_core.stub_generator import agent_base_image
 
+from ..certificates import write_certificates
 from ..harness import REPO_ROOT, docker
 
 MODEL_HOST = "models.canyonos.test"
@@ -41,81 +36,10 @@ REDIS_IMAGE = "redis:7-alpine"
 CLIENT_PACKAGES = ["openai==3.65.0", "redis==8.1.0"]
 
 
-def _write_certificates(directory: Path) -> None:
-    """A certificate authority and, signed by it, the stand-in passthrough's
-    certificate for MODEL_HOST, as PEM files in `directory`."""
-    now = datetime.datetime.now(datetime.timezone.utc)
-    valid = (now - datetime.timedelta(minutes=5), now + datetime.timedelta(days=1))
-    ca_key = ec.generate_private_key(ec.SECP256R1())
-    ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "model access check")])
-    ca = (
-        x509.CertificateBuilder()
-        .subject_name(ca_name)
-        .issuer_name(ca_name)
-        .public_key(ca_key.public_key())
-        .serial_number(x509.random_serial_number())
-        .not_valid_before(valid[0])
-        .not_valid_after(valid[1])
-        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
-        .add_extension(
-            x509.KeyUsage(
-                digital_signature=True,
-                key_cert_sign=True,
-                crl_sign=True,
-                content_commitment=False,
-                key_encipherment=False,
-                data_encipherment=False,
-                key_agreement=False,
-                encipher_only=False,
-                decipher_only=False,
-            ),
-            critical=True,
-        )
-        .add_extension(
-            x509.SubjectKeyIdentifier.from_public_key(ca_key.public_key()),
-            critical=False,
-        )
-        .sign(ca_key, hashes.SHA256())
-    )
-    key = ec.generate_private_key(ec.SECP256R1())
-    certificate = (
-        x509.CertificateBuilder()
-        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, MODEL_HOST)]))
-        .issuer_name(ca_name)
-        .public_key(key.public_key())
-        .serial_number(x509.random_serial_number())
-        .not_valid_before(valid[0])
-        .not_valid_after(valid[1])
-        .add_extension(
-            x509.SubjectAlternativeName([x509.DNSName(MODEL_HOST)]), critical=False
-        )
-        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
-        .add_extension(
-            x509.ExtendedKeyUsage([x509.oid.ExtendedKeyUsageOID.SERVER_AUTH]),
-            critical=False,
-        )
-        .add_extension(
-            x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key.public_key()),
-            critical=False,
-        )
-        .sign(ca_key, hashes.SHA256())
-    )
-    pem = serialization.Encoding.PEM
-    (directory / "ca.pem").write_bytes(ca.public_bytes(pem))
-    (directory / "model.pem").write_bytes(certificate.public_bytes(pem))
-    (directory / "model-key.pem").write_bytes(
-        key.private_bytes(
-            pem,
-            serialization.PrivateFormat.PKCS8,
-            serialization.NoEncryption(),
-        )
-    )
-
-
 def test_model_access_calls_are_caught_and_attributed(recorder, tmp_path):
     certs = tmp_path / "certs"
     certs.mkdir()
-    _write_certificates(certs)
+    write_certificates(certs, MODEL_HOST, "model")
     name = f"canyonos-model-access-{uuid.uuid4().hex[:8]}"
     redis = f"{name}-redis"
     docker(recorder, ["network", "create", name])

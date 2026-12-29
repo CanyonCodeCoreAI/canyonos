@@ -71,10 +71,10 @@ flowchart LR
 
 The agent is never told about the gateway. The container's environment sends its calls there:
 
-1. Whatever launches the replica sets the variables: `llm_gateway_env.py` on Docker and EC2, `agent.go` in the operator.
+1. Whatever launches the replica sets the variables: `llm_gateway_env.py` on Docker, EC2 and venv, `agent.go` in the operator.
 2. `AWS_ENDPOINT_URL_BEDROCK_RUNTIME` points at `http://127.0.0.1:8081/bedrock`, so boto3 sends Bedrock calls straight to the gateway.
 3. `HTTP_PROXY` and `HTTPS_PROXY` point at `http://127.0.0.1:8082`, so every other HTTP(S) call goes to the proxy. They are uppercase only, so gRPC between controllers skips it.
-4. `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE` and `AWS_CA_BUNDLE` point at a bundle the proxy writes: certifi's roots, the certificates in the PEM file `CANYONOS_CA_FILE` names, if any, and its own CA. Clients then trust the proxy's certificates. The proxy checks the hosts it decrypts against the same roots, without its own CA (`roots.pem` beside the bundle).
+4. `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE` and `AWS_CA_BUNDLE` point at a bundle the proxy writes: certifi's roots, the certificates in the PEM file `CANYONOS_CA_FILE` names, if any, those of the app's own CA bundles, and its own CA. Clients then trust the proxy's certificates. A value the workflow's `.env` gives one of the three reaches the replica as `CANYONOS_APP_<name>`, and the proxy adds that file's certificates to the bundle (`app_certificates` in `proxy.py`), leaving out a file or certificate it can't read with a warning naming the file. The proxy checks the hosts it decrypts against the same roots, without its own CA (`roots.pem` beside the bundle).
 5. The proxy decrypts only hosts in `LLM_HOSTS`, which includes the host of `CANYONOS_MODEL_URL` when the container sets it. A `POST` to an OpenAI-format or Anthropic path with a string `model` in its JSON body goes to the gateway. Everything else goes to its host unchanged.
 6. `NO_PROXY` keeps localhost and the cloud metadata addresses direct, so boto3 still gets its credentials.
 7. None of the proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `ALL_PROXY`, in any case) reaches a replica from `.env`: `env_file.workflow_env_file_args` hands Docker and EC2 a copy without them, and venv and the Kubernetes Secret leave them out (`env_file.is_proxy_variable`). Most clients read the lowercase ones before the uppercase ones CanyonOS sets.

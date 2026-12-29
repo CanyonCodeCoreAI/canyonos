@@ -170,7 +170,12 @@ def replica_env(
             else {}
         ),
         "CANYONOS_POLL_INTERVAL": str(controller.config.get("poll_interval", 5)),
-        **_llm_gateway_env_vars(gateway_port, proxy_port, proxy_ca_bundle),
+        **_llm_gateway_env_vars(
+            gateway_port,
+            proxy_port,
+            proxy_ca_bundle,
+            controller.workflow_env_of(agent_spec),
+        ),
         "CANYONOS_LOGS_ENABLED": str(bool(controller.config.get("logs", True))).lower(),
     }
 

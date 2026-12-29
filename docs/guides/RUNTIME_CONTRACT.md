@@ -402,7 +402,8 @@ CanyonOS also sets these on each replica with `-e`, and they win over `.env`:
 | `CANYONOS_LOGS_ENABLED`                                | `logs` from `workflow_group.yaml`                              |
 | `CANYONOS_SHUTDOWN_GRACE_SECONDS`                      | How long a draining replica has to finish                  |
 | `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`                | Send model calls through the [LLM Gateway](LLM_GATEWAY.md) |
-| `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `AWS_CA_BUNDLE` | Trust the gateway's certificates                           |
+| `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `AWS_CA_BUNDLE` | Trust the gateway's certificates, and those of the file `.env` gave each |
+| `CANYONOS_APP_SSL_CERT_FILE`, `CANYONOS_APP_REQUESTS_CA_BUNDLE`, `CANYONOS_APP_AWS_CA_BUNDLE` | The value `.env` gave each of those three, when it gave one |
 | `AWS_ENDPOINT_URL_BEDROCK_RUNTIME`                     | Send boto3 Bedrock calls to the gateway                    |
 
 The lowercase `http_proxy`, `https_proxy` and `no_proxy`, and `ALL_PROXY` in any case,

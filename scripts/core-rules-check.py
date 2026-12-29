@@ -3,8 +3,9 @@
 
 """Fail when core writes a metric nothing stores, sends a user to the wrong config file,
 names a provider outside the providers package, has a function nothing uses, sends a call
-that can wait forever, times a wait with a clock that can jump, or decides on its own
-whether a lost call runs again. Run by `bun run check`."""
+that can wait forever, times a wait with a clock that can jump, writes a failed call's
+record by hand, or decides on its own whether a lost call runs again. Run by
+`bun run check`."""
 
 import ast
 import re
@@ -22,6 +23,8 @@ METRICS = CORE / "schema/otel_metrics.py"
 # Writes spans and log records, whose attributes share the metrics' prefixes.
 TRACES = CORE / "controller/utils/otel_writer.py"
 CALLS = CORE / "controller/proto/local_controller.proto"
+REQUEST_END = CORE / "controller/utils/request_end.py"
+FAILURE_BUILDER = "failure_record"
 LIMITS = CORE / "controller/governance.py"
 RERUN_COUNTS = {"reruns", "max_reruns"}
 # The one that decides whether a call runs again, and two that ask if reruns are on.
@@ -229,6 +232,34 @@ def check_clock(trees):
                         )
 
 
+def check_failure_records(trees):
+    built = {
+        id(node)
+        for function in functions(trees[REQUEST_END])
+        if function.name == FAILURE_BUILDER
+        for node in ast.walk(function)
+    }
+    for path, tree in trees.items():
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Dict)
+                and id(node) not in built
+                and any(
+                    isinstance(key, ast.Constant)
+                    and key.value == "failed"
+                    and isinstance(value, ast.Constant)
+                    and value.value == 1
+                    for key, value in zip(node.keys, node.values)
+                )
+            ):
+                fail(
+                    path,
+                    node.lineno,
+                    "writes a failed call's record by hand: use "
+                    f"{FAILURE_BUILDER} in {REQUEST_END.name}",
+                )
+
+
 def check_reruns(trees):
     def names(node):
         for part in ast.walk(node):
@@ -280,6 +311,7 @@ check_provider_names(core)
 check_unused(core)
 check_timeouts(core)
 check_clock(core)
+check_failure_records(core)
 check_reruns(core)
 
 for failure in failures:

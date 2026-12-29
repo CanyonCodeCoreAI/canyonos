@@ -10,7 +10,7 @@ import re
 import shlex
 import subprocess
 
-from canyonos_shared.config_env import load_dotenv, resolve_env_file
+from canyonos_shared.config_env import load_dotenv, read_dotenv, resolve_env_file
 from canyonos_core.controller.utils.config_specs import read_config_specs
 from canyonos_core.controller.utils.redis_client import RedisClient, hide_password
 from canyonos_core.reconciler import providers
@@ -182,6 +182,12 @@ class ControllerContext(object):
         return resolve_env_file(
             os.path.join(self.workspace, agent_spec["workflow"], CONFIG_PATH)
         )
+
+    def workflow_env_of(self, agent_spec):
+        """The variables the `.env` of the agent's workflow sets. Raises ValueError when
+        the file exists but is unreadable."""
+        env_file = self.env_file_of(agent_spec)
+        return read_dotenv(env_file) if env_file else {}
 
     def refresh_config(self):
         """Re-read the config; keep the old one if the new config is unusable."""

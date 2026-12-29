@@ -46,7 +46,6 @@ CERTS = "/check/certs"
 GATEWAY_PYTHON = "/opt/canyonos-gateway/bin/python"
 GATEWAY_HEALTH = "http://127.0.0.1:8081/healthz"
 PROXY_BUNDLE = "/tmp/canyonos-proxy/ca-bundle.pem"
-CLIENT_BUNDLE = "/tmp/client-ca-bundle.pem"
 GATEWAY_LOG = "/tmp/gateway.log"
 USAGE = {"prompt_tokens": 3, "completion_tokens": 5, "total_tokens": 8}
 # USD per million tokens; only the `baseten/` id has a price, so a cost proves the prefix.
@@ -140,7 +139,8 @@ def start_gateway(model_url):
             "CANYONOS_AGENT_NAME": AGENT,
             "CANYONOS_AGENTS": json.dumps({AGENT: "agents/model_agent.py"}),
             "OPENROUTER_UPSTREAM_URL": f"http://127.0.0.1:{OPENROUTER_PORT}",
-            "REQUESTS_CA_BUNDLE": f"{CERTS}/ca.pem",
+            "REQUESTS_CA_BUNDLE": PROXY_BUNDLE,
+            "CANYONOS_APP_SSL_CERT_FILE": f"{CERTS}/ca.pem",
         }
     )
     if model_url:
@@ -163,10 +163,6 @@ def start_gateway(model_url):
             time.sleep(0.2)
     else:
         check("the gateway answers /healthz within 60s", False)
-    with open(PROXY_BUNDLE) as proxy, open(f"{CERTS}/ca.pem") as ca:
-        bundle = proxy.read() + ca.read()
-    with open(CLIENT_BUNDLE, "w") as f:
-        f.write(bundle)
     return gateway
 
 
@@ -179,7 +175,7 @@ def ask(base_url, future_id, request_id, agent=AGENT):
     """One chat completion with the OpenAI SDK through the proxy, as agent code calls
     the model, with the headers the agent's process adds to it."""
     os.environ["HTTPS_PROXY"] = "http://127.0.0.1:8082"
-    os.environ["SSL_CERT_FILE"] = CLIENT_BUNDLE
+    os.environ["SSL_CERT_FILE"] = PROXY_BUNDLE
     client = OpenAI(base_url=base_url, api_key=MODEL_KEY, max_retries=0)
     return client.chat.completions.create(
         model=MODEL_ID,
@@ -205,21 +201,7 @@ def tokens(future_id):
     return None
 
 
-def trust_test_ca():
-    """Add the test CA to the roots the gateway's proxy checks hosts with, as a public CA
-    signs the real passthrough's certificate."""
-    roots = subprocess.run(
-        [GATEWAY_PYTHON, "-c", "import certifi; print(certifi.where())"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-    with open(f"{CERTS}/ca.pem") as ca, open(roots, "a") as bundle:
-        bundle.write(ca.read())
-
-
 def main():
-    trust_test_ca()
     model_calls, openrouter_calls = [], []
     model_server = ThreadingHTTPServer(("0.0.0.0", 443), recorder(model_calls))
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)

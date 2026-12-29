@@ -63,11 +63,15 @@ var gatewayEnv = map[string]string{
 	"HTTP_PROXY":  gatewayProxy,
 	"HTTPS_PROXY": gatewayProxy,
 	"NO_PROXY":    "127.0.0.1,localhost,169.254.169.254,169.254.170.2",
-	// Clients trust the proxy's certificates.
-	"SSL_CERT_FILE":      proxyCABundle,
-	"REQUESTS_CA_BUNDLE": proxyCABundle,
-	"AWS_CA_BUNDLE":      proxyCABundle,
 }
+
+// caBundleEnvs are the variables that point clients at the proxy's bundle, over the
+// workflow's .env. The .env's own value of each reaches the replica under
+// appCABundleEnvPrefix and its name, and the proxy adds that file's certificates to
+// its bundle.
+var caBundleEnvs = []string{"SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "AWS_CA_BUNDLE"}
+
+const appCABundleEnvPrefix = "CANYONOS_APP_"
 
 // AgentSelector selects one agent's pods, of its own project only.
 func AgentSelector(agent *canyonosv1alpha1.CanyonAgent) map[string]string {
@@ -212,6 +216,12 @@ func AgentEnv(
 	env = append(env, RedisEnv(p, RedisUserAgent)...)
 	for _, name := range sortedKeys(gatewayEnv) {
 		env = append(env, corev1.EnvVar{Name: name, Value: gatewayEnv[name]})
+	}
+	for _, name := range caBundleEnvs {
+		env = append(env, corev1.EnvVar{Name: name, Value: proxyCABundle})
+		if secret := agent.Spec.EnvSecretRef; secret != "" {
+			env = append(env, secretEnv(appCABundleEnvPrefix+name, secret, name, true))
+		}
 	}
 	return env
 }

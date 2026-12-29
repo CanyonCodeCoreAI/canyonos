@@ -18,13 +18,9 @@ from canyonos_core.reconciler.providers.shared_utils.llm_gateway_env import (
 )
 from canyonos_core.stub_generator import agent_base_image, generate_docker
 
+from ..certificates import write_certificates
 from ..harness import docker
-from .test_model_access import (
-    GATEWAY_FILES,
-    MODEL_HOST,
-    REDIS_IMAGE,
-    _write_certificates,
-)
+from .test_model_access import GATEWAY_FILES, MODEL_HOST, REDIS_IMAGE
 
 CHECK = Path(__file__).parent.parent / "company_network_check.py"
 GATEWAY_PYTHON = "/opt/canyonos-gateway/bin/python"
@@ -33,7 +29,7 @@ GATEWAY_PYTHON = "/opt/canyonos-gateway/bin/python"
 def test_gateway_works_behind_a_company_proxy(recorder, tmp_path):
     certs = tmp_path / "certs"
     certs.mkdir()
-    _write_certificates(certs)
+    write_certificates(certs, MODEL_HOST, "model")
     name = f"canyonos-company-network-{uuid.uuid4().hex[:8]}"
     redis = f"{name}-redis"
     docker(recorder, ["network", "create", name])

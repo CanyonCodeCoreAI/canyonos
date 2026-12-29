@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""How a call ends before it finishes, the same way wherever it is checked: a lost call
-(`why_lost`) runs again (`may_run_again`) or fails with REPLICA_REMOVED_ERROR and
-`stopped_message`, and an ended request's waiting questions are closed
-(`take_waiting_questions`)."""
+"""How a call ends before it finishes, the same way wherever it is checked: a failed call
+is recorded with `failure_record`, a lost one (`why_lost`) runs again (`may_run_again`) or
+fails with REPLICA_REMOVED_ERROR and `stopped_message`, and an ended request's waiting
+questions are closed (`take_waiting_questions`)."""
 
 import json
 import logging
@@ -25,6 +25,20 @@ QUESTION_NOT_ANSWERED = "Request finished before the question was answered"
 # A root call's taker: the replica's address and its process's start time.
 TAKEN_BY_FIELD = "taken_by"
 TAKEN_STARTED_AT_FIELD = "taken_started_at"
+
+
+def failure_record(error, error_name, finished_at=None):
+    """The fields that say a call failed, in its record and in each message about it.
+    `error_name` is None for an error the agent raised itself; `finished_at` is now unless
+    the call already has one."""
+    record = {
+        "failed": 1,
+        "error": error,
+        "finished_at": finished_at or time.time_ns(),
+    }
+    if error_name:
+        record["error_name"] = error_name
+    return record
 
 
 def why_lost(gone, taken_started_at, heartbeat, stale_before):

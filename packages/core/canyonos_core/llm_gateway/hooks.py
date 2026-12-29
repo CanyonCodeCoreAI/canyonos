@@ -63,6 +63,13 @@ PROXY_PORT = int(os.environ.get("CANYONOS_PROXY_PORT") or 8082)
 PROXY_CA_BUNDLE = (
     os.environ.get("CANYONOS_PROXY_CA_BUNDLE") or "/tmp/canyonos-proxy/ca-bundle.pem"
 )
+# The variables clients read their CA bundle from, which every replica points at
+# PROXY_CA_BUNDLE, whatever the workflow's .env says.
+CA_BUNDLE_ENVS = ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "AWS_CA_BUNDLE")
+# The workflow's own value of one, from its .env, reaches the replica under this prefix
+# and its name, CANYONOS_APP_SSL_CERT_FILE, and the proxy adds that file's certificates
+# to PROXY_CA_BUNDLE.
+APP_CA_BUNDLE_ENV_PREFIX = "CANYONOS_APP_"
 # Where an LLM call was addressed (scheme://host:port) before the proxy sent it to the gateway.
 UPSTREAM_HEADER = "x-canyonos-upstream"
 # The paths of each provider's LLM calls, which the container's proxy sends to the gateway.

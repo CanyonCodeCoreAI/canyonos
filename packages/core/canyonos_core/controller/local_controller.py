@@ -1291,6 +1291,27 @@ class LocalController(object):
             pass
         self.stop()
 
+    def _write_unless_ended(self, future_id, request_id, is_root, *commands):
+        """write_unless_locked to this machine's Redis for a call, unless it is the root
+        call of a request the Global Controller ended, which its record in the main Redis
+        says. Then returns REQUEST_ENDED_REPLY."""
+        key = f"future:{future_id}"
+        if (
+            is_root
+            and self.main_redis is not self.redis
+            and self._quietly(
+                lambda: self.main_redis.hget(key, REQUEST_ENDED_FIELD),
+                f"check whether request {request_id} ended",
+            )
+        ):
+            return REQUEST_ENDED_REPLY
+        return write_unless_locked(
+            self.redis.client,
+            request_id,
+            *commands,
+            unless_ended=key if is_root else None,
+        )
+
     def _mark_future_failed(
         self,
         future_id,
@@ -1323,14 +1344,11 @@ class LocalController(object):
                     f"{record.get('service')}.{record.get('method')} failed: {message}"
                 )
             failure = {
-                "error": stored_message,
-                "failed": 1,
-                # A call that already ended keeps its end time.
-                "finished_at": record.get("finished_at") or time.time_ns(),
+                **request_end.failure_record(
+                    stored_message, error_name, record.get("finished_at")
+                ),
                 **(final or {}),
             }
-            if error_name:
-                failure["error_name"] = error_name
             # logs_enabled only gates this richer entry -- the error/failed fields and
             # the fan-out/relay below must never be made conditional on it.
             logs = []
@@ -1344,15 +1362,15 @@ class LocalController(object):
                 )
                 logs = log_commands(future_id, entry)
             # One write, so a reader never sees the failure without its log.
-            written = write_unless_locked(
-                self.redis.client,
+            written = self._write_unless_ended(
+                future_id,
                 request_id,
+                not record.get("parent"),
                 *logs,
                 ("HSET", f"future:{future_id}", failure),
-                unless_ended=f"future:{future_id}",
             )
             if written == REQUEST_ENDED_REPLY:
-                ended = self.redis.hget(f"future:{future_id}", "error")
+                ended = self.main_redis.hget(f"future:{future_id}", "error")
                 return ended or stored_message, True, record
             return stored_message, written is not None, record
 
@@ -1505,10 +1523,7 @@ class LocalController(object):
             {
                 "future_id": future_id,
                 "request_id": request_id or "",
-                "failed": 1,
-                "error": message,
-                "error_name": error_name,
-                "finished_at": time.time_ns(),
+                **request_end.failure_record(message, error_name),
             }
         )
         stub = self._get_remote_stub(address)
@@ -1721,8 +1736,6 @@ class LocalController(object):
         if self.main_redis is not self.redis:
 
             def copy():
-                if self.main_redis.hget(f"future:{future_id}", REQUEST_ENDED_FIELD):
-                    return
                 record = self.redis.hgetall(f"future:{future_id}")
                 if record:
                     write_unless_locked(
@@ -1730,6 +1743,7 @@ class LocalController(object):
                         request_id,
                         ("SADD", f"request:{request_id}:futures", future_id),
                         ("HSET", f"future:{future_id}", record),
+                        unless_ended=f"future:{future_id}",
                     )
 
             self._quietly(
@@ -2064,7 +2078,9 @@ class LocalController(object):
             commands.append(("SADD", f"request:{request_id}:futures", future_id))
         try:
             written = self._retry_redis(
-                lambda: write_unless_locked(self.redis.client, request_id, *commands),
+                lambda: self._write_unless_ended(
+                    future_id, request_id, is_root, *commands
+                ),
                 f"the start of future {future_id}",
             )
         except redis.RedisError as error:
@@ -2086,7 +2102,7 @@ class LocalController(object):
                 log_entry=False,
             )
             return
-        if written is None:
+        if written in (None, REQUEST_ENDED_REPLY):
             logger.warning(
                 "Not running %s.%s (future=%s): request %s already finished",
                 agent_name,
@@ -2191,22 +2207,12 @@ class LocalController(object):
 
             if future_id in self._cut_off:
                 return
-            # The Global Controller ended the request: its failure stays the outcome.
-            if is_root and self.main_redis.hget(
-                f"future:{future_id}", REQUEST_ENDED_FIELD
-            ):
-                logger.info(
-                    "Not storing the result of %s.%s: request %s already ended",
-                    agent_name,
-                    function,
-                    request_id,
-                )
-                return
             try:
                 written = self._retry_redis(
-                    lambda: write_unless_locked(
-                        self.redis.client,
+                    lambda: self._write_unless_ended(
+                        future_id,
                         request_id,
+                        is_root,
                         # Kept model responses only serve a later run of the call.
                         ("DEL", f"future:{future_id}:model"),
                         (
@@ -2217,7 +2223,6 @@ class LocalController(object):
                             "failed",
                             0,
                         ),
-                        unless_ended=f"future:{future_id}" if is_root else None,
                     ),
                     f"the result of future {future_id}",
                 )
@@ -2253,8 +2258,7 @@ class LocalController(object):
                 failure = ResultDropped()
             else:
                 succeeded = True
-
-                self._fan_out_to_consumers(future_id, request_id, result=serialized)
+                notify_result(future_id)
 
                 logger.info(
                     "Completed %s.%s (future=%s) -> %s",
@@ -2303,13 +2307,22 @@ class LocalController(object):
             }
             if failure is None:
                 self._quietly(
-                    lambda: write_unless_locked(
-                        self.redis.client,
+                    lambda: self._write_unless_ended(
+                        future_id,
                         request_id,
+                        is_root,
                         ("HSET", f"future:{future_id}", final),
                     ),
                     f"store the final numbers of future {future_id}",
                 )
+                if succeeded:
+                    # Each consumer's copy of the record holds the final numbers too.
+                    self._quietly(
+                        lambda: self._fan_out_to_consumers(
+                            future_id, request_id, result=serialized
+                        ),
+                        f"send the result of future {future_id} to its consumers",
+                    )
             elif isinstance(failure, human_input.ReviewRefused):
                 # The reviewer's decision, not the agent's failure: the call never ran.
                 self._mark_future_failed(
@@ -2556,8 +2569,10 @@ class LocalController(object):
                 lambda: self.redis.srem(f"future:{future_id}:consumers", origin),
                 f"remove a consumer of future {future_id}",
             )
+            error_name = snapshot.get("error_name")
             # A failed call keeps its own error; only an undeliverable result becomes one.
             if not failed:
+                error_name = RESULT_NOT_DELIVERED
                 error_message = (
                     f"Could not send the result of {snapshot.get('service')}."
                     f"{snapshot.get('method')} back to its caller: "
@@ -2567,15 +2582,19 @@ class LocalController(object):
                     future_id,
                     request_id,
                     error_message,
-                    error_name=RESULT_NOT_DELIVERED,
+                    error_name=error_name,
                 )
-            # One plain try with a small note, since the full hash may be over gRPC's size limit.
+            # One plain try without the input and result: the full hash may be over gRPC's size limit.
             note = json.dumps(
                 {
-                    "future_id": future_id,
-                    "request_id": request_id or "",
-                    "failed": 1,
-                    "error": error_message,
+                    **{
+                        field: value
+                        for field, value in snapshot.items()
+                        if field not in ("args", "result")
+                    },
+                    **request_end.failure_record(
+                        error_message, error_name, snapshot.get("finished_at")
+                    ),
                 }
             )
             try:

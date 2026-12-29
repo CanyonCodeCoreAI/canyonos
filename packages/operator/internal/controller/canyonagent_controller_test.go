@@ -123,7 +123,10 @@ var _ = Describe("CanyonAgent controller", func() {
 
 	It("runs a StatefulSet behind a headless Service once Redis is ready", func() {
 		createProject(true)
-		createAgent(func(a *canyonosv1alpha1.CanyonAgent) { a.Spec.Replicas = new(int32(2)) })
+		createAgent(func(a *canyonosv1alpha1.CanyonAgent) {
+			a.Spec.Replicas = new(int32(2))
+			a.Spec.EnvSecretRef = "hello-env"
+		})
 		agent := reconcileAgent(testAgentName)
 
 		for _, obj := range []client.Object{&appsv1.StatefulSet{}, &corev1.Service{}} {

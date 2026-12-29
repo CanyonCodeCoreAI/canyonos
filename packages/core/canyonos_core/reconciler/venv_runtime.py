@@ -13,7 +13,6 @@ from functools import partial
 from canyonos_core.agent_build import build_venvs, generate_build_contexts
 from canyonos_core.controller.controller_context import _is_local_host
 from canyonos_core.controller.utils import internal_ca
-from canyonos_shared.config_env import read_dotenv
 from canyonos_core.controller.utils.container_names import container_name, docker_name
 from canyonos_core.controller.utils.env_file import is_proxy_variable
 from canyonos_core.controller.utils.redis_client import PASSWORD_ENV
@@ -103,10 +102,9 @@ def launch(
     cwd = os.path.join(
         controller.workspace, "docker_container", docker_name(agent_name)
     )
-    env_file = controller.env_file_of(agent_spec)
     workflow_env = {
         name: value
-        for name, value in (read_dotenv(env_file) if env_file else {}).items()
+        for name, value in controller.workflow_env_of(agent_spec).items()
         if not is_proxy_variable(name)
     }
     with open(os.path.join(cwd, BUNDLE_ENV_FILE)) as f:

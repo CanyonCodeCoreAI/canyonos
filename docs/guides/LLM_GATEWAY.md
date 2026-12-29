@@ -200,6 +200,13 @@ certificate authority it creates when the container starts. `SSL_CERT_FILE`,
 public certificate authorities and any `CANYONOS_CA_FILE` names; see
 [Behind a company network](#behind-a-company-network).
 
+Your own CA still counts: when your `.env` sets one of those variables, for a service
+signed by your company's CA, the proxy adds that file's certificates to its file instead
+of dropping them. Keep the file in the workflow folder and give its path from there, such
+as `certs/company-ca.pem`; in a container, `/app/certs/company-ca.pem` works too. A missing
+file, or a certificate in it that can't be read, is left out, and the replica's log names
+the file.
+
 **Bedrock calls** reach the gateway through `AWS_ENDPOINT_URL_BEDROCK_RUNTIME`, which
 CanyonOS sets to `http://127.0.0.1:8081/bedrock` on every container. boto3 reads it, and
 a value in your `.env` can't override it. The gateway supports `invoke`, `converse`,

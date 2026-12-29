@@ -14,10 +14,13 @@ import json
 import logging
 import os
 import re
+import ssl
 import threading
 from urllib.parse import unquote, urlsplit
 
 from canyonos_core.llm_gateway.hooks import (
+    APP_CA_BUNDLE_ENV_PREFIX,
+    CA_BUNDLE_ENVS,
     GATEWAY_HOST,
     LLM_PATHS,
     PROXY_CA_BUNDLE,
@@ -31,6 +34,8 @@ from canyonos_core.llm_gateway.pricing import (
     is_model_access,
     llm_host,
 )
+
+log = logging.getLogger("llm_gateway")
 
 # The proxy, such as a company's, that the gateway's own calls and every connection its
 # proxy makes leave through, `http://[user:password@]host:port`; unset, they go out
@@ -116,6 +121,40 @@ class LlmCalls:
         flow.response.stream = True
 
 
+def app_certificates(bundle):
+    """The certificates `bundle` lacks of the CA bundles the workflow's .env names,
+    which reach the replica under APP_CA_BUNDLE_ENV_PREFIX, as PEM text. A file that
+    can't be read, or a certificate in it that can't be loaded, is left out with a
+    warning naming the file: the replica's other calls still work."""
+    names_by_path = {}
+    for name in CA_BUNDLE_ENVS:
+        if path := os.environ.get(APP_CA_BUNDLE_ENV_PREFIX + name):
+            names_by_path.setdefault(path, []).append(name)
+    known = set(PEM_CERTIFICATE.findall(bundle))
+    added = []
+    for path, names in names_by_path.items():
+        source = f"the CA bundle {path}, {' and '.join(names)} in the workflow's .env"
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                found = PEM_CERTIFICATE.findall(f.read())
+        except OSError as e:
+            log.warning("Not trusting %s: it can't be read: %s", source, e)
+            continue
+        if not found:
+            log.warning("Not trusting %s: it holds no PEM certificate.", source)
+        for certificate in found:
+            if certificate in known:
+                continue
+            try:
+                ssl.create_default_context(cadata=certificate)
+            except (ssl.SSLError, TypeError) as e:
+                log.warning("Not trusting a certificate in %s: %s", source, e)
+                continue
+            known.add(certificate)
+            added.append(certificate)
+    return "".join(f"\n{certificate}\n" for certificate in added)
+
+
 def _named_certificates() -> str:
     """The PEM certificates in CA_FILE, or "" when it is unset. Raises, naming the file,
     when it can't be read or holds no certificate."""
@@ -159,8 +198,9 @@ def _upstream_options() -> dict:
 
 def start() -> None:
     """Run mitmproxy on PROXY_PORT in a background thread, then write PROXY_CA_BUNDLE so the
-    container's clients trust the certificates it presents: the public roots, CA_FILE's
-    and the proxy's own. Raises if it does not come up."""
+    container's clients trust the certificates it presents: the public roots, CA_FILE's,
+    those of the CA bundles the workflow's .env names, and the proxy's own. Raises if it
+    does not come up."""
     import certifi
     from mitmproxy.options import Options  # ty: ignore[unresolved-import]
     from mitmproxy.tools.dump import DumpMaster  # ty: ignore[unresolved-import]
@@ -170,8 +210,10 @@ def start() -> None:
     # The roots the proxy checks hosts' certificates with: the clients' own, without
     # the proxy's CA.
     roots = os.path.join(confdir, "roots.pem")
-    with open(certifi.where()) as public, open(roots, "w") as trusted:
-        trusted.write(public.read().rstrip("\n") + "\n" + _named_certificates())
+    with open(certifi.where()) as public:
+        certificates = public.read().rstrip("\n") + "\n" + _named_certificates()
+    with open(roots, "w") as trusted:
+        trusted.write(certificates + app_certificates(certificates))
     options = {
         "listen_host": "127.0.0.1",
         "listen_port": PROXY_PORT,

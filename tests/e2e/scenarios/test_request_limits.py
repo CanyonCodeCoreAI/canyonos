@@ -2,16 +2,16 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """A workflow group's Redis stays bounded: a request ends after its workflow's max
-running time, but time spent waiting on a person does not count; a question stops
-waiting after the workflow's max question time, and with none set, after its max waiting
-time; an input over the max input size is refused and recorded without the input; every
-key a request writes expires on its own; and a request's outcome leaves Redis an hour
-after cleanup. A max question time that is no positive number, or over the max waiting
-time, is refused.
+running time, even when its call still waits in line on the replica, but time spent
+waiting on a person does not count; a question stops waiting after the workflow's max
+question time, and with none set, after its max waiting time; an input over the max
+input size is refused and recorded without the input; every key a request writes expires
+on its own; and a request's outcome leaves Redis an hour after cleanup. A max question
+time that is no positive number, or over the max waiting time, is refused.
 
 The short running and question times come from the workflow's own policy.yaml
 (`limits:`), the setting a workflow uses in production, so no environment override is
-needed."""
+needed. The replica runs one call at a time (`CANYONOS_MAX_WORKERS`)."""
 
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -92,13 +92,13 @@ class LimitsDeploy:
 
 @pytest.fixture(scope="module")
 def limits_deploy(recorder, images, tmp_path_factory):
-    """A minimal workflow whose policy.yaml sets a short max running and question
-    time."""
+    """A minimal workflow whose policy.yaml sets a short max running and question time,
+    on a replica that runs one call at a time."""
     directory = stage(
         recorder,
         load_workflow("helloworld"),
         tmp_path_factory.mktemp("request-limits"),
-        {},
+        {"CANYONOS_MAX_WORKERS": "1"},
     )
     folder = workflow_dir(directory)
     (folder / "agents" / "workflow.py").write_text(WORKFLOW)
@@ -168,6 +168,13 @@ def _root(store, request_id):
     return store.hgetall(f"future:{store.get(f'request:{request_id}:future')}")
 
 
+def _held(store, request_id):
+    """Hold off the cleanup of `request_id` while a test reads its records."""
+    return store.lock(
+        f"request:{request_id}:cleanup_lock", timeout=2 * SLOW_SECONDS + 120
+    )
+
+
 def _root_span(recorder, request_id):
     """The request's root span in the CanyonOS API's database, once stored."""
     roots = [s for s in spans_of(recorder, request_id) if not s["parent_span_id"]]
@@ -207,6 +214,58 @@ def test_a_request_past_its_running_time_ends(recorder, limits_deploy):
     # The call itself finishes later; its result does not replace the failure.
     time.sleep(SLOW_SECONDS)
     assert _status(recorder, limits_deploy, request_id)["status"] == "error"
+
+
+def test_a_request_that_times_out_in_line_stays_failed(recorder, limits_deploy):
+    """A slow call fills the replica's one slot. A second request runs out of time while
+    its call waits in line. Once the slot is free, that call does not run, and nothing
+    either call does replaces its request's timeout."""
+    store = limits_deploy.store
+    endpoint = limits_deploy.endpoint
+    slow = submit(recorder, endpoint, "slow")
+    in_line = submit(recorder, endpoint, "waits in line")
+
+    def timed_out(request_id):
+        root = _root(store, request_id)
+        return root if root.get("failed") == "1" else None
+
+    # Keeps both records in Redis after their requests end.
+    with _held(store, slow), _held(store, in_line):
+        ended = {
+            request_id: poll(
+                lambda: timed_out(request_id),
+                timeout=SLOW_SECONDS - 10,
+                interval=0.5,
+                what=f"{request_id} to run out of time",
+            )
+            for request_id in (slow, in_line)
+        }
+        for root in ended.values():
+            assert root["error_name"] == "RequestTimedOut", root
+        heartbeat = f"controller:{ended[in_line]['taken_by']}:metrics"
+
+        def waiting():
+            return int(store.hget(heartbeat, "canyonos.agent.queue.length"))
+
+        assert waiting() == 1, store.hgetall(heartbeat)
+        calls_run = int(store.hget(heartbeat, "canyonos.agent.requests"))
+        poll(
+            lambda: waiting() == 0,
+            timeout=SLOW_SECONDS + 30,
+            interval=0.5,
+            what=f"the call of {in_line} to leave the line",
+        )
+        # With one slot, this call starts only once the replica is done with the others.
+        later = submit(recorder, endpoint, "small")
+        assert finished(recorder, endpoint, later, timeout=60)["status"] == "done"
+        for request_id in ended:
+            assert _status(recorder, limits_deploy, request_id) == {
+                "request_id": request_id,
+                "status": "error",
+                "error": f"Request ran over {MAX_RUNNING_SECONDS} seconds",
+            }
+        assert {request_id: _root(store, request_id) for request_id in ended} == ended
+        assert int(store.hget(heartbeat, "canyonos.agent.requests")) == calls_run + 1
 
 
 def test_time_waiting_on_a_person_does_not_count(recorder, limits_deploy):

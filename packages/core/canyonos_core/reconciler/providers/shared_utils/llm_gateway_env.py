@@ -7,14 +7,22 @@ Bedrock calls by their base URL, and every other HTTP(S) call through the gatewa
 which hands OpenAI-format and Anthropic calls to the gateway.
 """
 
-from canyonos_core.llm_gateway.hooks import GATEWAY_PORT, PROXY_CA_BUNDLE, PROXY_PORT
+from canyonos_core.llm_gateway.hooks import (
+    APP_CA_BUNDLE_ENV_PREFIX,
+    CA_BUNDLE_ENVS,
+    GATEWAY_PORT,
+    PROXY_CA_BUNDLE,
+    PROXY_PORT,
+)
 
 
 def _llm_gateway_env_vars(
     gateway_port: int = GATEWAY_PORT,
     proxy_port: int = PROXY_PORT,
     proxy_ca_bundle: str = PROXY_CA_BUNDLE,
+    workflow_env: dict | None = None,
 ) -> dict:
+    workflow_env = workflow_env or {}
     return {
         "AWS_ENDPOINT_URL_BEDROCK_RUNTIME": f"http://127.0.0.1:{gateway_port}/bedrock",
         # Uppercase only: gRPC reads just the lowercase names, so calls between controllers skip it.
@@ -23,7 +31,11 @@ def _llm_gateway_env_vars(
         # boto3 fetches EC2 and ECS credentials from these link-local addresses directly.
         "NO_PROXY": "127.0.0.1,localhost,169.254.169.254,169.254.170.2",
         # The proxy re-encrypts HTTPS calls with its own certificates, which these make clients trust.
-        "SSL_CERT_FILE": proxy_ca_bundle,
-        "REQUESTS_CA_BUNDLE": proxy_ca_bundle,
-        "AWS_CA_BUNDLE": proxy_ca_bundle,
+        **dict.fromkeys(CA_BUNDLE_ENVS, proxy_ca_bundle),
+        # The app's own CAs, such as its company's, which these would otherwise drop.
+        **{
+            APP_CA_BUNDLE_ENV_PREFIX + name: workflow_env[name]
+            for name in CA_BUNDLE_ENVS
+            if workflow_env.get(name)
+        },
     }

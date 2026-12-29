@@ -384,7 +384,7 @@ class LocalControllerServicer(local_controller_pb2_grpc.LocalControllerServicer)
                     error_message,
                     not repeat,
                 )
-                # Only a root call's own record has an empty parent; a failure note has none.
+                # Only a root call's own record has an empty parent; a question's failure has none.
                 if data.get("parent") == "" and data.get("request_id"):
                     # On its own thread, so the sender never waits on the request's end.
                     Thread(

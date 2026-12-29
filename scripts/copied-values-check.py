@@ -149,6 +149,11 @@ PAIRS = [
     (f"{CORE}/controller/utils/internal_tls.py", "REDIS_TLS_ENV", f"{OPERATOR}/builders/gc.go", "envRedisTLS"),
     (f"{CORE}/controller/utils/container_names.py", "CONTAINER_PORT",
      f"{OPERATOR}/redisstate/redisstate.go", "ReplicaPort"),
+    # The CA bundle variables the operator points at the LLM proxy's bundle, and the
+    # names their .env values reach a replica under, which the proxy reads.
+    (f"{CORE}/llm_gateway/hooks.py", "CA_BUNDLE_ENVS", f"{OPERATOR}/builders/agent.go", "caBundleEnvs"),
+    (f"{CORE}/llm_gateway/hooks.py", "APP_CA_BUNDLE_ENV_PREFIX",
+     f"{OPERATOR}/builders/agent.go", "appCABundleEnvPrefix"),
     # The Redis users the Docker target and the operator both have, and where the
     # Global Controller holds their passwords, which the CanyonOS API reads.
     (f"{SHARED}/redis_users.py", "CONTROLLER", f"{OPERATOR}/builders/redis_acl.go", "RedisUserController"),

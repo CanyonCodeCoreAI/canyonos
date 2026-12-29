@@ -661,12 +661,7 @@ class Future(object):
                 f"Could not send the call to {self.agent_name}.{self.method}: {reason}"
             )
             try:
-                failure = {
-                    "error": message,
-                    "failed": 1,
-                    "error_name": SEND_FAILED,
-                    "finished_at": time.time_ns(),
-                }
+                failure = request_end.failure_record(message, SEND_FAILED)
                 write_unless_locked(
                     self.redis.client,
                     self.request_id,
