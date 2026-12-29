@@ -224,10 +224,10 @@ def run_clean_workflow(ref, dry_run=False):
     ui.ok(f"Removed {removed} from {name}.")
     state = _running_state()
     if state is not None:
-        status = run_sync(workflow_group.workflow_folders(kept), only=set())
-        if not status:
+        synced = run_sync(workflow_group.workflow_folders(kept), only=set())
+        if not synced:
             return False
-        _report_apply(state, status)
+        _report_apply(state, *synced)
     if not images:
         return True
     deadline = time.monotonic() + (_REPLICAS_STOP_SECONDS if state else 0)

@@ -45,6 +45,25 @@ APPLIED = {
     # The stand-in answers each GET with this, the uploaded workflows' too: none held.
     "workflows": [],
 }
+# What a command that waits for the deploy reads: an `up` status and its steps.
+UP = {
+    **APPLIED,
+    "message": None,
+    "steps": ["Build complete", "1 agent(s) ready"],
+    "slowest_step": None,
+    "idle_seconds": 1,
+    "error": None,
+    "error_code": None,
+    "root_cause": None,
+    "agents": None,
+    "machine_errors": None,
+    "errors": [],
+    "endpoint": {
+        "routes": [],
+        "webhooks": [],
+        "status_url": "http://10.0.0.7:8080/status",
+    },
+}
 UPLOADED = {"generation": 1, "warnings": []}
 MANIFEST = "agents:\n  - name: Echo\n    entrypoint: agents/echo.py\n"
 CODE = "class Echo:\n    pass\n"
@@ -83,10 +102,10 @@ elif "port-forward" in args and os.path.exists(os.path.join(here, "fails-once"))
     sys.exit(1)
 elif "port-forward" in args:
     local, remote = args[-1].split(":")
-    answers = json.load(open(os.path.join(here, "answers.json")))
 
     class Api(BaseHTTPRequestHandler):
         def answer(self):
+            answers = json.load(open(os.path.join(here, "answers.json")))
             length = int(self.headers.get("Content-Length") or 0)
             upload = self.rfile.read(length) if length else b""
             json_body = self.headers.get("Content-Type") == "application/json"
@@ -419,27 +438,8 @@ def test_a_deploy_without_serve_shows_the_clusters_dashboard_forward(
     """`deploy --serve false` starts no dashboard. On Kubernetes its summary shows the
     cluster's dashboard once `canyonos serve` forwarded it here, not a dashboard on
     this machine's Docker, which the stand-in `docker` has none of."""
-    # What a deploy that waits reads: an `up` status with its steps and its endpoint.
-    up = {
-        **APPLIED,
-        "message": None,
-        "steps": ["Build complete", "1 agent(s) ready"],
-        "slowest_step": None,
-        "idle_seconds": 1,
-        "error": None,
-        "error_code": None,
-        "root_cause": None,
-        "agents": None,
-        "machine_errors": None,
-        "errors": [],
-        "endpoint": {
-            "routes": [],
-            "webhooks": [],
-            "status_url": "http://10.0.0.7:8080/status",
-        },
-    }
     environment, records = _kubernetes_group(
-        cli_case, {"GET": [200, up], "PUT": [200, UPLOADED]}
+        cli_case, {"GET": [200, UP], "PUT": [200, UPLOADED]}
     )
     opened = cli_case.run_cli(["serve"], env=environment, timeout=60)
     assert opened.returncode == 0, _said(opened)
@@ -943,16 +943,7 @@ def test_a_deploy_that_is_up_waits_for_its_endpoint(cli_case: CliCase, close_for
     own to forward."""
     status_path = f"/v1/workflow-groups/{WORKFLOW_GROUP_ID}"
     unread = {
-        **APPLIED,
-        "message": None,
-        "steps": ["Build complete", "1 agent(s) ready"],
-        "slowest_step": None,
-        "idle_seconds": 1,
-        "error": None,
-        "error_code": None,
-        "root_cause": None,
-        "agents": None,
-        "machine_errors": None,
+        **UP,
         "endpoint": None,
         "errors": [
             "Could not read the deploy's state in Redis: The running controller "
@@ -982,6 +973,7 @@ def test_a_deploy_that_is_up_waits_for_its_endpoint(cli_case: CliCase, close_for
             f"GET {status_path}": [
                 [200, unread],
                 [200, unread],
+                [200, unread],
                 [200, {**unread, "endpoint": endpoint, "errors": []}],
             ],
         },
@@ -1001,7 +993,7 @@ def test_a_deploy_that_is_up_waits_for_its_endpoint(cli_case: CliCase, close_for
         for request in requests
         if request["method"] == "GET" and request["path"].split("?")[0] == status_path
     ]
-    assert len(reads) >= 3, reads
+    assert len(reads) >= 4, reads
     forwarded = [args[-2:] for args in _port_forwards(records)]
     assert forwarded and all(
         service == "svc/canyonos-api" and ports.endswith(":8080")
@@ -1014,6 +1006,123 @@ def test_a_deploy_that_is_up_waits_for_its_endpoint(cli_case: CliCase, close_for
     assert f"{local}/alpha -H" in said, said
     assert f"{local}/status/<request_id>" in said, said
     assert in_cluster not in said, said
+
+
+def _applied(action: str, steps: list[str]) -> dict:
+    """The status that answers a sync: its upload applied by `action`, the deploy still
+    starting with `steps` finished."""
+    last_apply = {"ok": True, "action": action, "error": None, "code": None}
+    return {**UP, "phase": "starting", "steps": steps, "last_apply": last_apply}
+
+
+def _steps_shown(result: subprocess.CompletedProcess[str]) -> list[str]:
+    """The finished steps the command showed, in order, each as often as it did."""
+    return re.findall(r"Redis ready|Build complete|\d agent\(s\) ready", _said(result))
+
+
+@pytest.mark.parametrize(
+    ("before", "answered", "up", "shown"),
+    [
+        pytest.param(
+            UNKNOWN_GROUP["GET"],
+            _applied("start", ["Redis ready"]),
+            ["Redis ready", "1 agent(s) ready"],
+            ["Redis ready", "1 agent(s) ready"],
+            id="first-deploy",
+        ),
+        pytest.param(
+            [200, {**UP, "phase": "failed", "steps": ["Redis ready"]}],
+            _applied("start", ["Redis ready"]),
+            ["Redis ready", "1 agent(s) ready"],
+            ["Redis ready", "1 agent(s) ready"],
+            id="deploy-while-a-failed-one-stops",
+        ),
+        pytest.param(
+            [200, {**UP, "running": False, "version": "0.0.1"}],
+            _applied("start", ["Redis ready"]),
+            ["Redis ready", "1 agent(s) ready"],
+            ["Redis ready", "1 agent(s) ready"],
+            id="deploy-after-another-releases",
+        ),
+        pytest.param(
+            [200, {**UP, "steps": ["Redis ready", "1 agent(s) ready"]}],
+            _applied("restart", ["Redis ready", "1 agent(s) ready", "Build complete"]),
+            ["Redis ready", "1 agent(s) ready", "Build complete", "2 agent(s) ready"],
+            ["Build complete", "2 agent(s) ready"],
+            id="redeploy-that-keeps-its-steps",
+        ),
+        pytest.param(
+            [200, UP],
+            _applied("restart", ["Build complete"]),
+            ["Build complete", "2 agent(s) ready"],
+            ["Build complete", "2 agent(s) ready"],
+            id="redeploy-that-starts-its-steps-over",
+        ),
+    ],
+)
+def test_a_deploy_shows_each_step_finished_since_it_started(
+    cli_case: CliCase,
+    close_forwards,
+    before: list,
+    answered: dict,
+    up: list[str],
+    shown: list[str],
+):
+    """A step that finishes before the sync answers is shown too; one that an earlier
+    deploy already showed is not shown again."""
+    environment, _ = _kubernetes_group(
+        cli_case,
+        {
+            "GET": [200, UP],
+            "PUT": [200, UPLOADED],
+            f"GET /v1/workflow-groups/{WORKFLOW_GROUP_ID}": [
+                before,
+                [200, answered],
+                [200, {**UP, "steps": up}],
+            ],
+        },
+    )
+    _workflow(cli_case.cwd / "alpha")
+
+    result = cli_case.run_cli(
+        ["deploy", "alpha", "--yes", "--serve", "false"], env=environment, timeout=90
+    )
+
+    assert result.returncode == 0, _said(result)
+    assert _steps_shown(result) == shown, _said(result)
+
+
+def test_a_sync_shows_each_step_finished_since_it_started(
+    cli_case: CliCase, close_forwards
+):
+    """`canyonos sync` of a workflow group whose deploy ended starts it again, and shows
+    the steps that finish before the upload is applied too."""
+    status = f"GET /v1/workflow-groups/{WORKFLOW_GROUP_ID}"
+    ended = {**UP, "running": False, "phase": "failed", "steps": ["Redis ready"]}
+    answers = {
+        "GET": [200, UP],
+        "PUT": [200, UPLOADED],
+        status: [[200, UP]],
+    }
+    environment, records = _kubernetes_group(cli_case, answers)
+    _workflow(cli_case.cwd / "alpha")
+    deployed = cli_case.run_cli(
+        ["deploy", "alpha", "--yes", "--detach"], env=environment, timeout=60
+    )
+    assert deployed.returncode == 0, _said(deployed)
+    answers[status] = [
+        [200, ended],
+        [200, ended],
+        [200, _applied("start", ["Redis ready"])],
+        [200, {**UP, "steps": ["Redis ready", "1 agent(s) ready"]}],
+    ]
+    (records / "answers.json").write_text(json.dumps(answers))
+    (records / "answered.json").unlink()
+
+    result = cli_case.run_cli(["sync", "alpha"], env=environment, timeout=60)
+
+    assert result.returncode == 0, _said(result)
+    assert _steps_shown(result) == ["Redis ready", "1 agent(s) ready"], _said(result)
 
 
 def test_test_polls_through_a_503_and_stops_at_an_http_error(

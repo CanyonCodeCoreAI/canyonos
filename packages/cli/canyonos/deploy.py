@@ -49,7 +49,7 @@ from canyonos.new_app import workflow_group_template
 from canyonos.os_support import is_terminal
 from canyonos.resources import configure_resources
 from canyonos.routers import tell_routers
-from canyonos.sync import run_sync
+from canyonos.sync import printed_steps, run_sync
 
 _STATUS_POLL_SECONDS = 1.0
 # How long an up deploy waits for its endpoint: the API's first Redis read may fail.
@@ -218,8 +218,7 @@ def run_deploy(
             serve = False
         else:
             deploy_target.start_dashboard_in_background()
-    # A deploy that reloaded a running one keeps the steps its start printed.
-    _watch_deploy(state, serve, verbose, key, printed=len(synced["steps"]))
+    _watch_deploy(state, serve, verbose, key, printed=printed_steps(*synced))
     return state
 
 
@@ -360,7 +359,7 @@ def wait_for_verdict(state, show=lambda status: None):
     return None
 
 
-def _progress_printer(spinner, printed=0):
+def _progress_printer(spinner, printed):
     """Return what `wait_for_verdict` calls with each status of a quiet deploy: it
     prints each newly finished step after the first `printed` as a ✓ line and puts on
     `spinner` what it does now, or after `_IDLE_WARN_SECONDS` idle, what holds it up."""
@@ -412,7 +411,7 @@ def report_failure(state, status, verbose):
     raise ApiError(f"{status['error']} {log}", code=status["error_code"])
 
 
-def _watch_deploy(state, serve, verbose, key, printed=0):
+def _watch_deploy(state, serve, verbose, key, printed):
     """Show progress past the first `printed` steps, or with `verbose` the whole log,
     until up, then start the dashboard unless `serve=False` and print where it all is,
     each `curl` with a key placeholder when `key`. Ctrl-C stops only this."""

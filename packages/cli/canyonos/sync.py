@@ -20,6 +20,7 @@ from canyonos.api import (
     ApiError,
     NoDeployError,
     deploy_status,
+    is_running,
     put_workflow,
     put_workflow_group,
     require_state,
@@ -114,8 +115,9 @@ def _wait_for_apply(state, generation):
 
 def run_sync(workflows, keep_other_workflows=False, api_key_hash=None, only=None):
     """Upload `workflows` and the group's config, `.env` and `api_key_hash` through the
-    API, show its warnings and wait for the apply, returning the status; other workflows
-    go unless `keep_other_workflows`, and with `only` just those and new ones upload."""
+    API, show its warnings and wait for the apply, returning the status before and after;
+    other workflows go unless `keep_other_workflows`, and with `only` just those and new
+    ones upload."""
     state = require_state()
     label = f"Syncing {', '.join(workflows)}"
     ids = {
@@ -146,6 +148,10 @@ def run_sync(workflows, keep_other_workflows=False, api_key_hash=None, only=None
                     "UTF-8 and rerun.",
                     "invalid_input",
                 ) from None
+            try:
+                before = workflow_group_status(state)
+            except ApiError:
+                before = None
             answer = put_workflow_group(
                 state,
                 config,
@@ -182,7 +188,16 @@ def run_sync(workflows, keep_other_workflows=False, api_key_hash=None, only=None
             code=e.code,
         ) from None
     ui.ok("Sync complete.")
-    return status
+    return before, status
+
+
+def printed_steps(before, status):
+    """How many of the steps in `status`, a sync's answer, an earlier deploy already
+    printed: those in `before`, the status before the sync, when its deploy still runs
+    and did not start its steps over."""
+    started = status["last_apply"]["action"] == "start"
+    steps = before["steps"] if is_running(before) and not started else []
+    return len(steps) if status["steps"][: len(steps)] == steps else 0
 
 
 def _running_state():
@@ -208,9 +223,9 @@ def _running_state():
     return state
 
 
-def _report_apply(state, status):
-    """Say what the Global Controller did with a sync's upload, by its `status`,
-    following a start or restart until it is up."""
+def _report_apply(state, before, status):
+    """Say what the Global Controller did with a sync's upload, by the status `before`
+    and after it, following a start or restart until it is up."""
     action = ui.json_result["action"] = status["last_apply"]["action"]
     if action == "reload":
         ui.ok("Config reloaded.")
@@ -225,7 +240,7 @@ def _report_apply(state, status):
             serve=False,
             verbose=False,
             key=group_api_key(),
-            printed=len(status["steps"]),
+            printed=printed_steps(before, status),
         )
 
 
@@ -252,9 +267,9 @@ def run_sync_and_reload(folders, dry_run=False):
         ui.hint(f"If {name} is running, applying this may reload or restart it.")
         return True
     records.import_workflow_configs(workflows, prune=False)
-    status = run_sync(workflows, keep_other_workflows=True)
-    if not status:
+    synced = run_sync(workflows, keep_other_workflows=True)
+    if not synced:
         return False
     records.mark_deployed(workflows)
-    _report_apply(state, status)
+    _report_apply(state, *synced)
     return True
