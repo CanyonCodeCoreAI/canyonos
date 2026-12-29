@@ -29,7 +29,7 @@ from canyonos_core.schema import (
     WORKFLOW_GROUP_CONFIG,
     CONFIG_PATH,
     check_workflow_group,
-    load_deployment_config,
+    load_workflow_group_config,
     render_violation,
     workflow_names,
 )
@@ -67,7 +67,7 @@ def _checked_config(workspace):
     uploaded, by `canyonos validate`'s checks (`package_checks.py`)."""
     # Validate first so non-YAML files show as violations and missing code fails here.
     manifest = _validate_or_exit(workspace)
-    return manifest, load_deployment_config(workspace)
+    return manifest, load_workflow_group_config(workspace)
 
 
 def _run_build(workspace):
@@ -126,7 +126,7 @@ def _cmd_deploy(args):
         logger.critical(BUILD_FAILED)
         sys.exit(1)
 
-    config = load_deployment_config(workspace)
+    config = load_workflow_group_config(workspace)
 
     try:
         for workflow in workflow_names(workspace):

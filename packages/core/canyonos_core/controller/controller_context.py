@@ -14,7 +14,7 @@ from canyonos_shared.config_env import load_dotenv, read_dotenv, resolve_env_fil
 from canyonos_core.controller.utils.config_specs import read_config_specs
 from canyonos_core.controller.utils.redis_client import RedisClient, hide_password
 from canyonos_core.reconciler import providers
-from canyonos_core.schema import CONFIG_PATH, load_deployment_config
+from canyonos_core.schema import CONFIG_PATH, load_workflow_group_config
 from canyonos_shared.redis_address import (
     DEFAULT_REDIS_PORT,
     default_redis_host,
@@ -139,7 +139,7 @@ class ControllerContext(object):
         `provider`. Loads the `.env` beside `workflow_group.yaml` first, for the
         provider's credentials."""
         load_dotenv(os.path.join(workspace, ".env"))
-        config = load_deployment_config(workspace)
+        config = load_workflow_group_config(workspace)
         if not config.get("workflow_group_id"):
             raise RuntimeError(
                 f"{workspace}/workflow_group.yaml has no workflow_group_id. A current "

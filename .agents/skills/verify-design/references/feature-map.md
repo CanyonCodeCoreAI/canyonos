@@ -28,8 +28,8 @@ Settings are written with a colon, such as `max_reruns:`, and aren't checked.
   each `${VAR}` filled in, and names every mistake by file and line.
 - **Reach it:** `canyonos validate <folder>`; every deploy and sync also runs it.
 - **Owner:** `packages/core/canyonos_core/schema/manifest.py`
-- **Reuse:** `read_config` for any YAML, `load_deployment_config` for the whole config, and
-  the field readers in `packages/core/canyonos_core/schema/_checks.py`.
+- **Reuse:** `read_config` for any YAML, `load_workflow_group_config` for the whole config,
+  and the field readers in `packages/core/canyonos_core/schema/_checks.py`.
 - **Change together:** `_apply_config` for a setting other processes read,
   `packages/core/canyonos_core/kubernetes/manifests.py` for one the operator acts on, and
   `docs/guides/WORKFLOW_CONFIG.md`.

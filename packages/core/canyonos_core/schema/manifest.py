@@ -262,8 +262,9 @@ class Workflow:
 
 @dataclass(frozen=True)
 class Manifest:
-    """A workflow group, as `load_deployment` composes it: its `workflow_group.yaml` and the
-    agents and routes of every workflow in it, each agent named `<workflow>.<agent>`."""
+    """A workflow group, as `load_workflow_group` composes it: its `workflow_group.yaml`
+    and the agents and routes of every workflow in it, each agent named
+    `<workflow>.<agent>`."""
 
     agents: tuple[AgentSpec, ...]
     target: str = TARGETS[0]
@@ -918,7 +919,7 @@ def qualified_name(workflow, agent_name):
     return f"{workflow}.{agent_name}"
 
 
-def load_deployment(workspace):
+def load_workflow_group(workspace):
     """Parse and check the workflow group in `workspace`: its `workflow_group.yaml` and
     every workflow's config, composed into one Manifest with agents named
     `<workflow>.<agent>`. Raise SchemaError with every file's problems when unusable."""
@@ -1046,10 +1047,10 @@ def load_deployment(workspace):
     return manifest
 
 
-def load_deployment_config(workspace):
+def load_workflow_group_config(workspace):
     """The workflow group in `workspace` as the raw config the Global Controller acts
-    on, composed as `load_deployment` composes the Manifest. Read once `load_deployment`
-    has accepted it."""
+    on, composed as `load_workflow_group` composes the Manifest. Read once
+    `load_workflow_group` has accepted it."""
     config = read_config(
         os.path.join(workspace, WORKFLOW_GROUP_CONFIG), os.path.join(workspace, ".env")
     )

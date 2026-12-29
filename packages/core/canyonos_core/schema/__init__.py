@@ -25,9 +25,9 @@ from canyonos_core.schema.manifest import (
     RedisSpec,
     Resources,
     Workflow,
-    load_deployment,
-    load_deployment_config,
     load_workflow,
+    load_workflow_group,
+    load_workflow_group_config,
     qualified_name,
     workflow_names,
 )
@@ -51,9 +51,9 @@ __all__ = [
     "Workflow",
     "check_workflow_group",
     "check_workflow",
-    "load_deployment",
-    "load_deployment_config",
     "load_workflow",
+    "load_workflow_group",
+    "load_workflow_group_config",
     "qualified_name",
     "read_config",
     "render_violation",
@@ -102,7 +102,7 @@ def check_workflow_group(workspace):
     the code every workflow's agents point at. Never raises; the manifest is None when
     the config files did not parse."""
     try:
-        manifest = load_deployment(workspace)
+        manifest = load_workflow_group(workspace)
     except SchemaError as error:
         return None, tuple(error.violations)
     violations = []

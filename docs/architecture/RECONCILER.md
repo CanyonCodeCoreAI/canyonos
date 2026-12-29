@@ -216,7 +216,7 @@ Startup also clears it. The Global Controller's side is in [Controller](CONTROLL
 ## Config and spec handoff
 
 Both processes resolve the config the same way: parse each file's YAML, then expand
-`${VAR}` from the `.env` beside it (`load_deployment_config`). The `agents:` list does not get read twice. The Global
+`${VAR}` from the `.env` beside it (`load_workflow_group_config`). The `agents:` list does not get read twice. The Global
 Controller publishes each spec as JSON, then the name list last, and the Reconciler
 adopts them every pass, so a reload needs no signal handler there.
 

@@ -88,7 +88,7 @@ from canyonos_core.controller.utils.slow_starts import SlowStarts
 from canyonos_core.schema import (
     SchemaError,
     check_workflow_group,
-    load_deployment,
+    load_workflow_group,
     qualified_name,
     read_config,
     workflow_names,
@@ -247,7 +247,7 @@ class GlobalController(ControllerContext):
                 **pricing_refresh.openrouter_prices(),
             }
             pricing.add_prices(self.llm_prices)
-            manifest = load_deployment(self.workspace)
+            manifest = load_workflow_group(self.workspace)
             self._apply_config(self._read_config_folder(), manifest)
             # A stop killed midway leaves the flag set; clear it or the fleet stays at zero.
             state.clear_stopping(self.redis)

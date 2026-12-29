@@ -49,7 +49,7 @@ CanyonAgent per agent (`kubernetes/manifests.py`). See
 
 ## Loading
 
-Every reader goes through `load_deployment_config` in `schema/manifest.py`:
+Every reader goes through `load_workflow_group_config` in `schema/manifest.py`:
 
 1. Parse `workflow_group.yaml` and each workflow's `config/workflow_config.yaml`.
 2. Replace every `${VAR}` with the variable's text, from the process environment, else
@@ -79,7 +79,7 @@ on Kubernetes checks its config with `_validate_or_exit` (`kubernetes/commands.p
 
 | Module                 | What it holds                                                                    |
 | ---------------------- | -------------------------------------------------------------------------------- |
-| `manifest.py`          | The schema of both files, `load_workflow` and `load_deployment`                  |
+| `manifest.py`          | The schema of both files, `load_workflow` and `load_workflow_group`              |
 | `functions.py`         | An agent's `functions`                                                           |
 | `kubernetes_block.py`  | The `kubernetes:` section, read only by a Kubernetes deploy                      |
 | `otel_destinations.py` | `otel.destinations`, shared with the OTel Collector's config                     |
@@ -88,7 +88,7 @@ on Kubernetes checks its config with `_validate_or_exit` (`kubernetes/commands.p
 | `errors.py`            | `SchemaViolation` and `SchemaError`; each violation renders as one line          |
 | `__init__.py`          | `check_workflow` and `check_workflow_group`, which also check every `entrypoint` |
 
-`load_deployment` parses `workflow_group.yaml` and every workflow's config into frozen
+`load_workflow_group` parses `workflow_group.yaml` and every workflow's config into frozen
 dataclasses (`Manifest`, `AgentSpec`, `Resources`, `RedisSpec`, `OtelSpec`,
 `EndpointSpec`, `RouteSpec`, `WebhookSpec`) and collects every violation before raising
 one `SchemaError`. Function names become Python source in the stub, so argument types are
@@ -182,7 +182,7 @@ ConfigMap change, which `canyonos deploy` updates. See
 
 1. Add the key to `_WORKFLOW_GROUP_KEYS` or `_AGENT_KEYS` in `manifest.py`, and a field
    with its default to the matching dataclass.
-2. Parse it in `load_deployment` or `_agent` with the helpers in `schema/_checks.py`.
+2. Parse it in `load_workflow_group` or `_agent` with the helpers in `schema/_checks.py`.
 3. Read it where it's used, and publish it in `_apply_config` if other processes need
    it. On Kubernetes, the Global Controller reads the same file from the ConfigMap; a
    setting the operator acts on, such as an agent's resources, also goes into the

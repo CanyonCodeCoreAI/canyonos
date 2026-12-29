@@ -27,7 +27,7 @@ from canyonos_core.schema import (
     WORKFLOW_GROUP_CONFIG,
     SchemaError,
     check_workflow_group,
-    load_deployment_config,
+    load_workflow_group_config,
     SchemaViolation,
     render_violation,
     workflow_names,
@@ -154,7 +154,7 @@ def _render_project(
 
     from canyonos_core.kubernetes import manifests
 
-    config = load_deployment_config(workspace)
+    config = load_workflow_group_config(workspace)
     spec = _validate_or_exit(workspace).kubernetes
     if spec is None:
         raise RuntimeError(
