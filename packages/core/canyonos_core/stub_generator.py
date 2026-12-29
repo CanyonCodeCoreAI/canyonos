@@ -28,6 +28,7 @@ from canyonos_core.reconciler.providers.shared_utils.llm_gateway_env import (
 )
 from canyonos_shared.agent_image import DEFAULT_IMAGE_PYTHON_VERSION, FLAT_SOURCES
 from canyonos_shared.uv_version import UV_IMAGE, UV_VERSION
+from canyonos_shared.workflow_files import is_inside
 
 # Lowest versions the image's own code runs on; an app asking for older fails the install.
 BASE_AGENT_REQUIREMENTS = [
@@ -488,14 +489,12 @@ def _copy_shared(output_dir):
 
 def _copy_files(output_dir, files_to_copy):
     """Copy each (src, dst) pair into output_dir, refusing to write outside it (e.g. via a symlinked destination parent)."""
-    real_output_dir = os.path.realpath(output_dir)
     for src, dst in files_to_copy:
         if not os.path.isfile(src):
             print(f"  Warning: source file not found, skipping: {src}")
             continue
         dest_path = os.path.join(output_dir, dst)
-        real_dest = os.path.realpath(dest_path)
-        if os.path.commonpath([real_output_dir, real_dest]) != real_output_dir:
+        if not is_inside(output_dir, dest_path):
             print(f"  Warning: destination escapes build context, skipping: {dst}")
             continue
         os.makedirs(os.path.dirname(dest_path), exist_ok=True)

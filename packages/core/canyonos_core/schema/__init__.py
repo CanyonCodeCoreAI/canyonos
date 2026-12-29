@@ -32,6 +32,7 @@ from canyonos_core.schema.manifest import (
     workflow_names,
 )
 from canyonos_core.schema.yaml_lines import read_config
+from canyonos_shared.workflow_files import is_inside
 
 __all__ = [
     "WORKFLOW_GROUP_CONFIG",
@@ -62,23 +63,19 @@ __all__ = [
 
 def _as_typed(path):
     """`path` relative to where the build runs, the workflow group's folder."""
-    try:
-        relative = os.path.relpath(path)
-    except ValueError:  # a different drive on Windows
-        return path
-    return path if relative.startswith(os.pardir) else relative
+    inside = is_inside(os.getcwd(), path, follow_symlinks=False)
+    return os.path.relpath(path) if inside else path
 
 
 def _missing_sources(agent_specs, path, root):
     """Violations for the code a workflow's agents point at but its folder `root` does
     not hold."""
     violations = []
-    real_root = os.path.realpath(root)
     for index, agent_spec in enumerate(agent_specs):
         source = os.path.join(root, agent_spec.entrypoint)
         if not os.path.isfile(source):
             problem = f"{_as_typed(source)} does not exist"
-        elif os.path.commonpath([real_root, os.path.realpath(source)]) != real_root:
+        elif not is_inside(root, source):
             problem = f"{_as_typed(source)} resolves outside the workflow"
         else:
             continue

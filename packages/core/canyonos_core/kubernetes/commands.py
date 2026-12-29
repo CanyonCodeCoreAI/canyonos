@@ -33,6 +33,7 @@ from canyonos_core.schema import (
     workflow_names,
 )
 from canyonos_core.schema.kubernetes_block import MISSING_SECTION_HINT
+from canyonos_shared.workflow_files import is_inside
 
 logger = logging.getLogger(__name__)
 
@@ -359,7 +360,7 @@ def bundle_workspace(workspace, out):
     from canyonos_core.workspace_jobs import CommandError
 
     out, workspace = os.path.abspath(out), os.path.abspath(workspace)
-    if os.path.commonpath([out, workspace]) == workspace:
+    if is_inside(workspace, out, follow_symlinks=False):
         raise CommandError(f"{out} is inside the workflow group's folder {workspace}.")
     try:
         os.makedirs(os.path.dirname(out), exist_ok=True)

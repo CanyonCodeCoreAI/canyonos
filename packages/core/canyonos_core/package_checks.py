@@ -41,6 +41,7 @@ from canyonos_core.stub_generator import (
 )
 from canyonos_shared.agent_image import FLAT_FILES
 from canyonos_shared.uv_version import UV_VERSION
+from canyonos_shared.workflow_files import parse_file
 
 # The Linux machines agent images run on, as uv names them. The images are Debian's
 # python:<version>-slim, with glibc 2.41, so wheels up to manylinux_2_40 install.
@@ -357,11 +358,8 @@ class _Import(NamedTuple):
 
 def _tree(path):
     """The parsed file at `path`, or None when it can't be read or parsed."""
-    try:
-        with open(path, "rb") as handle:
-            return ast.parse(handle.read(), filename=path)
-    except (OSError, SyntaxError, ValueError):
-        return None
+    tree, _ = parse_file(path)
+    return tree
 
 
 def _local_modules(root, agent_specs):

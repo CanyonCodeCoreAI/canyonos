@@ -24,6 +24,7 @@ from canyonos.constants import (
 )
 from canyonos.errors import CommandError
 from canyonos.workflow_group import ID_PREFIX_LENGTH
+from canyonos_shared.workflow_files import is_inside
 from utils.tui import can_prompt, select_menu
 
 
@@ -156,13 +157,11 @@ def matching_cwd():
     here = os.path.abspath(os.getcwd())
 
     def related(path):
-        return here == path or _inside(here, path) or _inside(path, here)
+        return is_inside(path, here, follow_symlinks=False) or is_inside(
+            here, path, follow_symlinks=False
+        )
 
     return [name for name in names() if any(map(related, workflow_paths(name)))]
-
-
-def _inside(path, folder):
-    return path.startswith(folder.rstrip(os.sep) + os.sep)
 
 
 def enter(name):

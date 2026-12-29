@@ -10,9 +10,11 @@ without CanyonOS Core, as the published one is. It checks each agent's packages:
 below CanyonOS's floor, a Bedrock call without boto3 and, in toy mode, two agents
 pinning different versions of one package are errors; a git branch, torch without a
 GPU and an import no requirement names are warnings, which leave it exiting 0. With
-`--packages` it finds a package with no wheel for the image's Python on Linux."""
+`--packages` it finds a package with no wheel for the image's Python on Linux. An upload
+that passes them has every call in its graph, whatever encoding its files are in."""
 
 import shutil
+import tarfile
 
 import pytest
 import yaml
@@ -206,6 +208,43 @@ def test_validate_expands_a_variable_from_the_workflow_env(recorder, staged):
 
     rewrite_manifest(portfolio / ".canyon", edit)
     _validate(recorder, None, portfolio, 0)
+
+
+def _uploaded_graph(recorder, canyon, workspace):
+    """The agent graph the CanyonOS API stores for the workflow at `canyon`: uploaded to
+    a workflow group in the new folder `workspace` as the API does it."""
+    workspace.mkdir()
+    (workspace / "workflow_group.yaml").write_text("target: docker\n")
+    archive = workspace / "upload.tar.gz"
+    with tarfile.open(archive, "w:gz") as tar:
+        for entry in canyon.iterdir():
+            tar.add(entry, entry.name)
+    command = "python -m canyonos_core.cli put-workflow portfolio --archive"
+    argv = ["uv", "run", "--project", str(REPO_ROOT), "--frozen", *command.split()]
+    call = run(recorder, [*argv, str(archive)], cwd=workspace, env=cli_env())
+    return call.json()["graph"]
+
+
+@pytest.mark.parametrize(
+    "encoding, first_line",
+    [
+        pytest.param("utf-8-sig", "# é", id="byte-order-mark"),
+        pytest.param("latin-1", "# é -*- coding: latin-1 -*-", id="latin-1"),
+    ],
+)
+def test_a_graph_has_the_same_calls_in_any_encoding(
+    recorder, staged, tmp_path, encoding, first_line
+):
+    canyon = _copy(workflow_dir(staged("portfolio")), tmp_path)
+    sources = {path: path.read_text("utf-8") for path in canyon.rglob("*.py")}
+    for path, source in sources.items():
+        path.write_text(f"# é\n{source}", "utf-8")
+    expected = _uploaded_graph(recorder, canyon, tmp_path / "utf-8")
+    assert expected["calls"] and expected["notes"] == [], expected
+
+    for path, source in sources.items():
+        path.write_text(f"{first_line}\n{source}", encoding, errors="replace")
+    assert _uploaded_graph(recorder, canyon, tmp_path / encoding) == expected
 
 
 def test_validate_runs_in_the_core_image_without_core_installed(

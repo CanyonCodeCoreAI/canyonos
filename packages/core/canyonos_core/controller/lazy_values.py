@@ -7,18 +7,17 @@ declares in workflow_config.yaml. Only files that call an agent are rewritten.""
 
 import ast
 import asyncio
+import codecs
 import collections
 import dataclasses
 import enum
 import functools
 import importlib.abc
 import importlib.machinery
-import importlib.util
 import inspect
 import logging
 import operator
 import os
-import re
 import sys
 import threading
 import types
@@ -30,9 +29,10 @@ try:
 except ImportError:
     from future import LIVE_FUTURES, Future
 from canyonos_shared.agent_image import FLAT_FILES
+from canyonos_shared.workflow_files import is_inside, parse_file
 
 # A line in a file that keeps it from being rewritten. The generated stubs carry it.
-NO_REWRITE_PRAGMA = "# canyonos: no-rewrite"
+NO_REWRITE_PRAGMA = b"# canyonos: no-rewrite"
 
 # Directories of others' code: the image's LLM Gateway and canyonos_shared, and virtualenvs.
 _SKIPPED_DIRECTORIES = frozenset(
@@ -794,11 +794,10 @@ def rewrite(tree):
 
 
 def compile_source(source, path, module_name=None):
-    """Compile one module's source, rewritten unless it carries the no-rewrite line.
-    Records a rewritten module so calls into it pass Futures on unresolved."""
-    if isinstance(source, bytes):
-        source = importlib.util.decode_source(source)
-    if any(line.strip() == NO_REWRITE_PRAGMA for line in source.splitlines()):
+    """Compile one module's source bytes, rewritten unless they carry the no-rewrite
+    line. Records a rewritten module so calls into it pass Futures on unresolved."""
+    lines = source.removeprefix(codecs.BOM_UTF8).splitlines()
+    if any(line.strip() == NO_REWRITE_PRAGMA for line in lines):
         return compile(source, path, "exec", dont_inherit=True)
     code = compile(rewrite(ast.parse(source, path)), path, "exec", dont_inherit=True)
     _REWRITTEN_FILES.add(path)
@@ -826,7 +825,7 @@ class _RewritingLoader(importlib.machinery.SourceFileLoader):
 def is_workflow_file(path, root):
     """True when `path` is the workflow's own Python code under `root`."""
     path, root = os.path.realpath(path), os.path.realpath(root)
-    if not path.endswith(".py") or os.path.commonpath([path, root]) != root:
+    if not path.endswith(".py") or not is_inside(root, path):
         return False
     parts = os.path.relpath(path, root).split(os.sep)
     if _SKIPPED_DIRECTORIES.intersection(parts[:-1]):
@@ -837,9 +836,6 @@ def is_workflow_file(path, root):
         return False
     return not (name.endswith("_pb2.py") or name.endswith("_pb2_grpc.py"))
 
-
-# A generated stub's class carries this line (stub_generator._build_stub_class).
-_STUB_MARKER = re.compile(r"^\s*__canyon_stub__\s*=\s*True\s*$", re.M)
 
 # By file: whether it is a stub, and the workflow files it imports.
 _IMPORTS = {}
@@ -883,14 +879,24 @@ def _imported_names(tree, package):
                     yield f"{base}.{alias.name}" if base else alias.name
 
 
+def _is_stub(tree):
+    """True for an agent's stub, whose class sets `__canyon_stub__ = True`
+    (stub_generator._build_stub_class)."""
+    return any(
+        isinstance(node, ast.Assign)
+        and isinstance(node.targets[0], ast.Name)
+        and node.targets[0].id == "__canyon_stub__"
+        and isinstance(node.value, ast.Constant)
+        and node.value.value is True
+        for node in ast.walk(tree)
+    )
+
+
 def _scan(path, root):
     """Whether the file at `path` is a stub, and the workflow files it imports."""
     if path not in _IMPORTS:
-        try:
-            with open(path, "rb") as file:
-                source = importlib.util.decode_source(file.read())
-            tree = ast.parse(source, path)
-        except (OSError, SyntaxError, ValueError):
+        tree, _ = parse_file(path)
+        if tree is None:
             _IMPORTS[path] = (False, ())
             return _IMPORTS[path]
         name = _module_name(path, root)
@@ -900,7 +906,7 @@ def _scan(path, root):
             for imported in _imported_names(tree, package)
             if (found := _module_file(imported, root)) and found != path
         }
-        _IMPORTS[path] = (bool(_STUB_MARKER.search(source)), tuple(files))
+        _IMPORTS[path] = (_is_stub(tree), tuple(files))
     return _IMPORTS[path]
 
 

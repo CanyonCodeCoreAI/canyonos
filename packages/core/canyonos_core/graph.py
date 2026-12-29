@@ -9,6 +9,7 @@ import ast
 import os
 
 from canyonos_core.schema import CONFIG_PATH, read_config
+from canyonos_shared.workflow_files import is_inside, parse_file
 
 # The graph's shape; bump it when a field changes meaning, so a reader (the platform)
 # can tell.
@@ -21,29 +22,11 @@ _ASKING_CALLS = {"interrupt", "ask_human"}
 _TRY_STATEMENTS = (ast.Try, getattr(ast, "TryStar", ast.Try))
 
 
-def _parse(path):
-    """The module at `path`, or None when it can't be read or parsed."""
-    try:
-        with open(path, encoding="utf-8") as f:
-            return ast.parse(f.read(), filename=path)
-    except (OSError, SyntaxError, ValueError):
-        return None
-
-
-def _inside(root, path):
-    """Whether `path` resolves to a file under `root`, symlinks followed."""
-    real_root = os.path.realpath(root)
-    try:
-        return os.path.commonpath([real_root, os.path.realpath(path)]) == real_root
-    except ValueError:
-        return False
-
-
 def _module_file(root, parts):
     """The workflow's file for a dotted module (`["agents", "review"]`), or None."""
     base = os.path.join(root, *parts)
     for candidate in (base + ".py", os.path.join(base, "__init__.py")):
-        if os.path.isfile(candidate) and _inside(root, candidate):
+        if os.path.isfile(candidate) and is_inside(root, candidate):
             return os.path.realpath(candidate)
     return None
 
@@ -75,7 +58,7 @@ class _Agent:
         self.path = None
         if isinstance(self.entrypoint, str):
             path = os.path.join(root, os.path.normpath(self.entrypoint))
-            if os.path.isfile(path) and _inside(root, path):
+            if os.path.isfile(path) and is_inside(root, path):
                 self.path = os.path.realpath(path)
 
 
@@ -101,7 +84,7 @@ class _Reader:
             if path in seen or path in self.stubs:
                 continue
             seen.add(path)
-            tree = _parse(path)
+            tree, _ = parse_file(path)
             if tree is None:
                 self._note(path, 1, "could not be parsed: its calls are left out")
                 continue
@@ -168,7 +151,7 @@ class _Reader:
         stub = self.stubs.get(path)
         if stub is not None:
             return stub if name == stub.class_name else None
-        tree = _parse(path)
+        tree, _ = parse_file(path)
         for node in tree.body if tree else []:
             if isinstance(node, ast.ImportFrom):
                 for alias in node.names:

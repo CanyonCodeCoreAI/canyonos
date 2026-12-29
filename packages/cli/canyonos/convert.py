@@ -17,6 +17,7 @@ from canyonos.constants import CANYON_DIR
 from canyonos.errors import CommandError
 from canyonos.os_support import is_terminal
 from canyonos.validate import UNCHECKED, run_validate
+from canyonos_shared.workflow_files import is_inside
 from utils.tui import can_prompt, select_menu
 
 SKILL_OWNER = "CanyonCodeCoreAI"
@@ -321,8 +322,8 @@ def _fetch_with_tarball(dest, ref):
                 relative = os.path.relpath(path, SKILL_PATH)
                 target = os.path.join(staged, relative)
                 # Never let an archive entry write outside the staging dir.
-                if not os.path.abspath(target).startswith(
-                    os.path.abspath(staged) + os.sep
+                if relative == os.curdir or not is_inside(
+                    staged, target, follow_symlinks=False
                 ):
                     continue
                 extracted = tar.extractfile(member)

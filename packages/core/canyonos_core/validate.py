@@ -18,6 +18,7 @@ from canyonos_core.package_checks import check_packages
 from canyonos_core.schema import CONFIG_PATH, check_workflow
 from canyonos_shared.agent_image import FLAT_FILES
 from canyonos_shared.findings import ERROR, WARNING
+from canyonos_shared.workflow_files import is_inside, parse_file
 
 UNCHECKED = 2
 WRAP_WIDTH = 78
@@ -37,22 +38,6 @@ class Finding(NamedTuple):
     summary: str
     mechanism: str
     level: str = ERROR
-
-
-def _parse(path):
-    """`(AST, None)` or `(None, error)`, without importing the file."""
-    try:
-        with open(path, "rb") as handle:
-            source = handle.read()
-    except OSError as exc:
-        return None, str(exc)
-    try:
-        return ast.parse(source, filename=path), None
-    except SyntaxError as exc:
-        return None, f"{exc.msg} (line {exc.lineno})"
-    except ValueError as exc:
-        # A null byte, which Python 3.10 reports as ValueError.
-        return None, str(exc)
 
 
 def _parameter_names(node):
@@ -108,17 +93,6 @@ class _Class(NamedTuple):
 _UNREADABLE = "unreadable"
 
 
-def _inside(root, path):
-    """Whether `path` resolves to a file under `root`, symlinks followed."""
-    real_root = os.path.realpath(root)
-    try:
-        common = os.path.commonpath([real_root, os.path.realpath(path)])
-    except ValueError:
-        # A different drive on Windows.
-        return False
-    return common == real_root
-
-
 def _binds(node, name):
     """Whether anything inside `node` binds `name`."""
     for child in ast.walk(node):
@@ -153,7 +127,7 @@ def _source_file(root, parts):
     the workflow."""
     base = os.path.join(root, *parts)
     for candidate in (base + ".py", os.path.join(base, "__init__.py")):
-        if os.path.isfile(candidate) and _inside(root, candidate):
+        if os.path.isfile(candidate) and is_inside(root, candidate):
             return candidate
     return None
 
@@ -196,7 +170,7 @@ def _resolve_class(root, path, tree, name, seen=frozenset()):
                 binding = _UNREADABLE
                 imported = _imported_file(root, path, node)
                 if alias.name != "*" and imported is not None:
-                    imported_tree, _ = _parse(imported)
+                    imported_tree, _ = parse_file(imported)
                     if imported_tree is not None:
                         binding = _resolve_class(
                             root, imported, imported_tree, alias.name, seen
@@ -240,7 +214,7 @@ def _methods(root, cls, seen=frozenset()):
 
 def _check_adapter(report, root, entrypoint_path, agent_spec):
     """The class the controller loads, and the methods it calls on it."""
-    tree, error = _parse(entrypoint_path)
+    tree, error = parse_file(entrypoint_path)
     if tree is None:
         report.add(
             "CANYON-ADAPTER-CLASS",
@@ -404,7 +378,7 @@ def _check_package_reexport(report, root, agent_spec):
     if not os.path.isfile(init_path):
         return
 
-    tree, _ = _parse(init_path)
+    tree, _ = parse_file(init_path)
     if tree is None:
         return
 
@@ -637,7 +611,7 @@ def _loaded_files(root, entrypoint_paths):
         path = pending.pop()
         if path in loaded:
             continue
-        tree, _ = _parse(path)
+        tree, _ = parse_file(path)
         if tree is None:
             continue  # an entrypoint's is CANYON-ADAPTER-CLASS
         loaded[path] = tree
@@ -747,7 +721,7 @@ def validate_root(root, keys_in_secret=False, toy=False, packages=False):
     entrypoint_paths = []
     for agent_spec in manifest.agents:
         entrypoint_path = os.path.join(root, agent_spec.entrypoint)
-        if not os.path.isfile(entrypoint_path) or not _inside(root, entrypoint_path):
+        if not os.path.isfile(entrypoint_path) or not is_inside(root, entrypoint_path):
             continue  # reported by check_workflow
         entrypoint_paths.append(entrypoint_path)
         _check_adapter(report, root, entrypoint_path, agent_spec)

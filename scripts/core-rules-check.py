@@ -4,8 +4,9 @@
 """Fail when core writes a metric nothing stores, sends a user to the wrong config file,
 names a provider outside the providers package, has a function nothing uses, sends a call
 that can wait forever, times a wait with a clock that can jump, decides that a replica
-is lost anywhere but in request_end.py, writes a failed call's record by hand, or decides
-on its own whether a lost call runs again. Run by `bun run check`."""
+is lost anywhere but in request_end.py, writes a failed call's record by hand, decides on
+its own whether a lost call runs again, or parses a workflow's file or tests that a path is
+inside a folder without the shared helper. Run by `bun run check`."""
 
 import ast
 import re
@@ -18,11 +19,17 @@ from canyonos_core.reconciler import providers
 from canyonos_core.schema import manifest
 
 CORE = Path("packages/core/canyonos_core")
+SHARED = Path("packages/core/shared/canyonos_shared")
 CLI = Path("packages/cli/canyonos")
 METRICS = CORE / "schema/otel_metrics.py"
 # Writes spans and log records, whose attributes share the metrics' prefixes.
 TRACES = CORE / "controller/utils/otel_writer.py"
 CALLS = CORE / "controller/proto/local_controller.proto"
+WORKFLOW_FILES = SHARED / "workflow_files.py"
+# The function in WORKFLOW_FILES to call in place of each, by the end of its name.
+HELPERS = {"ast.parse": "parse_file", "commonpath": "is_inside"}
+# Parses the bytes the import system has already read.
+PARSES_READ_BYTES = (CORE / "controller/lazy_values.py", "compile_source")
 REQUEST_END = CORE / "controller/utils/request_end.py"
 FAILURE_BUILDER = "failure_record"
 # What a lost replica is judged by.
@@ -243,6 +250,38 @@ def check_clock(trees):
                         )
 
 
+def check_workflow_files(trees):
+    for path, tree in trees.items():
+        if path == WORKFLOW_FILES:
+            continue
+        allowed = {
+            id(node)
+            for function in functions(tree)
+            if (path, function.name) == PARSES_READ_BYTES
+            for node in ast.walk(function)
+        }
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                if "mode='eval'" in map(ast.unparse, node.keywords):
+                    allowed.add(id(node.func))
+                continue
+            if isinstance(node, ast.ImportFrom):
+                names = [f"{node.module}.{alias.name}" for alias in node.names]
+            elif isinstance(node, ast.Attribute):
+                names = [ast.unparse(node)]
+            else:
+                continue
+            for name in names:
+                for replaced, helper in HELPERS.items():
+                    if f".{name}".endswith(f".{replaced}") and id(node) not in allowed:
+                        fail(
+                            path,
+                            node.lineno,
+                            f"call {helper} from {SHARED.name}/{WORKFLOW_FILES.name} "
+                            f"instead of {name}",
+                        )
+
+
 def check_lost_calls(trees):
     known = {
         getattr(node, "name", None) or getattr(node, "id", None)
@@ -362,6 +401,7 @@ check_provider_names(core)
 check_unused(core)
 check_timeouts(core)
 check_clock(core)
+check_workflow_files(core | parsed(SHARED))
 check_lost_calls(core)
 check_failure_records(core)
 check_reruns(core)
