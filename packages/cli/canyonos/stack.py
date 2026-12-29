@@ -25,11 +25,7 @@ from urllib.parse import urlsplit
 
 from canyonos import env, ports, ui, workflow_group
 from canyonos.auth import hash_api_key
-from canyonos.constants import (
-    DEFAULT_API_PORT,
-    DEFAULT_DASHBOARD_PORT,
-    public_ip,
-)
+from canyonos.constants import DEFAULT_API_PORT, public_ip
 from canyonos.docker_cmd import (
     DOCKER_CLEANUP_TIMEOUT,
     DOCKER_QUICK_TIMEOUT,
@@ -42,6 +38,7 @@ from canyonos.os_support import (
     make_private_dir,
     write_private_file,
 )
+from canyonos_shared.config_defaults import DEFAULT_DASHBOARD_PORT
 from canyonos_shared.docker_names import DOCKER_PROJECT_ENV
 from canyonos_shared.port_utils import (
     DEFAULT_MAX_PORT_ATTEMPTS,

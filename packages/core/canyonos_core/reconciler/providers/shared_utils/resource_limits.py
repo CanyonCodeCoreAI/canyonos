@@ -1,11 +1,13 @@
 # SPDX-FileCopyrightText: 2026 Canyon Code, Inc.
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Default CPU/memory/GPU bounds applied to every container the controller launches."""
+"""CPU/memory/GPU bounds applied to every container the controller launches."""
 
-DEFAULT_CPU = 1
-DEFAULT_MEMORY_MB = 512
-DEFAULT_GPU = 0
+from canyonos_shared.config_defaults import (
+    DEFAULT_CPU,
+    DEFAULT_GPU,
+    DEFAULT_MEMORY_MB,
+)
 
 
 def resource_limit_args(resources=None):

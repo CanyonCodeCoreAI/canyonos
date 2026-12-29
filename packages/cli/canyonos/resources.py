@@ -15,6 +15,7 @@ from ruamel.yaml.comments import CommentedMap
 from canyonos import ui
 from canyonos.constants import load_yaml, read_config, round_trip_yaml, write_config
 from canyonos.theme import GREEN, WHITE
+from canyonos_shared.config_defaults import DEFAULT_CPU, DEFAULT_GPU, DEFAULT_MEMORY_MB
 from canyonos_shared.ec2 import ASSIGN_PROVIDER, POOL_PROVIDER
 from utils.tui import can_prompt, input_line, select_menu
 
@@ -22,7 +23,11 @@ DEPLOY = "__deploy__"
 CONFIGURE = "__configure__"
 BACK = "__back__"
 
-RESOURCE_DEFAULTS = (("cpu", 1), ("memory", 512), ("gpu", 0))
+RESOURCE_DEFAULTS = (
+    ("cpu", DEFAULT_CPU),
+    ("memory", DEFAULT_MEMORY_MB),
+    ("gpu", DEFAULT_GPU),
+)
 
 FIELDS = ("cpu", "memory", "gpu")
 UNITS = {"cpu": "cores", "memory": "MiB"}

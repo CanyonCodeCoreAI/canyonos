@@ -20,12 +20,9 @@ from canyonos_core.kubernetes.names import (
     resource_name,
 )
 from canyonos_core.reconciler import providers
-from canyonos_core.reconciler.providers.shared_utils.resource_limits import (
-    DEFAULT_CPU,
-    DEFAULT_MEMORY_MB,
-)
 from canyonos_core.schema import WORKFLOW_GROUP_CONFIG, workflow_names
 from canyonos_core.schema.otel_destinations import DOCKER_HOST, is_local_api_endpoint
+from canyonos_shared.config_defaults import DEFAULT_CPU, DEFAULT_MEMORY_MB
 
 OBJECT_API_VERSION = f"{API_GROUP}/{API_VERSION}"
 # Every apply of a project's objects owns their fields under this name, whoever applies.

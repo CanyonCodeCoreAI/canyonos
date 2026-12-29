@@ -17,9 +17,6 @@ from canyonos_core.controller.utils.container_names import container_name, docke
 from canyonos_core.controller.utils.env_file import is_proxy_variable
 from canyonos_core.controller.utils.redis_client import PASSWORD_ENV
 from canyonos_core.llm_gateway.hooks import GATEWAY_PORT, PROXY_PORT
-from canyonos_core.reconciler.providers.shared_utils.resource_limits import (
-    DEFAULT_MEMORY_MB,
-)
 from canyonos_core.reconciler.replicas import (
     PROCESSES_DIR,
     _clear_stale_status,
@@ -36,6 +33,7 @@ from canyonos_core.stub_generator import (
     gateway_venv_dir,
 )
 from canyonos_shared.agent_image import REPLICA_COMMAND
+from canyonos_shared.config_defaults import DEFAULT_MEMORY_MB
 
 # A venv replica's LLM gateway and proxy listen on this machine too.
 CLAIMED_PORT_FIELDS: tuple[str, ...] = ("host_port", "gateway_port", "proxy_port")

@@ -29,13 +29,10 @@ from canyonos_core.reconciler.parallel import run_in_parallel
 from canyonos_core.reconciler.providers.shared_utils.image_transfer import (
     transfer_image,
 )
-from canyonos_core.reconciler.providers.shared_utils.resource_limits import (
-    DEFAULT_CPU,
-    DEFAULT_MEMORY_MB,
-)
 from canyonos_core.reconciler.replicas import DRAIN_TIMEOUT_SECONDS
 from canyonos_core.reconciler.routing import publish_routing_snapshot
 from canyonos_core.scaling import contract
+from canyonos_shared.config_defaults import DEFAULT_CPU, DEFAULT_MEMORY_MB
 from canyonos_shared.port_utils import (
     PORTS_LOCK_FILE,
     claim_ports,

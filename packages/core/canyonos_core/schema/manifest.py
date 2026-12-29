@@ -16,6 +16,11 @@ import yaml
 from packaging.requirements import InvalidRequirement, Requirement
 
 from canyonos_core.controller.utils.container_names import docker_name
+from canyonos_shared.config_defaults import (
+    DEFAULT_CPU,
+    DEFAULT_DASHBOARD_PORT,
+    DEFAULT_MEMORY_MB,
+)
 from canyonos_shared.config_env import (
     ENV_REF,
     dotenv_applied,
@@ -23,10 +28,6 @@ from canyonos_shared.config_env import (
     resolve_env_file,
 )
 from canyonos_core.reconciler import providers
-from canyonos_core.reconciler.providers.shared_utils.resource_limits import (
-    DEFAULT_CPU,
-    DEFAULT_MEMORY_MB,
-)
 from canyonos_shared.redis_address import DEFAULT_REDIS_PORT
 from canyonos_shared.targets import TARGETS, default_target
 from canyonos_shared.workflow_files import WORKFLOW_GROUP_CONFIG
@@ -277,7 +278,7 @@ class Manifest:
     logs: bool = True
     otel: OtelSpec | None = None
     endpoint: EndpointSpec | None = None
-    dashboard_port: int = 8081
+    dashboard_port: int = DEFAULT_DASHBOARD_PORT
     https: bool = False
     # Read only by a deploy to Kubernetes.
     kubernetes: KubernetesSpec | None = None
@@ -992,7 +993,9 @@ def load_workflow_group(workspace):
             logs=_boolean(collector, document, "logs", "", True),
             otel=_otel(collector, document),
             endpoint=EndpointSpec(routes=tuple(routes), webhooks=tuple(webhooks)),
-            dashboard_port=_port(collector, document, "dashboard_port", "", 8081),
+            dashboard_port=_port(
+                collector, document, "dashboard_port", "", DEFAULT_DASHBOARD_PORT
+            ),
             https=_boolean(collector, document, "https", "", False),
             kubernetes=parse_kubernetes(collector, document),
             path=path,

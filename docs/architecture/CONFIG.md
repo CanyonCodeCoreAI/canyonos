@@ -181,7 +181,8 @@ ConfigMap change, which `canyonos deploy` updates. See
 ## Adding a setting
 
 1. Add the key to `_WORKFLOW_GROUP_KEYS` or `_AGENT_KEYS` in `manifest.py`, and a field
-   with its default to the matching dataclass.
+   with its default to the matching dataclass. A default the CLI fills in too goes in
+   `canyonos_shared/config_defaults.py`.
 2. Parse it in `load_workflow_group` or `_agent` with the helpers in `schema/_checks.py`.
 3. Read it where it's used, and publish it in `_apply_config` if other processes need
    it. On Kubernetes, the Global Controller reads the same file from the ConfigMap; a

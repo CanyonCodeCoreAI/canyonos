@@ -5,10 +5,7 @@
 
 import json
 
-from canyonos_core.reconciler.providers.shared_utils.resource_limits import (
-    DEFAULT_CPU,
-    DEFAULT_MEMORY_MB,
-)
+from canyonos_shared.config_defaults import DEFAULT_CPU, DEFAULT_MEMORY_MB
 
 # A JSON list of names, not a set: an empty list still exists, so it reads as [] not None.
 ACTIVE_AGENTS_KEY = "agents:active"

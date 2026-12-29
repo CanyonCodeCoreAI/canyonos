@@ -11,7 +11,7 @@ import subprocess
 from urllib.parse import urlsplit, urlunsplit
 
 from canyonos import env, ui
-from canyonos.constants import workflow_group_config_path, read_config
+from canyonos.constants import DEFAULT_API_PORT, read_config, workflow_group_config_path
 from canyonos.workflow_group import workflow_group_name
 from canyonos.errors import CommandError
 from canyonos.forwards import (
@@ -26,6 +26,7 @@ from canyonos.kubernetes_local import LOCAL_KUBERNETES
 from canyonos.api import delete_workflow_group
 from canyonos.routers import tell_routers
 from canyonos.targets import delete_each
+from canyonos_shared.config_defaults import DEFAULT_DASHBOARD_PORT
 
 # Where the chart installs the cluster's CanyonOS API and dashboard: api.namespace.
 API_NAMESPACE = "canyonos"
@@ -48,9 +49,6 @@ DASHBOARD_LOCATIONS = (
     (LEGACY_NAMESPACE, DASHBOARD_SERVICE_NAME),
     (LEGACY_NAMESPACE, "canyonos-dashboard-web"),
 )
-# Forwards here try these ports first: the ones Docker's API and dashboard take.
-LOCAL_API_PORT = 8080
-LOCAL_DASHBOARD_PORT = 8081
 # The fix when the cluster has no CanyonOS API there, or an older chart's.
 UPGRADE_CHART = (
     "Upgrade the CanyonOS operator chart: this CLI needs the CanyonOS API it installs"
@@ -159,7 +157,7 @@ def state():
             namespace,
             f"svc/{service_name}",
             API_PORT,
-            LOCAL_API_PORT,
+            DEFAULT_API_PORT,
             context=current_context(),
             shared=True,
         )
@@ -291,7 +289,7 @@ def _forward_dashboard():
         namespace,
         f"svc/{service_name}",
         DASHBOARD_PORT,
-        port or LOCAL_DASHBOARD_PORT,
+        port or DEFAULT_DASHBOARD_PORT,
         context=current_context(),
         fixed=bool(port),
         shared=True,
