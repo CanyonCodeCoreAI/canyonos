@@ -4,6 +4,7 @@
     "experimentalPythonWorkspaces": true,
     "experimentalTaskCommand": true
   },
+  "globalDependencies": ["packages/tsconfig/*.json"],
   "globalPassThroughEnv": [
     "APP_ENV",
     "API_URL",
@@ -35,7 +36,9 @@
       "cache": false,
       "inputs": ["$TURBO_ROOT$/examples/**", "$TURBO_ROOT$/scripts/bundle-starters.ts"]
     },
-    "lint": {},
+    "lint": {
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/.oxlintrc.json", "$TURBO_ROOT$/.gitignore"]
+    },
     "typecheck": {},
     "@canyonos/api#typecheck": {
       "dependsOn": ["build"]
@@ -47,10 +50,12 @@
       "dependsOn": ["^build"]
     },
     "web#lint": {
-      "dependsOn": ["^build"]
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/.oxlintrc.json", "$TURBO_ROOT$/.gitignore"]
     },
     "@repo/ui#lint": {
-      "dependsOn": ["^build"]
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/.oxlintrc.json", "$TURBO_ROOT$/.gitignore"]
     },
     "@repo/ui#typecheck": {
       "dependsOn": ["^build"]
@@ -58,7 +63,9 @@
     "format": {
       "cache": false
     },
-    "format:check": {},
+    "format:check": {
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/.prettierrc.mjs", "$TURBO_ROOT$/.gitignore"]
+    },
     "//#format:check": {
       "command": ["prettier", "--check", "*.md"]
     },
