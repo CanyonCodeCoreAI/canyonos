@@ -106,7 +106,9 @@
         "PYTEST_ADDOPTS",
         "CANYONOS_ENV",
         "CANYONOS_CORE_IMAGE",
-        "CANYONOS_API_IMAGE"
+        "CANYONOS_API_IMAGE",
+        "SSL_CERT_DIR",
+        "SSL_CERT_FILE"
       ],
       "command": [
         "uv",

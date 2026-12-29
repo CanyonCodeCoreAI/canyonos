@@ -13,6 +13,10 @@ The underlying command is:
 uv run --frozen --package canyonos pytest packages/cli/tests/e2e
 ```
 
+Behind a proxy that intercepts TLS, set `SSL_CERT_FILE` (a bundle) or `SSL_CERT_DIR`
+(a folder) to certificates that include the proxy's own. Each case passes both on to
+the CLI.
+
 Tests run serially. Each case owns its `HOME`, working directory, environment,
 temporary state, process groups, and logs. Every command's output and every
 service log go to `artifacts/` under pytest's base temp directory, which pytest

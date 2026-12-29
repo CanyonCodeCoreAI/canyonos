@@ -36,6 +36,8 @@ _INHERITED_ENVIRONMENT = (
     "LC_ALL",
     "LC_CTYPE",
     "PATH",
+    "SSL_CERT_DIR",
+    "SSL_CERT_FILE",
     "TERMINFO",
 )
 _CANYONOS_ENVIRONMENT = (
