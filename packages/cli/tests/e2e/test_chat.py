@@ -66,17 +66,10 @@ def test_switch_deletes_the_workflow_under_the_cursor_and_picks_another(
     assert json.loads(remembered.read_text(encoding="utf-8")) == [third, second]
 
 
-@pytest.mark.parametrize(
-    "answer",
-    [
-        {"url": LONG_URL},
-        f"| name | url |\n| --- | --- |\n| report | {LONG_URL} |",
-    ],
-    ids=["dict", "markdown-table"],
-)
-def test_an_answer_shows_all_of_a_url_longer_than_the_terminal(
-    cli_case: CliCase, answer: dict | str
-):
+def _shown_answer(cli_case: CliCase, answer: dict | list | str) -> str:
+    """What `chat` shows, once a message is sent, of a workflow that answers
+    `answer`."""
+
     class Api(BaseHTTPRequestHandler):
         def do_POST(self):
             self.rfile.read(int(self.headers["Content-Length"]))
@@ -109,5 +102,34 @@ def test_an_answer_shows_all_of_a_url_longer_than_the_terminal(
     finally:
         api.shutdown()
 
-    shown = ANSI.sub("", child.before)
+    return ANSI.sub("", child.before)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"url": LONG_URL},
+        f"| name | url |\n| --- | --- |\n| report | {LONG_URL} |",
+    ],
+    ids=["dict", "markdown-table"],
+)
+def test_an_answer_shows_all_of_a_url_longer_than_the_terminal(
+    cli_case: CliCase, answer: dict | str
+):
+    shown = _shown_answer(cli_case, answer)
+
     assert LONG_URL in "".join(shown.split()), shown
+
+
+def test_an_answer_shows_a_card_with_only_a_name_without_braces(cli_case: CliCase):
+    shown = _shown_answer(cli_case, [{"name": "first"}, {"name": "second"}])
+
+    assert "first" in shown and "second" in shown, shown
+    assert "{}" not in shown, shown
+
+
+def test_an_answer_shows_an_empty_dict_in_a_list_as_braces(cli_case: CliCase):
+    shown = _shown_answer(cli_case, [{"name": "first"}, {}])
+
+    assert "first" in shown, shown
+    assert shown.count("{}") == 1, shown

@@ -193,8 +193,11 @@ def _card(record):
         ),
         None,
     )
-    heading = [Text(record[title], f"bold {WHITE}")] if title else []
-    return Group(*heading, _styled({k: v for k, v in record.items() if k != title}))
+    if title is None:
+        return _styled(record)
+    heading = Text(record[title], f"bold {WHITE}")
+    rest = {k: v for k, v in record.items() if k != title}
+    return Group(heading, _styled(rest)) if rest else heading
 
 
 def _show(result):
