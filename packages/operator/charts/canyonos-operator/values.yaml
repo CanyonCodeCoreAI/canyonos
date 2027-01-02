@@ -161,7 +161,7 @@ database:
   # its data on a PersistentVolumeClaim, so the cluster needs a default StorageClass or
   # storageClassName.
   url: ""
-  image: postgres:16-alpine
+  image: postgres:19-alpine
   storage: 1Gi
   storageClassName: ""
   resources:
