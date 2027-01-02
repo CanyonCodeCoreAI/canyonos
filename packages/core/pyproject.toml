@@ -18,7 +18,7 @@ dependencies = [
     "requests>=2.34.2",
     "psutil>=7.2.2",
     "packaging>=26.3",
-    "psycopg[binary]>=3.3.6",
+    "psycopg[binary]>=3.3.10",
     "cryptography>=50.0.2",
     "canyonos-shared==0.2.4",
 ]
